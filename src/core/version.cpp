@@ -6,6 +6,8 @@
 
 namespace librecam {
 
-std::string_view version() noexcept { return LIBRECAM_VERSION; }
+std::string_view version() noexcept {
+  return LIBRECAM_VERSION;
+}
 
 }  // namespace librecam
