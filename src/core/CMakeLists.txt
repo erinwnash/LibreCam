@@ -6,6 +6,7 @@ find_package(Ceres CONFIG REQUIRED)
 add_library(librecam_core STATIC
   camera_model.cpp
   geometry.cpp
+  loss.cpp
   metrics.cpp
   problem.cpp
   project.cpp
