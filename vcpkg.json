@@ -3,6 +3,8 @@
   "name": "librecam",
   "version": "0.0.1",
   "dependencies": [
-    "catch2"
+    "catch2",
+    "eigen3",
+    "sophus"
   ]
 }

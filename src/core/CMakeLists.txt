@@ -1,4 +1,8 @@
+find_package(Eigen3 CONFIG REQUIRED)
+find_package(Sophus CONFIG REQUIRED)
+
 add_library(librecam_core STATIC
+  geometry.cpp
   version.cpp
 )
 add_library(librecam::core ALIAS librecam_core)
@@ -6,5 +10,6 @@ add_library(librecam::core ALIAS librecam_core)
 target_include_directories(librecam_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
+target_link_libraries(librecam_core PUBLIC Eigen3::Eigen Sophus::Sophus)
 target_compile_features(librecam_core PUBLIC cxx_std_20)
 target_compile_definitions(librecam_core PRIVATE LIBRECAM_VERSION="${PROJECT_VERSION}")
