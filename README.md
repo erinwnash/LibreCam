@@ -9,3 +9,7 @@ Status: **Phase 0 - planning.**
 - Plan: `docs/plan/roadmap.md` (epic, sprints, S00 work orders)
 - Agent rules: `CLAUDE.md`; terms: `CONTEXT.md`
 
+
+## Licence
+
+Apache-2.0 (see `LICENSE`). Third-party components are listed in `THIRD_PARTY_NOTICES.md`.
