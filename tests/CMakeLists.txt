@@ -1,0 +1,9 @@
+find_package(Catch2 3 CONFIG REQUIRED)
+
+add_executable(librecam_tests
+  core/version_test.cpp
+)
+target_link_libraries(librecam_tests PRIVATE librecam::core Catch2::Catch2WithMain)
+
+include(Catch)
+catch_discover_tests(librecam_tests)
