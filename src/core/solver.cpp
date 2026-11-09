@@ -5,6 +5,7 @@
 
 #include "librecam/param_state.hpp"
 #include "librecam/residuals.hpp"
+#include "solver_internal.hpp"
 
 namespace librecam {
 
@@ -19,6 +20,8 @@ const char* to_string(SolveStatus s) {
   }
   return "failed";
 }
+
+namespace detail {
 
 namespace {
 
@@ -44,6 +47,50 @@ void apply_intrinsics_states(ceres::Problem& problem, std::vector<double>& intri
 
 }  // namespace
 
+std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
+                                                  const SolverOptions& options) {
+  auto built = std::make_unique<BuiltProblem>();
+  built->cameras.reserve(input.cameras.size());
+  for (const Sophus::SE3d& c : input.cameras) {
+    built->cameras.push_back(to_params(c));
+  }
+  built->points = input.points;
+  built->intrinsics = input.intrinsics.values;
+
+  ceres::Problem::Options problem_options;
+  problem_options.loss_function_ownership = ceres::TAKE_OWNERSHIP;
+  built->problem = std::make_unique<ceres::Problem>(problem_options);
+  ceres::Problem& problem = *built->problem;
+
+  for (CameraParams& c : built->cameras) {
+    problem.AddParameterBlock(c.q, 4, new ceres::EigenQuaternionManifold);
+    problem.AddParameterBlock(c.t, 3);
+  }
+  built->reprojection_blocks.reserve(input.observations.size());
+  for (const ProblemObservation& o : input.observations) {
+    CameraParams& c = built->cameras[static_cast<std::size_t>(o.camera_index)];
+    Vec3& x = built->points[static_cast<std::size_t>(o.point_index)];
+    built->reprojection_blocks.push_back(problem.AddResidualBlock(
+        ReprojectionCost::create(o.uv, o.weight), make_loss(options.loss), c.q, c.t, x.data(),
+        built->intrinsics.data()));
+  }
+
+  // Gaussian priors on intrinsics ("fine adjust"): extra residuals, weighted by 1/sigma.
+  for (std::size_t i = 0; i < input.intrinsics.states.size(); ++i) {
+    const ParamBlockState& st = input.intrinsics.states[i];
+    if (st.state == ParamState::kPrior && st.prior_sigma > 0.0) {
+      problem.AddResidualBlock(
+          PriorCost::create<4>(static_cast<int>(i), st.prior_value, st.prior_sigma), nullptr,
+          built->intrinsics.data());
+    }
+  }
+  apply_gauge(problem, built->cameras, options.gauge);
+  apply_intrinsics_states(problem, built->intrinsics, input.intrinsics);
+  return built;
+}
+
+}  // namespace detail
+
 Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& options) {
   if (input.cameras.size() < 2) {
     return Error{"bundle adjustment needs at least 2 cameras"};
@@ -52,43 +99,8 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
     return Error{"bundle adjustment needs at least one observation"};
   }
 
-  // Parameter storage (stable addresses for the lifetime of the Ceres problem).
-  std::vector<CameraParams> cameras;
-  cameras.reserve(input.cameras.size());
-  for (const Sophus::SE3d& c : input.cameras) {
-    cameras.push_back(to_params(c));
-  }
-  std::vector<Vec3> points = input.points;
-  std::vector<double> intrinsics = input.intrinsics.values;
-
-  ceres::Problem::Options problem_options;
-  problem_options.loss_function_ownership = ceres::TAKE_OWNERSHIP;
-  ceres::Problem problem(problem_options);
-
-  for (CameraParams& c : cameras) {
-    problem.AddParameterBlock(c.q, 4, new ceres::EigenQuaternionManifold);
-    problem.AddParameterBlock(c.t, 3);
-  }
-  std::vector<ceres::ResidualBlockId> residual_ids;
-  residual_ids.reserve(input.observations.size());
-  for (const ProblemObservation& o : input.observations) {
-    CameraParams& c = cameras[static_cast<std::size_t>(o.camera_index)];
-    Vec3& x = points[static_cast<std::size_t>(o.point_index)];
-    residual_ids.push_back(problem.AddResidualBlock(ReprojectionCost::create(o.uv, o.weight),
-                                                    make_loss(options.loss), c.q, c.t, x.data(),
-                                                    intrinsics.data()));
-  }
-  // Gaussian priors on intrinsics ("fine adjust"): extra residuals, weighted by 1/sigma.
-  for (std::size_t i = 0; i < input.intrinsics.states.size(); ++i) {
-    const ParamBlockState& st = input.intrinsics.states[i];
-    if (st.state == ParamState::kPrior && st.prior_sigma > 0.0) {
-      problem.AddResidualBlock(
-          PriorCost::create<4>(static_cast<int>(i), st.prior_value, st.prior_sigma), nullptr,
-          intrinsics.data());
-    }
-  }
-  apply_gauge(problem, cameras, options.gauge);
-  apply_intrinsics_states(problem, intrinsics, input.intrinsics);
+  auto built = detail::build_ceres_problem(input, options);
+  ceres::Problem& problem = *built->problem;
 
   ceres::Solver::Options so;
   so.max_num_iterations = options.max_iterations;
@@ -114,8 +126,8 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
   out.summary.initial_cost = summary.initial_cost;
   out.summary.final_cost = summary.final_cost;
   out.summary.seconds = summary.total_time_in_seconds;
-  out.summary.camera_count = static_cast<int>(cameras.size());
-  out.summary.point_count = static_cast<int>(points.size());
+  out.summary.camera_count = static_cast<int>(built->cameras.size());
+  out.summary.point_count = static_cast<int>(built->points.size());
   out.summary.observation_count = static_cast<int>(input.observations.size());
   switch (summary.termination_type) {
     case ceres::CONVERGENCE:
@@ -133,16 +145,16 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
     return Error{"solver failed: " + summary.message};
   }
 
-  for (std::size_t i = 0; i < cameras.size(); ++i) {
-    out.problem.cameras[i] = to_pose(cameras[i]);
+  for (std::size_t i = 0; i < built->cameras.size(); ++i) {
+    out.problem.cameras[i] = to_pose(built->cameras[i]);
   }
-  out.problem.points = points;
-  out.problem.intrinsics.values = intrinsics;
+  out.problem.points = built->points;
+  out.problem.intrinsics.values = built->intrinsics;
 
   // Raw (loss-free) pixel residuals at the solution.
   ceres::Problem::EvaluateOptions eval;
   eval.apply_loss_function = false;
-  eval.residual_blocks = residual_ids;
+  eval.residual_blocks = built->reprojection_blocks;
   std::vector<double> residuals;
   if (!problem.Evaluate(eval, nullptr, &residuals, nullptr, nullptr)) {
     return Error{"could not evaluate residuals at the solution"};

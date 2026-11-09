@@ -41,8 +41,10 @@ class TestRng {
 /// Observations carry Gaussian noise `noise_px`. Initial poses / points are the truth perturbed by
 /// `pose_noise` (metres; rotation uses a tenth of it in radians) and `point_noise` (metres).
 inline Scene make_scene(int frames, int points, double noise_px, double pose_noise,
-                        double point_noise, std::uint64_t seed = 1) {
+                        double point_noise, std::uint64_t seed = 1, std::uint64_t noise_seed = 0) {
   TestRng rng(seed);
+  // Observation noise has its own stream so geometry can stay fixed while noise varies.
+  TestRng noise_rng(noise_seed == 0 ? seed + 1000 : noise_seed);
   Scene s;
   s.truth.intrinsics = Intrinsics{1200.0, 1200.0, 960.0, 540.0};
 
@@ -83,7 +85,7 @@ inline Scene make_scene(int frames, int points, double noise_px, double pose_noi
         continue;
       }
       t.observations.push_back(
-          Observation{frame, *uv + noise_px * Vec2(rng.normal(), rng.normal())});
+          Observation{frame, *uv + noise_px * Vec2(noise_rng.normal(), noise_rng.normal())});
     }
     if (t.observations.size() >= 2) {
       p.tracks.push_back(t);

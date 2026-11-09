@@ -1,0 +1,32 @@
+#pragma once
+
+// Private to the core library: construction of the Ceres problem shared by solve() and the
+// covariance computation, so both always see exactly the same cost function.
+
+#include <ceres/ceres.h>
+
+#include <memory>
+#include <vector>
+
+#include "librecam/gauge.hpp"
+#include "librecam/problem.hpp"
+#include "librecam/solver.hpp"
+
+namespace librecam::detail {
+
+/// Owns the optimisation variables and the Ceres problem built over them. Heap buffers keep stable
+/// addresses when this struct is moved.
+struct BuiltProblem {
+  std::vector<CameraParams> cameras;
+  std::vector<Vec3> points;
+  std::vector<double> intrinsics;
+  std::unique_ptr<ceres::Problem> problem;
+  std::vector<ceres::ResidualBlockId> reprojection_blocks;  ///< One per observation, in order.
+};
+
+/// Build the Ceres problem for `input` (reprojection residuals, intrinsic priors, gauge, fixed
+/// intrinsics). Variables are initialised from `input`.
+std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
+                                                  const SolverOptions& options);
+
+}  // namespace librecam::detail

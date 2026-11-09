@@ -5,6 +5,7 @@ find_package(Ceres CONFIG REQUIRED)
 
 add_library(librecam_core STATIC
   camera_model.cpp
+  covariance.cpp
   gauge.cpp
   geometry.cpp
   loss.cpp
