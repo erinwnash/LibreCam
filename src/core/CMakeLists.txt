@@ -3,6 +3,7 @@ find_package(Sophus CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 
 add_library(librecam_core STATIC
+  camera_model.cpp
   geometry.cpp
   metrics.cpp
   project.cpp
