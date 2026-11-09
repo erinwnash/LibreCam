@@ -1,0 +1,13 @@
+# Reference material (copyrighted third-party docs, never committed)
+docs/input/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+
+# Build output
+build/
+out/
