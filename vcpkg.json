@@ -6,6 +6,13 @@
     "catch2",
     "eigen3",
     "sophus",
-    "nlohmann-json"
+    "nlohmann-json",
+    {
+      "name": "ceres",
+      "default-features": false,
+      "features": [
+        "eigensparse"
+      ]
+    }
   ]
 }

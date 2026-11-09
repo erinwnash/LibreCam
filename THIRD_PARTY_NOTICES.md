@@ -9,3 +9,7 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | Sophus | 1.24.6 (vcpkg) | MIT (verified in vcpkg port metadata) | https://github.com/strasdat/Sophus | Lie group poses (SE3/SO3) |
 | vcpkg | 2026-10-29 tool | MIT | https://github.com/microsoft/vcpkg | Dependency manager (build tool only, not shipped) |
 | nlohmann/json | 3.12.0 (vcpkg) | MIT (verified in vcpkg port metadata) | https://github.com/nlohmann/json | Project and profile JSON |
+| Ceres Solver | 2.2.0 (vcpkg, feature eigensparse) | Apache-2.0 (verified in port metadata; the original plan assumed BSD-3) | https://github.com/ceres-solver/ceres-solver | Nonlinear least squares / bundle adjustment |
+| glog | 0.7.1 (vcpkg, via Ceres) | BSD-3-Clause (verified) | https://github.com/google/glog | Ceres logging dependency |
+| gflags | 2.3.0 (vcpkg, via glog) | BSD-3-Clause (verified) | https://github.com/gflags/gflags | glog dependency |
+| METIS / GKlib | 2025-07 (vcpkg, via Ceres) | Apache-2.0 (verified) | https://github.com/KarypisLab/METIS | Graph ordering used by Ceres sparse solvers |
