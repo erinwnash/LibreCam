@@ -4,6 +4,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 
 add_library(librecam_core STATIC
   geometry.cpp
+  metrics.cpp
   project.cpp
   version.cpp
 )
