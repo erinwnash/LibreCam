@@ -66,6 +66,16 @@ bool parse_args(const std::vector<std::string>& argv, Args& a, std::string& erro
     } else if (arg == "--noise") {
       if (!value("--noise", v)) return false;
       a.solver.noise = std::strtod(v.c_str(), nullptr);
+    } else if (arg == "--fix-intrinsics") {
+      a.solver.fix_intrinsics = true;
+    } else if (arg == "--loss") {
+      if (!value("--loss", a.solver.loss)) return false;
+    } else if (arg == "--loss-scale") {
+      if (!value("--loss-scale", v)) return false;
+      a.solver.loss_scale_px = std::strtod(v.c_str(), nullptr);
+    } else if (arg == "--max-iterations") {
+      if (!value("--max-iterations", v)) return false;
+      a.solver.max_iterations = static_cast<int>(std::strtol(v.c_str(), nullptr, 10));
     } else if (arg == "--max-reprojection-rms") {
       if (!value(arg.c_str(), v)) return false;
       a.max_reprojection_rms = std::strtod(v.c_str(), nullptr);
@@ -157,6 +167,7 @@ int main(int argc, char** argv) {
         {"rel_translation_rmse", m.rel_translation_rmse},
         {"rel_rotation_mean_deg", m.rel_rotation_mean_deg},
         {"point_rmse", m.point_rmse},
+        {"point_median_error", m.point_median_error},
         {"frames", m.frames},
         {"points", m.points},
         {"observations", m.observations}}},

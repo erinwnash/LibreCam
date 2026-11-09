@@ -3,6 +3,9 @@
 #include <cmath>
 #include <cstdint>
 #include <random>
+#include <set>
+
+#include "librecam/solver.hpp"
 
 namespace librecam::validate {
 
@@ -49,16 +52,53 @@ Project truth_as_project(const Project& input, const Truth& truth) {
     out.poses.push_back(FramePose{frame, pose});
   }
   out.points.clear();
+  std::set<int> track_ids;
+  for (const Track& t : input.tracks) {
+    track_ids.insert(t.id);
+  }
   for (const auto& [id, x] : truth.points) {
-    out.points.push_back(PointEntry{id, x});
+    // The generator drops tracks that are too short; their points have nothing to be solved from.
+    if (track_ids.empty() || track_ids.count(id) != 0) {
+      out.points.push_back(PointEntry{id, x});
+    }
   }
   return out;
+}
+
+Result<Project> run_bundle_adjust(const SolverOptions& options, const Project& start) {
+  const auto problem = build_problem(start);
+  if (!problem.ok()) {
+    return Error{problem.error().message};
+  }
+  SolveProblem sp = problem.value();
+  if (options.fix_intrinsics) {
+    for (int i = 0; i < 4; ++i) {
+      sp.intrinsics.fix(i);
+    }
+  }
+  librecam::SolverOptions so;
+  so.max_iterations = options.max_iterations;
+  const std::string& l = options.loss;
+  if (l == "huber") {
+    so.loss = LossConfig{LossKind::kHuber, options.loss_scale_px};
+  } else if (l == "cauchy") {
+    so.loss = LossConfig{LossKind::kCauchy, options.loss_scale_px};
+  } else if (l == "tukey") {
+    so.loss = LossConfig{LossKind::kTukey, options.loss_scale_px};
+  } else if (l != "none") {
+    return Error{"unknown loss \"" + l + "\" (none, huber, cauchy or tukey)"};
+  }
+  const auto solved = librecam::solve(sp, so);
+  if (!solved.ok()) {
+    return Error{solved.error().message};
+  }
+  return apply_solution(start, solved.value());
 }
 
 }  // namespace
 
 std::vector<std::string> solver_names() {
-  return {"identity-truth", "perturbed-truth"};
+  return {"identity-truth", "perturbed-truth", "bundle-adjust"};
 }
 
 Result<Project> run_solver(const SolverOptions& options, const Project& input, const Truth& truth) {
@@ -66,7 +106,7 @@ Result<Project> run_solver(const SolverOptions& options, const Project& input, c
   if (options.name == "identity-truth") {
     return out;
   }
-  if (options.name == "perturbed-truth") {
+  if (options.name == "perturbed-truth" || options.name == "bundle-adjust") {
     Rng rng(options.seed);
     for (FramePose& fp : out.poses) {
       const Vec3 center = fp.camera_from_world.inverse().translation();
@@ -78,7 +118,10 @@ Result<Project> run_solver(const SolverOptions& options, const Project& input, c
     for (PointEntry& p : out.points) {
       p.position += 2.0 * options.noise * rng.normal3();
     }
-    return out;
+    if (options.name == "perturbed-truth") {
+      return out;
+    }
+    return run_bundle_adjust(options, out);
   }
   std::string known;
   for (const std::string& n : solver_names()) {

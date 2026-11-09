@@ -139,6 +139,7 @@ TEST_CASE("evaluating truth against itself gives zero error", "[core][metrics]")
   CHECK(m.value().rel_translation_rmse < 1e-9);
   CHECK(m.value().rel_rotation_mean_deg < 1e-6);
   CHECK(m.value().point_rmse < 1e-9);
+  CHECK(m.value().point_median_error < 1e-9);
   CHECK(m.value().frames == 6);
   CHECK(m.value().points == 5);
   CHECK(m.value().observations == 30);
@@ -196,4 +197,17 @@ TEST_CASE("truth parses from the generator format", "[core][metrics]") {
   CHECK(t.value().poses.size() == 1);
   CHECK(t.value().points.at(3).z() == Approx(3.0));
   CHECK_FALSE(parse_truth("{}").ok());
+}
+
+TEST_CASE("median point error ignores a single bad point", "[core][metrics]") {
+  Truth t = make_truth();
+  for (int i = 5; i < 40; ++i) {  // enough points that one outlier cannot drag the alignment
+    t.points[i] = Vec3(std::sin(1.0 * i), 0.5 * std::cos(2.0 * i), 5.0 + 0.5 * (i % 7));
+  }
+  Project p = estimate_from_truth(t);
+  p.points[0].position += Vec3(0.0, 0.0, 2.0);  // one point is badly wrong
+  const auto m = evaluate(p, t);
+  REQUIRE(m.ok());
+  CHECK(m.value().point_rmse > 0.1);
+  CHECK(m.value().point_median_error < 0.5 * m.value().point_rmse);
 }

@@ -19,7 +19,7 @@
       "type": "object",
       "required": [
         "reprojection_rms_px", "abs_translation_rmse", "abs_rotation_mean_deg",
-        "rel_translation_rmse", "rel_rotation_mean_deg", "point_rmse",
+        "rel_translation_rmse", "rel_rotation_mean_deg", "point_rmse", "point_median_error",
         "frames", "points", "observations"
       ],
       "properties": {
@@ -29,6 +29,7 @@
         "rel_translation_rmse": { "type": "number", "minimum": 0 },
         "rel_rotation_mean_deg": { "type": "number", "minimum": 0 },
         "point_rmse": { "type": "number", "minimum": 0 },
+        "point_median_error": { "type": "number", "minimum": 0 },
         "frames": { "type": "integer", "minimum": 0 },
         "points": { "type": "integer", "minimum": 0 },
         "observations": { "type": "integer", "minimum": 0 }

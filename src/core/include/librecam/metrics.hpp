@@ -37,6 +37,7 @@ struct Metrics {
   double rel_translation_rmse = 0.0;   ///< Frame-to-frame displacement error after alignment.
   double rel_rotation_mean_deg = 0.0;  ///< Frame-to-frame rotation error (alignment free).
   double point_rmse = 0.0;             ///< 3D points after alignment, truth units.
+  double point_median_error = 0.0;     ///< Median 3D point distance after alignment (robust).
   int frames = 0;
   int points = 0;
   int observations = 0;

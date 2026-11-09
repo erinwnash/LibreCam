@@ -1,6 +1,7 @@
 #include "librecam/metrics.hpp"
 
 #include <Eigen/SVD>
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <sstream>
@@ -241,12 +242,20 @@ Result<Metrics> evaluate(const Project& estimate, const Truth& truth) {
   }
 
   double p_sum = 0.0;
+  std::vector<double> point_errors;
+  point_errors.reserve(common_points.size());
   for (const int id : common_points) {
     const Vec3 x = a.scale * (a.rotation * est_points.at(id)) + a.translation;
-    p_sum += (x - truth.points.at(id)).squaredNorm();
+    const double e2 = (x - truth.points.at(id)).squaredNorm();
+    p_sum += e2;
+    point_errors.push_back(std::sqrt(e2));
   }
   if (!common_points.empty()) {
     m.point_rmse = std::sqrt(p_sum / static_cast<double>(common_points.size()));
+    const std::size_t mid = point_errors.size() / 2;
+    std::nth_element(point_errors.begin(), point_errors.begin() + static_cast<std::ptrdiff_t>(mid),
+                     point_errors.end());
+    m.point_median_error = point_errors[mid];
   }
   return m;
 }
