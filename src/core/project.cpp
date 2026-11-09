@@ -1,0 +1,210 @@
+#include "librecam/project.hpp"
+
+#include <cstdio>
+#include <fstream>
+#include <initializer_list>
+#include <sstream>
+
+namespace librecam {
+
+using nlohmann::json;
+
+const char* to_string(ParamSource s) {
+  switch (s) {
+    case ParamSource::kKnown:
+      return "known";
+    case ParamSource::kEstimated:
+      return "estimated";
+    case ParamSource::kSolved:
+      return "solved";
+  }
+  return "estimated";
+}
+
+namespace {
+
+Error fail(const std::string& message) {
+  return Error{message};
+}
+
+bool parse_source(const std::string& text, ParamSource& out) {
+  for (const ParamSource s : {ParamSource::kKnown, ParamSource::kEstimated, ParamSource::kSolved}) {
+    if (text == to_string(s)) {
+      out = s;
+      return true;
+    }
+  }
+  return false;
+}
+
+// Collect every key of obj that is not in `known`.
+json take_unknown(const json& obj, std::initializer_list<const char*> known) {
+  json extra = json::object();
+  for (auto it = obj.begin(); it != obj.end(); ++it) {
+    bool is_known = false;
+    for (const char* k : known) {
+      if (it.key() == k) {
+        is_known = true;
+        break;
+      }
+    }
+    if (!is_known) {
+      extra[it.key()] = it.value();
+    }
+  }
+  return extra;
+}
+
+}  // namespace
+
+Result<Project> parse_project(std::string_view json_text) {
+  json j = json::parse(json_text.begin(), json_text.end(), nullptr, /*allow_exceptions=*/false);
+  if (j.is_discarded() || !j.is_object()) {
+    return fail("project file is not valid JSON");
+  }
+  if (!j.contains("schema_version") || !j["schema_version"].is_string()) {
+    return fail("project file has no schema_version");
+  }
+  const std::string version = j["schema_version"].get<std::string>();
+  int major = -1;
+  int minor = 0;
+  if (std::sscanf(version.c_str(), "%d.%d", &major, &minor) < 1 || major < 0) {
+    return fail("project schema_version \"" + version + "\" is not of the form MAJOR.MINOR");
+  }
+  if (major != kProjectSchemaMajor) {
+    return fail("unsupported project schema_version " + version + " (this build reads " +
+                std::to_string(kProjectSchemaMajor) + ".x)");
+  }
+  if (!j.contains("camera") || !j["camera"].is_object()) {
+    return fail("project file has no camera object");
+  }
+
+  Project p;
+  try {
+    const json& cam = j["camera"];
+    p.camera.image_width = cam.at("image_width").get<int>();
+    p.camera.image_height = cam.at("image_height").get<int>();
+    p.camera.fx = cam.at("fx").get<double>();
+    p.camera.fy = cam.at("fy").get<double>();
+    p.camera.cx = cam.at("cx").get<double>();
+    p.camera.cy = cam.at("cy").get<double>();
+    const std::string src = cam.at("source").get<std::string>();
+    if (!parse_source(src, p.camera.source)) {
+      return fail("camera source \"" + src + "\" must be known, estimated or solved");
+    }
+    p.camera.extra =
+        take_unknown(cam, {"image_width", "image_height", "fx", "fy", "cx", "cy", "source"});
+
+    for (const json& jp : j.value("poses", json::array())) {
+      const auto q = jp.at("q").get<std::vector<double>>();
+      const auto t = jp.at("t").get<std::vector<double>>();
+      if (q.size() != 4 || t.size() != 3) {
+        return fail("pose needs q=[w,x,y,z] and t=[x,y,z]");
+      }
+      const Eigen::Quaterniond quat(q[0], q[1], q[2], q[3]);
+      p.poses.push_back(FramePose{jp.at("frame").get<int>(),
+                                  Sophus::SE3d(quat.normalized(), Vec3(t[0], t[1], t[2]))});
+    }
+    for (const json& jt : j.value("tracks", json::array())) {
+      Track tr;
+      tr.id = jt.at("id").get<int>();
+      for (const json& o : jt.at("obs")) {
+        if (!o.is_array() || o.size() != 3) {
+          return fail("track observation must be [frame, u, v]");
+        }
+        tr.observations.push_back(
+            Observation{o[0].get<int>(), Vec2(o[1].get<double>(), o[2].get<double>())});
+      }
+      p.tracks.push_back(std::move(tr));
+    }
+    for (const json& jq : j.value("points", json::array())) {
+      const auto xyz = jq.at("xyz").get<std::vector<double>>();
+      if (xyz.size() != 3) {
+        return fail("point xyz must have 3 numbers");
+      }
+      p.points.push_back(PointEntry{jq.at("track").get<int>(), Vec3(xyz[0], xyz[1], xyz[2])});
+    }
+    p.provenance = j.value("provenance", json::object());
+    p.extra =
+        take_unknown(j, {"schema_version", "camera", "poses", "tracks", "points", "provenance"});
+  } catch (const json::exception& e) {
+    return fail(std::string("project file is malformed: ") + e.what());
+  }
+  return p;
+}
+
+std::string serialize_project(const Project& p) {
+  json j = p.extra.is_object() ? p.extra : json::object();
+  j["schema_version"] =
+      std::to_string(kProjectSchemaMajor) + "." + std::to_string(kProjectSchemaMinor);
+
+  json cam = p.camera.extra.is_object() ? p.camera.extra : json::object();
+  cam["image_width"] = p.camera.image_width;
+  cam["image_height"] = p.camera.image_height;
+  cam["fx"] = p.camera.fx;
+  cam["fy"] = p.camera.fy;
+  cam["cx"] = p.camera.cx;
+  cam["cy"] = p.camera.cy;
+  cam["source"] = to_string(p.camera.source);
+  j["camera"] = cam;
+
+  json poses = json::array();
+  for (const FramePose& fp : p.poses) {
+    const Eigen::Quaterniond q = fp.camera_from_world.unit_quaternion();
+    const Vec3& t = fp.camera_from_world.translation();
+    poses.push_back(
+        {{"frame", fp.frame}, {"q", {q.w(), q.x(), q.y(), q.z()}}, {"t", {t.x(), t.y(), t.z()}}});
+  }
+  j["poses"] = poses;
+
+  json tracks = json::array();
+  for (const Track& tr : p.tracks) {
+    json obs = json::array();
+    for (const Observation& o : tr.observations) {
+      obs.push_back({o.frame, o.uv.x(), o.uv.y()});
+    }
+    tracks.push_back({{"id", tr.id}, {"obs", obs}});
+  }
+  j["tracks"] = tracks;
+
+  json points = json::array();
+  for (const PointEntry& pt : p.points) {
+    points.push_back(
+        {{"track", pt.track_id}, {"xyz", {pt.position.x(), pt.position.y(), pt.position.z()}}});
+  }
+  j["points"] = points;
+  j["provenance"] = p.provenance;
+  return j.dump(2);
+}
+
+Result<Project> load_project(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    return fail("cannot open project file: " + path.string());
+  }
+  std::ostringstream buf;
+  buf << in.rdbuf();
+  return parse_project(buf.str());
+}
+
+Status save_project(const std::filesystem::path& path, const Project& project) {
+  const std::filesystem::path tmp = path.string() + ".tmp";
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out) {
+      return fail("cannot open for writing: " + tmp.string());
+    }
+    out << serialize_project(project);
+    if (!out) {
+      return fail("failed while writing: " + tmp.string());
+    }
+  }
+  std::error_code ec;
+  std::filesystem::rename(tmp, path, ec);
+  if (ec) {
+    return fail("cannot replace " + path.string() + ": " + ec.message());
+  }
+  return ok_status();
+}
+
+}  // namespace librecam

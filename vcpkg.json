@@ -5,6 +5,7 @@
   "dependencies": [
     "catch2",
     "eigen3",
-    "sophus"
+    "sophus",
+    "nlohmann-json"
   ]
 }
