@@ -37,6 +37,23 @@ int scale_fix_index(const Sophus::SE3d& camera0, const Sophus::SE3d& camera1) {
   return best;
 }
 
+int scale_fix_camera(const std::vector<CameraParams>& cameras) {
+  if (cameras.size() < 2) {
+    return 0;
+  }
+  const Vec3 c0 = to_pose(cameras[0]).inverse().translation();
+  int best = 1;
+  double best_distance = -1.0;
+  for (std::size_t i = 1; i < cameras.size(); ++i) {
+    const double d = (to_pose(cameras[i]).inverse().translation() - c0).norm();
+    if (d > best_distance) {
+      best_distance = d;
+      best = static_cast<int>(i);
+    }
+  }
+  return best;
+}
+
 void apply_gauge(ceres::Problem& problem, std::vector<CameraParams>& cameras,
                  const GaugeConfig& config) {
   if (cameras.empty()) {
@@ -45,8 +62,9 @@ void apply_gauge(ceres::Problem& problem, std::vector<CameraParams>& cameras,
   problem.SetParameterBlockConstant(cameras[0].q);
   problem.SetParameterBlockConstant(cameras[0].t);
   if (config.kind == GaugeKind::kFixFirstCameraAndScale && cameras.size() >= 2) {
-    const int k = scale_fix_index(to_pose(cameras[0]), to_pose(cameras[1]));
-    problem.SetManifold(cameras[1].t, new ceres::SubsetManifold(3, {k}));
+    const auto far_index = static_cast<std::size_t>(scale_fix_camera(cameras));
+    const int k = scale_fix_index(to_pose(cameras[0]), to_pose(cameras[far_index]));
+    problem.SetManifold(cameras[far_index].t, new ceres::SubsetManifold(3, {k}));
   }
 }
 

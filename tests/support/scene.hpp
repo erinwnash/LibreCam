@@ -41,7 +41,8 @@ class TestRng {
 /// Observations carry Gaussian noise `noise_px`. Initial poses / points are the truth perturbed by
 /// `pose_noise` (metres; rotation uses a tenth of it in radians) and `point_noise` (metres).
 inline Scene make_scene(int frames, int points, double noise_px, double pose_noise,
-                        double point_noise, std::uint64_t seed = 1, std::uint64_t noise_seed = 0) {
+                        double point_noise, std::uint64_t seed = 1, std::uint64_t noise_seed = 0,
+                        double path_length = 3.0) {
   TestRng rng(seed);
   // Observation noise has its own stream so geometry can stay fixed while noise varies.
   TestRng noise_rng(noise_seed == 0 ? seed + 1000 : noise_seed);
@@ -49,12 +50,12 @@ inline Scene make_scene(int frames, int points, double noise_px, double pose_noi
   s.truth.intrinsics = Intrinsics{1200.0, 1200.0, 960.0, 540.0};
 
   for (int i = 0; i < points; ++i) {
-    s.truth.points[i] =
-        Vec3(rng.uniform(-3.0, 3.0), rng.uniform(-2.0, 2.0), rng.uniform(5.0, 10.0));
+    s.truth.points[i] = Vec3(rng.uniform(-path_length / 2 - 1.5, path_length / 2 + 1.5),
+                             rng.uniform(-2.0, 2.0), rng.uniform(5.0, 10.0));
   }
   for (int f = 0; f < frames; ++f) {
     const double u = static_cast<double>(f) / std::max(frames - 1, 1);
-    const Vec3 center(-1.5 + 3.0 * u, 0.2 * std::sin(6.0 * u), 0.4 * u);
+    const Vec3 center(-0.5 * path_length + path_length * u, 0.2 * std::sin(6.0 * u), 0.4 * u);
     const Sophus::SO3d rot = Sophus::SO3d::exp(
         Vec3(0.02 * std::sin(5.0 * u), 0.1 * std::sin(3.0 * u), 0.01 * std::cos(2.0 * u)));
     s.truth.poses[f] = Sophus::SE3d(rot, -(rot * center));

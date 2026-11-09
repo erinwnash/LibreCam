@@ -29,4 +29,7 @@ struct BuiltProblem {
 std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
                                                   const SolverOptions& options);
 
+/// Pick the Ceres linear solver for the Schur system (see LinearSolver).
+ceres::LinearSolverType choose_linear_solver(const SolveProblem& problem, LinearSolver requested);
+
 }  // namespace librecam::detail

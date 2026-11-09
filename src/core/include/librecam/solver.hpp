@@ -11,7 +11,12 @@
 
 namespace librecam {
 
+/// Linear solver for the reduced camera system. kAuto uses a dense Schur solve when the system is
+/// small or densely coupled (most points seen by most cameras) and a sparse Schur solve otherwise.
+enum class LinearSolver { kAuto, kDenseSchur, kSparseSchur };
+
 struct SolverOptions {
+  LinearSolver linear_solver = LinearSolver::kAuto;
   LossConfig loss;
   GaugeConfig gauge;
   int max_iterations = 100;

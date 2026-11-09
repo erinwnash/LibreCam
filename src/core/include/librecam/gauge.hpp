@@ -21,7 +21,8 @@ Sophus::SE3d to_pose(const CameraParams& params);
 /// Bundle adjustment is invariant to a similarity of the world (7 degrees of freedom). A gauge
 /// removes it by holding some parameters fixed.
 enum class GaugeKind {
-  /// Hold camera 0 completely (6 DoF) and one translation component of camera 1 (scale).
+  /// Hold camera 0 completely (6 DoF) and one translation component of the camera farthest from
+  /// camera 0 (scale). A distant camera keeps the scale constraint well conditioned.
   kFixFirstCameraAndScale,
   /// Hold camera 0 only; use when the scale is pinned elsewhere (survey, known distance).
   kFixFirstCamera,
@@ -31,9 +32,13 @@ struct GaugeConfig {
   GaugeKind kind = GaugeKind::kFixFirstCameraAndScale;
 };
 
-/// Index (0..2) of the translation component of camera 1 to hold so scale cannot drift: the
+/// Index (0..2) of the translation component of `camera1` to hold so scale cannot drift: the
 /// component with the largest baseline from camera 0 expressed in camera 1 coordinates.
 int scale_fix_index(const Sophus::SE3d& camera0, const Sophus::SE3d& camera1);
+
+/// Index (>= 1) of the camera farthest from camera 0; the scale is pinned through its translation.
+/// Returns 0 when there is only one camera.
+int scale_fix_camera(const std::vector<CameraParams>& cameras);
 
 /// Apply the gauge to a Ceres problem whose camera parameter blocks are already added, with
 /// rotation blocks carrying an EigenQuaternionManifold. `cameras` storage must outlive the problem.

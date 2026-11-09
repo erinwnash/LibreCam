@@ -1,5 +1,6 @@
 #include "librecam/solver.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -46,6 +47,46 @@ void apply_intrinsics_states(ceres::Problem& problem, std::vector<double>& intri
 }
 
 }  // namespace
+
+// The reduced camera system has 6 unknowns per camera. It is small, or nearly dense when most
+// cameras share points; then a sparse Cholesky is far slower than a dense one (measured by the 02D
+// spike: 236 s sparse vs seconds dense on a 300 x 400 dense-coupled problem).
+ceres::LinearSolverType choose_linear_solver(const SolveProblem& p, LinearSolver requested) {
+  if (requested == LinearSolver::kDenseSchur ||
+      !ceres::IsSparseLinearAlgebraLibraryTypeAvailable(ceres::EIGEN_SPARSE)) {
+    return ceres::DENSE_SCHUR;
+  }
+  if (requested == LinearSolver::kSparseSchur) {
+    return ceres::SPARSE_SCHUR;
+  }
+  const std::size_t cameras = p.cameras.size();
+  if (cameras * 6 <= 1500) {
+    return ceres::DENSE_SCHUR;
+  }
+  // Fraction of camera pairs coupled through a shared point (sampled exactly, cheap enough).
+  std::vector<std::vector<int>> cams_of_point(p.points.size());
+  for (const ProblemObservation& o : p.observations) {
+    cams_of_point[static_cast<std::size_t>(o.point_index)].push_back(o.camera_index);
+  }
+  std::vector<char> coupled(cameras * cameras, 0);
+  std::size_t coupled_pairs = 0;
+  for (const std::vector<int>& cams : cams_of_point) {
+    for (std::size_t i = 0; i < cams.size(); ++i) {
+      for (std::size_t j = i + 1; j < cams.size(); ++j) {
+        const std::size_t a = static_cast<std::size_t>(std::min(cams[i], cams[j]));
+        const std::size_t b = static_cast<std::size_t>(std::max(cams[i], cams[j]));
+        char& c = coupled[a * cameras + b];
+        if (c == 0) {
+          c = 1;
+          ++coupled_pairs;
+        }
+      }
+    }
+  }
+  const double density =
+      static_cast<double>(coupled_pairs) / (0.5 * static_cast<double>(cameras) * (cameras - 1.0));
+  return density > 0.25 ? ceres::DENSE_SCHUR : ceres::SPARSE_SCHUR;
+}
 
 std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
                                                   const SolverOptions& options) {
@@ -110,11 +151,8 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
   so.parameter_tolerance = options.parameter_tolerance;
   so.minimizer_progress_to_stdout = options.verbose;
   so.logging_type = options.verbose ? ceres::PER_MINIMIZER_ITERATION : ceres::SILENT;
-  so.linear_solver_type = ceres::SPARSE_SCHUR;
+  so.linear_solver_type = detail::choose_linear_solver(input, options.linear_solver);
   so.sparse_linear_algebra_library_type = ceres::EIGEN_SPARSE;
-  if (!ceres::IsSparseLinearAlgebraLibraryTypeAvailable(ceres::EIGEN_SPARSE)) {
-    so.linear_solver_type = ceres::DENSE_SCHUR;
-  }
 
   ceres::Solver::Summary summary;
   ceres::Solve(so, &problem, &summary);

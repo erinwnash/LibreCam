@@ -50,10 +50,10 @@ TEST_CASE("fix-first-camera-and-scale holds camera 0 and one component of camera
   CHECK(problem.IsParameterBlockConstant(cams[0].q));
   CHECK(problem.IsParameterBlockConstant(cams[0].t));
   CHECK_FALSE(problem.IsParameterBlockConstant(cams[1].q));
-  CHECK_FALSE(problem.IsParameterBlockConstant(cams[2].t));
-  // One translation component of camera 1 is held: tangent size 2 instead of 3.
-  CHECK(problem.ParameterBlockTangentSize(cams[1].t) == 2);
-  CHECK(problem.ParameterBlockTangentSize(cams[2].t) == 3);
+  CHECK_FALSE(problem.IsParameterBlockConstant(cams[2].t));  // only a component is held
+  // One translation component of the farthest camera (index 2) is held: tangent size 2, not 3.
+  CHECK(problem.ParameterBlockTangentSize(cams[2].t) == 2);
+  CHECK(problem.ParameterBlockTangentSize(cams[1].t) == 3);
 }
 
 TEST_CASE("fix-first-camera leaves the scale free", "[core][gauge]") {
@@ -66,6 +66,15 @@ TEST_CASE("fix-first-camera leaves the scale free", "[core][gauge]") {
   apply_gauge(problem, cams, GaugeConfig{GaugeKind::kFixFirstCamera});
   CHECK(problem.IsParameterBlockConstant(cams[0].t));
   CHECK(problem.ParameterBlockTangentSize(cams[1].t) == 3);
+}
+
+TEST_CASE("scale is pinned through the camera farthest from camera 0", "[core][gauge]") {
+  std::vector<CameraParams> cams;
+  for (const double x : {0.0, 0.1, 5.0, 2.0}) {
+    cams.push_back(to_params(Sophus::SE3d(Sophus::SO3d(), Vec3(-x, 0.0, 0.0))));
+  }
+  CHECK(scale_fix_camera(cams) == 2);
+  CHECK(scale_fix_camera({cams[0]}) == 0);
 }
 
 TEST_CASE("gauge needs at least two cameras for scale", "[core][gauge]") {
