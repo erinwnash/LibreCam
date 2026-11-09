@@ -6,6 +6,7 @@ add_library(librecam_core STATIC
   camera_model.cpp
   geometry.cpp
   metrics.cpp
+  problem.cpp
   project.cpp
   version.cpp
 )

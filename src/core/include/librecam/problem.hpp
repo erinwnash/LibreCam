@@ -1,0 +1,43 @@
+#pragma once
+
+#include <vector>
+
+#include "librecam/camera_model.hpp"
+#include "librecam/geometry.hpp"
+#include "librecam/project.hpp"
+#include "librecam/result.hpp"
+
+namespace librecam {
+
+struct ProblemObservation {
+  int camera_index = 0;  ///< Index into SolveProblem::cameras.
+  int point_index = 0;   ///< Index into SolveProblem::points.
+  Vec2 uv = Vec2::Zero();
+  double weight = 1.0;
+};
+
+struct ObservationStats {
+  int observation_count = 0;
+  int track_count = 0;
+  int min_track_length = 0;
+  int max_track_length = 0;
+  double mean_track_length = 0.0;
+};
+
+/// In-memory bundle adjustment problem built from a project. Indices are assigned in ascending
+/// frame / track id order, so the layout is deterministic for a given project.
+struct SolveProblem {
+  std::vector<int> frames;            ///< Sorted frame ids; position = camera index.
+  std::vector<int> track_ids;         ///< Sorted track ids; position = point index.
+  std::vector<Sophus::SE3d> cameras;  ///< Initial camera_from_world per frame.
+  std::vector<Vec3> points;           ///< Initial world position per track.
+  ParamBlock intrinsics;              ///< Pinhole [fx, fy, cx, cy] with parameter states.
+  std::vector<ProblemObservation> observations;
+  ObservationStats stats;
+};
+
+/// Build a solve problem. The project must carry an initial pose per observed frame and an
+/// initial point per track (initialisation from scratch arrives in sprint S07).
+Result<SolveProblem> build_problem(const Project& project);
+
+}  // namespace librecam
