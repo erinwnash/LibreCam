@@ -17,3 +17,17 @@ If vcpkg's own downloader cannot reach GitHub or msys2 mirrors (error "Could not
 server") while `curl` works, download the file named in `build/<preset>/vcpkg-manifest-install.log`
 into `$VCPKG_ROOT/downloads/` under the name vcpkg prints, then re-run configure. Repeat until the
 configure succeeds. vcpkg verifies hashes, so this is safe.
+
+## Optional Python module
+```
+python -m pip install nanobind numpy pytest
+cmake --preset windows-release -DLIBRECAM_BUILD_PYTHON=ON
+cmake --build --preset windows-release --target librecam_python
+python -I -m pytest tests/python
+```
+Release only (Python debug libraries are normally not installed). The module is built next to the
+vcpkg DLLs it needs.
+
+## Gates
+Gates use the Release build: `cmake --preset windows-release`, build `librecam-validate` and
+`librecam`, then `python tools/gate/run_s00_gate.py` and `python tools/gate/run_s01_gate.py`.

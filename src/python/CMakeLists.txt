@@ -1,0 +1,16 @@
+# Optional Python module (nanobind, BSD-3). Build with -DLIBRECAM_BUILD_PYTHON=ON in a Release
+# configuration; nanobind comes from `pip install nanobind` for the interpreter CMake finds.
+find_package(Python 3.9 COMPONENTS Interpreter Development.Module REQUIRED)
+execute_process(
+  COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+  OUTPUT_VARIABLE NB_CMAKE_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
+  RESULT_VARIABLE NB_RESULT)
+if(NOT NB_RESULT EQUAL 0)
+  message(FATAL_ERROR "nanobind not found for ${Python_EXECUTABLE}; run: python -m pip install nanobind")
+endif()
+list(APPEND CMAKE_PREFIX_PATH "${NB_CMAKE_DIR}")
+find_package(nanobind CONFIG REQUIRED)
+
+nanobind_add_module(librecam_python module.cpp)
+target_link_libraries(librecam_python PRIVATE librecam::core)
+set_target_properties(librecam_python PROPERTIES OUTPUT_NAME librecam)
