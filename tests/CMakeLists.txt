@@ -9,9 +9,11 @@ add_executable(librecam_tests
   core/problem_test.cpp
   core/project_test.cpp
   core/residuals_test.cpp
+  core/solver_test.cpp
   core/version_test.cpp
   validate/solvers_test.cpp
 )
+target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(librecam_tests PRIVATE librecam::core librecam_validate_lib Catch2::Catch2WithMain)
 
 include(Catch)

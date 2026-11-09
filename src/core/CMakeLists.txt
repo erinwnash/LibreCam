@@ -11,6 +11,7 @@ add_library(librecam_core STATIC
   metrics.cpp
   problem.cpp
   project.cpp
+  solver.cpp
   version.cpp
 )
 add_library(librecam::core ALIAS librecam_core)

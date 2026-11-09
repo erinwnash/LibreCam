@@ -1,0 +1,170 @@
+#include "librecam/solver.hpp"
+
+#include <cmath>
+#include <memory>
+
+#include "librecam/residuals.hpp"
+
+namespace librecam {
+
+const char* to_string(SolveStatus s) {
+  switch (s) {
+    case SolveStatus::kConverged:
+      return "converged";
+    case SolveStatus::kNoConvergence:
+      return "no_convergence";
+    case SolveStatus::kFailed:
+      return "failed";
+  }
+  return "failed";
+}
+
+namespace {
+
+// Hold individual intrinsics fixed: whole block constant, or a subset manifold.
+void apply_intrinsics_states(ceres::Problem& problem, std::vector<double>& intrinsics,
+                             const ParamBlock& block) {
+  std::vector<int> fixed;
+  for (std::size_t i = 0; i < block.states.size(); ++i) {
+    if (block.states[i].state == ParamState::kFixed) {
+      fixed.push_back(static_cast<int>(i));
+    }
+  }
+  if (fixed.empty()) {
+    return;
+  }
+  if (fixed.size() == block.states.size()) {
+    problem.SetParameterBlockConstant(intrinsics.data());
+  } else {
+    problem.SetManifold(intrinsics.data(),
+                        new ceres::SubsetManifold(static_cast<int>(block.states.size()), fixed));
+  }
+}
+
+}  // namespace
+
+Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& options) {
+  if (input.cameras.size() < 2) {
+    return Error{"bundle adjustment needs at least 2 cameras"};
+  }
+  if (input.observations.empty()) {
+    return Error{"bundle adjustment needs at least one observation"};
+  }
+
+  // Parameter storage (stable addresses for the lifetime of the Ceres problem).
+  std::vector<CameraParams> cameras;
+  cameras.reserve(input.cameras.size());
+  for (const Sophus::SE3d& c : input.cameras) {
+    cameras.push_back(to_params(c));
+  }
+  std::vector<Vec3> points = input.points;
+  std::vector<double> intrinsics = input.intrinsics.values;
+
+  ceres::Problem::Options problem_options;
+  problem_options.loss_function_ownership = ceres::TAKE_OWNERSHIP;
+  ceres::Problem problem(problem_options);
+
+  for (CameraParams& c : cameras) {
+    problem.AddParameterBlock(c.q, 4, new ceres::EigenQuaternionManifold);
+    problem.AddParameterBlock(c.t, 3);
+  }
+  std::vector<ceres::ResidualBlockId> residual_ids;
+  residual_ids.reserve(input.observations.size());
+  for (const ProblemObservation& o : input.observations) {
+    CameraParams& c = cameras[static_cast<std::size_t>(o.camera_index)];
+    Vec3& x = points[static_cast<std::size_t>(o.point_index)];
+    residual_ids.push_back(problem.AddResidualBlock(ReprojectionCost::create(o.uv, o.weight),
+                                                    make_loss(options.loss), c.q, c.t, x.data(),
+                                                    intrinsics.data()));
+  }
+  apply_gauge(problem, cameras, options.gauge);
+  apply_intrinsics_states(problem, intrinsics, input.intrinsics);
+
+  ceres::Solver::Options so;
+  so.max_num_iterations = options.max_iterations;
+  so.num_threads = options.num_threads;
+  so.function_tolerance = options.function_tolerance;
+  so.gradient_tolerance = options.gradient_tolerance;
+  so.parameter_tolerance = options.parameter_tolerance;
+  so.minimizer_progress_to_stdout = options.verbose;
+  so.logging_type = options.verbose ? ceres::PER_MINIMIZER_ITERATION : ceres::SILENT;
+  so.linear_solver_type = ceres::SPARSE_SCHUR;
+  so.sparse_linear_algebra_library_type = ceres::EIGEN_SPARSE;
+  if (!ceres::IsSparseLinearAlgebraLibraryTypeAvailable(ceres::EIGEN_SPARSE)) {
+    so.linear_solver_type = ceres::DENSE_SCHUR;
+  }
+
+  ceres::Solver::Summary summary;
+  ceres::Solve(so, &problem, &summary);
+
+  SolveOutput out;
+  out.problem = input;
+  out.summary.message = summary.message;
+  out.summary.iterations = static_cast<int>(summary.iterations.size());
+  out.summary.initial_cost = summary.initial_cost;
+  out.summary.final_cost = summary.final_cost;
+  out.summary.seconds = summary.total_time_in_seconds;
+  out.summary.camera_count = static_cast<int>(cameras.size());
+  out.summary.point_count = static_cast<int>(points.size());
+  out.summary.observation_count = static_cast<int>(input.observations.size());
+  switch (summary.termination_type) {
+    case ceres::CONVERGENCE:
+      out.summary.status = SolveStatus::kConverged;
+      break;
+    case ceres::NO_CONVERGENCE:
+    case ceres::USER_SUCCESS:
+      out.summary.status = SolveStatus::kNoConvergence;
+      break;
+    default:
+      out.summary.status = SolveStatus::kFailed;
+      break;
+  }
+  if (out.summary.status == SolveStatus::kFailed) {
+    return Error{"solver failed: " + summary.message};
+  }
+
+  for (std::size_t i = 0; i < cameras.size(); ++i) {
+    out.problem.cameras[i] = to_pose(cameras[i]);
+  }
+  out.problem.points = points;
+  out.problem.intrinsics.values = intrinsics;
+
+  // Raw (loss-free) pixel residuals at the solution.
+  ceres::Problem::EvaluateOptions eval;
+  eval.apply_loss_function = false;
+  eval.residual_blocks = residual_ids;
+  std::vector<double> residuals;
+  if (!problem.Evaluate(eval, nullptr, &residuals, nullptr, nullptr)) {
+    return Error{"could not evaluate residuals at the solution"};
+  }
+  double sum = 0.0;
+  for (const double r : residuals) {
+    sum += r * r;
+  }
+  out.summary.rms_px =
+      residuals.empty() ? 0.0 : std::sqrt(sum / static_cast<double>(residuals.size()));
+  out.summary.residuals_px = std::move(residuals);
+  return out;
+}
+
+Project apply_solution(const Project& base, const SolveOutput& output) {
+  Project p = base;
+  const SolveProblem& sp = output.problem;
+  p.poses.clear();
+  for (std::size_t i = 0; i < sp.frames.size(); ++i) {
+    p.poses.push_back(FramePose{sp.frames[i], sp.cameras[i]});
+  }
+  p.points.clear();
+  for (std::size_t i = 0; i < sp.track_ids.size(); ++i) {
+    p.points.push_back(PointEntry{sp.track_ids[i], sp.points[i]});
+  }
+  const std::vector<double>& k = sp.intrinsics.values;
+  p.camera.fx = k[0];
+  p.camera.fy = k[1];
+  p.camera.cx = k[2];
+  p.camera.cy = k[3];
+  p.camera.source = ParamSource::kSolved;
+  return p;
+}
+
+}  // namespace librecam

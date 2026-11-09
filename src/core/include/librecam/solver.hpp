@@ -1,0 +1,55 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "librecam/gauge.hpp"
+#include "librecam/loss.hpp"
+#include "librecam/problem.hpp"
+#include "librecam/project.hpp"
+#include "librecam/result.hpp"
+
+namespace librecam {
+
+struct SolverOptions {
+  LossConfig loss;
+  GaugeConfig gauge;
+  int max_iterations = 100;
+  int num_threads = 1;  ///< 1 keeps results bit-for-bit reproducible.
+  double function_tolerance = 1e-12;
+  double gradient_tolerance = 1e-14;
+  double parameter_tolerance = 1e-12;
+  bool verbose = false;
+};
+
+enum class SolveStatus { kConverged, kNoConvergence, kFailed };
+
+const char* to_string(SolveStatus s);
+
+struct SolveSummary {
+  SolveStatus status = SolveStatus::kFailed;
+  std::string message;
+  int iterations = 0;
+  double initial_cost = 0.0;  ///< Ceres cost (half the sum of squared, loss-weighted residuals).
+  double final_cost = 0.0;
+  double seconds = 0.0;
+  double rms_px = 0.0;               ///< Root mean square of raw pixel residuals at the solution.
+  std::vector<double> residuals_px;  ///< 2 per observation (u, v), problem observation order.
+  int camera_count = 0;
+  int point_count = 0;
+  int observation_count = 0;
+};
+
+struct SolveOutput {
+  SolveProblem problem;  ///< Problem with cameras, points and intrinsics replaced by the solution.
+  SolveSummary summary;
+};
+
+/// Bundle adjustment over camera poses, 3D points and pinhole intrinsics (Schur-complement LM).
+/// Starts from the initial values in `problem`; does not initialise from scratch.
+Result<SolveOutput> solve(const SolveProblem& problem, const SolverOptions& options);
+
+/// Copy a solution back into a project: poses, points and camera intrinsics (source = solved).
+Project apply_solution(const Project& base, const SolveOutput& output);
+
+}  // namespace librecam
