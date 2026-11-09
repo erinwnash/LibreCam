@@ -3,6 +3,7 @@
 #include <cmath>
 #include <memory>
 
+#include "librecam/param_state.hpp"
 #include "librecam/residuals.hpp"
 
 namespace librecam {
@@ -76,6 +77,15 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
     residual_ids.push_back(problem.AddResidualBlock(ReprojectionCost::create(o.uv, o.weight),
                                                     make_loss(options.loss), c.q, c.t, x.data(),
                                                     intrinsics.data()));
+  }
+  // Gaussian priors on intrinsics ("fine adjust"): extra residuals, weighted by 1/sigma.
+  for (std::size_t i = 0; i < input.intrinsics.states.size(); ++i) {
+    const ParamBlockState& st = input.intrinsics.states[i];
+    if (st.state == ParamState::kPrior && st.prior_sigma > 0.0) {
+      problem.AddResidualBlock(
+          PriorCost::create<4>(static_cast<int>(i), st.prior_value, st.prior_sigma), nullptr,
+          intrinsics.data());
+    }
   }
   apply_gauge(problem, cameras, options.gauge);
   apply_intrinsics_states(problem, intrinsics, input.intrinsics);
