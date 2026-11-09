@@ -2,6 +2,7 @@ find_package(Eigen3 CONFIG REQUIRED)
 find_package(Sophus CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Ceres CONFIG REQUIRED)
+find_path(PICOSHA2_INCLUDE_DIR picosha2.h REQUIRED)
 
 add_library(librecam_core STATIC
   camera_model.cpp
@@ -12,6 +13,7 @@ add_library(librecam_core STATIC
   metrics.cpp
   problem.cpp
   project.cpp
+  solve_log.cpp
   solver.cpp
   version.cpp
 )
@@ -21,5 +23,6 @@ target_include_directories(librecam_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
 target_link_libraries(librecam_core PUBLIC Eigen3::Eigen Sophus::Sophus nlohmann_json::nlohmann_json Ceres::ceres)
+target_include_directories(librecam_core PRIVATE ${PICOSHA2_INCLUDE_DIR})
 target_compile_features(librecam_core PUBLIC cxx_std_20)
 target_compile_definitions(librecam_core PRIVATE LIBRECAM_VERSION="${PROJECT_VERSION}")

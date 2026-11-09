@@ -7,6 +7,7 @@
     "eigen3",
     "sophus",
     "nlohmann-json",
+    "picosha2",
     {
       "name": "ceres",
       "default-features": false,

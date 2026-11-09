@@ -26,6 +26,13 @@ enum class SolveStatus { kConverged, kNoConvergence, kFailed };
 
 const char* to_string(SolveStatus s);
 
+struct IterationRecord {
+  int iteration = 0;
+  double cost = 0.0;
+  double gradient_norm = 0.0;
+  double step_norm = 0.0;
+};
+
 struct SolveSummary {
   SolveStatus status = SolveStatus::kFailed;
   std::string message;
@@ -33,8 +40,9 @@ struct SolveSummary {
   double initial_cost = 0.0;  ///< Ceres cost (half the sum of squared, loss-weighted residuals).
   double final_cost = 0.0;
   double seconds = 0.0;
-  double rms_px = 0.0;               ///< Root mean square of raw pixel residuals at the solution.
-  std::vector<double> residuals_px;  ///< 2 per observation (u, v), problem observation order.
+  double rms_px = 0.0;                 ///< Root mean square of raw pixel residuals at the solution.
+  std::vector<double> residuals_px;    ///< 2 per observation (u, v), problem observation order.
+  std::vector<IterationRecord> trace;  ///< One entry per optimiser iteration.
   int camera_count = 0;
   int point_count = 0;
   int observation_count = 0;

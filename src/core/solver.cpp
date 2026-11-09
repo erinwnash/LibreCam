@@ -70,9 +70,9 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
   for (const ProblemObservation& o : input.observations) {
     CameraParams& c = built->cameras[static_cast<std::size_t>(o.camera_index)];
     Vec3& x = built->points[static_cast<std::size_t>(o.point_index)];
-    built->reprojection_blocks.push_back(problem.AddResidualBlock(
-        ReprojectionCost::create(o.uv, o.weight), make_loss(options.loss), c.q, c.t, x.data(),
-        built->intrinsics.data()));
+    built->reprojection_blocks.push_back(
+        problem.AddResidualBlock(ReprojectionCost::create(o.uv, o.weight), make_loss(options.loss),
+                                 c.q, c.t, x.data(), built->intrinsics.data()));
   }
 
   // Gaussian priors on intrinsics ("fine adjust"): extra residuals, weighted by 1/sigma.
@@ -126,6 +126,10 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
   out.summary.initial_cost = summary.initial_cost;
   out.summary.final_cost = summary.final_cost;
   out.summary.seconds = summary.total_time_in_seconds;
+  for (const ceres::IterationSummary& it : summary.iterations) {
+    out.summary.trace.push_back(
+        IterationRecord{it.iteration, it.cost, it.gradient_norm, it.step_norm});
+  }
   out.summary.camera_count = static_cast<int>(built->cameras.size());
   out.summary.point_count = static_cast<int>(built->points.size());
   out.summary.observation_count = static_cast<int>(input.observations.size());
