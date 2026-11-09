@@ -10,6 +10,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(LIBRECAM_BUILD_TESTS "Build the unit tests" ON)
 
 add_subdirectory(src/core)
+add_subdirectory(src/validate)
 
 if(LIBRECAM_BUILD_TESTS)
   enable_testing()

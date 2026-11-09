@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://librecam.invalid/schema/result.v0.schema.json",
+  "title": "LibreCam validation result v0",
+  "type": "object",
+  "required": ["schema_version", "solver", "metrics", "thresholds", "passed", "failures"],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^0\\.[0-9]+$" },
+    "solver": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "seed": { "type": "integer", "minimum": 0 },
+        "noise": { "type": "number", "minimum": 0 }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "required": [
+        "reprojection_rms_px", "abs_translation_rmse", "abs_rotation_mean_deg",
+        "rel_translation_rmse", "rel_rotation_mean_deg", "point_rmse",
+        "frames", "points", "observations"
+      ],
+      "properties": {
+        "reprojection_rms_px": { "type": "number", "minimum": 0 },
+        "abs_translation_rmse": { "type": "number", "minimum": 0 },
+        "abs_rotation_mean_deg": { "type": "number", "minimum": 0 },
+        "rel_translation_rmse": { "type": "number", "minimum": 0 },
+        "rel_rotation_mean_deg": { "type": "number", "minimum": 0 },
+        "point_rmse": { "type": "number", "minimum": 0 },
+        "frames": { "type": "integer", "minimum": 0 },
+        "points": { "type": "integer", "minimum": 0 },
+        "observations": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "thresholds": { "type": "object", "additionalProperties": { "type": "number" } },
+    "passed": { "type": "boolean" },
+    "failures": { "type": "array", "items": { "type": "string" } }
+  }
+}

@@ -1,0 +1,169 @@
+// librecam-validate: score a solver against ground truth and print a JSON result.
+//
+//   librecam-validate <project.json> <truth.json> --solver NAME [--seed N] [--noise S]
+//                     [--max-reprojection-rms PX] [--max-abs-translation M]
+//                     [--max-abs-rotation-deg DEG] [--max-point-rmse M]
+//
+// Exit codes: 0 all thresholds met, 1 a threshold was exceeded, 2 usage or input error.
+
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "librecam/metrics.hpp"
+#include "librecam/project.hpp"
+#include "solvers.hpp"
+
+namespace {
+
+using nlohmann::json;
+
+struct Args {
+  std::string project_path;
+  std::string truth_path;
+  librecam::validate::SolverOptions solver;
+  // Negative threshold = unset.
+  double max_reprojection_rms = -1.0;
+  double max_abs_translation = -1.0;
+  double max_abs_rotation_deg = -1.0;
+  double max_point_rmse = -1.0;
+};
+
+int usage(const std::string& message) {
+  if (!message.empty()) {
+    std::cerr << "error: " << message << "\n";
+  }
+  std::cerr << "usage: librecam-validate <project.json> <truth.json> --solver NAME [--seed N]\n"
+               "         [--noise S] [--max-reprojection-rms PX] [--max-abs-translation M]\n"
+               "         [--max-abs-rotation-deg DEG] [--max-point-rmse M]\n"
+               "solvers:";
+  for (const std::string& n : librecam::validate::solver_names()) {
+    std::cerr << " " << n;
+  }
+  std::cerr << "\n";
+  return 2;
+}
+
+bool parse_args(const std::vector<std::string>& argv, Args& a, std::string& error) {
+  std::vector<std::string> positional;
+  for (std::size_t i = 0; i < argv.size(); ++i) {
+    const std::string& arg = argv[i];
+    auto value = [&](const char* name, std::string& out) {
+      if (i + 1 >= argv.size()) {
+        error = std::string("missing value for ") + name;
+        return false;
+      }
+      out = argv[++i];
+      return true;
+    };
+    std::string v;
+    if (arg == "--solver") {
+      if (!value("--solver", a.solver.name)) return false;
+    } else if (arg == "--seed") {
+      if (!value("--seed", v)) return false;
+      a.solver.seed = static_cast<unsigned>(std::strtoul(v.c_str(), nullptr, 10));
+    } else if (arg == "--noise") {
+      if (!value("--noise", v)) return false;
+      a.solver.noise = std::strtod(v.c_str(), nullptr);
+    } else if (arg == "--max-reprojection-rms") {
+      if (!value(arg.c_str(), v)) return false;
+      a.max_reprojection_rms = std::strtod(v.c_str(), nullptr);
+    } else if (arg == "--max-abs-translation") {
+      if (!value(arg.c_str(), v)) return false;
+      a.max_abs_translation = std::strtod(v.c_str(), nullptr);
+    } else if (arg == "--max-abs-rotation-deg") {
+      if (!value(arg.c_str(), v)) return false;
+      a.max_abs_rotation_deg = std::strtod(v.c_str(), nullptr);
+    } else if (arg == "--max-point-rmse") {
+      if (!value(arg.c_str(), v)) return false;
+      a.max_point_rmse = std::strtod(v.c_str(), nullptr);
+    } else if (!arg.empty() && arg[0] == '-') {
+      error = "unknown option " + arg;
+      return false;
+    } else {
+      positional.push_back(arg);
+    }
+  }
+  if (positional.size() != 2) {
+    error = "expected <project.json> and <truth.json>";
+    return false;
+  }
+  if (a.solver.name.empty()) {
+    error = "--solver is required";
+    return false;
+  }
+  a.project_path = positional[0];
+  a.truth_path = positional[1];
+  return true;
+}
+
+void check(const char* name, double value, double limit, json& failures, json& thresholds) {
+  if (limit < 0.0) {
+    return;
+  }
+  thresholds[name] = limit;
+  if (value > limit) {
+    failures.push_back(std::string(name) + ": " + std::to_string(value) + " > " +
+                       std::to_string(limit));
+  }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  Args args;
+  std::string error;
+  if (!parse_args(std::vector<std::string>(argv + 1, argv + argc), args, error)) {
+    return usage(error);
+  }
+
+  const auto project = librecam::load_project(args.project_path);
+  if (!project.ok()) {
+    return usage(project.error().message);
+  }
+  const auto truth = librecam::load_truth(args.truth_path);
+  if (!truth.ok()) {
+    return usage(truth.error().message);
+  }
+  const auto estimate = librecam::validate::run_solver(args.solver, project.value(), truth.value());
+  if (!estimate.ok()) {
+    return usage(estimate.error().message);
+  }
+  const auto metrics = librecam::evaluate(estimate.value(), truth.value());
+  if (!metrics.ok()) {
+    return usage(metrics.error().message);
+  }
+  const librecam::Metrics& m = metrics.value();
+
+  json failures = json::array();
+  json thresholds = json::object();
+  check("max_reprojection_rms_px", m.reprojection_rms_px, args.max_reprojection_rms, failures,
+        thresholds);
+  check("max_abs_translation_rmse", m.abs_translation_rmse, args.max_abs_translation, failures,
+        thresholds);
+  check("max_abs_rotation_deg", m.abs_rotation_mean_deg, args.max_abs_rotation_deg, failures,
+        thresholds);
+  check("max_point_rmse", m.point_rmse, args.max_point_rmse, failures, thresholds);
+
+  json result = {
+      {"schema_version", "0.1"},
+      {"solver",
+       {{"name", args.solver.name}, {"seed", args.solver.seed}, {"noise", args.solver.noise}}},
+      {"metrics",
+       {{"reprojection_rms_px", m.reprojection_rms_px},
+        {"abs_translation_rmse", m.abs_translation_rmse},
+        {"abs_rotation_mean_deg", m.abs_rotation_mean_deg},
+        {"rel_translation_rmse", m.rel_translation_rmse},
+        {"rel_rotation_mean_deg", m.rel_rotation_mean_deg},
+        {"point_rmse", m.point_rmse},
+        {"frames", m.frames},
+        {"points", m.points},
+        {"observations", m.observations}}},
+      {"thresholds", thresholds},
+      {"passed", failures.empty()},
+      {"failures", failures},
+  };
+  std::cout << result.dump(2) << "\n";
+  return failures.empty() ? 0 : 1;
+}

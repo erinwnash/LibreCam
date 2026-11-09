@@ -5,8 +5,9 @@ add_executable(librecam_tests
   core/metrics_test.cpp
   core/project_test.cpp
   core/version_test.cpp
+  validate/solvers_test.cpp
 )
-target_link_libraries(librecam_tests PRIVATE librecam::core Catch2::Catch2WithMain)
+target_link_libraries(librecam_tests PRIVATE librecam::core librecam_validate_lib Catch2::Catch2WithMain)
 
 include(Catch)
 catch_discover_tests(librecam_tests)
