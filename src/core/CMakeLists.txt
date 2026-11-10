@@ -11,6 +11,7 @@ add_library(librecam_core STATIC
   geometry.cpp
   lens/brown_conrady.cpp
   lens/division.cpp
+  lens/fisheye.cpp
   lens/rational.cpp
   lens_model.cpp
   loss.cpp
