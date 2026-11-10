@@ -35,6 +35,7 @@ add_library(librecam_core STATIC
   project.cpp
   solve_log.cpp
   solver.cpp
+  squeeze_detect.cpp
   staging.cpp
   version.cpp
   stmap.cpp

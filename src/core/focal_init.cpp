@@ -12,6 +12,8 @@
 #include <random>
 #include <utility>
 
+#include "focal_init_internal.hpp"
+
 namespace librecam {
 
 namespace {
@@ -241,12 +243,10 @@ double median_of(std::vector<double> values) {
 
 }  // namespace
 
-Result<FocalEstimate> estimate_focal_from_tracks(const std::vector<Track>& tracks, int image_width,
-                                                 int image_height,
-                                                 const FocalInitOptions& options) {
-  if (image_width <= 0 || image_height <= 0) {
-    return Error{"focal initialisation needs the image size"};
-  }
+namespace detail {
+
+PairGeometry pair_fundamentals(const std::vector<Track>& tracks, int image_width, int image_height,
+                               const FocalInitOptions& options) {
   const Vec2 centre(0.5 * image_width, 0.5 * image_height);
   const int min_shared = std::max(options.min_shared_tracks, kSampleSize + 1);
 
@@ -265,11 +265,11 @@ Result<FocalEstimate> estimate_focal_from_tracks(const std::vector<Track>& track
     frames.push_back(&observations);
   }
 
-  FocalEstimate estimate;
+  PairGeometry geometry;
   const int frame_count = static_cast<int>(frames.size());
+  geometry.frame_count = frame_count;
   if (frame_count < 2) {
-    estimate.note = "fewer than two frames carry tracks";
-    return estimate;
+    return geometry;
   }
 
   // Pairs: from each anchor frame, the farthest later frame that still shares enough tracks, and
@@ -298,20 +298,42 @@ Result<FocalEstimate> estimate_focal_from_tracks(const std::vector<Track>& track
     }
   }
 
-  const double diagonal = std::hypot(static_cast<double>(image_width), image_height);
-  const double lo = kMinFocalDiagonals * diagonal;
-  const double hi = kMaxFocalDiagonals * diagonal;
   std::mt19937_64 rng(options.seed);
-  std::vector<Mat3> informative;
-  std::vector<double> log_focals;
   for (const auto& [a, b] : pairs) {
     const std::vector<Match> matches =
         shared_matches(*frames[static_cast<std::size_t>(a)], *frames[static_cast<std::size_t>(b)]);
-    ++estimate.pairs_tried;
+    ++geometry.pairs_tried;
     Mat3 fundamental = Mat3::Zero();
-    if (!robust_fundamental(matches, options.lmeds_iterations, rng, fundamental)) {
-      continue;
+    if (robust_fundamental(matches, options.lmeds_iterations, rng, fundamental)) {
+      geometry.fundamentals.push_back(fundamental);
     }
+  }
+  return geometry;
+}
+
+}  // namespace detail
+
+Result<FocalEstimate> estimate_focal_from_tracks(const std::vector<Track>& tracks, int image_width,
+                                                 int image_height,
+                                                 const FocalInitOptions& options) {
+  if (image_width <= 0 || image_height <= 0) {
+    return Error{"focal initialisation needs the image size"};
+  }
+  const detail::PairGeometry geometry =
+      detail::pair_fundamentals(tracks, image_width, image_height, options);
+  FocalEstimate estimate;
+  if (geometry.frame_count < 2) {
+    estimate.note = "fewer than two frames carry tracks";
+    return estimate;
+  }
+  estimate.pairs_tried = geometry.pairs_tried;
+
+  const double diagonal = std::hypot(static_cast<double>(image_width), image_height);
+  const double lo = kMinFocalDiagonals * diagonal;
+  const double hi = kMaxFocalDiagonals * diagonal;
+  std::vector<Mat3> informative;
+  std::vector<double> log_focals;
+  for (const Mat3& fundamental : geometry.fundamentals) {
     bool interior = false;
     const double focal =
         minimise_focal([&](double f) { return pair_cost(fundamental, f); }, lo, hi, interior);
