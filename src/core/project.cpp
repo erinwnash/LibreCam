@@ -127,8 +127,15 @@ Result<Project> parse_project(std::string_view json_text) {
       p.points.push_back(PointEntry{jq.at("track").get<int>(), Vec3(xyz[0], xyz[1], xyz[2])});
     }
     p.provenance = j.value("provenance", json::object());
-    p.extra =
-        take_unknown(j, {"schema_version", "camera", "poses", "tracks", "points", "provenance"});
+    if (j.contains("priors")) {
+      Result<PriorMap> priors = priors_from_json(j["priors"]);
+      if (!priors.ok()) {
+        return fail("project " + priors.error().message);
+      }
+      p.priors = std::move(priors.value());
+    }
+    p.extra = take_unknown(
+        j, {"schema_version", "camera", "poses", "tracks", "points", "provenance", "priors"});
   } catch (const json::exception& e) {
     return fail(std::string("project file is malformed: ") + e.what());
   }
@@ -176,6 +183,9 @@ std::string serialize_project(const Project& p) {
   }
   j["points"] = points;
   j["provenance"] = p.provenance;
+  if (!p.priors.empty()) {
+    j["priors"] = priors_to_json(p.priors);
+  }
   return j.dump(2);
 }
 

@@ -11,28 +11,14 @@
 #include <vector>
 
 #include "librecam/lens_model.hpp"
+#include "librecam/prior.hpp"
+#include "librecam/provenance.hpp"
 #include "librecam/result.hpp"
 
 namespace librecam {
 
 inline constexpr int kProfileSchemaMajor = 0;
 inline constexpr int kProfileSchemaMinor = 1;
-
-/// Where the value of a lens parameter came from. The provenance is recorded in the profile and
-/// stays honest: kEstimated values are guesses and must stay flagged.
-enum class Provenance : std::uint8_t {
-  kMeasured,   ///< physically measured for this copy of the lens
-  kCommunity,  ///< contributed from another user or tool
-  kFamily,     ///< inherited from a built-in family template
-  kGeneric,    ///< generic fallback for the camera class
-  kSolved,     ///< obtained as the solution of a solve
-  kEstimated   ///< neutral guess, default for an unknown source
-};
-
-[[nodiscard]] const char* to_string(Provenance provenance);
-
-/// Parses one of the six canonical provenance spellings; fails otherwise.
-[[nodiscard]] Result<Provenance> parse_provenance(std::string_view text);
 
 /// Standalone, versioned JSON file for a lens model plus parameters, covariance and provenance.
 /// Fields that are not part of the known set land in `extra` and are reproduced on save so that a
@@ -51,6 +37,9 @@ struct LensProfile {
   /// Symmetric covariance matrix of the parameters (pixels^2 etc.), may be empty when unknown.
   std::vector<std::vector<double>> covariance;
   Provenance provenance = Provenance::kEstimated;
+
+  /// Named soft priors on parameter blocks, e.g. "lens". See `librecam/prior.hpp`.
+  PriorMap priors;
 
   nlohmann::json extra = nlohmann::json::object();  ///< Unknown top-level fields, preserved.
 };

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "librecam/geometry.hpp"
+#include "librecam/prior.hpp"
 #include "librecam/result.hpp"
 
 namespace librecam {
@@ -54,6 +55,8 @@ struct Project {
   std::vector<Track> tracks;
   std::vector<PointEntry> points;
   nlohmann::json provenance = nlohmann::json::object();
+  /// Named soft priors on parameter blocks, e.g. "focal_length_px". See `librecam/prior.hpp`.
+  PriorMap priors;
   nlohmann::json extra = nlohmann::json::object();  ///< Unknown top-level fields.
 };
 

@@ -2,8 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://librecam.invalid/schema/lens_profile.v0.schema.json",
   "title": "LibreCam lens profile v0",
-  "description": "Standalone versioned JSON file holding a lens model plus its parameters, covariance "
-                 "and provenance: where the parameter values came from.",
+  "description": "Standalone versioned JSON file holding a lens model plus its parameters, covariance and provenance: where the parameter values came from.",
   "type": "object",
   "required": ["schema_version", "model", "parameters", "provenance"],
   "properties": {
@@ -40,6 +39,21 @@
     "covariance": {
       "type": "array",
       "items": { "type": "array", "items": { "type": "number" } }
+    },
+    "priors": {
+      "type": "object",
+      "description": "Named soft Gaussian priors on parameter blocks. Information of a source is confidence * inverse(covariance).",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["value", "covariance", "provenance"],
+        "properties": {
+          "value": { "type": "array", "minItems": 1, "items": { "type": "number" } },
+          "covariance": { "type": "array", "items": { "type": "array", "items": { "type": "number" } } },
+          "provenance": { "enum": ["measured", "community", "family", "generic", "solved", "estimated"] },
+          "confidence": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "additionalProperties": true
+      }
     },
     "provenance": { "enum": ["measured", "community", "family", "generic", "solved", "estimated"] }
   },

@@ -24,7 +24,9 @@ add_library(librecam_core STATIC
   lens_model.cpp
   loss.cpp
   metrics.cpp
+  prior.cpp
   problem.cpp
+  provenance.cpp
   project.cpp
   solve_log.cpp
   solver.cpp

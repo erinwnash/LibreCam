@@ -89,34 +89,6 @@ bool parse_schema_version(const std::string& text, int& major) {
 
 }  // namespace
 
-const char* to_string(Provenance provenance) {
-  switch (provenance) {
-    case Provenance::kMeasured:
-      return "measured";
-    case Provenance::kCommunity:
-      return "community";
-    case Provenance::kFamily:
-      return "family";
-    case Provenance::kGeneric:
-      return "generic";
-    case Provenance::kSolved:
-      return "solved";
-    case Provenance::kEstimated:
-      return "estimated";
-  }
-  return "estimated";
-}
-
-Result<Provenance> parse_provenance(std::string_view text) {
-  for (const Provenance s : {Provenance::kMeasured, Provenance::kCommunity, Provenance::kFamily,
-                             Provenance::kGeneric, Provenance::kSolved, Provenance::kEstimated}) {
-    if (text == to_string(s)) {
-      return s;
-    }
-  }
-  return Error{"provenance must be one of measured, community, family, generic, solved, estimated"};
-}
-
 LensProfile make_lens_profile(const std::shared_ptr<const LensModel>& model,
                               Provenance provenance) {
   LensProfile profile;
@@ -220,8 +192,16 @@ Result<LensProfile> parse_lens_profile(std::string_view json_text) {
     profile.provenance = parsed.value();
   }
 
-  profile.extra =
-      take_unknown(j, {"schema_version", "model", "parameters", "covariance", "provenance"});
+  if (j.contains("priors")) {
+    Result<PriorMap> priors = priors_from_json(j["priors"]);
+    if (!priors.ok()) {
+      return fail("lens profile " + priors.error().message);
+    }
+    profile.priors = std::move(priors.value());
+  }
+
+  profile.extra = take_unknown(
+      j, {"schema_version", "model", "parameters", "covariance", "provenance", "priors"});
   const nlohmann::json model_extra = take_unknown(model, {"id", "version"});
   if (!model_extra.empty()) {
     profile.extra["model"] = model_extra;
@@ -245,6 +225,9 @@ std::string serialize_lens_profile(const LensProfile& profile) {
     j["covariance"] = profile.covariance;
   }
   j["provenance"] = to_string(profile.provenance);
+  if (!profile.priors.empty()) {
+    j["priors"] = priors_to_json(profile.priors);
+  }
   return j.dump(2);
 }
 
