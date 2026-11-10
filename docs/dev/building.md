@@ -10,7 +10,29 @@ ctest --preset windows-debug
 ```
 
 Windows presets use the Visual Studio generator, so no developer prompt is needed. Linux presets
-use Ninja. The Linux presets are defined but have not yet been exercised on a Linux machine.
+use Ninja.
+
+## Linux (the verified platform for now)
+Arch/Omarchy: `sudo pacman -S --needed base-devel cmake ninja git curl zip unzip tar pkgconf python`, then
+`git clone https://github.com/microsoft/vcpkg ~/vcpkg && ~/vcpkg/bootstrap-vcpkg.sh -disableMetrics` and
+`export VCPKG_ROOT=$HOME/vcpkg`. Do not configure with `VCPKG_ROOT` unset: CMake then bakes a bogus
+toolchain path (`/scripts/buildsystems/vcpkg.cmake`) into the build directory; delete the build directory
+and reconfigure.
+
+The first configure builds every dependency from source (Ceres, OpenImageIO with OpenEXR and OpenColorIO)
+and took about 30 minutes on a desktop CPU; later configures use vcpkg's binary cache.
+
+Python tooling (synthetic generators, gates) needs numpy and pytest in a virtualenv:
+`python -m venv ~/.venvs/librecam && ~/.venvs/librecam/bin/pip install numpy pytest`.
+
+Debug builds are slow for the lens conformance and solver tests; use the Release preset for gates.
+
+### Slow tests
+Tests tagged `[slow]` (Catch tag, exposed as the CTest label `slow`) take many minutes in Debug and are
+`cmake --preset linux-release && cmake --build --preset linux-release && ctest --preset linux-slow`
+(`windows-slow` on Windows). Do this before a sprint gate and in the Windows sweep, not per chunk.
+Tag a test `[slow]` only if it exceeds roughly a minute in Debug; first try to make it cheaper.
+Every deferred test is registered in `docs/finalTests.md`, which says when to run the set.
 
 ## Offline or restricted networks
 If vcpkg's own downloader cannot reach GitHub or msys2 mirrors (error "Could not connect to
