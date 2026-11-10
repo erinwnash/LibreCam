@@ -4,6 +4,11 @@
 //                     [--max-reprojection-rms PX] [--max-abs-translation M]
 //                     [--max-abs-rotation-deg DEG] [--max-point-rmse M]
 //
+//   librecam-validate <project.json> <truth.json> --lens-recovery [--seed N] [--noise S]
+//                     [--loss L] [--loss-scale PX] [--max-iterations N]
+//     Lens family and fixed parameters come from the truth file's `lens` entry; the lens starts
+//     ideal. Prints the recovered parameters with their 1-sigma values as JSON.
+//
 // Exit codes: 0 all thresholds met, 1 a threshold was exceeded, 2 usage or input error.
 
 #include <cstdlib>
@@ -28,6 +33,7 @@ struct Args {
   double max_abs_translation = -1.0;
   double max_abs_rotation_deg = -1.0;
   double max_point_rmse = -1.0;
+  bool lens_recovery = false;
 };
 
 int usage(const std::string& message) {
@@ -58,7 +64,9 @@ bool parse_args(const std::vector<std::string>& argv, Args& a, std::string& erro
       return true;
     };
     std::string v;
-    if (arg == "--solver") {
+    if (arg == "--lens-recovery") {
+      a.lens_recovery = true;
+    } else if (arg == "--solver") {
       if (!value("--solver", a.solver.name)) return false;
     } else if (arg == "--seed") {
       if (!value("--seed", v)) return false;
@@ -99,8 +107,8 @@ bool parse_args(const std::vector<std::string>& argv, Args& a, std::string& erro
     error = "expected <project.json> and <truth.json>";
     return false;
   }
-  if (a.solver.name.empty()) {
-    error = "--solver is required";
+  if (a.solver.name.empty() && !a.lens_recovery) {
+    error = "--solver or --lens-recovery is required";
     return false;
   }
   a.project_path = positional[0];
@@ -135,6 +143,31 @@ int main(int argc, char** argv) {
   const auto truth = librecam::load_truth(args.truth_path);
   if (!truth.ok()) {
     return usage(truth.error().message);
+  }
+  if (args.lens_recovery) {
+    const auto rec = librecam::validate::run_lens_recovery(args.solver, project.value(),
+                                                           truth.value());
+    if (!rec.ok()) {
+      return usage(rec.error().message);
+    }
+    const librecam::validate::LensRecovery& r = rec.value();
+    json params = json::array();
+    for (const auto& p : r.parameters) {
+      params.push_back({{"name", p.name},
+                        {"truth", p.truth},
+                        {"estimate", p.estimate},
+                        {"sigma", p.sigma},
+                        {"free", p.free}});
+    }
+    const json out = {{"schema_version", "0.1"},
+                      {"mode", "lens-recovery"},
+                      {"lens", {{"id", r.lens_id}, {"parameters", params}}},
+                      {"noise_sigma_px", r.noise_sigma_px},
+                      {"rank_deficient", r.rank_deficient},
+                      {"converged", r.converged},
+                      {"iterations", r.iterations}};
+    std::cout << out.dump(2) << "\n";
+    return 0;
   }
   const auto estimate = librecam::validate::run_solver(args.solver, project.value(), truth.value());
   if (!estimate.ok()) {
