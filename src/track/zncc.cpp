@@ -1,0 +1,221 @@
+#include "librecam/track/zncc.hpp"
+
+#include <Eigen/Dense>
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+namespace librecam::track {
+
+namespace {
+
+// Catmull-Rom weights for the four taps around a fractional offset t in [0, 1).
+void cubic_weights(double t, double* w) {
+  const double t2 = t * t;
+  const double t3 = t2 * t;
+  w[0] = 0.5 * (-t3 + 2.0 * t2 - t);
+  w[1] = 0.5 * (3.0 * t3 - 5.0 * t2 + 2.0);
+  w[2] = 0.5 * (-3.0 * t3 + 4.0 * t2 + t);
+  w[3] = 0.5 * (t3 - t2);
+}
+
+bool window_inside(const GrayImage& image, const Vec2& centre, int half_width, int half_height) {
+  return centre.x() - half_width >= 0.0 && centre.y() - half_height >= 0.0 &&
+         centre.x() + half_width <= image.width - 1.0 &&
+         centre.y() + half_height <= image.height - 1.0;
+}
+
+// Window samples in row order.
+Eigen::VectorXd window(const GrayImage& image, const Vec2& centre, int half_width,
+                       int half_height) {
+  const int w = 2 * half_width + 1;
+  const int h = 2 * half_height + 1;
+  Eigen::VectorXd out(static_cast<Eigen::Index>(w) * h);
+  Eigen::Index i = 0;
+  for (int dy = -half_height; dy <= half_height; ++dy) {
+    for (int dx = -half_width; dx <= half_width; ++dx) {
+      out(i++) = sample(image, centre.x() + dx, centre.y() + dy);
+    }
+  }
+  return out;
+}
+
+// Subtract the mean and scale to unit length. False when the window has no contrast.
+bool normalise(Eigen::VectorXd& v) {
+  v.array() -= v.mean();
+  const double norm = v.norm();
+  if (!(norm > 1e-12)) {
+    return false;
+  }
+  v /= norm;
+  return true;
+}
+
+}  // namespace
+
+GrayImage::GrayImage(int w, int h, float fill)
+    : width(w),
+      height(h),
+      pixels(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), fill) {}
+
+float GrayImage::at(int x, int y) const {
+  return pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                static_cast<std::size_t>(x)];
+}
+
+float& GrayImage::at(int x, int y) {
+  return pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                static_cast<std::size_t>(x)];
+}
+
+double sample(const GrayImage& image, double x, double y) {
+  if (image.width <= 0 || image.height <= 0) {
+    return 0.0;
+  }
+  const double fx = std::floor(x);
+  const double fy = std::floor(y);
+  const int ix = static_cast<int>(fx);
+  const int iy = static_cast<int>(fy);
+  double wx[4];
+  double wy[4];
+  cubic_weights(x - fx, wx);
+  cubic_weights(y - fy, wy);
+  double value = 0.0;
+  for (int j = 0; j < 4; ++j) {
+    const int yy = std::clamp(iy + j - 1, 0, image.height - 1);
+    double row = 0.0;
+    for (int i = 0; i < 4; ++i) {
+      const int xx = std::clamp(ix + i - 1, 0, image.width - 1);
+      row += wx[i] * static_cast<double>(image.at(xx, yy));
+    }
+    value += wy[j] * row;
+  }
+  return value;
+}
+
+double zncc_score(const GrayImage& reference, const Vec2& reference_centre, const GrayImage& target,
+                  const Vec2& target_centre, int half_width, int half_height) {
+  if (half_width < 0 || half_height < 0 ||
+      !window_inside(reference, reference_centre, half_width, half_height) ||
+      !window_inside(target, target_centre, half_width, half_height)) {
+    return -1.0;
+  }
+  Eigen::VectorXd a = window(reference, reference_centre, half_width, half_height);
+  Eigen::VectorXd b = window(target, target_centre, half_width, half_height);
+  if (!normalise(a) || !normalise(b)) {
+    return -1.0;
+  }
+  return std::clamp(a.dot(b), -1.0, 1.0);
+}
+
+ZnccMatch match_zncc(const GrayImage& reference, const Vec2& reference_centre,
+                     const GrayImage& target, const Vec2& predicted, const ZnccOptions& options) {
+  ZnccMatch match;
+  const int hw = options.pattern_half_width;
+  const int hh = options.pattern_half_height;
+  if (hw < 1 || hh < 1 || !window_inside(reference, reference_centre, hw, hh)) {
+    return match;
+  }
+  Eigen::VectorXd pattern = window(reference, reference_centre, hw, hh);
+  if (!normalise(pattern)) {
+    return match;
+  }
+
+  // Whole-pixel search. Ties keep the first candidate in scan order, so the result is fixed.
+  Vec2 best = predicted;
+  double best_score = -1.0;
+  for (int dy = -options.search_half_height; dy <= options.search_half_height; ++dy) {
+    for (int dx = -options.search_half_width; dx <= options.search_half_width; ++dx) {
+      const Vec2 centre(predicted.x() + dx, predicted.y() + dy);
+      if (!window_inside(target, centre, hw, hh)) {
+        continue;
+      }
+      Eigen::VectorXd candidate = window(target, centre, hw, hh);
+      if (!normalise(candidate)) {
+        continue;
+      }
+      const double score = pattern.dot(candidate);
+      if (score > best_score) {
+        best_score = score;
+        best = centre;
+      }
+    }
+  }
+  if (best_score < options.min_score) {
+    match.score = best_score;
+    return match;
+  }
+
+  // Refinement: minimise | gain * target(p + d) + offset - pattern | over (d, gain, offset).
+  // At the optimum of gain and offset this is the ZNCC maximum, so the fit is unchanged by
+  // brightness and contrast. The step may wander at most a pixel and a half from the peak.
+  const Eigen::VectorXd raw_pattern = window(reference, reference_centre, hw, hh);
+  const Eigen::Index n = raw_pattern.size();
+  Vec2 p = best;
+  constexpr double kGradientStep = 0.5;
+  for (int it = 0; it < options.max_refine_iterations; ++it) {
+    const Vec2 gx(kGradientStep, 0.0);
+    const Vec2 gy(0.0, kGradientStep);
+    if (!window_inside(target, p, hw + 1, hh + 1)) {
+      break;
+    }
+    const Eigen::VectorXd values = window(target, p, hw, hh);
+    const Eigen::VectorXd ix =
+        (window(target, p + gx, hw, hh) - window(target, p - gx, hw, hh)) / (2.0 * kGradientStep);
+    const Eigen::VectorXd iy =
+        (window(target, p + gy, hw, hh) - window(target, p - gy, hw, hh)) / (2.0 * kGradientStep);
+
+    // Gain and offset in closed form for the current position.
+    const double mean_i = values.mean();
+    const double mean_t = raw_pattern.mean();
+    const Eigen::VectorXd ci = values.array() - mean_i;
+    const Eigen::VectorXd ct = raw_pattern.array() - mean_t;
+    const double var_i = ci.squaredNorm();
+    if (!(var_i > 1e-12)) {
+      break;
+    }
+    const double gain = ci.dot(ct) / var_i;
+    const double offset = mean_t - gain * mean_i;
+
+    Eigen::Matrix<double, Eigen::Dynamic, 4> jacobian(n, 4);
+    jacobian.col(0) = gain * ix;
+    jacobian.col(1) = gain * iy;
+    jacobian.col(2) = values;
+    jacobian.col(3).setOnes();
+    const Eigen::VectorXd residual = (gain * values).array() + offset - raw_pattern.array();
+    const Eigen::Matrix4d normal = jacobian.transpose() * jacobian;
+    const Eigen::LDLT<Eigen::Matrix4d> ldlt(normal);
+    if (ldlt.info() != Eigen::Success || !ldlt.isPositive()) {
+      break;
+    }
+    const Eigen::Vector4d step = ldlt.solve(-(jacobian.transpose() * residual));
+    if (!step.allFinite()) {
+      break;
+    }
+    p += step.head<2>();
+    match.refine_iterations = it + 1;
+    if ((p - best).cwiseAbs().maxCoeff() > 1.5) {
+      break;
+    }
+    if (step.head<2>().norm() < options.refine_tolerance_px) {
+      match.refined = true;
+      break;
+    }
+  }
+
+  match.position = best;
+  match.score = best_score;
+  if (match.refined) {
+    const double refined_score = zncc_score(reference, reference_centre, target, p, hw, hh);
+    if (refined_score >= best_score) {
+      match.position = p;
+      match.score = refined_score;
+    } else {
+      match.refined = false;
+    }
+  }
+  match.found = true;
+  return match;
+}
+
+}  // namespace librecam::track

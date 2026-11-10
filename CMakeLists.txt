@@ -25,6 +25,7 @@ if(LIBRECAM_TIDY)
 endif()
 
 add_subdirectory(src/core)
+add_subdirectory(src/track)
 add_subdirectory(src/cli)
 add_subdirectory(src/validate)
 
