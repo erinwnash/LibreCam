@@ -1,0 +1,27 @@
+# Cinema camera bodies. Manufacturer-published figures only; see README.md.
+schema_version: "0.1"
+records:
+  - id: arri-alexa-35
+    maker: ARRI
+    model: ALEXA 35
+    kind: cine
+    sensor:
+      active_area_mm: {width: 27.99, height: 19.22}
+      photosite_pitch_um: 6.075
+      resolution: {width: 4608, height: 3164}
+      shutter: rolling
+    modes:
+      - name: 4.6K 3:2 Open Gate
+        resolution: {width: 4608, height: 3164}
+        filmback_mm: {width: 27.99, height: 19.22}
+      - name: 4.6K 16:9
+        resolution: {width: 4608, height: 2592}
+        filmback_mm: {width: 27.99, height: 15.75}
+    sources:
+      - https://www.arri.com/en/camera-systems/live-cameras/alexa-35-live/alexa-35-live
+      - https://www.arri.com/resource/blob/274722/c1f2dc31034e821eb74e5bb8154c6fa9/alexa-35-brochure-data.pdf
+    estimated_fields:
+      - modes.4.6K 16:9.filmback_mm
+    notes: >-
+      The 16:9 filmback is photosites times pitch; the maker's brochure rounds the same mode to
+      28.00 x 15.70 mm.

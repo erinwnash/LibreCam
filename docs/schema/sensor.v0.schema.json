@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://librecam.org/schema/sensor.v0.schema.json",
+  "title": "LibreCam sensor and filmback database file",
+  "type": "object",
+  "required": ["schema_version", "records"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"type": "string", "pattern": "^0\\.[0-9]+$"},
+    "records": {"type": "array", "items": {"$ref": "#/$defs/body"}}
+  },
+  "$defs": {
+    "size_mm": {
+      "type": "object",
+      "required": ["width", "height"],
+      "additionalProperties": false,
+      "properties": {
+        "width": {"type": "number", "exclusiveMinimum": 0},
+        "height": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "size_px": {
+      "type": "object",
+      "required": ["width", "height"],
+      "additionalProperties": false,
+      "properties": {
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1}
+      }
+    },
+    "mode": {
+      "type": "object",
+      "description": "One recording mode of a body and the filmback it uses.",
+      "required": ["name", "resolution", "filmback_mm"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "resolution": {"$ref": "#/$defs/size_px"},
+        "filmback_mm": {"$ref": "#/$defs/size_mm"},
+        "desqueeze": {"type": "number", "minimum": 1},
+        "readout_time_ms": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "body": {
+      "type": "object",
+      "required": ["id", "maker", "model", "kind", "sensor", "modes", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+        "maker": {"type": "string", "minLength": 1},
+        "model": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["cine", "phone", "stills", "other"]},
+        "sensor": {
+          "type": "object",
+          "required": ["active_area_mm", "photosite_pitch_um", "resolution", "shutter"],
+          "additionalProperties": false,
+          "properties": {
+            "active_area_mm": {"$ref": "#/$defs/size_mm"},
+            "photosite_pitch_um": {"type": "number", "exclusiveMinimum": 0},
+            "resolution": {"$ref": "#/$defs/size_px"},
+            "shutter": {"enum": ["rolling", "global"]},
+            "readout_time_ms": {"type": "number", "exclusiveMinimum": 0}
+          }
+        },
+        "modes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/mode"}},
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^https://"}
+        },
+        "estimated_fields": {
+          "description": "Dotted paths of values that were derived or guessed, not published.",
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "notes": {"type": "string"}
+      }
+    }
+  }
+}

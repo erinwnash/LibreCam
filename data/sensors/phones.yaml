@@ -1,0 +1,26 @@
+# Phone cameras. Makers rarely publish the active area, so it is usually derived; see README.md.
+schema_version: "0.1"
+records:
+  - id: google-pixel-8-pro-wide
+    maker: Google
+    model: Pixel 8 Pro (wide camera)
+    kind: phone
+    sensor:
+      active_area_mm: {width: 9.79, height: 7.34}
+      photosite_pitch_um: 1.2
+      resolution: {width: 8160, height: 6120}
+      shutter: rolling
+    modes:
+      - name: 4K video 16:9
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 9.79, height: 5.51}
+    sources:
+      - https://support.google.com/pixelphone/answer/7158570
+    estimated_fields:
+      - sensor.active_area_mm
+      - sensor.resolution
+      - modes.4K video 16:9.filmback_mm
+    notes: >-
+      Published: 50 MP, 1.2 um pixel width, 1/1.31-inch type. The photosite grid is a guess at a
+      4:3 layout of about 50 MP; the active area is that grid times the pitch. The video filmback
+      assumes a full-width 16:9 crop with no stabilisation margin, which a phone rarely delivers.
