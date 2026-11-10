@@ -31,7 +31,7 @@ add_library(librecam_core STATIC
   project.cpp
   solve_log.cpp
   solver.cpp
-  stage_schedule.cpp
+  staging.cpp
   version.cpp
   stmap.cpp
 )
