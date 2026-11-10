@@ -10,6 +10,7 @@ add_library(librecam_core STATIC
   covariance.cpp
   gauge.cpp
   geometry.cpp
+  identifiability.cpp
   lens_block.cpp
   lens_residual.cpp
   lens/brown_conrady.cpp
