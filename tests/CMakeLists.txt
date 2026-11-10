@@ -28,6 +28,7 @@ add_executable(librecam_tests
   core/residuals_test.cpp
   core/solve_log_test.cpp
   core/solver_test.cpp
+  calib/pool_test.cpp
   core/line_constraint_test.cpp
   core/staging_test.cpp
   core/stmap_test.cpp

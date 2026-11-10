@@ -15,6 +15,7 @@ add_library(librecam_core STATIC
   identifiability.cpp
   lens_block.cpp
   lens_residual.cpp
+  line_constraint.cpp
   lens/brown_conrady.cpp
   lens/anamorphic.cpp
   lens/division.cpp
@@ -34,15 +35,16 @@ add_library(librecam_core STATIC
   project.cpp
   solve_log.cpp
   solver.cpp
-  line_constraint.cpp
   staging.cpp
   version.cpp
   stmap.cpp
+  ../calib/pool.cpp
 )
 add_library(librecam::core ALIAS librecam_core)
 
 target_include_directories(librecam_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>
 )
 target_link_libraries(librecam_core PUBLIC Eigen3::Eigen Sophus::Sophus nlohmann_json::nlohmann_json Ceres::ceres OpenImageIO::OpenImageIO)
 target_include_directories(librecam_core PRIVATE ${PICOSHA2_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
