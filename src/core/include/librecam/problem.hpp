@@ -4,6 +4,7 @@
 
 #include "librecam/camera_model.hpp"
 #include "librecam/geometry.hpp"
+#include "librecam/lens_block.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
 
@@ -32,6 +33,7 @@ struct SolveProblem {
   std::vector<Sophus::SE3d> cameras;  ///< Initial camera_from_world per frame.
   std::vector<Vec3> points;           ///< Initial world position per track.
   ParamBlock intrinsics;              ///< Pinhole [fx, fy, cx, cy] with parameter states.
+  LensBlock lens;  ///< Lens distortion applied to the projection; null/empty model = ideal plate.
   std::vector<ProblemObservation> observations;
   ObservationStats stats;
 };

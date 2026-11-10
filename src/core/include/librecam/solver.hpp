@@ -62,6 +62,11 @@ struct SolveOutput {
 /// Starts from the initial values in `problem`; does not initialise from scratch.
 Result<SolveOutput> solve(const SolveProblem& problem, const SolverOptions& options);
 
+/// Delivered-undistorted workflow: map every observation through the inverse of the lens at its
+/// current parameter values and return the equivalent problem with an ideal (lens-free) plate.
+/// Observations outside the lens validity domain are dropped. Requires the intrinsics to be set.
+Result<SolveProblem> undistort_observations(const SolveProblem& problem);
+
 /// Copy a solution back into a project: poses, points and camera intrinsics (source = solved).
 Project apply_solution(const Project& base, const SolveOutput& output);
 

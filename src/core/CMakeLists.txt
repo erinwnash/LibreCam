@@ -11,6 +11,7 @@ add_library(librecam_core STATIC
   gauge.cpp
   geometry.cpp
   lens_block.cpp
+  lens_residual.cpp
   lens/brown_conrady.cpp
   lens/anamorphic.cpp
   lens/division.cpp

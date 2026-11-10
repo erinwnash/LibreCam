@@ -20,6 +20,7 @@ struct BuiltProblem {
   std::vector<CameraParams> cameras;
   std::vector<Vec3> points;
   std::vector<double> intrinsics;
+  std::vector<double> lens;  ///< Lens parameters; empty when the problem has no lens block.
   std::unique_ptr<ceres::Problem> problem;
   std::vector<ceres::ResidualBlockId> reprojection_blocks;  ///< One per observation, in order.
 };

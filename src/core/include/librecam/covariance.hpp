@@ -13,6 +13,9 @@ namespace librecam {
 struct CovarianceResult {
   /// Intrinsics [fx, fy, cx, cy]. Rows / columns of fixed parameters are zero.
   Eigen::Matrix4d intrinsics = Eigen::Matrix4d::Zero();
+  /// Lens parameters in `lens.model->parameters()` order (empty when there is no lens block).
+  /// Rows / columns of fixed parameters are zero.
+  Eigen::MatrixXd lens;
   std::vector<Eigen::Matrix3d> points;  ///< One per problem point, same order.
   double noise_sigma_px = 1.0;          ///< Observation noise std used to scale the result.
   bool rank_deficient = false;          ///< True when unobservable directions were pseudo-inverted.

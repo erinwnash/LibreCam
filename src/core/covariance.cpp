@@ -21,7 +21,18 @@ Result<CovarianceResult> compute_covariance(const SolveOutput& solved, const Sol
     }
   }
 
+  std::vector<int> free_lens;
+  for (std::size_t i = 0; i < built->lens.size(); ++i) {
+    if (sp.lens.parameters.states[i].state != ParamState::kFixed) {
+      free_lens.push_back(static_cast<int>(i));
+    }
+  }
+
   std::vector<std::pair<const double*, const double*>> blocks;
+  const bool lens_free = !free_lens.empty();
+  if (lens_free) {
+    blocks.emplace_back(built->lens.data(), built->lens.data());
+  }
   const bool intrinsics_free = !free_params.empty();
   if (intrinsics_free) {
     blocks.emplace_back(built->intrinsics.data(), built->intrinsics.data());
@@ -52,7 +63,8 @@ Result<CovarianceResult> compute_covariance(const SolveOutput& solved, const Sol
   if (!(sigma > 0.0)) {
     const double residual_count = 2.0 * sp.observations.size();
     int param_count = 6 * (static_cast<int>(sp.cameras.size()) - 1) - 1 +
-                      3 * static_cast<int>(sp.points.size()) + static_cast<int>(free_params.size());
+                      3 * static_cast<int>(sp.points.size()) +
+                      static_cast<int>(free_params.size()) + static_cast<int>(free_lens.size());
     const double dof = residual_count - param_count;
     if (dof <= 0.0) {
       return Error{"too few observations to estimate the noise level"};
@@ -73,6 +85,22 @@ Result<CovarianceResult> compute_covariance(const SolveOutput& solved, const Sol
       for (int c = 0; c < n; ++c) {
         out.intrinsics(free_params[static_cast<std::size_t>(r)],
                        free_params[static_cast<std::size_t>(c)]) = scale * tangent(r, c);
+      }
+    }
+  }
+  out.lens = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(built->lens.size()),
+                                   static_cast<Eigen::Index>(built->lens.size()));
+  if (lens_free) {
+    const int n = static_cast<int>(free_lens.size());
+    Eigen::MatrixXd tangent(n, n);
+    if (!covariance->GetCovarianceBlockInTangentSpace(built->lens.data(), built->lens.data(),
+                                                      tangent.data())) {
+      return Error{"lens covariance block is unavailable"};
+    }
+    for (int r = 0; r < n; ++r) {
+      for (int c = 0; c < n; ++c) {
+        out.lens(free_lens[static_cast<std::size_t>(r)], free_lens[static_cast<std::size_t>(c)]) =
+            scale * tangent(r, c);
       }
     }
   }
