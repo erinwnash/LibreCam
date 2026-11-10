@@ -55,6 +55,15 @@ Result<Truth> parse_truth(std::string_view json_text) {
       }
       t.points[jq.at("track").get<int>()] = Vec3(xyz[0], xyz[1], xyz[2]);
     }
+    if (j.contains("lens") && j["lens"].is_object()) {
+      const json& jl = j["lens"];
+      LensTruth lens;
+      lens.id = jl.at("id").get<std::string>();
+      lens.model_version = jl.value("model_version", 1);
+      lens.parameters = jl.at("parameters").get<std::vector<double>>();
+      lens.fixed = jl.value("fixed", std::vector<std::string>{});
+      t.lens = std::move(lens);
+    }
   } catch (const json::exception& e) {
     return fail(std::string("truth file is malformed: ") + e.what());
   }

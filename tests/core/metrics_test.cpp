@@ -197,6 +197,24 @@ TEST_CASE("truth parses from the generator format", "[core][metrics]") {
   CHECK(t.value().poses.size() == 1);
   CHECK(t.value().points.at(3).z() == Approx(3.0));
   CHECK_FALSE(parse_truth("{}").ok());
+  CHECK_FALSE(t.value().lens.has_value());
+}
+
+TEST_CASE("truth parses its lens entry", "[core][metrics]") {
+  const char* text = R"({
+    "camera": {"fx": 80, "fy": 80, "cx": 50, "cy": 25},
+    "poses": [{"frame": 0, "q": [1, 0, 0, 0], "t": [0, 0, 0]}],
+    "points": [{"track": 3, "xyz": [1, 2, 3]}],
+    "lens": {"id": "brown_conrady", "model_version": 1, "parameters": [-0.1, 0.02, 0, 0],
+             "fixed": ["p1", "p2"]}
+  })";
+  const auto t = parse_truth(text);
+  REQUIRE(t.ok());
+  REQUIRE(t.value().lens.has_value());
+  const LensTruth lens = t.value().lens.value_or(LensTruth{});
+  CHECK(lens.id == "brown_conrady");
+  CHECK(lens.parameters.size() == 4U);
+  CHECK(lens.fixed == std::vector<std::string>{"p1", "p2"});
 }
 
 TEST_CASE("median point error ignores a single bad point", "[core][metrics]") {

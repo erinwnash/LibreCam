@@ -1,6 +1,8 @@
 #pragma once
 
 #include <map>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -11,8 +13,18 @@
 namespace librecam {
 
 /// Exact ground truth for a synthetic or calibrated shot.
+/// Ground-truth lens of a synthetic shot: model family, its true parameters in model order and the
+/// names of the parameters a recovery run holds at their true values.
+struct LensTruth {
+  std::string id;
+  int model_version = 1;
+  std::vector<double> parameters;
+  std::vector<std::string> fixed;
+};
+
 struct Truth {
   Intrinsics intrinsics;
+  std::optional<LensTruth> lens;      ///< Absent for shots without a lens entry (pinhole).
   std::map<int, Sophus::SE3d> poses;  ///< frame -> camera_from_world
   std::map<int, Vec3> points;         ///< track id -> world position
 };
