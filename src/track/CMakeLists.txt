@@ -1,5 +1,6 @@
 add_library(librecam_track STATIC
   klt.cpp
+  template_update.cpp
   zncc.cpp
 )
 add_library(librecam::track ALIAS librecam_track)

@@ -40,6 +40,21 @@ Eigen::VectorXd window(const GrayImage& image, const Vec2& centre, int half_widt
   return out;
 }
 
+// Window on whole-pixel coordinates: plain pixel reads, no interpolation.
+Eigen::VectorXd window_whole(const GrayImage& image, int cx, int cy, int half_width,
+                             int half_height) {
+  const int w = 2 * half_width + 1;
+  const int h = 2 * half_height + 1;
+  Eigen::VectorXd out(static_cast<Eigen::Index>(w) * h);
+  Eigen::Index i = 0;
+  for (int dy = -half_height; dy <= half_height; ++dy) {
+    for (int dx = -half_width; dx <= half_width; ++dx) {
+      out(i++) = static_cast<double>(image.at(cx + dx, cy + dy));
+    }
+  }
+  return out;
+}
+
 // Subtract the mean and scale to unit length. False when the window has no contrast.
 bool normalise(Eigen::VectorXd& v) {
   v.array() -= v.mean();
@@ -121,23 +136,27 @@ ZnccMatch match_zncc(const GrayImage& reference, const Vec2& reference_centre,
     return match;
   }
 
-  // Whole-pixel search. Ties keep the first candidate in scan order, so the result is fixed.
-  Vec2 best = predicted;
+  // Whole-pixel search around the pixel nearest the prediction. Ties keep the first candidate
+  // in scan order, so the result is fixed.
+  const int base_x = static_cast<int>(std::lround(predicted.x()));
+  const int base_y = static_cast<int>(std::lround(predicted.y()));
+  Vec2 best(base_x, base_y);
   double best_score = -1.0;
   for (int dy = -options.search_half_height; dy <= options.search_half_height; ++dy) {
     for (int dx = -options.search_half_width; dx <= options.search_half_width; ++dx) {
-      const Vec2 centre(predicted.x() + dx, predicted.y() + dy);
-      if (!window_inside(target, centre, hw, hh)) {
+      const int cx = base_x + dx;
+      const int cy = base_y + dy;
+      if (cx - hw < 0 || cy - hh < 0 || cx + hw > target.width - 1 || cy + hh > target.height - 1) {
         continue;
       }
-      Eigen::VectorXd candidate = window(target, centre, hw, hh);
+      Eigen::VectorXd candidate = window_whole(target, cx, cy, hw, hh);
       if (!normalise(candidate)) {
         continue;
       }
       const double score = pattern.dot(candidate);
       if (score > best_score) {
         best_score = score;
-        best = centre;
+        best = Vec2(cx, cy);
       }
     }
   }
