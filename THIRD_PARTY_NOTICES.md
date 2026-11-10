@@ -15,3 +15,4 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | METIS / GKlib | 2025-07 (vcpkg, via Ceres) | Apache-2.0 (verified) | https://github.com/KarypisLab/METIS | Graph ordering used by Ceres sparse solvers |
 | PicoSHA2 | 1.0.1 (vcpkg) | MIT (verified in port metadata) | https://github.com/okdshin/PicoSHA2 | SHA-256 for solve-log input hashes (header-only) |
 | nanobind | 3.1.0 (PyPI, build-time only for the optional Python module) | BSD-3-Clause (verified in vcpkg port metadata) | https://github.com/wjakob/nanobind | C++/Python bindings |
+| Vulkan-Headers | 1.4.357 (Khronos) | Apache-2.0 OR MIT | https://github.com/KhronosGroup/Vulkan-Headers | Vulkan compute API headers for spike 02C |
