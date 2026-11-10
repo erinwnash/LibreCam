@@ -17,6 +17,7 @@ add_executable(librecam_tests
   core/lens_tilt_test.cpp
   core/loss_test.cpp
   core/metrics_test.cpp
+  core/model_select_test.cpp
   core/param_state_test.cpp
   core/prior_test.cpp
   core/prior_resolve_test.cpp
