@@ -32,3 +32,16 @@ One page. Tools enforce most of it: `.clang-format` (Google-based, 100 columns, 
 ## Tests
 - Test first. Catch2. One behaviour per test case, tags `[module][topic]`.
 - Numerical tests state their tolerance and why.
+
+## Static analysis (clang-tidy)
+- Per chunk: `bugprone-*` runs inside the Linux debug build (`LIBRECAM_TIDY=ON` in the `linux-debug`
+  preset) and any finding fails the build gate. Fix it or restructure the code; do not silence a
+  check without a one-line reason in a `NOLINT` comment.
+- Per sprint: the full `.clang-tidy` set (modernize, performance, naming) is swept in the sprint's
+  tidy chunk, see `docs/finalTests.md`. Count per check, never allowed to grow:
+  `run-clang-tidy -p build/linux-debug -quiet '.*/(src|tests)/.*\.cpp$' | grep -E 'warning:|error:' | sort -u`.
+- Baseline, 2026-11-10 (end of S03 lens work): 145 unique findings, 0 bugprone. 63
+  `modernize-use-designated-initializers`, 19 `modernize-avoid-c-arrays`, 12
+  `modernize-use-nodiscard`, 10 `performance-enum-size`, 41 spread over 12 other checks.
+- `modernize-use-nodiscard` and `performance-enum-size` touch public headers (`Result`, enums), so
+  take them as one deliberate change, not piecemeal.
