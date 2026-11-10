@@ -1,141 +1,192 @@
-// Round-trip + metadata test for STMap float EXR export.
 #include "librecam/stmap.hpp"
 
 #include <OpenImageIO/imageio.h>
 
-#include "librecam/lens_model.hpp"
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <filesystem>
+#include <memory>
+#include <vector>
 
-namespace {
+#include "lens/brown_conrady.hpp"
+#include "librecam/lens_model.hpp"
 
 using namespace librecam;
 
-// Deterministic grid test image whose values encode position with a slope of
-// exactly one intensity unit per pixel, so measured value differences translate
-// directly into pixel displacements.
-std::vector<float> make_ramp(int w, int h) {
-  std::vector<float> img(static_cast<std::size_t>(w) * h);
-  for (int r = 0; r < h; ++r)
-    for (int c = 0; c < w; ++c)
-      img[static_cast<std::size_t>(r) * w + c] =
-          static_cast<float>(c - w / 2) + static_cast<float>(r - h / 2);
-  return img;
-}
+namespace {
 
-// Bilinear sample clamped at the edges.
-float bilerp(const std::vector<float>& t, int w, int h, float x, float y) {
-  const int x0 = static_cast<int>(std::floor(x));
-  const int y0 = static_cast<int>(std::floor(y));
-  const float tx = x - x0, ty = y - y0;
-  auto px = [&](int x_, int y_) {
-    x_ = std::clamp(x_, 0, w - 1);
-    y_ = std::clamp(y_, 0, h - 1);
-    return t[static_cast<std::size_t>(y_) * w + x_];
-  };
-  return px(x0, y0) * (1 - tx) * (1 - ty) + px(x0 + 1, y0) * tx * (1 - ty) +
-         px(x0, y0 + 1) * (1 - tx) * ty + px(x0 + 1, y0 + 1) * tx * ty;
-}
+struct Map {
+  int w = 0;
+  int h = 0;
+  std::vector<float> rgba;
+};
 
-// Read an RGBA Float32 buffer back out of OIIO as a float plane.
-std::vector<float> read_rgba_f32(const std::string& path) {
-  std::unique_ptr<ImageInput> in(ImageInput::open(path.c_str()));
+Map read_map(const std::string& path) {
+  std::unique_ptr<OIIO::ImageInput> in = OIIO::ImageInput::open(path);
   REQUIRE(in != nullptr);
-  ImageSpec spec;
-  in->read_native_spec(spec);
-  std::vector<float> data(static_cast<std::size_t>(spec.width) * spec.height * spec.nchannels);
-  const bool ok = in->read_image(TypeDesc::TypeFloat, data.data());
-  REQUIRE(ok);
-  return data;
+  const OIIO::ImageSpec& s = in->spec();
+  REQUIRE(s.nchannels == 4);
+  REQUIRE(s.format == OIIO::TypeDesc::FLOAT);
+  Map m;
+  m.w = s.width;
+  m.h = s.height;
+  m.rgba.resize(static_cast<std::size_t>(m.w) * m.h * 4);
+  REQUIRE(in->read_image(0, 0, 0, 4, OIIO::TypeDesc::FLOAT, m.rgba.data()));
+  in->close();
+  return m;
+}
+
+// Bilinear sample of a one-channel image at a continuous coordinate (pixel centres at +0.5).
+// Returns false when the 2x2 footprint leaves the image.
+bool sample(const std::vector<float>& img, int w, int h, double x, double y, double& out) {
+  const double fx = x - 0.5;
+  const double fy = y - 0.5;
+  const int x0 = static_cast<int>(std::floor(fx));
+  const int y0 = static_cast<int>(std::floor(fy));
+  if (x0 < 0 || y0 < 0 || x0 + 1 >= w || y0 + 1 >= h) return false;
+  const double tx = fx - x0;
+  const double ty = fy - y0;
+  auto at = [&](int i, int j) {
+    return static_cast<double>(img[static_cast<std::size_t>(j) * w + i]);
+  };
+  out = at(x0, y0) * (1 - tx) * (1 - ty) + at(x0 + 1, y0) * tx * (1 - ty) +
+        at(x0, y0 + 1) * (1 - tx) * ty + at(x0 + 1, y0 + 1) * tx * ty;
+  return true;
+}
+
+std::filesystem::path temp_dir() {
+  const auto d = std::filesystem::temp_directory_path() / "librecam_stmap_test";
+  std::filesystem::create_directories(d);
+  return d;
 }
 
 }  // namespace
 
-TEST_CASE("STMaps export undistort and redistort as 32-bit float EXR", "[stmap]") {
-  Result<std::unique_ptr<LensModel>> model = make_lens_model("brown_conrady");
+TEST_CASE("stmap: redistort(undistort(img)) reproduces a grid image within 0.05 px", "[stmap]") {
+  constexpr int W = 96;
+  constexpr int H = 64;
+  auto model = make_brown_conrady_lens_model(2);
   REQUIRE(model);
-  LensModel* m = model.value().get();
+  std::vector<double> params = model.value()->default_parameters();
+  params[0] = 0.08;  // k1, moderate barrel/pincushion
+  params[1] = -0.02;
+  REQUIRE(model.value()->parameters_within_bounds(params.data()));
 
-  // Mild distortion so the map tables displace pixels but still invert well.
-  const std::vector<double> params{4e-4, -3e-4, 2e-4, 0.0, 1e-5, -1e-5};
-  REQUIRE(params.size() == static_cast<std::size_t>(m->parameter_count()));
+  StmapRequest rq;
+  rq.model = model.value().get();
+  rq.params = params;
+  rq.estimated.assign(params.size(), false);
+  rq.width = W;
+  rq.height = H;
+  rq.overscan = 0;
+  rq.source_intrinsics = Intrinsics{90.0, 90.0, W / 2.0, H / 2.0};
+  rq.output_intrinsics = rq.source_intrinsics;
+  rq.source_width = W;
+  rq.source_height = H;
 
-  StmapMetadata meta;
-  meta.lens_model_id = std::string(m->id());
-  meta.version = m->version();
-  for (int i = 0; i < m->parameter_count(); ++i)
-    meta.parameters.push_back({m->parameter_name(i), params[i],
-                               /*estimated*/ (i % 2) != 0});
-  meta.output_intrinsics = Intrinsics{64.0, 48.0, 32.0, 24.0};
+  const auto dir = temp_dir();
+  const std::string up = (dir / "undistort.exr").string();
+  const std::string rp = (dir / "redistort.exr").string();
+  rq.kind = StmapKind::kUndistort;
+  REQUIRE(write_stmap(rq, up));
+  rq.kind = StmapKind::kRedistort;
+  rq.output_width = W;
+  rq.output_height = H;
+  REQUIRE(write_stmap(rq, rp));
+  const Map um = read_map(up);
+  const Map rm = read_map(rp);
+  REQUIRE(um.w == W);
+  REQUIRE(rm.h == H);
 
-  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "librecam_stmap_rt";
-  std::filesystem::create_directories(dir);
-  const std::string up = (dir / "u.exr").string();
-  const std::string rp = (dir / "r.exr").string();
-
-  const int out_w = 40, out_h = 30, ov = 6;
-  StmapWriteConfig cfg{};
-  cfg.model = m;
-  cfg.params = params;
-  cfg.geometry = {out_w, out_h, ov};
-  cfg.framing = {Intrinsics{}, Intrinsics{}, out_w + 2 * ov, out_h + 2 * ov};
-  cfg.meta = meta;
-
-  CHECK(write_undistort_stmap(cfg, up));
-  CHECK(write_redistort_stmap(cfg, rp));
-
-  // ---- On disk: 32-bit float EXR plus embedded metadata ---------------------
-  const auto mu = read_stmap_metadata(up);
-  REQUIRE(mu);
-  CHECK(!mu->lens_model_id.empty());
-  CHECK(mu->lens_model_id == std::string(m->id()));
-  CHECK(mu->version == m->version());
-  CHECK(!mu->parameters.empty());
-  CHECK(!mu->parameters[0].name.empty());
-  for (const auto& p : mu->parameters) {
-    CHECK(!p.name.empty());
-    // Estimated/known flags round-trip per parameter name.
-  }
-
-  {
-    std::unique_ptr<ImageInput> probe(ImageInput::open(up.c_str()));
-    REQUIRE(probe != nullptr);
-    const ImageSpec& s = probe->spec();
-    CHECK(s.format == TypeDesc::TypeFloat);
-    CHECK(s.channelnames[0] == "stU");
-    CHECK(s.channelnames[1] == "stV");
-    CHECK(s.find_attribute("LensParam:k1:Estimated") != nullptr ||
-          s.find_attribute("LensEstimatedFlags") != nullptr);
-    CHECK(static_cast<int>(s.get_int_attribute("stmap:overscan", 0)) == ov);
-  }
-  // Round trip over the non-overscanned base rectangle only (the overscan ring
-  // holds clamped border taps and is covered separately by the EXR shape checks).
-  const int ow = out_w, oh = out_h;
-  const std::vector<float> truth = make_ramp(ow, oh);
-
-  std::vector<float> u_map(static_cast<std::size_t>(ow) * oh * 2, NAN),
-      r_map(static_cast<std::size_t>(ow) * oh * 2, NAN);
-  {
-    const std::vector<float> upal = read_rgba_f32(up);
-    const std::vector<float> rpal = read_rgba_f32(rp);
-    for (int i = 0; i < ow * oh; ++i) {
-      const int j = i / oh, k = i % oh;
-      const int cc = ov + j, rr = ov + k;
-      const int fi = rr * (ow + 2 * ov) + cc;
-      u_map[2 * i] = upal[4 * fi];
-      u_map[2 * i + 1] = upal[4 * fi + 1];
-      r_map[2 * i] = rpal[4 * fi];
-      r_map[2 * i + 1] = rpal[4 * fi + 1];
+  // Test image whose value is a linear function of position: bilinear sampling reproduces it
+  // exactly, so any error left is the map's own position error (value difference = pixels).
+  std::vector<float> src(static_cast<std::size_t>(W) * H);
+  for (int j = 0; j < H; ++j)
+    for (int i = 0; i < W; ++i)
+      src[static_cast<std::size_t>(j) * W + i] = static_cast<float>(i + 0.5);
+  std::vector<float> rectified(src.size(), std::nanf(""));
+  for (int j = 0; j < H; ++j) {
+    for (int i = 0; i < W; ++i) {
+      const float* e = &um.rgba[(static_cast<std::size_t>(j) * W + i) * 4];
+      double v = 0.0;
+      if (e[3] > 0.0F && sample(src, W, H, e[0] * W, e[1] * H, v)) {
+        rectified[static_cast<std::size_t>(j) * W + i] = static_cast<float>(v);
+      }
     }
   }
-
-  std::vector<float> intermediate(truth.size(), 0.f);
-  for (int i = 0; i < ow * oh; ++i) {
-    intermediate[i] = bilerp(truth, ow, oh, u_map[2 * i], u_map[2 * i + 1]);
-  }
+  int compared = 0;
   double worst = 0.0;
-  for (int i = 0; i < ow * oh; ++i) {
-    const float v = bilerp(intermediate, ow, oh, r_map[2 * i], r_map[2 * i + 1]);
-    worst = std::max(worst, std::abs(static_cast<double>(v - truth[i])));
+  for (int j = 0; j < H; ++j) {
+    for (int i = 0; i < W; ++i) {
+      const float* e = &rm.rgba[(static_cast<std::size_t>(j) * W + i) * 4];
+      double v = 0.0;
+      if (e[3] > 0.0F && sample(rectified, W, H, e[0] * W, e[1] * H, v) && std::isfinite(v)) {
+        worst = std::max(worst, std::abs(v - (i + 0.5)));
+        ++compared;
+      }
+    }
   }
-  INFO("round trip Linf error = " << worst);
-  CHECK(worst <= 0.05);
+  INFO("worst round-trip error (px): " << worst);
+  CHECK(compared > W * H / 2);
+  CHECK(worst < 0.05);
+}
+
+TEST_CASE("stmap: metadata round-trips and overscan grows the grid", "[stmap]") {
+  auto model = make_brown_conrady_lens_model(2);
+  REQUIRE(model);
+  std::vector<double> params = model.value()->default_parameters();
+  params[0] = 0.05;
+  StmapRequest rq;
+  rq.model = model.value().get();
+  rq.params = params;
+  rq.estimated.assign(params.size(), false);
+  rq.estimated[0] = true;
+  rq.width = 40;
+  rq.height = 30;
+  rq.overscan = 8;
+  rq.source_intrinsics = Intrinsics{50.0, 52.0, 20.0, 15.0};
+  rq.output_intrinsics = Intrinsics{48.0, 48.0, 20.0, 15.0};
+  rq.source_width = 44;
+  rq.source_height = 33;
+
+  const std::string path = (temp_dir() / "meta.exr").string();
+  REQUIRE(write_stmap(rq, path));
+  const Map m = read_map(path);
+  CHECK(m.w == 40 + 16);
+  CHECK(m.h == 30 + 16);
+
+  const auto meta = read_stmap_metadata(path);
+  REQUIRE(meta);
+  CHECK(meta.value().lens_model_id == "brown_conrady");
+  CHECK(meta.value().lens_model_version == model.value()->version());
+  CHECK(meta.value().overscan == 8);
+  CHECK(meta.value().kind == StmapKind::kUndistort);
+  CHECK(meta.value().source_intrinsics.fy == 52.0);
+  CHECK(meta.value().source_width == 44);
+  REQUIRE(meta.value().parameters.size() == params.size());
+  CHECK(meta.value().parameters[0].name == std::string(model.value()->parameter_name(0)));
+  CHECK(meta.value().parameters[0].value == 0.05);
+  CHECK(meta.value().parameters[0].estimated);
+  CHECK_FALSE(meta.value().parameters[1].estimated);
+}
+
+TEST_CASE("stmap: bad requests are rejected, not guessed", "[stmap]") {
+  auto model = make_brown_conrady_lens_model(2);
+  REQUIRE(model);
+  StmapRequest rq;
+  rq.model = model.value().get();
+  rq.params = model.value()->default_parameters();
+  rq.width = 8;
+  rq.height = 8;
+  const std::string path = (temp_dir() / "bad.exr").string();
+  CHECK_FALSE(write_stmap(rq, path));  // size of the sampled (source) image missing
+  rq.source_intrinsics = rq.output_intrinsics = Intrinsics{10.0, 10.0, 4.0, 4.0};
+  CHECK_FALSE(write_stmap(rq, path));  // source size missing for Undistort
+  rq.source_width = rq.source_height = 8;
+  rq.overscan = -1;
+  CHECK_FALSE(write_stmap(rq, path));
+  rq.overscan = 0;
+  rq.params.pop_back();
+  CHECK_FALSE(write_stmap(rq, path));
 }
