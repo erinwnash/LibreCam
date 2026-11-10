@@ -6,6 +6,7 @@ add_executable(librecam_tests
   core/gauge_test.cpp
   core/geometry_test.cpp
   core/lens_brown_test.cpp
+  core/lens_division_test.cpp
   core/lens_model_test.cpp
   core/loss_test.cpp
   core/metrics_test.cpp
