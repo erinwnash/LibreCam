@@ -101,7 +101,8 @@ class DivisionLensModel final : public LensModel {
       return ValidityDomain{};
     }
     double last_good = 0.0;
-    for (double r = kScanStep; r <= kMaxRadius + 1e-12; r += kScanStep) {
+    for (int step = 1; step * kScanStep <= kMaxRadius + 1e-12; ++step) {
+      const double r = step * kScanStep;
       double h = 1.0;
       double dh = 0.0;
       eval_h(params, r * r, h, dh);

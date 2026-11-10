@@ -15,6 +15,7 @@
 // Progress is machine readable: one JSON object per line on stderr.
 
 #include <cstdlib>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -202,7 +203,7 @@ int run_solve(const std::vector<std::string>& argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int run(int argc, char** argv) {
   const std::vector<std::string> args(argv + 1, argv + argc);
   if (args.empty()) {
     return usage("missing command");
@@ -215,4 +216,13 @@ int main(int argc, char** argv) {
     return kExitOk;
   }
   return usage("unknown command \"" + args[0] + "\"");
+}
+
+int main(int argc, char** argv) {
+  try {
+    return run(argc, argv);
+  } catch (const std::exception& e) {
+    std::cerr << "error: " << e.what() << "\n";
+    return kExitInput;
+  }
 }

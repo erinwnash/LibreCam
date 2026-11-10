@@ -48,7 +48,7 @@ Project estimate_from_truth(const Truth& t) {
     for (const auto& [f, pose] : t.poses) {
       const auto uv = project(Pose{pose}, t.intrinsics, x);
       REQUIRE(uv.has_value());
-      tr.observations.push_back(Observation{f, *uv});
+      tr.observations.push_back(Observation{f, uv.value_or(Vec2::Zero())});
     }
     p.tracks.push_back(tr);
   }
@@ -162,8 +162,9 @@ TEST_CASE("larger perturbations give larger errors", "[core][metrics]") {
   auto perturbed = [&](double amount) {
     Project p = estimate_from_truth(t);
     for (std::size_t i = 0; i < p.points.size(); ++i) {
-      p.points[i].position +=
-          amount * Vec3(std::sin(1.0 + i), std::cos(2.0 * i), std::sin(3.0 * i));
+      p.points[i].position += amount * Vec3(std::sin(1.0 + static_cast<double>(i)),
+                                            std::cos(2.0 * static_cast<double>(i)),
+                                            std::sin(3.0 * static_cast<double>(i)));
     }
     return evaluate(p, t);
   };

@@ -131,7 +131,8 @@ class RationalLensModel final : public LensModel {
       return ValidityDomain{};
     }
     double last_good = 0.0;
-    for (double r = kScanStep; r <= kMaxRadius + 1e-12; r += kScanStep) {
+    for (int step = 1; step * kScanStep <= kMaxRadius + 1e-12; ++step) {
+      const double r = step * kScanStep;
       const double s = r * r;
       const Gain g = eval_gain(params, s);
       const double gain = g.value();

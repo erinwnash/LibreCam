@@ -194,7 +194,8 @@ class AnamorphicLensModel final : public LensModel {
     double last_good = 0.0;
     double max_d = 0.0;
     bool bad = false;
-    for (double r = kScanStep; r <= kMaxRadius + 1e-12 && !bad; r += kScanStep) {
+    for (int step = 1; step * kScanStep <= kMaxRadius + 1e-12 && !bad; ++step) {
+      const double r = step * kScanStep;
       double ring_max_d = 0.0;
       for (int k = 0; k < kScanAngles; ++k) {
         const double phi = kTwoPi * k / kScanAngles;

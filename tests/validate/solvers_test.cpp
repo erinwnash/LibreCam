@@ -34,7 +34,7 @@ Project make_input(const Truth& t) {
     for (const auto& [f, pose] : t.poses) {
       const auto uv = project(Pose{pose}, t.intrinsics, x);
       REQUIRE(uv.has_value());
-      tr.observations.push_back(Observation{f, *uv});
+      tr.observations.push_back(Observation{f, uv.value_or(Vec2::Zero())});
     }
     p.tracks.push_back(tr);
   }

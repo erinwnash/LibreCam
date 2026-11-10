@@ -25,7 +25,7 @@ class Rng {
 
   double uniform01() {
     // 53 random bits mapped to (0, 1).
-    return (static_cast<double>(engine_() >> 11) + 0.5) * (1.0 / 9007199254740992.0);
+    return (static_cast<double>(engine_() >> 11U) + 0.5) * (1.0 / 9007199254740992.0);
   }
 
   double normal() {
@@ -176,7 +176,8 @@ Result<LensRecovery> run_lens_recovery(const SolverOptions& options, const Proje
     }
     // A fixed parameter is held at its true value; the others start at the ideal lens.
     const int idx = static_cast<int>(it - names.begin());
-    block.parameters.values[static_cast<std::size_t>(idx)] = lt.parameters[static_cast<std::size_t>(idx)];
+    block.parameters.values[static_cast<std::size_t>(idx)] =
+        lt.parameters[static_cast<std::size_t>(idx)];
     block.fix(idx);
   }
 

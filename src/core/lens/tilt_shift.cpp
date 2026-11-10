@@ -27,6 +27,9 @@ constexpr int kScanAngles = 16;          // Angular samples for the composed val
 constexpr int kBisectionSteps = 14;      // Radius bisection steps for the composed domain.
 constexpr double kScanFloor = 1e-6;      // Smallest radius the composed scan must accept.
 constexpr int kMaxComponentParams = 32;  // Largest component parameter count a Composed accepts.
+// Rows (2) x kMaxComponentParams, as an array extent.
+constexpr std::size_t kDerivativeBufferSize = 64;
+static_assert(kDerivativeBufferSize == 2U * static_cast<std::size_t>(kMaxComponentParams));
 
 /// Largest |d| over the image of the circle |u| = radius, inflated by `kImageSlack`.
 /// `forward(u, d)` returns false for rejected points, which are skipped.
@@ -341,8 +344,8 @@ class ComposedLensModel final : public LensModel {
   bool forward(const double* params, const Vec2& u, Vec2& d, double* d_params,
                double* d_point) const {
     const bool want_jacobian = d_params != nullptr || d_point != nullptr;
-    std::array<double, 2U * kMaxComponentParams> lens_dp{};
-    std::array<double, 2U * kMaxComponentParams> stage_dp{};
+    std::array<double, kDerivativeBufferSize> lens_dp{};
+    std::array<double, kDerivativeBufferSize> stage_dp{};
     std::array<double, 4> lens_dpt{};
     std::array<double, 4> stage_dpt{};
     Vec2 v = Vec2::Zero();

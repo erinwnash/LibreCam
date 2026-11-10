@@ -61,7 +61,7 @@ Result<CovarianceResult> compute_covariance(const SolveOutput& solved, const Sol
   // Noise scale: given, or estimated from the residuals.
   double sigma = noise_sigma_px;
   if (!(sigma > 0.0)) {
-    const double residual_count = 2.0 * sp.observations.size();
+    const double residual_count = 2.0 * static_cast<double>(sp.observations.size());
     int param_count = 6 * (static_cast<int>(sp.cameras.size()) - 1) - 1 +
                       3 * static_cast<int>(sp.points.size()) +
                       static_cast<int>(free_params.size()) + static_cast<int>(free_lens.size());

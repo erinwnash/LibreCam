@@ -86,7 +86,8 @@ ceres::LinearSolverType choose_linear_solver(const SolveProblem& p, LinearSolver
     }
   }
   const double density =
-      static_cast<double>(coupled_pairs) / (0.5 * static_cast<double>(cameras) * (cameras - 1.0));
+      static_cast<double>(coupled_pairs) /
+      (0.5 * static_cast<double>(cameras) * (static_cast<double>(cameras) - 1.0));
   return density > 0.25 ? ceres::DENSE_SCHUR : ceres::SPARSE_SCHUR;
 }
 

@@ -32,7 +32,7 @@ TEST_CASE("pinhole projection matches the geometry module", "[core][camera_model
   const Intrinsics k{kParams[0], kParams[1], kParams[2], kParams[3]};
   const auto expected = librecam::project(Pose{}, k, xc);
   REQUIRE(expected.has_value());
-  CHECK((uv - *expected).norm() < 1e-12);
+  CHECK((uv - expected.value_or(Vec2::Zero())).norm() < 1e-12);
 }
 
 TEST_CASE("points behind the camera are rejected", "[core][camera_model]") {
@@ -48,8 +48,8 @@ TEST_CASE("analytic Jacobians match central finite differences", "[core][camera_
   const Vec3 xc(0.4, -0.3, 3.0);
 
   Vec2 uv;
-  std::array<double, 2 * 4> d_params{};
-  std::array<double, 2 * 3> d_point{};
+  std::array<double, 8> d_params{};
+  std::array<double, 6> d_point{};
   REQUIRE(model->project(kParams.data(), xc, uv, d_params.data(), d_point.data()));
 
   // Parameters.

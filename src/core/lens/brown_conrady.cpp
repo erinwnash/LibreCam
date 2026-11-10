@@ -75,7 +75,8 @@ class BrownConradyLensModel final : public LensModel {
     }
     const double p_sum = std::abs(tangential1(params)) + std::abs(tangential2(params));
     double last_good = 0.0;
-    for (double r = kScanStep; r <= kMaxRadius + 1e-12; r += kScanStep) {
+    for (int step = 1; step * kScanStep <= kMaxRadius + 1e-12; ++step) {
+      const double r = step * kScanStep;
       const double r2 = r * r;
       double gain = 1.0;   // g(r)
       double slope = 1.0;  // d(r g)/dr

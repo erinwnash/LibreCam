@@ -22,7 +22,7 @@ class TestRng {
  public:
   explicit TestRng(std::uint64_t seed) : engine_(seed) {}
   double uniform01() {
-    return (static_cast<double>(engine_() >> 11) + 0.5) * (1.0 / 9007199254740992.0);
+    return (static_cast<double>(engine_() >> 11U) + 0.5) * (1.0 / 9007199254740992.0);
   }
   double uniform(double lo, double hi) {
     return lo + (hi - lo) * uniform01();

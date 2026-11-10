@@ -139,7 +139,9 @@ TEST_CASE("lens_bundle: analytic Jacobians match numeric differentiation", "[len
       blocks[b][i] = saved;
       for (int row = 0; row < 2; ++row) {
         const double numeric = (rp[row] - rm[row]) / (2.0 * h);
-        const double analytic = jac[b][static_cast<std::size_t>(row * sizes[b] + i)];
+        const double analytic =
+            jac[b][static_cast<std::size_t>(row) * static_cast<std::size_t>(sizes[b]) +
+                   static_cast<std::size_t>(i)];
         INFO("block " << b << " param " << i << " row " << row);
         CHECK(std::abs(numeric - analytic) <= 1e-5 * std::max(1.0, std::abs(analytic)));
       }

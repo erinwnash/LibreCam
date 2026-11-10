@@ -151,14 +151,14 @@ TEST_CASE("lens_tilt: composed Jacobians equal the chain rule of the components"
   const std::vector<double> p = params_of(stage_p, lens_p);
   const Vec2 u(0.25, -0.15);
 
-  std::array<double, 2 * 8> dp{};
+  std::array<double, 16> dp{};
   std::array<double, 4> dpt{};
   Vec2 d = Vec2::Zero();
   REQUIRE(model->distort(p.data(), u, d, dp.data(), dpt.data()));
 
-  std::array<double, 2 * 4> lens_dp{};
+  std::array<double, 8> lens_dp{};
   std::array<double, 4> lens_dpt{};
-  std::array<double, 2 * 4> stage_dp{};
+  std::array<double, 8> stage_dp{};
   std::array<double, 4> stage_dpt{};
   Vec2 v = Vec2::Zero();
   Vec2 w = Vec2::Zero();

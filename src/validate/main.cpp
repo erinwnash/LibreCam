@@ -12,6 +12,7 @@
 // Exit codes: 0 all thresholds met, 1 a threshold was exceeded, 2 usage or input error.
 
 #include <cstdlib>
+#include <exception>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -129,7 +130,7 @@ void check(const char* name, double value, double limit, json& failures, json& t
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int run(int argc, char** argv) {
   Args args;
   std::string error;
   if (!parse_args(std::vector<std::string>(argv + 1, argv + argc), args, error)) {
@@ -145,8 +146,8 @@ int main(int argc, char** argv) {
     return usage(truth.error().message);
   }
   if (args.lens_recovery) {
-    const auto rec = librecam::validate::run_lens_recovery(args.solver, project.value(),
-                                                           truth.value());
+    const auto rec =
+        librecam::validate::run_lens_recovery(args.solver, project.value(), truth.value());
     if (!rec.ok()) {
       return usage(rec.error().message);
     }
@@ -210,4 +211,13 @@ int main(int argc, char** argv) {
   };
   std::cout << result.dump(2) << "\n";
   return failures.empty() ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+  try {
+    return run(argc, argv);
+  } catch (const std::exception& e) {
+    std::cerr << "error: " << e.what() << "\n";
+    return 2;
+  }
 }

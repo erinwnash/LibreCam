@@ -37,7 +37,7 @@ Vec2 project_setup(const Setup& s) {
   const Intrinsics k{s.intrinsics[0], s.intrinsics[1], s.intrinsics[2], s.intrinsics[3]};
   const auto uv = librecam::project(Pose{pose}, k, Vec3(s.point[0], s.point[1], s.point[2]));
   REQUIRE(uv.has_value());
-  return *uv;
+  return uv.value_or(Vec2::Zero());
 }
 
 }  // namespace

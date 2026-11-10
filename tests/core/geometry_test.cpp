@@ -20,16 +20,16 @@ TEST_CASE("identity pose projects on-axis point to the principal point", "[core]
   const Pose pose;
   const auto uv = librecam::project(pose, test_intrinsics(), Vec3(0.0, 0.0, 5.0));
   REQUIRE(uv.has_value());
-  CHECK((*uv)[0] == Approx(960.0));
-  CHECK((*uv)[1] == Approx(540.0));
+  CHECK(uv.value_or(Vec2::Zero())[0] == Approx(960.0));
+  CHECK(uv.value_or(Vec2::Zero())[1] == Approx(540.0));
 }
 
 TEST_CASE("known point projects to hand-computed pixels", "[core][geometry]") {
   // X = (1, 2, 4) -> u = 1000*1/4 + 960 = 1210, v = 1000*2/4 + 540 = 1040
   const auto uv = librecam::project(Pose{}, test_intrinsics(), Vec3(1.0, 2.0, 4.0));
   REQUIRE(uv.has_value());
-  CHECK((*uv)[0] == Approx(1210.0));
-  CHECK((*uv)[1] == Approx(1040.0));
+  CHECK(uv.value_or(Vec2::Zero())[0] == Approx(1210.0));
+  CHECK(uv.value_or(Vec2::Zero())[1] == Approx(1040.0));
 }
 
 TEST_CASE("pose translation shifts the projection", "[core][geometry]") {
@@ -37,8 +37,8 @@ TEST_CASE("pose translation shifts the projection", "[core][geometry]") {
   const Pose pose = Pose::from_camera_position(Vec3(1.0, 0.0, 0.0));
   const auto uv = librecam::project(pose, test_intrinsics(), Vec3(1.0, 0.0, 4.0));
   REQUIRE(uv.has_value());
-  CHECK((*uv)[0] == Approx(960.0));
-  CHECK((*uv)[1] == Approx(540.0));
+  CHECK(uv.value_or(Vec2::Zero())[0] == Approx(960.0));
+  CHECK(uv.value_or(Vec2::Zero())[1] == Approx(540.0));
 }
 
 TEST_CASE("points behind the camera do not project", "[core][geometry]") {
@@ -61,7 +61,7 @@ TEST_CASE("project then unproject recovers the ray direction", "[core][geometry]
   for (const Vec3& x : points) {
     const auto uv = librecam::project(Pose{}, k, x);
     REQUIRE(uv.has_value());
-    const Vec3 ray = librecam::unproject(k, *uv);
+    const Vec3 ray = librecam::unproject(k, uv.value_or(Vec2::Zero()));
     CHECK((ray - x.normalized()).norm() < 1e-12);
   }
 }

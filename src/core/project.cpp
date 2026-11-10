@@ -1,9 +1,10 @@
 #include "librecam/project.hpp"
 
-#include <cstdio>
+#include <charconv>
 #include <fstream>
 #include <initializer_list>
 #include <sstream>
+#include <system_error>
 
 namespace librecam {
 
@@ -67,8 +68,9 @@ Result<Project> parse_project(std::string_view json_text) {
   }
   const std::string version = j["schema_version"].get<std::string>();
   int major = -1;
-  int minor = 0;
-  if (std::sscanf(version.c_str(), "%d.%d", &major, &minor) < 1 || major < 0) {
+  const char* const version_end = version.c_str() + version.size();
+  const std::errc major_ec = std::from_chars(version.c_str(), version_end, major).ec;
+  if (major_ec != std::errc() || major < 0) {
     return fail("project schema_version \"" + version + "\" is not of the form MAJOR.MINOR");
   }
   if (major != kProjectSchemaMajor) {
