@@ -15,6 +15,7 @@ add_library(librecam_core STATIC
   lens/fisheye.cpp
   lens/rational.cpp
   lens/tilt_shift.cpp
+  lens_inverse.cpp
   lens_model.cpp
   loss.cpp
   metrics.cpp

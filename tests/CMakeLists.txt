@@ -9,6 +9,7 @@ add_executable(librecam_tests
   core/lens_brown_test.cpp
   core/lens_division_test.cpp
   core/lens_fisheye_test.cpp
+  core/lens_inverse_test.cpp
   core/lens_model_test.cpp
   core/lens_tilt_test.cpp
   core/loss_test.cpp
