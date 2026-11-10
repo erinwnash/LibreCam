@@ -5,6 +5,7 @@ add_executable(librecam_tests
   core/covariance_test.cpp
   core/gauge_test.cpp
   core/geometry_test.cpp
+  core/lens_model_test.cpp
   core/loss_test.cpp
   core/metrics_test.cpp
   core/param_state_test.cpp

@@ -9,6 +9,7 @@ add_library(librecam_core STATIC
   covariance.cpp
   gauge.cpp
   geometry.cpp
+  lens_model.cpp
   loss.cpp
   metrics.cpp
   problem.cpp
