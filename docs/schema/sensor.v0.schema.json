@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://librecam.org/schema/sensor.v0.schema.json",
+  "$id": "https://librecam.invalid/schema/sensor.v0.schema.json",
   "title": "LibreCam sensor and filmback database file",
   "type": "object",
   "required": ["schema_version", "records"],

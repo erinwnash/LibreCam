@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://librecam.invalid/schema/lens_db.v0.schema.json",
+  "title": "LibreCam lens database file",
+  "description": "Lens records used as priors. Every value is a starting belief with an uncertainty, never an exact description of a particular copy of the lens.",
+  "type": "object",
+  "required": ["schema_version", "records"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"type": "string", "pattern": "^0\\.[0-9]+$"},
+    "records": {"type": "array", "items": {"$ref": "#/$defs/lens"}}
+  },
+  "$defs": {
+    "setting": {
+      "description": "Lens state a sample was taken at. Absent fields mean 'not recorded'.",
+      "type": "object",
+      "required": ["focal_mm"],
+      "additionalProperties": false,
+      "properties": {
+        "focal_mm": {"type": "number", "exclusiveMinimum": 0},
+        "focus_m": {"type": "number", "exclusiveMinimum": 0},
+        "aperture": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "distortion_sample": {
+      "type": "object",
+      "required": ["at", "parameters", "sigma"],
+      "additionalProperties": false,
+      "properties": {
+        "at": {"$ref": "#/$defs/setting"},
+        "parameters": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+        "sigma": {
+          "description": "One standard deviation per parameter: how far a real copy may differ.",
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "number", "exclusiveMinimum": 0}
+        }
+      }
+    },
+    "pupil_sample": {
+      "type": "object",
+      "required": ["at", "offset_mm"],
+      "additionalProperties": false,
+      "properties": {
+        "at": {"$ref": "#/$defs/setting"},
+        "offset_mm": {
+          "description": "Entrance pupil position in front of the image plane.",
+          "type": "number"
+        }
+      }
+    },
+    "lens": {
+      "type": "object",
+      "required": ["id", "maker", "model", "mount", "focal_length_mm", "provenance", "licence",
+                   "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+        "maker": {"type": "string", "minLength": 1},
+        "model": {"type": "string", "minLength": 1},
+        "mount": {"type": "string", "minLength": 1},
+        "focal_length_mm": {
+          "type": "object",
+          "required": ["min", "max"],
+          "additionalProperties": false,
+          "properties": {
+            "min": {"type": "number", "exclusiveMinimum": 0},
+            "max": {"type": "number", "exclusiveMinimum": 0}
+          }
+        },
+        "nominal_squeeze": {"type": "number", "minimum": 1},
+        "coverage_circle_mm": {"type": "number", "exclusiveMinimum": 0},
+        "entrance_pupil": {"type": "array", "items": {"$ref": "#/$defs/pupil_sample"}},
+        "distortion": {
+          "type": "object",
+          "required": ["model", "samples"],
+          "additionalProperties": false,
+          "properties": {
+            "model": {
+              "type": "object",
+              "required": ["id"],
+              "additionalProperties": false,
+              "properties": {
+                "id": {"type": "string", "minLength": 1},
+                "version": {"type": "integer", "minimum": 1}
+              }
+            },
+            "samples": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"$ref": "#/$defs/distortion_sample"}
+            }
+          }
+        },
+        "provenance": {
+          "enum": ["measured", "community", "family", "generic", "solved", "estimated"]
+        },
+        "licence": {
+          "description": "SPDX identifier of the licence the record is offered under.",
+          "enum": ["CC0-1.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC", "Zlib"]
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^https://"}
+        },
+        "contributor": {"type": "string"},
+        "notes": {"type": "string"}
+      }
+    }
+  }
+}
