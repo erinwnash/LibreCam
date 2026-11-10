@@ -37,6 +37,7 @@ LENS_LAYOUT = {
     "fisheye_equidistant": (1, ["k1", "k2", "k3", "k4"], [0.0] * 4),
     "fisheye_equisolid": (1, ["k1", "k2", "k3", "k4"], [0.0] * 4),
 }
+RS_SAMPLES = 16  # sub-frame pose samples across the sensor readout
 FEATURE_SCENARIO_LENSES = {"zoom": "fisheye_equidistant", "rack": "brown_conrady"}
 
 
@@ -178,59 +179,41 @@ def generate(scenario, seed, frames, points, noise, outlier_fraction,
     row_shift_max = 0.0
     obs_count = outlier_count = 0
 
-    def project(xf, r, t, fidx):
-        """Distorted perspective pixels for a (points x 3) world-in-cam array."""
-        xc = xf
-        zc = xc[:, 2]
+    def project(cam_pts, fidx):
+        """Distorted pixels and validity for a (points x 3) array of camera-frame points."""
+        zc = cam_pts[:, 2]
         good = zc > 0.1
-        xn = np.zeros_like(xc)
-        yn = np.zeros_like(xc)
-        xn[good] = xc[good, 0] / zc[good]
-        yn[good] = xc[good, 1] / zc[good]
-        xd, yd = apply_lens(model_id, params, xn, yn)
-        K = np.array([[focals[fidx], 0.0, cx], [0.0, focals[fidx], cy], [0.0, 0.0, 1.0]])
-        pix = np.column_stack([K[0, 0] * xd + K[0, 2], K[1, 1] * yd + K[1, 2]])
+        safe_z = np.where(good, zc, 1.0)
+        xd, yd = apply_lens(model_id, params, cam_pts[:, 0] / safe_z, cam_pts[:, 1] / safe_z)
+        pix = np.column_stack([focals[fidx] * xd + cx, focals[fidx] * yd + cy])
         pix[~good] = np.nan
-        return pix
+        return pix, good
 
     for f, (r, pos) in enumerate(cams):
         tvec = -r @ pos
         poses.append({"frame": f, "q": synth_v0.matrix_to_quat(r), "t": tvec.tolist(),
                       "focal": float(focals[f])})
-        world_cam = pts @ r.T + tvec
-        pix = project(world_cam, r, tvec, f)                       # whole-frame baseline
-        valid = (~np.isnan(pix[:, 0])) & (world_cam[:, 2] > 0.1)
-        ii = np.nonzero(valid)[0]
-        u0 = pix[valid, 0].copy()
-        v0 = pix[valid, 1].copy()
+        pix, good = project(pts @ r.T + tvec, f)  # global-shutter baseline for this frame
+        ii = np.nonzero(good)[0]
+        u0 = pix[ii, 0].copy()
+        v0 = pix[ii, 1].copy()
 
-        if rolling_shutter and H > 1:
-            shifts_u, shifts_v = np.zeros_like(u0), np.zeros_like(v0)
-            for k in range(len(ii)):
-                row = int(np.clip(round(float(v0[k])), 0, H - 1))
-                tau = f + (row + 0.5) / H
+        if rolling_shutter and H > 1 and len(ii):
+            uu, vv = u0.copy(), v0.copy()
+            rows = np.clip(np.rint(v0), 0, H - 1).astype(int)
+            bucket = np.minimum((rows * RS_SAMPLES) // H, RS_SAMPLES - 1)
+            for sidx in np.unique(bucket):
+                sel = np.nonzero(bucket == sidx)[0]
+                # Row time: readout_frac of a frame period spans the sensor from top to bottom.
+                tau = f + readout_frac * (sidx + 0.5) / RS_SAMPLES
                 lo = int(math.floor(tau))
-                alpha = tau - lo
-                rp, pp = blend_pose(cams, min(lo, frames - 1), min(lo + 1, frames - 1), alpha)
-                wp = pts @ rp.T + (-rp @ pp)
-                zp = wp[ii[k], 2]
-                if zp <= 0.1:
-                    continue
-                xu = wp[ii[k], 0] / zp
-                yu = wp[ii[k], 1] / zp
-                xp, yp = apply_lens(model_id, params,
-                                    np.array([xu]), np.array([yu]))
-                fu, fv = focals[f]
-                up = fu * xp[0] + cx
-                vp = fv * yp[0] + cy
-                shifts_u[k] = up - float(u0[k])
-                shifts_v[k] = vp - float(v0[k])
-            if len(uu) and np.any(~np.isnan(uu)):
-                ru = float(np.nanmax(np.abs(shifts_u)))
-                rv = float(np.nanmax(np.abs(shifts_v)))
-                row_shift_max = max(row_shift_max, ru + rv)
-            uu = u0 + shifts_u
-            vv = v0 + shifts_v
+                rp, pp = blend_pose(cams, min(lo, frames - 1), min(lo + 1, frames - 1), tau - lo)
+                pr, ok = project(pts[ii[sel]] @ rp.T + (-rp @ pp), f)
+                uu[sel] = np.where(ok, pr[:, 0], uu[sel])
+                vv[sel] = np.where(ok, pr[:, 1], vv[sel])
+            if len(uu):
+                row_shift_max = max(row_shift_max,
+                                    float(np.max(np.abs(uu - u0) + np.abs(vv - v0))))
         else:
             uu, vv = u0, v0
 
@@ -280,11 +263,23 @@ def generate(scenario, seed, frames, points, noise, outlier_fraction,
 
 
 def blend_pose(cams, i0, i1, alpha):
+    """Camera motion at fractional time between frames i0 and i1 (quaternion slerp + lerp)."""
     r0, p0 = cams[i0]
-    if i0 == i1:
+    if i0 == i1 or alpha <= 0.0:
         return r0, p0
     r1, p1 = cams[i1]
-    return (1.0 - alpha) * r0 + alpha * r1, (1.0 - alpha) * p0 + alpha * p1
+    q0 = np.array(synth_v0.matrix_to_quat(r0), dtype=float)
+    q1 = np.array(synth_v0.matrix_to_quat(r1), dtype=float)
+    dot = float(q0 @ q1)
+    if dot < 0.0:
+        q1, dot = -q1, -dot
+    if dot > 0.9995:
+        q = (1.0 - alpha) * q0 + alpha * q1
+    else:
+        th = math.acos(dot)
+        q = (math.sin((1.0 - alpha) * th) * q0 + math.sin(alpha * th) * q1) / math.sin(th)
+    q = q / np.linalg.norm(q)
+    return synth_v0.quat_to_matrix(q.tolist()), (1.0 - alpha) * p0 + alpha * p1
 
 
 def write_shot(out_dir, project, truth):

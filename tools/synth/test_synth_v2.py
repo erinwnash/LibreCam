@@ -23,8 +23,8 @@ def run_cli(*args):
 def _generate(scenario, **kw):
     return synth_v2.generate(scenario, kw.pop("seed", 1), kw.pop("frames", 20),
                              kw.pop("points", 30), kw.pop("noise", 0.0),
-                             kw.pop("outliers", 0.0), 1920, 1080,
-                             kw.pop("focal", 1500.0), **kw)
+                             kw.pop("outliers", 0.0), kw.pop("width", 1920),
+                             kw.pop("height", 1080), kw.pop("focal", 1500.0), **kw)
 
 
 def test_same_seed_is_byte_identical(tmp_path):
@@ -39,7 +39,9 @@ def test_same_seed_is_byte_identical(tmp_path):
 
 def test_scenarios_produce_different_paths():
     centers = {}
-    for s in synth_v2.SCENARIOS:
+    # zoom and rack reuse the dolly camera path by design; they differ in focal length and
+    # point depths, which test_zoom_curve_varies_focal_length / test_rack_focus_* cover.
+    for s in ("dolly", "orbit", "handheld", "turnover"):
         project, truth = _generate(s, seed=1, frames=30, points=60)
         poses = truth["poses"]
         centers[s] = np.array([-synth_v0.quat_to_matrix(p["q"]).T @ np.array(p["t"])
