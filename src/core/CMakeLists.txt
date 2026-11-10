@@ -10,6 +10,7 @@ add_library(librecam_core STATIC
   gauge.cpp
   geometry.cpp
   lens/brown_conrady.cpp
+  lens/anamorphic.cpp
   lens/division.cpp
   lens/fisheye.cpp
   lens/rational.cpp
