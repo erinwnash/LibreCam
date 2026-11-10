@@ -25,6 +25,7 @@ add_executable(librecam_tests
   core/residuals_test.cpp
   core/solve_log_test.cpp
   core/solver_test.cpp
+  core/stage_schedule_test.cpp
   core/stmap_test.cpp
   core/version_test.cpp
   validate/solvers_test.cpp
