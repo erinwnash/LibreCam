@@ -28,6 +28,7 @@ namespace librecam {
 
 inline constexpr int kBrownConradyMinRadialOrder = 1;
 inline constexpr int kBrownConradyMaxRadialOrder = 6;
+inline constexpr int kBrownConradyDefaultOrder = 2;  ///< k1, k2, p1, p2
 
 /// Create a Brown-Conrady lens model with `radial_order` radial terms (k1..k_order) plus the
 /// two tangential terms p1, p2. Fails if `radial_order` is outside 1..6.

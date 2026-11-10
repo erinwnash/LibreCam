@@ -21,6 +21,7 @@
 namespace librecam {
 
 inline constexpr int kDivisionMinRadialOrder = 1;
+inline constexpr int kDivisionDefaultOrder = 2;
 inline constexpr int kDivisionMaxRadialOrder = 3;
 
 /// Create a division lens model with `radial_order` terms (k1..k_order). Fails if

@@ -10,6 +10,13 @@
 #include <utility>
 #include <vector>
 
+#include "lens/anamorphic.hpp"
+#include "lens/brown_conrady.hpp"
+#include "lens/division.hpp"
+#include "lens/fisheye.hpp"
+#include "lens/rational.hpp"
+#include "lens/tilt_shift.hpp"
+
 namespace librecam {
 
 std::vector<double> LensModel::default_parameters() const {
@@ -262,7 +269,52 @@ std::unique_ptr<CameraModel> make_camera_model_with_lens(std::shared_ptr<const L
 
 LensModelRegistry LensModelRegistry::with_builtins() {
   LensModelRegistry registry;
-  registry.register_model("identity", 1, []() { return make_identity_lens_model(); });
+
+  // Every built-in family is registered under its canonical string id at formulation version 1 so
+  // that a profile's model id resolves to a concrete model. Families with a variable order are
+  // registered at their default order; profiles of other orders are checked by `lens_profile`.
+  struct Entry {
+    const char* id;
+    LensModelRegistry::Factory factory;
+  };
+  std::vector<Entry> entries;
+  entries.push_back({.id = "identity", .factory = []() -> std::unique_ptr<LensModel> {
+                       return make_identity_lens_model();
+                     }});
+  entries.push_back({.id = "brown_conrady", .factory = []() -> std::unique_ptr<LensModel> {
+                       auto created = make_brown_conrady_lens_model(kBrownConradyDefaultOrder);
+                       return created.ok() ? std::move(created.value()) : nullptr;
+                     }});
+  entries.push_back({.id = "division", .factory = []() -> std::unique_ptr<LensModel> {
+                       auto created = make_division_lens_model(kDivisionDefaultOrder);
+                       return created.ok() ? std::move(created.value()) : nullptr;
+                     }});
+  entries.push_back({.id = "rational", .factory = []() -> std::unique_ptr<LensModel> {
+                       return make_rational_lens_model();
+                     }});
+  entries.push_back({.id = "anamorphic", .factory = []() -> std::unique_ptr<LensModel> {
+                       return make_anamorphic_lens_model();
+                     }});
+  entries.push_back({.id = "tilt_shift", .factory = []() -> std::unique_ptr<LensModel> {
+                       return make_tilt_shift_lens_model();
+                     }});
+  // One registration per fisheye base projection.
+  const std::array<std::pair<FisheyeBase, const char*>, 4> fisheyes = {
+      {{FisheyeBase::kEquidistant, "fisheye_equidistant"},
+       {FisheyeBase::kEquisolid, "fisheye_equisolid"},
+       {FisheyeBase::kStereographic, "fisheye_stereographic"},
+       {FisheyeBase::kOrthographic, "fisheye_orthographic"}}};
+  for (const auto& [base, id] : fisheyes) {
+    entries.push_back({.id = id, .factory = [base]() -> std::unique_ptr<LensModel> {
+                         return make_fisheye_lens_model(base);
+                       }});
+  }
+
+  for (Entry& entry : entries) {
+    // Ids are unique literals above, so registration cannot fail.
+    const Status status = registry.register_model(entry.id, 1, std::move(entry.factory));
+    (void)status;
+  }
   return registry;
 }
 

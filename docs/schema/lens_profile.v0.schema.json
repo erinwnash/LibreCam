@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://librecam.invalid/schema/lens_profile.v0.schema.json",
+  "title": "LibreCam lens profile v0",
+  "description": "Standalone versioned JSON file holding a lens model plus its parameters, covariance "
+                 "and provenance: where the parameter values came from.",
+  "type": "object",
+  "required": ["schema_version", "model", "parameters", "provenance"],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^0\\.[0-9]+$" },
+    "model": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "version": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "parameters": {
+      "type": "array",
+      "items": { "type": "number" }
+    },
+    "parameter_meta": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "unit"],
+        "properties": {
+          "name": { "type": "string" },
+          "unit": { "type": "string" },
+          "default_value": { "type": "number" },
+          "min_value": { "type": "number" },
+          "max_value": { "type": "number" },
+          "default_prior_sigma": { "type": "number" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "covariance": {
+      "type": "array",
+      "items": { "type": "array", "items": { "type": "number" } }
+    },
+    "provenance": { "enum": ["measured", "community", "family", "generic", "solved", "estimated"] }
+  },
+  "additionalProperties": true
+}

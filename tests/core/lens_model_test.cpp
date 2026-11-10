@@ -9,6 +9,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 using Catch::Approx;
@@ -302,14 +303,20 @@ TEST_CASE("registry resolves versioned models by id and rejects invalid registra
   CHECK_FALSE(registry.create("cubic_radial_shift@invalid").ok());
   CHECK_FALSE(registry.create("nonexistent").ok());
 
+  // The built-in families plus the two cubic_radial_shift versions registered above, sorted by
+  // (id, version).
   const auto entries = registry.entries();
-  REQUIRE(entries.size() == 3);
-  CHECK(entries[0].id == "cubic_radial_shift");
-  CHECK(entries[0].version == 1);
-  CHECK(entries[1].id == "cubic_radial_shift");
-  CHECK(entries[1].version == 2);
-  CHECK(entries[2].id == "identity");
-  CHECK(entries[2].version == 1);
+  REQUIRE(entries.size() == LensModelRegistry::with_builtins().entries().size() + 2);
+  CHECK(std::ranges::is_sorted(entries, [](const auto& l, const auto& r) {
+    return std::tie(l.id, l.version) < std::tie(r.id, r.version);
+  }));
+  const auto cubic =
+      std::ranges::find_if(entries, [](const auto& e) { return e.id == "cubic_radial_shift"; });
+  REQUIRE(cubic != entries.end());
+  CHECK(cubic->version == 1);
+  CHECK((cubic + 1)->id == "cubic_radial_shift");
+  CHECK((cubic + 1)->version == 2);
+  CHECK(registry.contains("identity", 1));
 }
 
 TEST_CASE("pixel conversion lives in the camera model while lens model stays normalised",
