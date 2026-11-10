@@ -1,0 +1,115 @@
+#pragma once
+
+#include <array>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "librecam/geometry.hpp"
+#include "librecam/result.hpp"
+
+namespace librecam {
+
+/// State of a tracker on one frame.
+///
+/// Anchors are frames the user decided: kStart, kUserKey and kEnd. The tracking engine never
+/// writes to an anchor. The other states are results the engine wrote between anchors.
+///
+///   (no sample) --set_start-----> kStart      first frame of the tracker; nothing earlier is kept
+///   (no sample) --set_key-------> kUserKey    a position the user placed or corrected
+///   (no sample) --set_end-------> kEnd        last frame; nothing later is kept
+///   (no sample) --set_tracked---> kTracked    matched by the engine
+///   (no sample) --set_interpolated-> kInterpolated   filled in between two good frames
+///   kTracked / kInterpolated --invalidate, or a neighbouring anchor edited--> kInvalid
+///   kInvalid --set_tracked / set_interpolated--> kTracked / kInterpolated  (tracked again)
+///   any non-anchor --set_key--> kUserKey      the user took the frame over
+///   kUserKey --remove_key--> (no sample)
+///
+/// Editing an anchor (placing, moving or removing it) invalidates the engine results between
+/// the anchor before it and the anchor after it, and nothing beyond: results on the far side of
+/// either neighbouring anchor were pinned by that anchor and stay valid.
+enum class TrackerState { kStart, kUserKey, kTracked, kInterpolated, kInvalid, kEnd };
+
+const char* to_string(TrackerState state);
+
+struct TrackerSample {
+  Vec2 position = Vec2::Zero();  ///< Pattern centre, pixels. Kept as a hint when invalid.
+  TrackerState state = TrackerState::kInvalid;
+};
+
+/// Axis-aligned rectangle centred on the tracker position, pixels.
+struct TrackerRegion {
+  double half_width = 0.0;
+  double half_height = 0.0;
+};
+
+/// Inclusive frame range.
+struct FrameRange {
+  int first = 0;
+  int last = 0;
+};
+
+/// Per-tracker channel mix producing the single-channel image the matcher sees.
+struct ChannelFilter {
+  std::array<double, 3> rgb_weights = {0.2126, 0.7152, 0.0722};
+};
+
+class Tracker {
+ public:
+  int id = 0;
+  std::string name;
+  TrackerRegion pattern{.half_width = 8.0, .half_height = 8.0};
+  TrackerRegion search{.half_width = 32.0, .half_height = 32.0};
+  ChannelFilter channel;
+
+  // --- User edits (anchors). Each invalidates only the neighbouring engine results. ---
+
+  /// Make `frame` the first frame: samples before it are dropped.
+  void set_start(int frame, const Vec2& position);
+  /// Make `frame` the last frame: samples after it are dropped.
+  void set_end(int frame, const Vec2& position);
+  /// Place or move a key. On the start or end frame the position moves and the role stays.
+  void set_key(int frame, const Vec2& position);
+  /// Remove a user key (not a start or end). False when the frame holds none.
+  bool remove_key(int frame);
+
+  // --- Engine results. False (and no change) on an anchor or outside start..end. ---
+
+  bool set_tracked(int frame, const Vec2& position);
+  bool set_interpolated(int frame, const Vec2& position);
+  /// Mark an engine result invalid, keeping its position. False when the frame has none.
+  bool invalidate(int frame);
+
+  // --- Enable / disable ranges: disabled frames keep their samples but are not used. ---
+
+  void disable(FrameRange range);
+  void enable(FrameRange range);
+  [[nodiscard]] bool is_enabled(int frame) const;
+  /// Disabled ranges, sorted, merged, non-overlapping.
+  [[nodiscard]] const std::vector<FrameRange>& disabled() const {
+    return disabled_;
+  }
+
+  // --- Queries. ---
+
+  [[nodiscard]] std::optional<TrackerSample> sample(int frame) const;
+  [[nodiscard]] const std::map<int, TrackerSample>& samples() const {
+    return samples_;
+  }
+  /// True when the frame holds a position a solve may use: any state but invalid, and enabled.
+  [[nodiscard]] bool usable(int frame) const;
+
+  [[nodiscard]] nlohmann::json to_json() const;
+  [[nodiscard]] static Result<Tracker> from_json(const nlohmann::json& json);
+
+ private:
+  void invalidate_around(int frame);
+  bool set_result(int frame, const Vec2& position, TrackerState state);
+
+  std::map<int, TrackerSample> samples_;
+  std::vector<FrameRange> disabled_;
+};
+
+}  // namespace librecam

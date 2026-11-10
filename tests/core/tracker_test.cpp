@@ -1,0 +1,188 @@
+#include "librecam/tracker.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <string>
+
+#include "librecam/project.hpp"
+
+using Catch::Matchers::ContainsSubstring;
+using librecam::FrameRange;
+using librecam::Tracker;
+using librecam::TrackerState;
+using librecam::Vec2;
+
+namespace {
+
+// Start at 0, key at 10, end at 20, engine results on every other frame.
+Tracker make_tracked() {
+  Tracker t;
+  t.id = 7;
+  t.name = "corner";
+  t.set_start(0, Vec2(100.0, 50.0));
+  t.set_key(10, Vec2(110.0, 55.0));
+  t.set_end(20, Vec2(120.0, 60.0));
+  for (int f = 1; f < 20; ++f) {
+    if (f != 10) {
+      REQUIRE(t.set_tracked(f, Vec2(100.0 + f, 50.0 + 0.5 * f)));
+    }
+  }
+  return t;
+}
+
+TrackerState state_at(const Tracker& t, int frame) {
+  const auto s = t.sample(frame);
+  REQUIRE(s.has_value());
+  return s.value_or(librecam::TrackerSample{}).state;
+}
+
+Vec2 position_at(const Tracker& t, int frame) {
+  const auto s = t.sample(frame);
+  REQUIRE(s.has_value());
+  return s.value_or(librecam::TrackerSample{}).position;
+}
+
+}  // namespace
+
+TEST_CASE("tracker: anchors are never overwritten by engine results", "[core][tracker]") {
+  Tracker t = make_tracked();
+  CHECK(state_at(t, 0) == TrackerState::kStart);
+  CHECK(state_at(t, 10) == TrackerState::kUserKey);
+  CHECK(state_at(t, 20) == TrackerState::kEnd);
+  CHECK_FALSE(t.set_tracked(10, Vec2(0.0, 0.0)));
+  CHECK_FALSE(t.set_interpolated(0, Vec2(0.0, 0.0)));
+  CHECK_FALSE(t.invalidate(20));
+  CHECK_FALSE(t.set_tracked(-1, Vec2(0.0, 0.0)));
+  CHECK_FALSE(t.set_tracked(21, Vec2(0.0, 0.0)));
+  CHECK(position_at(t, 10).x() == 110.0);
+}
+
+TEST_CASE("tracker: editing a key invalidates only the neighbouring tracked frames",
+          "[core][tracker]") {
+  Tracker t = make_tracked();
+  REQUIRE(t.set_interpolated(15, Vec2(115.0, 57.5)));
+
+  // A new key at 5 sits between the start (0) and the key at 10.
+  t.set_key(5, Vec2(105.5, 52.0));
+  CHECK(state_at(t, 5) == TrackerState::kUserKey);
+  for (int f = 1; f < 10; ++f) {
+    if (f != 5) {
+      CHECK(state_at(t, f) == TrackerState::kInvalid);
+    }
+  }
+  for (int f = 11; f < 20; ++f) {
+    CHECK(state_at(t, f) != TrackerState::kInvalid);
+  }
+  CHECK(state_at(t, 15) == TrackerState::kInterpolated);
+  CHECK(position_at(t, 3).x() == 103.0);  // Position kept as a hint.
+
+  // Moving the key at 10 reaches back to 5 and forward to the end, no further.
+  REQUIRE(t.set_tracked(3, Vec2(103.0, 51.5)));
+  t.set_key(10, Vec2(111.0, 55.0));
+  CHECK(state_at(t, 3) == TrackerState::kTracked);
+  CHECK(state_at(t, 7) == TrackerState::kInvalid);
+  CHECK(state_at(t, 15) == TrackerState::kInvalid);
+
+  // Tracking again clears the invalid state; removing a key invalidates across the gap it left.
+  REQUIRE(t.set_tracked(7, Vec2(107.0, 53.5)));
+  CHECK(state_at(t, 7) == TrackerState::kTracked);
+  CHECK(t.remove_key(5));
+  CHECK_FALSE(t.sample(5).has_value());
+  CHECK(state_at(t, 3) == TrackerState::kInvalid);
+  CHECK(state_at(t, 7) == TrackerState::kInvalid);
+  CHECK_FALSE(t.remove_key(0));
+}
+
+TEST_CASE("tracker: start and end bound the tracker and keep their role when moved",
+          "[core][tracker]") {
+  Tracker t = make_tracked();
+  t.set_key(0, Vec2(101.0, 50.0));
+  CHECK(state_at(t, 0) == TrackerState::kStart);
+  t.set_start(4, Vec2(104.0, 52.0));
+  CHECK_FALSE(t.sample(2).has_value());
+  CHECK(state_at(t, 4) == TrackerState::kStart);
+  t.set_end(12, Vec2(112.0, 56.0));
+  CHECK_FALSE(t.sample(20).has_value());
+  CHECK(state_at(t, 12) == TrackerState::kEnd);
+  CHECK(t.samples().rbegin()->first == 12);
+}
+
+TEST_CASE("tracker: disabled ranges merge, split and gate use", "[core][tracker]") {
+  Tracker t = make_tracked();
+  t.disable(FrameRange{.first = 3, .last = 5});
+  t.disable(FrameRange{.first = 6, .last = 8});
+  t.disable(FrameRange{.first = 15, .last = 16});
+  REQUIRE(t.disabled().size() == 2);
+  CHECK(t.disabled().front().first == 3);
+  CHECK(t.disabled().front().last == 8);
+  CHECK_FALSE(t.is_enabled(4));
+  CHECK_FALSE(t.usable(4));
+  CHECK(t.usable(9));
+  t.enable(FrameRange{.first = 5, .last = 6});
+  REQUIRE(t.disabled().size() == 3);
+  CHECK(t.is_enabled(5));
+  CHECK_FALSE(t.is_enabled(7));
+
+  REQUIRE(t.invalidate(9));
+  const librecam::Track track = librecam::to_track(t);
+  CHECK(track.id == 7);
+  // 21 samples, minus 3,4,7,8,15,16 disabled, minus 9 invalid.
+  CHECK(track.observations.size() == 14);
+}
+
+TEST_CASE("tracker: round trips through the project file at schema v1", "[core][tracker]") {
+  Tracker t = make_tracked();
+  t.pattern = {.half_width = 6.0, .half_height = 9.0};
+  t.search = {.half_width = 40.0, .half_height = 24.0};
+  t.channel.rgb_weights = {0.0, 1.0, 0.0};
+  t.disable(FrameRange{.first = 2, .last = 3});
+  REQUIRE(t.invalidate(13));
+
+  librecam::Project p;
+  p.camera.image_width = 1920;
+  p.camera.image_height = 1080;
+  p.trackers.push_back(t);
+  const std::string text = librecam::serialize_project(p);
+  CHECK_THAT(text, ContainsSubstring("\"schema_version\": \"1.0\""));
+
+  const auto back = librecam::parse_project(text);
+  REQUIRE(back.ok());
+  REQUIRE(back.value().trackers.size() == 1);
+  const Tracker& r = back.value().trackers.front();
+  CHECK(r.id == 7);
+  CHECK(r.name == "corner");
+  CHECK(r.pattern.half_height == 9.0);
+  CHECK(r.search.half_width == 40.0);
+  CHECK(r.channel.rgb_weights.at(1) == 1.0);
+  REQUIRE(r.disabled().size() == 1);
+  CHECK(r.disabled().front().last == 3);
+  REQUIRE(r.samples().size() == t.samples().size());
+  for (const auto& [frame, s] : t.samples()) {
+    CHECK(state_at(r, frame) == s.state);
+    CHECK(position_at(r, frame) == s.position);
+  }
+  CHECK(librecam::serialize_project(back.value()) == text);
+}
+
+TEST_CASE("tracker: a v0 project migrates to v1 without trackers", "[core][tracker]") {
+  const auto r = librecam::parse_project(
+      R"({"schema_version": "0.1",
+          "camera": {"image_width": 640, "image_height": 480, "fx": 500.0, "fy": 500.0,
+                     "cx": 320.0, "cy": 240.0, "source": "estimated"},
+          "tracks": [{"id": 1, "obs": [[0, 10.0, 20.0]]}]})");
+  REQUIRE(r.ok());
+  CHECK(r.value().trackers.empty());
+  REQUIRE(r.value().tracks.size() == 1);
+  CHECK_THAT(librecam::serialize_project(r.value()),
+             ContainsSubstring("\"schema_version\": \"1.0\""));
+}
+
+TEST_CASE("tracker: malformed tracker JSON is rejected clearly", "[core][tracker]") {
+  const auto r = librecam::parse_project(
+      R"({"schema_version": "1.0",
+          "camera": {"image_width": 640, "image_height": 480, "fx": 500.0, "fy": 500.0,
+                     "cx": 320.0, "cy": 240.0, "source": "known"},
+          "trackers": [{"id": 1, "samples": [[0, 1.0, 2.0, "wobbly"]]}]})");
+  REQUIRE_FALSE(r.ok());
+  CHECK_THAT(r.error().message, ContainsSubstring("wobbly"));
+}

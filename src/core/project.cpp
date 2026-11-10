@@ -73,8 +73,9 @@ Result<Project> parse_project(std::string_view json_text) {
   if (major_ec != std::errc() || major < 0) {
     return fail("project schema_version \"" + version + "\" is not of the form MAJOR.MINOR");
   }
-  if (major != kProjectSchemaMajor) {
+  if (major < kProjectSchemaOldestMajor || major > kProjectSchemaMajor) {
     return fail("unsupported project schema_version " + version + " (this build reads " +
+                std::to_string(kProjectSchemaOldestMajor) + ".x to " +
                 std::to_string(kProjectSchemaMajor) + ".x)");
   }
   if (!j.contains("camera") || !j["camera"].is_object()) {
@@ -134,8 +135,16 @@ Result<Project> parse_project(std::string_view json_text) {
       }
       p.priors = std::move(priors.value());
     }
-    p.extra = take_unknown(
-        j, {"schema_version", "camera", "poses", "tracks", "points", "provenance", "priors"});
+    // Schema v0 has no trackers: a v0 file migrates to a project without any.
+    for (const json& jt : j.value("trackers", json::array())) {
+      Result<Tracker> tracker = Tracker::from_json(jt);
+      if (!tracker.ok()) {
+        return fail("project " + tracker.error().message);
+      }
+      p.trackers.push_back(std::move(tracker.value()));
+    }
+    p.extra = take_unknown(j, {"schema_version", "camera", "poses", "tracks", "trackers", "points",
+                               "provenance", "priors"});
   } catch (const json::exception& e) {
     return fail(std::string("project file is malformed: ") + e.what());
   }
@@ -176,6 +185,12 @@ std::string serialize_project(const Project& p) {
   }
   j["tracks"] = tracks;
 
+  json trackers = json::array();
+  for (const Tracker& tracker : p.trackers) {
+    trackers.push_back(tracker.to_json());
+  }
+  j["trackers"] = trackers;
+
   json points = json::array();
   for (const PointEntry& pt : p.points) {
     points.push_back(
@@ -187,6 +202,17 @@ std::string serialize_project(const Project& p) {
     j["priors"] = priors_to_json(p.priors);
   }
   return j.dump(2);
+}
+
+Track to_track(const Tracker& tracker) {
+  Track track;
+  track.id = tracker.id;
+  for (const auto& [frame, sample] : tracker.samples()) {
+    if (tracker.usable(frame)) {
+      track.observations.push_back(Observation{frame, sample.position});
+    }
+  }
+  return track;
 }
 
 Result<Project> load_project(const std::filesystem::path& path) {

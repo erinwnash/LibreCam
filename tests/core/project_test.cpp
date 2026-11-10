@@ -66,17 +66,17 @@ TEST_CASE("project round trips through JSON text", "[core][project]") {
 }
 
 TEST_CASE("unknown major schema version is rejected clearly", "[core][project]") {
-  const auto r = parse_project(R"({"schema_version": "1.0", "camera": {}})");
+  const auto r = parse_project(R"({"schema_version": "2.0", "camera": {}})");
   REQUIRE_FALSE(r.ok());
   CHECK_THAT(r.error().message, ContainsSubstring("unsupported"));
-  CHECK_THAT(r.error().message, ContainsSubstring("1.0"));
+  CHECK_THAT(r.error().message, ContainsSubstring("2.0"));
 }
 
 TEST_CASE("newer minor version of a known major still loads", "[core][project]") {
   Project p = make_project();
   std::string text = serialize_project(p);
   nlohmann::json j = nlohmann::json::parse(text);
-  j["schema_version"] = "0.99";
+  j["schema_version"] = "1.99";
   const auto r = parse_project(j.dump());
   CHECK(r.ok());
 }

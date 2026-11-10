@@ -41,6 +41,7 @@ add_library(librecam_core STATIC
   solver.cpp
   squeeze_detect.cpp
   staging.cpp
+  tracker.cpp
   version.cpp
   stmap.cpp
   ../calib/pool.cpp

@@ -9,6 +9,7 @@
 #include "librecam/geometry.hpp"
 #include "librecam/prior.hpp"
 #include "librecam/result.hpp"
+#include "librecam/tracker.hpp"
 
 namespace librecam {
 
@@ -48,11 +49,15 @@ struct PointEntry {
   Vec3 position = Vec3::Zero();
 };
 
-/// Project file model, schema v0.x. See docs/schema/project.v0.schema.json.
+/// Project file model, schema v1.x. See docs/schema/project.v1.schema.json. Files of schema v0.x
+/// (docs/schema/project.v0.schema.json) are read as well: v1 only adds `trackers`, so a v0 file
+/// migrates to a v1 project without trackers and is written back as v1.
 struct Project {
   CameraDef camera;
   std::vector<FramePose> poses;
   std::vector<Track> tracks;
+  /// Editable trackers (schema v1). `tracks` stays the plain observation list solvers read.
+  std::vector<Tracker> trackers;
   std::vector<PointEntry> points;
   nlohmann::json provenance = nlohmann::json::object();
   /// Named soft priors on parameter blocks, e.g. "focal_length_px". See `librecam/prior.hpp`.
@@ -60,8 +65,13 @@ struct Project {
   nlohmann::json extra = nlohmann::json::object();  ///< Unknown top-level fields.
 };
 
-inline constexpr int kProjectSchemaMajor = 0;
-inline constexpr int kProjectSchemaMinor = 1;
+inline constexpr int kProjectSchemaMajor = 1;
+inline constexpr int kProjectSchemaMinor = 0;
+/// Oldest major this build still reads (and migrates on load).
+inline constexpr int kProjectSchemaOldestMajor = 0;
+
+/// Observations of the frames a solve may use (not invalid, not disabled), as a plain track.
+[[nodiscard]] Track to_track(const Tracker& tracker);
 
 Result<Project> parse_project(std::string_view json_text);
 std::string serialize_project(const Project& project);

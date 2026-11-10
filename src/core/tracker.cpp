@@ -1,0 +1,280 @@
+#include "librecam/tracker.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <iterator>
+#include <utility>
+
+namespace librecam {
+
+namespace {
+
+using nlohmann::json;
+
+constexpr std::array<TrackerState, 6> kStates = {
+    TrackerState::kStart,        TrackerState::kUserKey, TrackerState::kTracked,
+    TrackerState::kInterpolated, TrackerState::kInvalid, TrackerState::kEnd};
+
+bool is_anchor(TrackerState state) {
+  return state == TrackerState::kStart || state == TrackerState::kUserKey ||
+         state == TrackerState::kEnd;
+}
+
+Error fail(const std::string& message) {
+  return Error{"tracker: " + message};
+}
+
+json region_to_json(const TrackerRegion& region) {
+  return {{"half_width", region.half_width}, {"half_height", region.half_height}};
+}
+
+bool region_from_json(const json& j, TrackerRegion& out) {
+  if (!j.is_object() || !j.contains("half_width") || !j.contains("half_height") ||
+      !j["half_width"].is_number() || !j["half_height"].is_number()) {
+    return false;
+  }
+  out.half_width = j["half_width"].get<double>();
+  out.half_height = j["half_height"].get<double>();
+  return out.half_width > 0.0 && out.half_height > 0.0;
+}
+
+}  // namespace
+
+const char* to_string(TrackerState state) {
+  switch (state) {
+    case TrackerState::kStart:
+      return "start";
+    case TrackerState::kUserKey:
+      return "key";
+    case TrackerState::kTracked:
+      return "tracked";
+    case TrackerState::kInterpolated:
+      return "interpolated";
+    case TrackerState::kInvalid:
+      return "invalid";
+    case TrackerState::kEnd:
+      return "end";
+  }
+  return "invalid";
+}
+
+void Tracker::invalidate_around(int frame) {
+  // Backwards to the previous anchor, forwards to the next one.
+  for (auto it = std::make_reverse_iterator(samples_.lower_bound(frame));
+       it != samples_.rend() && !is_anchor(it->second.state); ++it) {
+    it->second.state = TrackerState::kInvalid;
+  }
+  for (auto it = samples_.upper_bound(frame); it != samples_.end() && !is_anchor(it->second.state);
+       ++it) {
+    it->second.state = TrackerState::kInvalid;
+  }
+}
+
+void Tracker::set_start(int frame, const Vec2& position) {
+  samples_.erase(samples_.begin(), samples_.lower_bound(frame));
+  for (auto& [f, s] : samples_) {
+    if (s.state == TrackerState::kStart) {
+      s.state = TrackerState::kUserKey;  // Only one start.
+    }
+  }
+  samples_[frame] = TrackerSample{.position = position, .state = TrackerState::kStart};
+  invalidate_around(frame);
+}
+
+void Tracker::set_end(int frame, const Vec2& position) {
+  samples_.erase(samples_.upper_bound(frame), samples_.end());
+  for (auto& [f, s] : samples_) {
+    if (s.state == TrackerState::kEnd) {
+      s.state = TrackerState::kUserKey;  // Only one end.
+    }
+  }
+  samples_[frame] = TrackerSample{.position = position, .state = TrackerState::kEnd};
+  invalidate_around(frame);
+}
+
+void Tracker::set_key(int frame, const Vec2& position) {
+  const auto it = samples_.find(frame);
+  const bool boundary = it != samples_.end() && (it->second.state == TrackerState::kStart ||
+                                                 it->second.state == TrackerState::kEnd);
+  const TrackerState state = boundary ? it->second.state : TrackerState::kUserKey;
+  samples_[frame] = TrackerSample{.position = position, .state = state};
+  invalidate_around(frame);
+}
+
+bool Tracker::remove_key(int frame) {
+  const auto it = samples_.find(frame);
+  if (it == samples_.end() || it->second.state != TrackerState::kUserKey) {
+    return false;
+  }
+  samples_.erase(it);
+  invalidate_around(frame);
+  return true;
+}
+
+bool Tracker::set_result(int frame, const Vec2& position, TrackerState state) {
+  if (!samples_.empty()) {
+    const auto& [first_frame, first] = *samples_.begin();
+    const auto& [last_frame, last] = *samples_.rbegin();
+    if ((first.state == TrackerState::kStart && frame < first_frame) ||
+        (last.state == TrackerState::kEnd && frame > last_frame)) {
+      return false;
+    }
+  }
+  const auto it = samples_.find(frame);
+  if (it != samples_.end() && is_anchor(it->second.state)) {
+    return false;
+  }
+  samples_[frame] = TrackerSample{.position = position, .state = state};
+  return true;
+}
+
+bool Tracker::set_tracked(int frame, const Vec2& position) {
+  return set_result(frame, position, TrackerState::kTracked);
+}
+
+bool Tracker::set_interpolated(int frame, const Vec2& position) {
+  return set_result(frame, position, TrackerState::kInterpolated);
+}
+
+bool Tracker::invalidate(int frame) {
+  const auto it = samples_.find(frame);
+  if (it == samples_.end() || is_anchor(it->second.state)) {
+    return false;
+  }
+  it->second.state = TrackerState::kInvalid;
+  return true;
+}
+
+void Tracker::disable(FrameRange range) {
+  if (range.last < range.first) {
+    return;
+  }
+  disabled_.push_back(range);
+  std::sort(disabled_.begin(), disabled_.end(),
+            [](const FrameRange& a, const FrameRange& b) { return a.first < b.first; });
+  std::vector<FrameRange> merged;
+  for (const FrameRange& r : disabled_) {
+    if (!merged.empty() && r.first <= merged.back().last + 1) {
+      merged.back().last = std::max(merged.back().last, r.last);
+    } else {
+      merged.push_back(r);
+    }
+  }
+  disabled_ = std::move(merged);
+}
+
+void Tracker::enable(FrameRange range) {
+  if (range.last < range.first) {
+    return;
+  }
+  std::vector<FrameRange> kept;
+  for (const FrameRange& r : disabled_) {
+    if (r.last < range.first || r.first > range.last) {
+      kept.push_back(r);
+      continue;
+    }
+    if (r.first < range.first) {
+      kept.push_back(FrameRange{.first = r.first, .last = range.first - 1});
+    }
+    if (r.last > range.last) {
+      kept.push_back(FrameRange{.first = range.last + 1, .last = r.last});
+    }
+  }
+  disabled_ = std::move(kept);
+}
+
+bool Tracker::is_enabled(int frame) const {
+  return std::none_of(disabled_.begin(), disabled_.end(),
+                      [frame](const FrameRange& r) { return frame >= r.first && frame <= r.last; });
+}
+
+std::optional<TrackerSample> Tracker::sample(int frame) const {
+  const auto it = samples_.find(frame);
+  if (it == samples_.end()) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
+bool Tracker::usable(int frame) const {
+  const auto it = samples_.find(frame);
+  return it != samples_.end() && it->second.state != TrackerState::kInvalid && is_enabled(frame);
+}
+
+json Tracker::to_json() const {
+  json samples = json::array();
+  for (const auto& [frame, s] : samples_) {
+    samples.push_back({frame, s.position.x(), s.position.y(), to_string(s.state)});
+  }
+  json disabled = json::array();
+  for (const FrameRange& r : disabled_) {
+    disabled.push_back({r.first, r.last});
+  }
+  return {{"id", id},
+          {"name", name},
+          {"pattern", region_to_json(pattern)},
+          {"search", region_to_json(search)},
+          {"channel", {{"rgb_weights", channel.rgb_weights}}},
+          {"disabled", std::move(disabled)},
+          {"samples", std::move(samples)}};
+}
+
+Result<Tracker> Tracker::from_json(const json& j) {
+  if (!j.is_object() || !j.contains("id") || !j["id"].is_number_integer()) {
+    return fail("needs an integer id");
+  }
+  Tracker out;
+  out.id = j["id"].get<int>();
+  if (j.contains("name")) {
+    if (!j["name"].is_string()) {
+      return fail("name must be a string");
+    }
+    out.name = j["name"].get<std::string>();
+  }
+  if ((j.contains("pattern") && !region_from_json(j["pattern"], out.pattern)) ||
+      (j.contains("search") && !region_from_json(j["search"], out.search))) {
+    return fail("pattern and search need positive half_width and half_height");
+  }
+  if (j.contains("channel")) {
+    const json& channel = j["channel"];
+    if (!channel.is_object() || !channel.contains("rgb_weights") ||
+        !channel["rgb_weights"].is_array() || channel["rgb_weights"].size() != 3) {
+      return fail("channel needs rgb_weights of three numbers");
+    }
+    for (std::size_t i = 0; i < 3; ++i) {
+      if (!channel["rgb_weights"][i].is_number()) {
+        return fail("channel needs rgb_weights of three numbers");
+      }
+      out.channel.rgb_weights.at(i) = channel["rgb_weights"][i].get<double>();
+    }
+  }
+  for (const json& r : j.value("disabled", json::array())) {
+    if (!r.is_array() || r.size() != 2 || !r[0].is_number_integer() || !r[1].is_number_integer()) {
+      return fail("disabled ranges must be [first, last]");
+    }
+    out.disable(FrameRange{.first = r[0].get<int>(), .last = r[1].get<int>()});
+  }
+  for (const json& s : j.value("samples", json::array())) {
+    if (!s.is_array() || s.size() != 4 || !s[0].is_number_integer() || !s[1].is_number() ||
+        !s[2].is_number() || !s[3].is_string()) {
+      return fail("samples must be [frame, u, v, state]");
+    }
+    const std::string text = s[3].get<std::string>();
+    const auto* const state =
+        std::find_if(kStates.begin(), kStates.end(),
+                     [&](TrackerState candidate) { return text == to_string(candidate); });
+    if (state == kStates.end()) {
+      return fail("unknown sample state \"" + text + "\"");
+    }
+    const Vec2 position(s[1].get<double>(), s[2].get<double>());
+    if (!std::isfinite(position.x()) || !std::isfinite(position.y())) {
+      return fail("sample positions must be finite");
+    }
+    // Stored as written: loading must not replay edits and invalidate anything.
+    out.samples_[s[0].get<int>()] = TrackerSample{.position = position, .state = *state};
+  }
+  return out;
+}
+
+}  // namespace librecam
