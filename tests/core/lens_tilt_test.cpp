@@ -182,7 +182,11 @@ TEST_CASE("lens_tilt: composed Jacobians equal the chain rule of the components"
   }
 }
 
-TEST_CASE("lens_tilt: composed models pass the conformance suite", "[core][lens_tilt]") {
+// [slow]: families x tilt/shift stages x parameter sets, each with finite-difference Jacobian and
+// round-trip sweeps. Minutes in Debug; excluded from the default ctest presets (see
+// CMakePresets.json), run with `ctest --preset linux-slow` before sprint gates and in the Windows
+// sweep.
+TEST_CASE("lens_tilt: composed models pass the conformance suite", "[core][lens_tilt][slow]") {
   SECTION("brown-conrady") {
     const auto model = compose(brown(3));
     for (const auto& stage : kStages) {
@@ -220,7 +224,7 @@ TEST_CASE("lens_tilt: composed models pass the conformance suite", "[core][lens_
   }
 }
 
-TEST_CASE("lens_tilt: composition nests", "[core][lens_tilt]") {
+TEST_CASE("lens_tilt: composition nests", "[core][lens_tilt][slow]") {
   const std::shared_ptr<const LensModel> inner_shared(compose(brown(1)));
   auto outer = make_composed_lens_model(shared_stage(), inner_shared);
   REQUIRE(outer.ok());

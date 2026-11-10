@@ -132,7 +132,8 @@ TEST_CASE("lens_fisheye: ray interface round-trips beyond 180 degrees", "[core][
     const auto model = make_fisheye_lens_model(base);
     const ValidityDomain dom = model->validity_domain(p.data());
     REQUIRE(dom.supports_fov_beyond_180());
-    for (const double theta : {0.3, 1.2, 0.5 * kPi, 0.5 * (kPi + dom.max_angle_rad)}) {
+    // Interior angles, including one past 90 degrees and one close to the limit of this base.
+    for (const double theta : {0.3, 1.2, 0.5 * kPi, 0.5 * (0.5 * kPi + dom.max_angle_rad)}) {
       const Vec3 ray(std::sin(theta) * 0.6, std::sin(theta) * 0.8, std::cos(theta));
       Vec2 d = Vec2::Zero();
       INFO(model->id() << " theta " << theta);
@@ -142,9 +143,13 @@ TEST_CASE("lens_fisheye: ray interface round-trips beyond 180 degrees", "[core][
       CHECK((back - ray).norm() < 1e-9);
     }
     // Beyond the validity limit and degenerate rays are rejected.
+    // A ray cannot be more than pi from the axis, so there is nothing beyond the limit to reject
+    // for bases whose valid range is the whole sphere (the angle would just wrap around).
     const double over = dom.max_angle_rad + 0.05;
     Vec2 d = Vec2::Zero();
-    CHECK_FALSE(model->project_ray(p.data(), Vec3(std::sin(over), 0.0, std::cos(over)), d));
+    if (over < kPi) {
+      CHECK_FALSE(model->project_ray(p.data(), Vec3(std::sin(over), 0.0, std::cos(over)), d));
+    }
     CHECK_FALSE(model->project_ray(p.data(), Vec3::Zero(), d));
     CHECK_FALSE(model->project_ray(p.data(), Vec3(0.0, 0.0, -1.0), d));
     REQUIRE(model->project_ray(p.data(), Vec3(0.0, 0.0, 2.0), d));

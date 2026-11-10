@@ -29,4 +29,5 @@ target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${
 target_link_libraries(librecam_tests PRIVATE librecam::core librecam_validate_lib Catch2::Catch2WithMain)
 
 include(Catch)
-catch_discover_tests(librecam_tests)
+# Catch tags become CTest labels; tests tagged [slow] are excluded by the default test presets.
+catch_discover_tests(librecam_tests ADD_TAGS_AS_LABELS)

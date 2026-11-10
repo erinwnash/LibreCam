@@ -49,23 +49,42 @@
       "name": "windows-debug",
       "configurePreset": "windows-debug",
       "configuration": "Debug",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "slow" } }
     },
     {
       "name": "windows-release",
       "configurePreset": "windows-release",
       "configuration": "Release",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "slow" } }
     },
     {
       "name": "linux-debug",
       "configurePreset": "linux-debug",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "slow" } }
     },
     {
       "name": "linux-release",
       "configurePreset": "linux-release",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "slow" } }
+    },
+    {
+      "name": "linux-slow",
+      "configurePreset": "linux-release",
+      "output": { "outputOnFailure": true },
+      "filter": { "include": { "label": "slow" } },
+      "execution": { "timeout": 3600 }
+    },
+    {
+      "name": "windows-slow",
+      "configurePreset": "windows-release",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true },
+      "filter": { "include": { "label": "slow" } },
+      "execution": { "timeout": 3600 }
     }
   ]
 }
