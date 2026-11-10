@@ -9,6 +9,7 @@ add_library(librecam_core STATIC
   covariance.cpp
   gauge.cpp
   geometry.cpp
+  lens_block.cpp
   lens/brown_conrady.cpp
   lens/anamorphic.cpp
   lens/division.cpp

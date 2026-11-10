@@ -4,6 +4,7 @@
 #include <cmath>
 #include <memory>
 
+#include "librecam/lens_block.hpp"
 #include "librecam/param_state.hpp"
 #include "librecam/residuals.hpp"
 #include "solver_internal.hpp"
@@ -95,6 +96,10 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
   for (const Sophus::SE3d& c : input.cameras) {
     built->cameras.push_back(to_params(c));
   }
+  const std::shared_ptr<const LensModel> lm = input.lens.model ? input.lens.model : nullptr;
+  const int nLens =
+      lm ? lm->parameter_count() : static_cast<int>(input.lens.parameters.values.size());
+
   built->points = input.points;
   built->intrinsics = input.intrinsics.values;
 
@@ -102,6 +107,13 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
   problem_options.loss_function_ownership = ceres::TAKE_OWNERSHIP;
   built->problem = std::make_unique<ceres::Problem>(problem_options);
   ceres::Problem& problem = *built->problem;
+
+  // Distortion parameters belong to every reprojection of the shot.
+  if (nLens > 0) {
+    const std::vector<double>& lv = input.lens.parameters.values;
+    built->lens.assign(lv.begin(), lv.end());
+    problem.AddParameterBlock(built->lens.data(), nLens);
+  }
 
   for (CameraParams& c : built->cameras) {
     problem.AddParameterBlock(c.q, 4, new ceres::EigenQuaternionManifold);
@@ -111,9 +123,18 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
   for (const ProblemObservation& o : input.observations) {
     CameraParams& c = built->cameras[static_cast<std::size_t>(o.camera_index)];
     Vec3& x = built->points[static_cast<std::size_t>(o.point_index)];
-    built->reprojection_blocks.push_back(
-        problem.AddResidualBlock(ReprojectionCost::create(o.uv, o.weight), make_loss(options.loss),
-                                 c.q, c.t, x.data(), built->intrinsics.data()));
+    ceres::CostFunction* cost = nullptr;
+    if (nLens == 0 || !lm) {
+      cost = ReprojectionCost::create(o.uv, o.weight);
+    } else {
+      cost = LensReprojectionCost<nLens>::create(o.uv, o.weight, lm);
+    }
+    if (!cost) {
+      continue;
+    }
+    built->reprojection_blocks.push_back(problem.AddResidualBlock(
+        cost, make_loss(options.loss), c.q, c.t, x.data(), built->intrinsics.data(),
+        nLens > 0 ? built->lens.data() : nullptr));
   }
 
   // Gaussian priors on intrinsics ("fine adjust"): extra residuals, weighted by 1/sigma.
@@ -126,7 +147,12 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
     }
   }
   apply_gauge(problem, built->cameras, options.gauge);
-  apply_intrinsics_states(problem, built->intrinsics, input.intrinsics);
+  if (!built->intrinsics.empty()) {
+    apply_lens_states(problem, built->intrinsics.data(), input.intrinsics.states);
+  }
+  if (nLens > 0) {
+    apply_lens_states(problem, built->lens.data(), input.lens.parameters.states);
+  }
   return built;
 }
 
@@ -192,6 +218,12 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
   }
   out.problem.points = built->points;
   out.problem.intrinsics.values = built->intrinsics;
+  if (!built->lens.empty()) {
+    out.problem.lens.parameters.values = built->lens;
+    out.problem.lens.model = input.lens.model ? input.lens.model : nullptr;
+  } else {
+    out.problem.lens = LensBlock{};
+  }
 
   // Raw (loss-free) pixel residuals at the solution.
   ceres::Problem::EvaluateOptions eval;
@@ -229,6 +261,26 @@ Project apply_solution(const Project& base, const SolveOutput& output) {
   p.camera.cy = k[3];
   p.camera.source = ParamSource::kSolved;
   return p;
+}
+
+/// Undistort every observation of `src` using its attached lens family and return the equivalent
+/// shot that solves the pinhole reprojection residuals on the delivered undistorted plate.
+SolveProblem undistortTracks(const SolveProblem& src) {
+  SolveProblem out = src;
+  const std::vector<double>& iv = src.intrinsics.values;
+  const Intrinsics camera{.fx = iv[0], .fy = iv[1], .cx = iv[2], .cy = iv[3]};
+  for (ProblemObservation& o : out.observations) {
+    Vec2 norm = pixel_to_normalized(camera, Vec2{o.uv.x(), o.uv.y()});
+    Vec2 restored{};
+    const double* lp =
+        src.lens.parameters.values.empty() ? nullptr : src.lens.parameters.values.data();
+    if (src.lens.model && !src.lens.model->undistort(lp, norm, restored)) {
+      continue;
+    }
+    o.uv = normalized_to_pixel(camera, restored);
+  }
+  out.lens = LensBlock{};
+  return out;
 }
 
 }  // namespace librecam
