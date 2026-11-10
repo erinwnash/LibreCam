@@ -8,6 +8,7 @@ find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(yaml-cpp CONFIG REQUIRED)
 
 add_library(librecam_core STATIC
+  calib_profile.cpp
   camera_model.cpp
   covariance.cpp
   database.cpp
