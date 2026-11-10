@@ -8,6 +8,7 @@ find_package(OpenImageIO CONFIG REQUIRED)
 add_library(librecam_core STATIC
   camera_model.cpp
   covariance.cpp
+  focal_init.cpp
   gauge.cpp
   geometry.cpp
   identifiability.cpp
