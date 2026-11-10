@@ -14,6 +14,8 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | gflags | 2.3.0 (vcpkg, via glog) | BSD-3-Clause (verified) | https://github.com/gflags/gflags | glog dependency |
 | METIS / GKlib | 2025-07 (vcpkg, via Ceres) | Apache-2.0 (verified) | https://github.com/KarypisLab/METIS | Graph ordering used by Ceres sparse solvers |
 | PicoSHA2 | 1.0.1 (vcpkg) | MIT (verified in port metadata) | https://github.com/okdshin/PicoSHA2 | SHA-256 for solve-log input hashes (header-only) |
+| SQLite | 3.54.1 (vcpkg) | Public domain ("blessing", verified in port metadata); outside the named licence list but with no conditions at all | https://www.sqlite.org | Runtime cache of the sensor and lens databases |
+| yaml-cpp | 0.9.0 (vcpkg) | MIT (verified in port metadata) | https://github.com/jbeder/yaml-cpp | Reading the YAML sensor and lens records |
 | nanobind | 3.1.0 (PyPI, build-time only for the optional Python module) | BSD-3-Clause (verified in vcpkg port metadata) | https://github.com/wjakob/nanobind | C++/Python bindings |
 | OpenImageIO | vcpkg | BSD-3-Clause | https://github.com/OpenImageIO/oiio | 32-bit float EXR sample-to maps (undistort/redistort), any resolution plus overscan margin |
 | Vulkan-Headers | 1.4.357 (Khronos) | Apache-2.0 OR MIT | https://github.com/KhronosGroup/Vulkan-Headers | Vulkan compute API headers for spike 02C |

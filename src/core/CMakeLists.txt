@@ -4,10 +4,13 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Ceres CONFIG REQUIRED)
 find_path(PICOSHA2_INCLUDE_DIR picosha2.h REQUIRED)
 find_package(OpenImageIO CONFIG REQUIRED)
+find_package(unofficial-sqlite3 CONFIG REQUIRED)
+find_package(yaml-cpp CONFIG REQUIRED)
 
 add_library(librecam_core STATIC
   camera_model.cpp
   covariance.cpp
+  database.cpp
   filmback.cpp
   focal_init.cpp
   gauge.cpp
@@ -48,6 +51,7 @@ target_include_directories(librecam_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>
 )
 target_link_libraries(librecam_core PUBLIC Eigen3::Eigen Sophus::Sophus nlohmann_json::nlohmann_json Ceres::ceres OpenImageIO::OpenImageIO)
+target_link_libraries(librecam_core PRIVATE unofficial::sqlite3::sqlite3 yaml-cpp::yaml-cpp)
 target_include_directories(librecam_core PRIVATE ${PICOSHA2_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(librecam_core PUBLIC cxx_std_20)
 target_compile_definitions(librecam_core PRIVATE LIBRECAM_VERSION="${PROJECT_VERSION}")
