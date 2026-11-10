@@ -25,6 +25,7 @@ add_library(librecam_core STATIC
   loss.cpp
   metrics.cpp
   prior.cpp
+  prior_resolve.cpp
   problem.cpp
   provenance.cpp
   project.cpp

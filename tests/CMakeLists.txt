@@ -19,6 +19,7 @@ add_executable(librecam_tests
   core/metrics_test.cpp
   core/param_state_test.cpp
   core/prior_test.cpp
+  core/prior_resolve_test.cpp
   core/problem_test.cpp
   core/project_test.cpp
   core/residuals_test.cpp
