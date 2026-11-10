@@ -5,6 +5,7 @@ add_executable(librecam_tests
   core/covariance_test.cpp
   core/gauge_test.cpp
   core/geometry_test.cpp
+  core/lens_brown_test.cpp
   core/lens_model_test.cpp
   core/loss_test.cpp
   core/metrics_test.cpp
@@ -17,7 +18,7 @@ add_executable(librecam_tests
   core/version_test.cpp
   validate/solvers_test.cpp
 )
-target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(librecam_tests PRIVATE librecam::core librecam_validate_lib Catch2::Catch2WithMain)
 
 include(Catch)

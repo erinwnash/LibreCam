@@ -9,6 +9,7 @@ add_library(librecam_core STATIC
   covariance.cpp
   gauge.cpp
   geometry.cpp
+  lens/brown_conrady.cpp
   lens_model.cpp
   loss.cpp
   metrics.cpp
@@ -24,6 +25,6 @@ target_include_directories(librecam_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
 target_link_libraries(librecam_core PUBLIC Eigen3::Eigen Sophus::Sophus nlohmann_json::nlohmann_json Ceres::ceres)
-target_include_directories(librecam_core PRIVATE ${PICOSHA2_INCLUDE_DIR})
+target_include_directories(librecam_core PRIVATE ${PICOSHA2_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(librecam_core PUBLIC cxx_std_20)
 target_compile_definitions(librecam_core PRIVATE LIBRECAM_VERSION="${PROJECT_VERSION}")
