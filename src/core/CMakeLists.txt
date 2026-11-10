@@ -34,6 +34,7 @@ add_library(librecam_core STATIC
   project.cpp
   solve_log.cpp
   solver.cpp
+  line_constraint.cpp
   staging.cpp
   version.cpp
   stmap.cpp
