@@ -28,6 +28,23 @@ namespace detail {
 
 namespace {
 
+// Residual (fy / fx - 1) / sigma on the pinhole block [fx, fy, cx, cy].
+struct PixelAspectCost {
+  explicit PixelAspectCost(double sigma) : sigma_(sigma) {}
+
+  template <typename T>
+  bool operator()(const T* intrinsics, T* residual) const {
+    residual[0] = (intrinsics[1] / intrinsics[0] - T(1.0)) / T(sigma_);
+    return true;
+  }
+
+  static ceres::CostFunction* create(double sigma) {
+    return new ceres::AutoDiffCostFunction<PixelAspectCost, 1, 4>(new PixelAspectCost(sigma));
+  }
+
+  double sigma_;
+};
+
 // Hold individual intrinsics fixed: whole block constant, or a subset manifold.
 void apply_intrinsics_states(ceres::Problem& problem, std::vector<double>& intrinsics,
                              const ParamBlock& block) {
@@ -140,6 +157,10 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
           PriorCost::create<4>(static_cast<int>(i), st.prior_value, st.prior_sigma), nullptr,
           built->intrinsics.data());
     }
+  }
+  if (input.pixel_aspect_sigma > 0.0) {
+    problem.AddResidualBlock(PixelAspectCost::create(input.pixel_aspect_sigma), nullptr,
+                             built->intrinsics.data());
   }
   if (has_lens) {
     for (std::size_t i = 0; i < input.lens.parameters.states.size(); ++i) {

@@ -170,6 +170,7 @@ int run(int argc, char** argv) {
                       {"focal",
                        {{"truth_px", r.focal_truth_px},
                         {"estimate_px", r.focal_estimate_px},
+                        {"sigma_px", r.focal_sigma_px},
                         {"low_confidence", r.focal_low_confidence},
                         {"note", r.focal_note}}},
                       {"selected_model", r.selected_model},

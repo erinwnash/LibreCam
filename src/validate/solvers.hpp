@@ -68,6 +68,7 @@ struct UnknownLensResult {
   double rms_px = 0.0;
   double focal_truth_px = 0.0;
   double focal_estimate_px = 0.0;
+  double focal_sigma_px = 0.0;  ///< 1-sigma of the focal length from the covariance.
   bool focal_low_confidence = true;
   std::string focal_note;
   std::string selected_model;                ///< Candidate chosen by model selection.

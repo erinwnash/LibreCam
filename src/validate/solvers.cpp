@@ -283,8 +283,8 @@ Result<UnknownLensResult> run_unknown_lens(const SolverOptions& options, const P
   }
   start.camera.fx = focal_px;
   start.camera.fy = focal_px;
-  start.camera.cx = 0.5 * (width - 1.0);
-  start.camera.cy = 0.5 * (height - 1.0);
+  start.camera.cx = 0.5 * width;  // The generators put the centre at w/2.
+  start.camera.cy = 0.5 * height;
   start.camera.source = ParamSource::kEstimated;
   result.estimated = {"focal_length_px", "principal_point", "lens"};
 
@@ -298,8 +298,14 @@ Result<UnknownLensResult> run_unknown_lens(const SolverOptions& options, const P
   }
   SolveProblem sp = problem.value();
   sp.lens = make_lens_block(generic.value());
+  // Without data the sensible lens is a weakly distorting one: pull each term towards zero with the
+  // model's own default sigma, which tames the focal length / distortion trade-off under noise.
+  for (int i = 0; i < sp.lens.parameter_count(); ++i) {
+    sp.lens.set_prior(i, 0.0, sp.lens.model->parameter_meta(i).default_prior_sigma);
+  }
   sp.intrinsics.fix(2);
   sp.intrinsics.fix(3);
+  sp.pixel_aspect_sigma = 1e-3;  // Square pixels unless the data insist otherwise.
   const auto so_result = make_solver_options(options);
   if (!so_result.ok()) {
     return Error{so_result.error().message};
@@ -337,6 +343,10 @@ Result<UnknownLensResult> run_unknown_lens(const SolverOptions& options, const P
               truth.intrinsics, width, height, result.field_error_max_px,
               result.field_error_rms_px);
 
+  const auto cov = compute_covariance(out, so_result.value());
+  if (cov.ok()) {
+    result.focal_sigma_px = std::sqrt(std::max(0.0, cov.value().intrinsics(0, 0)));
+  }
   const auto ident = analyze_identifiability(out, so_result.value());
   if (ident.ok()) {
     result.median_parallax_deg = ident.value().median_parallax_deg;

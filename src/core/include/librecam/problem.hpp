@@ -34,6 +34,9 @@ struct SolveProblem {
   std::vector<Vec3> points;           ///< Initial world position per track.
   ParamBlock intrinsics;              ///< Pinhole [fx, fy, cx, cy] with parameter states.
   LensBlock lens;  ///< Lens distortion applied to the projection; null/empty model = ideal plate.
+  /// Soft square-pixel constraint: when positive, (fy / fx - 1) / sigma is a residual. Cameras with
+  /// unknown sensors are assumed to have square pixels; this keeps fx and fy from absorbing noise.
+  double pixel_aspect_sigma = 0.0;
   std::vector<ProblemObservation> observations;
   ObservationStats stats;
 };
