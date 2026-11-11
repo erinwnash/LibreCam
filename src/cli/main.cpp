@@ -1,8 +1,10 @@
 // librecam: command line interface.
 //
 //   librecam solve <project.json> -o <solved.json> [options]
+//   librecam track <images> -o <project.json> [options]     (see track_cmd.cpp)
+//   librecam run   <images> -o <project.json> [options]     track, clean and solve
 //
-// Options:
+// Options of solve:
 //   --loss none|huber|cauchy|tukey   robust loss (default none)
 //   --loss-scale PX                  loss scale in pixels (default 2)
 //   --max-iterations N               (default 100)
@@ -27,6 +29,9 @@
 #include "librecam/solver.hpp"
 #include "librecam/version.hpp"
 
+// track_cmd.cpp
+int run_track_command(const std::vector<std::string>& argv, bool solve);
+
 namespace {
 
 using nlohmann::json;
@@ -48,7 +53,9 @@ int usage(const std::string& message) {
   std::cerr
       << "usage: librecam solve <project.json> -o <solved.json> [--loss none|huber|cauchy|tukey]\n"
          "         [--loss-scale PX] [--max-iterations N] [--threads N] [--fix-intrinsics]\n"
-         "         [--log DIR]\n";
+         "         [--log DIR]\n"
+         "       librecam track <images> -o <project.json> [options]\n"
+         "       librecam run <images> -o <project.json> [options]\n";
   return kExitUsage;
 }
 
@@ -210,6 +217,10 @@ int run(int argc, char** argv) {
   }
   if (args[0] == "solve") {
     return run_solve(std::vector<std::string>(args.begin() + 1, args.end()));
+  }
+  if (args[0] == "track" || args[0] == "run") {
+    return run_track_command(std::vector<std::string>(args.begin() + 1, args.end()),
+                             args[0] == "run");
   }
   if (args[0] == "--version" || args[0] == "version") {
     std::cout << librecam::version() << "\n";

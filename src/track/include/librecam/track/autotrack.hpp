@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <map>
 #include <span>
 #include <vector>
@@ -51,6 +52,9 @@ struct AutotrackOptions {
   unsigned seed = 0;       ///< Orders equally strong candidates.
   DriverOptions tracking;  ///< How features are followed (direction is always forward).
   int first_id = 1;        ///< New trackers are numbered from here, skipping ids in use.
+  /// Called on the calling thread before each frame is processed: the frame, the frame count
+  /// and the trackers held so far.
+  std::function<void(int frame, int frame_count, int trackers)> progress;
 };
 
 struct AutotrackReport {

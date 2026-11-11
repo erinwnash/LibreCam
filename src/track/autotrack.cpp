@@ -305,6 +305,9 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
   int next_id = options.first_id;
 
   for (int frame = 0; frame < frame_count; ++frame) {
+    if (options.progress) {
+      options.progress(frame, frame_count, static_cast<int>(report.trackers.size()));
+    }
     for (std::size_t r = 0; r < options.regions.size(); ++r) {
       const AutotrackRegion& region = options.regions[r];
       const AutotrackSettings& settings = region.settings;
