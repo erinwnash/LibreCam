@@ -6,6 +6,7 @@ add_library(librecam_track STATIC
   marker.cpp
   quality.cpp
   template_update.cpp
+  error_gate.cpp
   zncc.cpp
 )
 add_library(librecam::track ALIAS librecam_track)

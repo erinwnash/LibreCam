@@ -104,6 +104,21 @@ class Tracker {
     return disabled_;
   }
 
+  // --- Manual range decisions held by a human and beating any proposal until the user clears them.
+  void force_disable(FrameRange range);
+  void force_enable(FrameRange range);
+  void clear_overrides();
+  /// Ranges a human decided must stay off no matter what a proposal claims there.
+  [[nodiscard]] const std::vector<FrameRange>& forced_disabled() const {
+    return forced_disabled_;
+  }
+  /// Ranges a human decided must stay usable no matter what a proposal leaves off.
+  [[nodiscard]] const std::vector<FrameRange>& forced_enabled() const {
+    return forced_enabled_;
+  }
+  [[nodiscard]] bool is_forced_disabled(int frame) const;
+  [[nodiscard]] bool is_forced_enabled(int frame) const;
+
   // --- Queries. ---
 
   [[nodiscard]] std::optional<TrackerSample> sample(int frame) const;
@@ -122,6 +137,10 @@ class Tracker {
 
   std::map<int, TrackerSample> samples_;
   std::vector<FrameRange> disabled_;
+  /// Ranges decided by a human and beating every proposal until cleared by hand.
+  std::vector<FrameRange> forced_disabled_;
+  /// Ranges decided usable again against the same proposals above.
+  std::vector<FrameRange> forced_enabled_;
 };
 
 }  // namespace librecam

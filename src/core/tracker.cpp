@@ -176,6 +176,62 @@ void Tracker::disable(FrameRange range) {
   disabled_ = std::move(merged);
 }
 
+// A decision kept by a human: the range stays off even though a proposal suggests leaving it open.
+void Tracker::force_disable(FrameRange range) {
+  if (range.last < range.first) {
+    return;
+  }
+  forced_disabled_.push_back(range);
+  std::sort(forced_disabled_.begin(), forced_disabled_.end(),
+            [](const FrameRange& a, const FrameRange& b) { return a.first < b.first; });
+  std::vector<FrameRange> merged;
+  for (const FrameRange& r : forced_disabled_) {
+    if (!merged.empty() && r.first <= merged.back().last + 1) {
+      merged.back().last = std::max(merged.back().last, r.last);
+    } else {
+      merged.push_back(r);
+    }
+  }
+  forced_disabled_ = std::move(merged);
+}
+
+// The mirror image of a force off: the range goes back to be proposed about normally.
+
+void Tracker::force_enable(FrameRange range) {
+  if (range.last < range.first) {
+    return;
+  }
+  std::vector<FrameRange> kept;
+  for (const FrameRange& r : forced_disabled_) {
+    if (r.last < range.first || r.first > range.last) {
+      kept.push_back(r);
+      continue;
+    }
+    if (r.first < range.first) {
+      kept.push_back(FrameRange{.first = r.first, .last = range.first - 1});
+    }
+    if (r.last > range.last) {
+      kept.push_back(FrameRange{.first = range.last + 1, .last = r.last});
+    }
+  }
+  forced_disabled_ = std::move(kept);
+}
+
+void Tracker::clear_overrides() {
+  forced_disabled_.clear();
+  forced_enabled_.clear();
+}
+
+bool Tracker::is_forced_disabled(int frame) const {
+  return std::any_of(forced_disabled_.begin(), forced_disabled_.end(),
+                     [frame](const FrameRange& r) { return frame >= r.first && frame <= r.last; });
+}
+
+bool Tracker::is_forced_enabled(int frame) const {
+  return std::any_of(forced_enabled_.begin(), forced_enabled_.end(),
+                     [frame](const FrameRange& r) { return frame >= r.first && frame <= r.last; });
+}
+
 void Tracker::enable(FrameRange range) {
   if (range.last < range.first) {
     return;
@@ -223,6 +279,14 @@ json Tracker::to_json() const {
   for (const FrameRange& r : disabled_) {
     disabled.push_back({r.first, r.last});
   }
+  json forcedDisabled = json::array();
+  for (const FrameRange& r : forced_disabled_) {
+    forcedDisabled.push_back({r.first, r.last});
+  }
+  json forcedEnabled = json::array();
+  for (const FrameRange& r : forced_enabled_) {
+    forcedEnabled.push_back({r.first, r.last});
+  }
   json scores = json::array();
   for (const auto& [frame, score] : quality) {
     scores.push_back({frame, score});
@@ -236,6 +300,8 @@ json Tracker::to_json() const {
           {"mode", to_string(mode)},
           {"point_group", point_group},
           {"disabled", std::move(disabled)},
+          {"forced_disabled", std::move(forcedDisabled)},
+          {"forced_enabled", std::move(forcedEnabled)},
           {"samples", std::move(samples)}};
 }
 
@@ -298,6 +364,18 @@ Result<Tracker> Tracker::from_json(const json& j) {
       return fail("disabled ranges must be [first, last]");
     }
     out.disable(FrameRange{.first = r[0].get<int>(), .last = r[1].get<int>()});
+  }
+  for (const json& r : j.value("forced_disabled", json::array())) {
+    if (!r.is_array() || r.size() != 2 || !r[0].is_number_integer() || !r[1].is_number_integer()) {
+      return fail("forced disabled ranges must be [first, last]");
+    }
+    out.force_disable(FrameRange{.first = r[0].get<int>(), .last = r[1].get<int>()});
+  }
+  for (const json& r : j.value("forced_enabled", json::array())) {
+    if (!r.is_array() || r.size() != 2 || !r[0].is_number_integer() || !r[1].is_number_integer()) {
+      return fail("forced enabled ranges must be [first, last]");
+    }
+    out.force_enable(FrameRange{.first = r[0].get<int>(), .last = r[1].get<int>()});
   }
   for (const json& s : j.value("samples", json::array())) {
     if (!s.is_array() || s.size() != 4 || !s[0].is_number_integer() || !s[1].is_number() ||
