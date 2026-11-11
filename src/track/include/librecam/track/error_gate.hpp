@@ -6,6 +6,7 @@
 #include <set>
 #include <vector>
 
+#include "librecam/bad_tracks.hpp"
 #include "librecam/geometry.hpp"
 #include "librecam/problem.hpp"
 #include "librecam/project.hpp"
