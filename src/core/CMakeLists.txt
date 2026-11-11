@@ -47,6 +47,7 @@ add_library(librecam_core STATIC
   solve_log.cpp
   solver.cpp
   squeeze_detect.cpp
+  two_view.cpp
   staging.cpp
   track_export.cpp
   tracker.cpp
