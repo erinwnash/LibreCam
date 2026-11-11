@@ -8,6 +8,7 @@ add_executable(librecam_tests
   core/gauge_test.cpp
   core/geometry_test.cpp
   core/identifiability_test.cpp
+  core/image_source_test.cpp
   core/lens_anamorphic_test.cpp
   core/lens_brown_test.cpp
   core/lens_division_test.cpp

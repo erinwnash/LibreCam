@@ -18,6 +18,7 @@ add_library(librecam_core STATIC
   gauge.cpp
   geometry.cpp
   identifiability.cpp
+  image_source.cpp
   lens_block.cpp
   lens_residual.cpp
   line_constraint.cpp
