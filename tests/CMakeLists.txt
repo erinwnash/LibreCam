@@ -40,6 +40,7 @@ add_executable(librecam_tests
   core/stmap_test.cpp
   core/version_test.cpp
   validate/solvers_test.cpp
+  track/autotrack_test.cpp
   track/driver_test.cpp
   track/klt_test.cpp
   track/modes_test.cpp

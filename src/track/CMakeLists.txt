@@ -1,4 +1,5 @@
 add_library(librecam_track STATIC
+  autotrack.cpp
   corner.cpp
   driver.cpp
   klt.cpp

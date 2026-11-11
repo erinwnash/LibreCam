@@ -1,0 +1,91 @@
+#pragma once
+
+#include <map>
+#include <span>
+#include <vector>
+
+#include "librecam/result.hpp"
+#include "librecam/track/driver.hpp"
+#include "librecam/tracker.hpp"
+
+namespace librecam::track {
+
+struct AutotrackSettings {
+  /// Features are added, up to `max_active`, whenever fewer than `min_active` are being tracked
+  /// in the region on a detection frame.
+  int min_active = 20;
+  int max_active = 60;
+  double min_distance_px = 12.0;  ///< Between a new feature and every other active one.
+  int min_track_length = 5;       ///< Shorter tracks are thrown away.
+  /// 0..1. A corner is a candidate when its strength is at least 10^(-4 * sensitivity) of the
+  /// strongest in the frame: 0 takes only the very best, 1 nearly anything with texture.
+  double sensitivity = 0.5;
+  int search_interval = 1;    ///< Frames between detection passes.
+  int image_scale = 1;        ///< Detect on the frame reduced by this whole factor.
+  double pattern_half = 8.0;  ///< Pattern half size given to new trackers.
+  double search_half = 8.0;   ///< Search half size given to new trackers.
+};
+
+enum class RegionKind {
+  kWholeFrame,
+  kMatteSequence,  ///< Inside where the matte image of the frame is over one half.
+  kSplineMatte,    ///< Inside a closed spline through keyed control points.
+};
+
+struct AutotrackRegion {
+  RegionKind kind = RegionKind::kWholeFrame;
+  int point_group = 0;  ///< Given to every tracker the region creates.
+  AutotrackSettings settings;
+  /// kMatteSequence: one image per frame, frame-sized; the last is held for later frames.
+  std::vector<GrayImage> mattes;
+  /// kSplineMatte: control points per key frame (the same number on every key), interpolated
+  /// linearly between keys and held outside them.
+  std::map<int, std::vector<Vec2>> spline_keys;
+  /// Frames in which the region is switched off: nothing is detected there and the region's
+  /// tracks stop before them.
+  std::vector<FrameRange> disabled;
+};
+
+struct AutotrackOptions {
+  std::vector<AutotrackRegion> regions;
+  unsigned seed = 0;       ///< Orders equally strong candidates.
+  DriverOptions tracking;  ///< How features are followed (direction is always forward).
+  int first_id = 1;        ///< New trackers are numbered from here, skipping ids in use.
+};
+
+struct AutotrackReport {
+  /// Manual trackers first (tracked from their anchors, in the order given), then the new ones
+  /// in order of creation.
+  std::vector<Tracker> trackers;
+  int manual = 0;           ///< How many of `trackers` were handed in.
+  int created = 0;          ///< New trackers kept.
+  int discarded_short = 0;  ///< New trackers thrown away for being under the minimum length.
+};
+
+struct Feature {
+  Vec2 position = Vec2::Zero();
+  double strength = 0.0;  ///< Smaller eigenvalue of the gradient structure tensor.
+};
+
+/// Outline of a closed Catmull-Rom spline through `control`, as a polygon.
+[[nodiscard]] std::vector<Vec2> spline_outline(std::span<const Vec2> control,
+                                               int segments_per_span = 12);
+
+/// Whether `position` on `frame` lies inside the region (and the region is switched on there).
+[[nodiscard]] bool region_contains(const AutotrackRegion& region, int frame, const Vec2& position);
+
+/// Corner candidates of one frame, strongest first, already thinned so that no two are closer
+/// than `settings.min_distance_px`. Positions are in full-frame pixels.
+[[nodiscard]] std::vector<Feature> detect_features(const GrayImage& image,
+                                                   const AutotrackSettings& settings,
+                                                   unsigned seed = 0);
+
+/// Detect and follow features through `frames` (indexed by frame number), keeping each region
+/// stocked between its minimum and maximum. `manual` trackers are tracked from their own anchors
+/// and count as active wherever they hold a usable position (so the autotracker fills in only
+/// where they are absent, disabled or lost, and never doubles them). Deterministic for a seed.
+[[nodiscard]] Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
+                                                const AutotrackOptions& options,
+                                                std::span<const Tracker> manual = {});
+
+}  // namespace librecam::track
