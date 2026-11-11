@@ -215,6 +215,18 @@ void Tracker::force_enable(FrameRange range) {
     }
   }
   forced_disabled_ = std::move(kept);
+  forced_enabled_.push_back(range);
+  std::sort(forced_enabled_.begin(), forced_enabled_.end(),
+            [](const FrameRange& a, const FrameRange& b) { return a.first < b.first; });
+  std::vector<FrameRange> merged;
+  for (const FrameRange& r : forced_enabled_) {
+    if (!merged.empty() && r.first <= merged.back().last + 1) {
+      merged.back().last = std::max(merged.back().last, r.last);
+    } else {
+      merged.push_back(r);
+    }
+  }
+  forced_enabled_ = std::move(merged);
 }
 
 void Tracker::clear_overrides() {

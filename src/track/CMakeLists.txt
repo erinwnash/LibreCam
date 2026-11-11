@@ -4,6 +4,7 @@ add_library(librecam_track STATIC
   driver.cpp
   klt.cpp
   marker.cpp
+  profile.cpp
   quality.cpp
   template_update.cpp
   error_gate.cpp

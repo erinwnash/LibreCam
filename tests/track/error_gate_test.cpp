@@ -26,7 +26,7 @@ Tracker tracked(int id) {
   t.set_key(10, Vec2(110.0, 55.0));
   t.set_end(kEndFrame, Vec2(120.0, 60.0));
   for (int f = kStartFrame; f < kEndFrame; ++f) {
-    if (f != 10) {
+    if (f != kStartFrame && f != 10) {
       REQUIRE(t.set_tracked(f, Vec2(100.0 + f, 50.0 + 0.5 * f)));
     }
   }
@@ -96,7 +96,7 @@ TEST_CASE("applying a proposal and undoing restores the tracker exactly", "[erro
   REQUIRE(!changes.empty());
   CHECK(changes.original_trackers.size() == 1);
 
-  undo_proposals(trackers, changes);
+  REQUIRE(undo_proposals(trackers, changes).ok());
 
   REQUIRE(trackers.size() == 1);
   const Tracker& back = trackers[0];
@@ -146,7 +146,7 @@ TEST_CASE("a partially bad track keeps its good frames while gating flags only t
 
   auto gated = apply_proposals(trackers, batch);
   REQUIRE(gated.ok());
-  undo_proposals(trackers, gated.value());
+  REQUIRE(undo_proposals(trackers, gated.value()).ok());
   for (const int frame : {1, 2, 3, 5, 6, 7, 8}) {
     CHECK(trackers[0].usable(frame));
   }
