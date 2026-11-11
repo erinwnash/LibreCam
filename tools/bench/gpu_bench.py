@@ -27,7 +27,9 @@ BLOCK = re.compile(r"(```json\n)(.*?)(\n```)", re.S)
 
 
 def find_bench(explicit):
-    candidates = [explicit, os.environ.get("LIBRECAM_GPU_BENCH")]
+    if explicit:  # An explicit path is never replaced by a guess.
+        return explicit if Path(explicit).is_file() else None
+    candidates = [os.environ.get("LIBRECAM_GPU_BENCH")]
     for preset in ("linux-release", "linux-debug"):
         candidates.append(REPO / "build" / preset / "src" / "gpu" / "librecam-gpu-bench")
     for candidate in candidates:
