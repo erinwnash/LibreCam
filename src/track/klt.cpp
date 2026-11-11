@@ -15,12 +15,23 @@ bool inside(const GrayImage& image, const Vec2& p, double margin) {
          p.y() <= image.height - 1.0 - margin;
 }
 
-// True when every corner of the warped pattern is inside the image.
-bool warp_inside(const GrayImage& image, const AffineWarp& warp, int hw, int hh) {
+// Homography applied to a pattern offset. False when the point is at or behind the horizon.
+bool project(const Eigen::Matrix3d& h, double dx, double dy, Vec2& out) {
+  const double w = h(2, 0) * dx + h(2, 1) * dy + h(2, 2);
+  if (!(w > 1e-6)) {
+    return false;
+  }
+  out = Vec2((h(0, 0) * dx + h(0, 1) * dy + h(0, 2)) / w,
+             (h(1, 0) * dx + h(1, 1) * dy + h(1, 2)) / w);
+  return true;
+}
+
+// True when every corner of the warped pattern is in front of the horizon and inside the image.
+bool warp_inside(const GrayImage& image, const Eigen::Matrix3d& h, int hw, int hh) {
   for (const int sx : {-1, 1}) {
     for (const int sy : {-1, 1}) {
-      const Vec2 corner = warp.translation + warp.linear * Vec2(sx * hw, sy * hh);
-      if (!inside(image, corner, 1.0)) {
+      Vec2 corner;
+      if (!project(h, sx * hw, sy * hh, corner) || !inside(image, corner, 1.0)) {
         return false;
       }
     }
@@ -28,22 +39,57 @@ bool warp_inside(const GrayImage& image, const AffineWarp& warp, int hw, int hh)
   return true;
 }
 
-Vector warped_window(const GrayImage& image, const AffineWarp& warp, int hw, int hh) {
+Vector warped_window(const GrayImage& image, const Eigen::Matrix3d& h, int hw, int hh) {
   Vector out(static_cast<Eigen::Index>(2 * hw + 1) * (2 * hh + 1));
   Eigen::Index i = 0;
+  Vec2 p = Vec2::Zero();
   for (int dy = -hh; dy <= hh; ++dy) {
     for (int dx = -hw; dx <= hw; ++dx) {
-      const Vec2 p = warp.translation + warp.linear * Vec2(dx, dy);
+      project(h, dx, dy, p);
       out(i++) = sample(image, p.x(), p.y());
     }
   }
   return out;
 }
 
+int parameter_count(WarpModel model) {
+  switch (model) {
+    case WarpModel::kTranslation:
+      return 2;
+    case WarpModel::kAffine:
+      return 6;
+    case WarpModel::kProjective:
+      return 8;
+  }
+  return 2;
+}
+
 }  // namespace
 
+Vec2 PatternWarp::apply(const Vec2& offset) const {
+  return (translation + linear * offset) / (1.0 + perspective.dot(offset));
+}
+
+Eigen::Matrix3d PatternWarp::homography() const {
+  Eigen::Matrix3d h = Eigen::Matrix3d::Identity();
+  h.topLeftCorner<2, 2>() = linear;
+  h.topRightCorner<2, 1>() = translation;
+  h.bottomLeftCorner<1, 2>() = perspective.transpose();
+  return h;
+}
+
+PatternWarp PatternWarp::from_homography(const Eigen::Matrix3d& h) {
+  const Eigen::Matrix3d n = h / h(2, 2);
+  PatternWarp warp;
+  warp.linear = n.topLeftCorner<2, 2>();
+  warp.translation = n.topRightCorner<2, 1>();
+  warp.perspective = n.bottomLeftCorner<1, 2>().transpose();
+  return warp;
+}
+
 KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
-                    const GrayImage& target, const AffineWarp& initial, const KltOptions& options) {
+                    const GrayImage& target, const PatternWarp& initial,
+                    const KltOptions& options) {
   KltResult result;
   result.warp = initial;
   const int hw = options.half_width;
@@ -54,9 +100,11 @@ KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
     return result;
   }
 
-  // Pattern, its gradients and the steepest-descent images, once.
+  // The increment is solved on pattern offsets divided by `unit`, which keeps the perspective
+  // terms on the same footing as the others.
+  const double unit = std::max(hw, hh);
   const Eigen::Index n = static_cast<Eigen::Index>(2 * hw + 1) * (2 * hh + 1);
-  const int parameters = options.affine ? 6 : 2;
+  const int parameters = parameter_count(options.model);
   Vector pattern(n);
   Eigen::MatrixXd descent(n, parameters);
   constexpr double kStep = 0.5;
@@ -66,18 +114,25 @@ KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
       const double x = reference_centre.x() + dx;
       const double y = reference_centre.y() + dy;
       pattern(row) = sample(reference, x, y);
-      const double gx =
-          (sample(reference, x + kStep, y) - sample(reference, x - kStep, y)) / (2.0 * kStep);
-      const double gy =
-          (sample(reference, x, y + kStep) - sample(reference, x, y - kStep)) / (2.0 * kStep);
-      // Parameters: translation (2), then the linear increment column by column (4).
+      // Gradients per unit of the scaled offset.
+      const double gx = unit * (sample(reference, x + kStep, y) - sample(reference, x - kStep, y)) /
+                        (2.0 * kStep);
+      const double gy = unit * (sample(reference, x, y + kStep) - sample(reference, x, y - kStep)) /
+                        (2.0 * kStep);
+      const double u = dx / unit;
+      const double v = dy / unit;
+      // Parameters: translation (2), the linear increment column by column (4), perspective (2).
       descent(row, 0) = gx;
       descent(row, 1) = gy;
-      if (options.affine) {
-        descent(row, 2) = gx * dx;
-        descent(row, 3) = gy * dx;
-        descent(row, 4) = gx * dy;
-        descent(row, 5) = gy * dy;
+      if (parameters >= 6) {
+        descent(row, 2) = gx * u;
+        descent(row, 3) = gy * u;
+        descent(row, 4) = gx * v;
+        descent(row, 5) = gy * v;
+      }
+      if (parameters == 8) {
+        descent(row, 6) = -u * (gx * u + gy * v);
+        descent(row, 7) = -v * (gx * u + gy * v);
       }
       ++row;
     }
@@ -93,15 +148,16 @@ KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
     return result;  // No texture to pin the warp.
   }
 
+  const Eigen::Matrix3d to_unit = Eigen::Vector3d(1.0 / unit, 1.0 / unit, 1.0).asDiagonal();
+  const Eigen::Matrix3d from_unit = Eigen::Vector3d(unit, unit, 1.0).asDiagonal();
   const double max_det = options.max_scale * options.max_scale;
-  AffineWarp warp = initial;
+  Eigen::Matrix3d h = initial.homography();
   for (int it = 0; it < options.max_iterations; ++it) {
-    const double det = warp.linear.determinant();
-    if (!std::isfinite(det) || det < 1.0 / max_det || det > max_det ||
-        !warp_inside(target, warp, hw, hh)) {
+    const double det = h.topLeftCorner<2, 2>().determinant();
+    if (!h.allFinite() || det < 1.0 / max_det || det > max_det || !warp_inside(target, h, hw, hh)) {
       break;
     }
-    const Vector values = warped_window(target, warp, hw, hh);
+    const Vector values = warped_window(target, h, hw, hh);
     const double mean = values.mean();
     const Vector centred = values.array() - mean;
     const double variance = centred.squaredNorm();
@@ -110,7 +166,7 @@ KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
     }
     const double gain = centred.dot(centred_pattern) / variance;
     const Vector error = gain * centred - centred_pattern;
-    result.warp = warp;
+    result.warp = PatternWarp::from_homography(h);
     result.iterations = it + 1;
     result.residual_rms = std::sqrt(error.squaredNorm() / static_cast<double>(n));
     result.score = std::clamp(
@@ -121,33 +177,44 @@ KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
     if (!dp.allFinite()) {
       break;
     }
-    AffineWarp delta;
-    delta.translation = dp.head<2>();
-    if (options.affine) {
-      delta.linear(0, 0) += dp(2);
-      delta.linear(1, 0) += dp(3);
-      delta.linear(0, 1) += dp(4);
-      delta.linear(1, 1) += dp(5);
+    Eigen::Matrix3d delta = Eigen::Matrix3d::Identity();
+    delta(0, 2) = dp(0);
+    delta(1, 2) = dp(1);
+    if (parameters >= 6) {
+      delta(0, 0) += dp(2);
+      delta(1, 0) = dp(3);
+      delta(0, 1) = dp(4);
+      delta(1, 1) += dp(5);
     }
-    if (std::abs(delta.linear.determinant()) < 1e-6) {
+    if (parameters == 8) {
+      delta(2, 0) = dp(6);
+      delta(2, 1) = dp(7);
+    }
+    if (std::abs(delta.determinant()) < 1e-6) {
       break;
     }
-    // Compose with the inverse increment: W <- W o dW^-1.
-    const Eigen::Matrix2d inverse = delta.linear.inverse();
-    warp.linear = warp.linear * inverse;
-    warp.translation = warp.translation - warp.linear * delta.translation;
+    // Compose with the inverse increment: W <- W o dW^-1, back on pixel offsets.
+    h = h * from_unit * delta.inverse() * to_unit;
+    if (std::abs(h(2, 2)) < 1e-12) {
+      break;
+    }
+    h /= h(2, 2);
 
     double moved = 0.0;
+    bool valid = true;
     for (const int sx : {-1, 1}) {
       for (const int sy : {-1, 1}) {
-        const Vec2 corner(sx * hw, sy * hh);
-        moved = std::max(
-            moved,
-            ((delta.linear - Eigen::Matrix2d::Identity()) * corner + delta.translation).norm());
+        const Vec2 corner(sx * hw / unit, sy * hh / unit);
+        Vec2 to = Vec2::Zero();
+        valid = valid && project(delta, corner.x(), corner.y(), to);
+        moved = std::max(moved, unit * (to - corner).norm());
       }
     }
+    if (!valid) {
+      break;
+    }
     if (moved < options.tolerance_px) {
-      result.warp = warp;
+      result.warp = PatternWarp::from_homography(h);
       result.converged = true;
       break;
     }

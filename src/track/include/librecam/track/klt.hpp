@@ -7,11 +7,25 @@
 
 namespace librecam::track {
 
-/// Affine warp of the pattern: a pattern pixel at offset d from the reference centre is found
-/// in the target at `translation + linear * d`. `translation` is the tracked position.
-struct AffineWarp {
+/// Which part of the pattern warp the tracker estimates.
+enum class WarpModel {
+  kTranslation,  ///< Position only; the rest of the warp stays as given.
+  kAffine,       ///< Position and the linear part: roll, scale, shear.
+  kProjective,   ///< Full plane-to-plane warp, for a surface turning towards or away.
+};
+
+/// Warp of the pattern: a pattern pixel at offset d from the reference centre is found in the
+/// target at (translation + linear * d) / (1 + perspective . d). `translation` is the tracked
+/// position; with `perspective` zero the warp is affine.
+struct PatternWarp {
   Eigen::Matrix2d linear = Eigen::Matrix2d::Identity();
   Vec2 translation = Vec2::Zero();
+  Vec2 perspective = Vec2::Zero();
+
+  [[nodiscard]] Vec2 apply(const Vec2& offset) const;
+  /// The same warp as a homography on (dx, dy, 1), last element 1.
+  [[nodiscard]] Eigen::Matrix3d homography() const;
+  [[nodiscard]] static PatternWarp from_homography(const Eigen::Matrix3d& h);
 };
 
 struct KltOptions {
@@ -20,15 +34,14 @@ struct KltOptions {
   int max_iterations = 50;
   /// Converged when an update moves no pattern corner by more than this many pixels.
   double tolerance_px = 1e-3;
-  /// Estimate the linear part. False tracks translation only and keeps `linear` as given.
-  bool affine = true;
+  WarpModel model = WarpModel::kAffine;
   /// Give up when the linear part's determinant leaves [1 / max_scale^2, max_scale^2].
   double max_scale = 4.0;
 };
 
 struct KltResult {
   bool converged = false;
-  AffineWarp warp;
+  PatternWarp warp;
   int iterations = 0;
   double residual_rms = 0.0;  ///< After gain and offset compensation, in reference units.
   double score = -1.0;        ///< ZNCC of the pattern with the warped target window.
@@ -38,9 +51,9 @@ struct KltResult {
 /// and each iteration warps the target, compensates gain and offset in closed form, and
 /// composes the inverse of the solved increment onto the warp. Starts from `initial`, which
 /// must land within the pattern's basin of convergence (about a pixel or two of corner motion).
-/// CPU reference implementation; deterministic. Projective warps are not implemented.
+/// CPU reference implementation; deterministic.
 [[nodiscard]] KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
-                                  const GrayImage& target, const AffineWarp& initial,
+                                  const GrayImage& target, const PatternWarp& initial,
                                   const KltOptions& options = {});
 
 }  // namespace librecam::track

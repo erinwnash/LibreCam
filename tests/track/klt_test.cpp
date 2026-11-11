@@ -7,11 +7,12 @@
 #include <random>
 
 using librecam::Vec2;
-using librecam::track::AffineWarp;
 using librecam::track::GrayImage;
 using librecam::track::KltOptions;
 using librecam::track::KltResult;
+using librecam::track::PatternWarp;
 using librecam::track::track_klt;
+using librecam::track::WarpModel;
 
 namespace {
 
@@ -28,6 +29,16 @@ double texture(double x, double y) {
 struct Motion {
   Eigen::Matrix2d linear = Eigen::Matrix2d::Identity();  // About the feature.
   Vec2 shift = Vec2::Zero();
+  Vec2 perspective = Vec2::Zero();
+
+  // Offset from the feature in the reference -> offset from the feature's start in the target.
+  [[nodiscard]] Eigen::Matrix3d homography() const {
+    Eigen::Matrix3d h = Eigen::Matrix3d::Identity();
+    h.topLeftCorner<2, 2>() = linear;
+    h.topRightCorner<2, 1>() = shift;
+    h.bottomLeftCorner<1, 2>() = perspective.transpose();
+    return h;
+  }
 };
 
 Eigen::Matrix2d rotation(double degrees, double scale = 1.0) {
@@ -41,10 +52,11 @@ GrayImage render(const Vec2& centre, const Motion& motion, double gain, double o
   GrayImage image(120, 100);
   std::mt19937 rng = make_rng(seed);
   std::normal_distribution<double> noise(0.0, 1.0);
-  const Eigen::Matrix2d inverse = motion.linear.inverse();
+  const Eigen::Matrix3d inverse = motion.homography().inverse();
   for (int y = 0; y < image.height; ++y) {
     for (int x = 0; x < image.width; ++x) {
-      const Vec2 source = centre + inverse * (Vec2(x, y) - centre - motion.shift);
+      const Eigen::Vector3d back = inverse * Eigen::Vector3d(x - centre.x(), y - centre.y(), 1.0);
+      const Vec2 source = centre + back.head<2>() / back.z();
       const double v = gain * texture(source.x(), source.y()) + offset;
       image.at(x, y) = static_cast<float>(v + noise_sigma * noise(rng));
     }
@@ -63,10 +75,11 @@ TEST_CASE("klt: recovers a sub-pixel translation", "[track][klt]") {
   const GrayImage reference = render(kCentre, Motion{}, 1.0, 0.0, 0.0, 1);
   const Motion motion{.linear = Eigen::Matrix2d::Identity(), .shift = Vec2(1.37, -0.82)};
   const GrayImage target = render(kCentre, motion, 1.0, 0.0, 0.0, 1);
-  const AffineWarp start{.linear = Eigen::Matrix2d::Identity(), .translation = kCentre};
-  for (const bool affine : {false, true}) {
+  const PatternWarp start{.linear = Eigen::Matrix2d::Identity(), .translation = kCentre};
+  for (const WarpModel model :
+       {WarpModel::kTranslation, WarpModel::kAffine, WarpModel::kProjective}) {
     KltOptions options;
-    options.affine = affine;
+    options.model = model;
     const KltResult r = track_klt(reference, kCentre, target, start, options);
     REQUIRE(r.converged);
     CHECK((r.warp.translation - (kCentre + motion.shift)).norm() < 0.02);
@@ -77,7 +90,7 @@ TEST_CASE("klt: recovers a sub-pixel translation", "[track][klt]") {
 TEST_CASE("klt: follows 30 degrees of roll with scale across a track", "[track][klt]") {
   const Vec2 kCentre = centre();
   const GrayImage reference = render(kCentre, Motion{}, 1.0, 0.0, 0.005, 3);
-  AffineWarp warp{.linear = Eigen::Matrix2d::Identity(), .translation = kCentre};
+  PatternWarp warp{.linear = Eigen::Matrix2d::Identity(), .translation = kCentre};
   double worst = 0.0;
   const int frames = 15;
   for (int f = 1; f <= frames; ++f) {
@@ -104,12 +117,61 @@ TEST_CASE("klt: follows 30 degrees of roll with scale across a track", "[track][
   CHECK(worst < 0.05);
 }
 
+TEST_CASE("klt: projective warp follows a surface turning away", "[track][klt]") {
+  const Vec2 kCentre = centre();
+  const GrayImage reference = render(kCentre, Motion{}, 1.0, 0.0, 0.003, 4);
+  KltOptions projective;
+  projective.model = WarpModel::kProjective;
+  projective.half_width = 14;
+  projective.half_height = 14;
+  KltOptions affine = projective;
+  affine.model = WarpModel::kAffine;
+
+  PatternWarp warp{.linear = Eigen::Matrix2d::Identity(), .translation = kCentre};
+  PatternWarp affine_warp = warp;
+  double worst_corner = 0.0;
+  const int frames = 12;
+  for (int f = 1; f <= frames; ++f) {
+    const double s = static_cast<double>(f) / frames;
+    const Motion motion{.linear = rotation(12.0 * s, 1.0 - 0.1 * s),
+                        .shift = Vec2(6.0 * s, 3.0 * s),
+                        .perspective = Vec2(0.012 * s, -0.008 * s)};
+    const GrayImage target =
+        render(kCentre, motion, 1.0, 0.0, 0.003, 200U + static_cast<unsigned>(f));
+    const KltResult r = track_klt(reference, kCentre, target, warp, projective);
+    REQUIRE(r.converged);
+    warp = r.warp;
+    // Truth: the feature's start plus the motion applied to the pattern offset.
+    const PatternWarp truth = PatternWarp::from_homography(
+        (Eigen::Matrix3d() << 1.0, 0.0, kCentre.x(), 0.0, 1.0, kCentre.y(), 0.0, 0.0, 1.0)
+            .finished() *
+        motion.homography());
+    for (const int sx : {-1, 1}) {
+      for (const int sy : {-1, 1}) {
+        const Vec2 corner(sx * 14.0, sy * 14.0);
+        worst_corner = std::max(worst_corner, (warp.apply(corner) - truth.apply(corner)).norm());
+      }
+    }
+    const KltResult a = track_klt(reference, kCentre, target, affine_warp, affine);
+    if (a.converged) {
+      affine_warp = a.warp;
+    }
+    if (f == frames) {
+      CHECK((warp.perspective - truth.perspective).norm() < 1e-3);
+      CHECK(r.score > 0.99);
+      CHECK(r.residual_rms < a.residual_rms);  // An affine warp cannot explain the keystone.
+    }
+  }
+  CAPTURE(worst_corner);
+  CHECK(worst_corner < 0.1);
+}
+
 TEST_CASE("klt: iteration cap and tolerance are honoured", "[track][klt]") {
   const Vec2 kCentre = centre();
   const GrayImage reference = render(kCentre, Motion{}, 1.0, 0.0, 0.0, 1);
   const Motion motion{.linear = rotation(4.0), .shift = Vec2(1.5, 1.0)};
   const GrayImage target = render(kCentre, motion, 1.0, 0.0, 0.0, 1);
-  const AffineWarp start{.linear = Eigen::Matrix2d::Identity(), .translation = kCentre};
+  const PatternWarp start{.linear = Eigen::Matrix2d::Identity(), .translation = kCentre};
 
   KltOptions capped;
   capped.max_iterations = 2;
@@ -135,10 +197,10 @@ TEST_CASE("klt: fails cleanly without texture or outside the image", "[track][kl
   const Vec2 kCentre = centre();
   const GrayImage reference = render(kCentre, Motion{}, 1.0, 0.0, 0.0, 1);
   const GrayImage flat(120, 100, 0.5F);
-  const AffineWarp start{.linear = Eigen::Matrix2d::Identity(), .translation = kCentre};
+  const PatternWarp start{.linear = Eigen::Matrix2d::Identity(), .translation = kCentre};
   CHECK_FALSE(track_klt(flat, kCentre, reference, start).converged);
   CHECK_FALSE(track_klt(reference, kCentre, flat, start).converged);
   CHECK_FALSE(track_klt(reference, Vec2(4.0, 4.0), reference, start).converged);
-  const AffineWarp off{.linear = Eigen::Matrix2d::Identity(), .translation = Vec2(118.0, 50.0)};
+  const PatternWarp off{.linear = Eigen::Matrix2d::Identity(), .translation = Vec2(118.0, 50.0)};
   CHECK_FALSE(track_klt(reference, kCentre, reference, off).converged);
 }
