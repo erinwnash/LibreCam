@@ -4,6 +4,7 @@
 #include <string>
 #include <utility>
 
+#include "klt_gpu.hpp"
 #include "vulkan_context.hpp"
 #include "zncc_gpu.hpp"
 
@@ -33,6 +34,10 @@ class VulkanDevice final : public Device {
   bool zncc_scan(const ZnccScanBatch& batch, std::vector<ZnccScanResult>& out) override {
     const std::scoped_lock lock(mutex_);
     return vulkan_zncc_scan(*context_, batch, out) || host_->zncc_scan(batch, out);
+  }
+  bool klt_batch(const KltBatch& batch, std::vector<KltBatchResult>& out) override {
+    const std::scoped_lock lock(mutex_);
+    return vulkan_klt_batch(*context_, batch, out) || host_->klt_batch(batch, out);
   }
   void sync() override {}
 

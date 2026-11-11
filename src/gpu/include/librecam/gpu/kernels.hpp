@@ -44,4 +44,40 @@ inline constexpr int kMaxBatchHalfSize = 16;
 /// CPU twin of Device::zncc_scan.
 bool cpu_zncc_scan(const ZnccScanBatch& batch, std::vector<ZnccScanResult>& out);
 
+/// Affine inverse-compositional KLT of many patterns against one target image (the iteration part
+/// of track_klt; the per-pattern template is computed on the host). All trackers share one size
+/// class and one set of iteration limits. The warp is (a00 a01 tx; a10 a11 ty; 0 0 1).
+struct KltBatch {
+  const float* image = nullptr;  ///< Target image, row-major.
+  int width = 0;
+  int height = 0;
+  int half_w = 0;
+  int half_h = 0;
+  int max_iterations = 50;
+  float tolerance_px = 1e-3F;
+  float max_scale = 4.0F;
+  float unit = 1.0F;  ///< Pattern offsets are divided by this when the increment is solved.
+  /// Per tracker: the zero-mean pattern (pixels), the steepest-descent images (pixels x 6,
+  /// row-major), the inverse Hessian (6 x 6, row-major) and the initial warp (6).
+  std::vector<float> patterns;
+  std::vector<float> descent;
+  std::vector<float> hessian_inverse;
+  std::vector<float> initial;
+
+  [[nodiscard]] std::size_t count() const {
+    return initial.size() / 6;
+  }
+};
+
+struct KltBatchResult {
+  bool converged = false;
+  float warp[6] = {1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F};  ///< a00 a01 a10 a11 tx ty.
+  std::int32_t iterations = 0;
+  float residual_rms = 0.0F;
+  float score = -1.0F;
+};
+
+/// CPU twin of Device::klt_batch.
+bool cpu_klt_batch(const KltBatch& batch, std::vector<KltBatchResult>& out);
+
 }  // namespace librecam::gpu

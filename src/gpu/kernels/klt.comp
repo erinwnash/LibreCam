@@ -1,0 +1,257 @@
+#version 450
+// Batch affine inverse-compositional KLT, one workgroup per tracker. The host supplies the
+// per-pattern template (zero-mean pattern, steepest-descent images, inverse Hessian); each
+// iteration warps the target window, removes gain and offset, solves the increment and composes
+// its inverse onto the warp. Mirrors cpu_klt_batch step for step.
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) readonly buffer Image { float img[]; };
+layout(std430, binding = 1) readonly buffer Patterns { float pat[]; };
+layout(std430, binding = 2) readonly buffer Descent { float desc[]; };
+layout(std430, binding = 3) readonly buffer Hinv { float hinv[]; };
+layout(std430, binding = 4) readonly buffer Initial { float init_warp[]; };
+struct Result {
+  float warp[6];
+  int converged;
+  int iterations;
+  float residual_rms;
+  float score;
+};
+layout(std430, binding = 5) writeonly buffer Results { Result results[]; };
+
+layout(push_constant) uniform Params {
+  int width;
+  int height;
+  int count;
+  int half_w;
+  int half_h;
+  int max_iterations;
+  float tolerance;
+  float max_scale;
+  float unit;
+} pc;
+
+const int kMaxPixels = 33 * 33;
+shared float vals[kMaxPixels];
+shared float red[8][64];
+shared float warp_s[6];  // a b c d tx ty
+shared int stop_s;
+shared float scalars[4];
+
+void cubic_weights(float t, out float w[4]) {
+  const float t2 = t * t;
+  const float t3 = t2 * t;
+  w[0] = 0.5 * (-t3 + 2.0 * t2 - t);
+  w[1] = 0.5 * (3.0 * t3 - 5.0 * t2 + 2.0);
+  w[2] = 0.5 * (-3.0 * t3 + 4.0 * t2 + t);
+  w[3] = 0.5 * (t3 - t2);
+}
+
+float bicubic(float x, float y) {
+  const float fx = floor(x);
+  const float fy = floor(y);
+  const int ix = int(fx);
+  const int iy = int(fy);
+  float wx[4];
+  float wy[4];
+  cubic_weights(x - fx, wx);
+  cubic_weights(y - fy, wy);
+  float value = 0.0;
+  for (int j = 0; j < 4; ++j) {
+    const int yy = clamp(iy + j - 1, 0, pc.height - 1);
+    float row = 0.0;
+    for (int i = 0; i < 4; ++i) {
+      const int xx = clamp(ix + i - 1, 0, pc.width - 1);
+      row += wx[i] * img[yy * pc.width + xx];
+    }
+    value += wy[j] * row;
+  }
+  return value;
+}
+
+// Sum of red[slot][0..63] into red[slot][0]; every thread must call it (it has barriers).
+void reduce(int slot) {
+  const int lane = int(gl_LocalInvocationID.x);
+  for (int stride = 32; stride > 0; stride >>= 1) {
+    barrier();
+    if (lane < stride) {
+      red[slot][lane] += red[slot][lane + stride];
+    }
+  }
+  barrier();
+}
+
+void main() {
+  const int tracker = int(gl_WorkGroupID.x);
+  if (tracker >= pc.count) {
+    return;
+  }
+  const int lane = int(gl_LocalInvocationID.x);
+  const int pw = 2 * pc.half_w + 1;
+  const int npix = pw * (2 * pc.half_h + 1);
+  const int pbase = tracker * npix;
+
+  float pn = 0.0;
+  for (int i = lane; i < npix; i += 64) {
+    pn += pat[pbase + i] * pat[pbase + i];
+  }
+  red[0][lane] = pn;
+  reduce(0);
+  const float pattern_norm2 = red[0][0];
+  barrier();
+
+  if (lane == 0) {
+    for (int k = 0; k < 6; ++k) {
+      warp_s[k] = init_warp[tracker * 6 + k];
+      results[tracker].warp[k] = warp_s[k];
+    }
+    results[tracker].converged = 0;
+    results[tracker].iterations = 0;
+    results[tracker].residual_rms = 0.0;
+    results[tracker].score = -1.0;
+  }
+  barrier();
+
+  const float max_det = pc.max_scale * pc.max_scale;
+  for (int it = 0; it < pc.max_iterations; ++it) {
+    if (lane == 0) {
+      const float a = warp_s[0], b = warp_s[1], c = warp_s[2], d = warp_s[3];
+      const float tx = warp_s[4], ty = warp_s[5];
+      const float det = a * d - b * c;
+      bool inside = det == det && det >= 1.0 / max_det && det <= max_det;
+      for (int sx = -1; sx <= 1 && inside; sx += 2) {
+        for (int sy = -1; sy <= 1 && inside; sy += 2) {
+          const float px = a * float(sx * pc.half_w) + b * float(sy * pc.half_h) + tx;
+          const float py = c * float(sx * pc.half_w) + d * float(sy * pc.half_h) + ty;
+          inside = px >= 1.0 && py >= 1.0 && px <= float(pc.width) - 2.0 &&
+                   py <= float(pc.height) - 2.0;
+        }
+      }
+      stop_s = inside ? 0 : 1;
+    }
+    barrier();
+    if (stop_s != 0) {
+      break;
+    }
+
+    const float a = warp_s[0], b = warp_s[1], c = warp_s[2], d = warp_s[3];
+    const float tx = warp_s[4], ty = warp_s[5];
+    float sum = 0.0;
+    for (int i = lane; i < npix; i += 64) {
+      const float dx = float(i % pw - pc.half_w);
+      const float dy = float(i / pw - pc.half_h);
+      const float v = bicubic(a * dx + b * dy + tx, c * dx + d * dy + ty);
+      vals[i] = v;
+      sum += v;
+    }
+    red[0][lane] = sum;
+    reduce(0);
+    const float mean = red[0][0] / float(npix);
+    barrier();
+
+    float var_part = 0.0;
+    float dot_part = 0.0;
+    for (int i = lane; i < npix; i += 64) {
+      const float cv = vals[i] - mean;
+      vals[i] = cv;
+      var_part += cv * cv;
+      dot_part += cv * pat[pbase + i];
+    }
+    red[0][lane] = var_part;
+    red[1][lane] = dot_part;
+    reduce(0);
+    reduce(1);
+    const float variance = red[0][0];
+    const float dotp = red[1][0];
+    barrier();
+    if (!(variance > 1e-9)) {
+      break;
+    }
+    const float gain = dotp / variance;
+
+    float sums[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    float err2 = 0.0;
+    for (int i = lane; i < npix; i += 64) {
+      const float e = gain * vals[i] - pat[pbase + i];
+      err2 += e * e;
+      for (int j = 0; j < 6; ++j) {
+        sums[j] += desc[(pbase + i) * 6 + j] * e;
+      }
+    }
+    for (int j = 0; j < 6; ++j) {
+      red[2 + j][lane] = sums[j];
+    }
+    red[1][lane] = err2;
+    reduce(1);
+    for (int j = 0; j < 6; ++j) {
+      reduce(2 + j);
+    }
+
+    if (lane == 0) {
+      for (int k = 0; k < 6; ++k) {
+        results[tracker].warp[k] = warp_s[k];
+      }
+      results[tracker].iterations = it + 1;
+      results[tracker].residual_rms = sqrt(red[1][0] / float(npix));
+      results[tracker].score = clamp(dotp / sqrt(variance * pattern_norm2), -1.0, 1.0);
+
+      float dp[6];
+      bool finite = true;
+      for (int r = 0; r < 6; ++r) {
+        float v = 0.0;
+        for (int j = 0; j < 6; ++j) {
+          v += hinv[tracker * 36 + r * 6 + j] * red[2 + j][0];
+        }
+        dp[r] = v;
+        finite = finite && v == v && abs(v) < 1e30;
+      }
+      int stop = finite ? 0 : 1;
+      if (stop == 0) {
+        const float da = 1.0 + dp[2], db = dp[4], dc = dp[3], dd = 1.0 + dp[5];
+        const float ddet = da * dd - db * dc;
+        if (abs(ddet) < 1e-6) {
+          stop = 1;
+        } else {
+          const float ia = dd / ddet, ib = -db / ddet, ic = -dc / ddet, id = da / ddet;
+          const float stx = -(ia * dp[0] + ib * dp[1]) * pc.unit;
+          const float sty = -(ic * dp[0] + id * dp[1]) * pc.unit;
+          const float na = a * ia + b * ic;
+          const float nb = a * ib + b * id;
+          const float nc = c * ia + d * ic;
+          const float nd = c * ib + d * id;
+          const float ntx = a * stx + b * sty + tx;
+          const float nty = c * stx + d * sty + ty;
+          warp_s[0] = na;
+          warp_s[1] = nb;
+          warp_s[2] = nc;
+          warp_s[3] = nd;
+          warp_s[4] = ntx;
+          warp_s[5] = nty;
+          float moved = 0.0;
+          for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sy = -1; sy <= 1; sy += 2) {
+              const float cx = float(sx * pc.half_w) / pc.unit;
+              const float cy = float(sy * pc.half_h) / pc.unit;
+              const float ex = (da * cx + db * cy + dp[0]) - cx;
+              const float ey = (dc * cx + dd * cy + dp[1]) - cy;
+              moved = max(moved, pc.unit * length(vec2(ex, ey)));
+            }
+          }
+          if (moved < pc.tolerance) {
+            for (int k = 0; k < 6; ++k) {
+              results[tracker].warp[k] = warp_s[k];
+            }
+            results[tracker].converged = 1;
+            stop = 1;
+          }
+        }
+      }
+      stop_s = stop;
+    }
+    barrier();
+    if (stop_s != 0) {
+      break;
+    }
+  }
+}

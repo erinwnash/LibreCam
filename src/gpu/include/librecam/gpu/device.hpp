@@ -70,6 +70,9 @@ class Device {
   /// which case the caller uses cpu_zncc_scan.
   virtual bool zncc_scan(const ZnccScanBatch& batch, std::vector<ZnccScanResult>& out);
 
+  /// Run affine KLT iterations (see KltBatch). False when this device cannot run it.
+  virtual bool klt_batch(const KltBatch& batch, std::vector<KltBatchResult>& out);
+
   virtual void sync();
 };
 

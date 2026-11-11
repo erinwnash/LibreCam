@@ -47,6 +47,23 @@ struct KltResult {
   double score = -1.0;        ///< ZNCC of the pattern with the warped target window.
 };
 
+/// What the tracker computes once per pattern, before iterating: the zero-mean pattern, the
+/// steepest-descent images and their Hessian. Shared with batch implementations on other devices.
+struct KltTemplate {
+  int half_width = 0;
+  int half_height = 0;
+  double unit = 1.0;  ///< Pattern offsets are divided by this when the increment is solved.
+  int parameters = 0;
+  Eigen::VectorXd centred_pattern;  ///< Row order, mean removed.
+  Eigen::MatrixXd descent;          ///< pixels x parameters.
+  Eigen::MatrixXd hessian;          ///< parameters x parameters.
+};
+
+/// False when `track_klt` would return without iterating: the pattern leaves the image, has no
+/// contrast, or has too little texture to pin the warp.
+[[nodiscard]] bool prepare_klt_template(const GrayImage& reference, const Vec2& reference_centre,
+                                        const KltOptions& options, KltTemplate& out);
+
 /// Inverse-compositional Lucas-Kanade: the pattern's gradients and Hessian are computed once,
 /// and each iteration warps the target, compensates gain and offset in closed form, and
 /// composes the inverse of the solved increment onto the warp. Starts from `initial`, which

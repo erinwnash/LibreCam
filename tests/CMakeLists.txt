@@ -58,6 +58,7 @@ add_executable(librecam_tests
   track/zncc_test.cpp
   gpu/device_test.cpp
   gpu/zncc_parity_test.cpp
+  gpu/klt_parity_test.cpp
 )
 target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam::gpu librecam_validate_lib Catch2::Catch2WithMain)

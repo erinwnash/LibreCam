@@ -87,19 +87,14 @@ PatternWarp PatternWarp::from_homography(const Eigen::Matrix3d& h) {
   return warp;
 }
 
-KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
-                    const GrayImage& target, const PatternWarp& initial,
-                    const KltOptions& options) {
-  KltResult result;
-  result.warp = initial;
+bool prepare_klt_template(const GrayImage& reference, const Vec2& reference_centre,
+                          const KltOptions& options, KltTemplate& out) {
   const int hw = options.half_width;
   const int hh = options.half_height;
-  if (hw < 1 || hh < 1 || options.max_iterations < 1 ||
-      !inside(reference, reference_centre - Vec2(hw, hh), 1.0) ||
+  if (hw < 1 || hh < 1 || !inside(reference, reference_centre - Vec2(hw, hh), 1.0) ||
       !inside(reference, reference_centre + Vec2(hw, hh), 1.0)) {
-    return result;
+    return false;
   }
-
   // The increment is solved on pattern offsets divided by `unit`, which keeps the perspective
   // terms on the same footing as the others.
   const double unit = std::max(hw, hh);
@@ -140,13 +135,41 @@ KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
   const double pattern_mean = pattern.mean();
   const Vector centred_pattern = pattern.array() - pattern_mean;
   if (!(centred_pattern.squaredNorm() > 1e-12)) {
-    return result;
+    return false;
   }
   const Eigen::MatrixXd hessian = descent.transpose() * descent;
   const Eigen::LDLT<Eigen::MatrixXd> solver(hessian);
   if (solver.info() != Eigen::Success || !solver.isPositive()) {
-    return result;  // No texture to pin the warp.
+    return false;  // No texture to pin the warp.
   }
+  out.half_width = hw;
+  out.half_height = hh;
+  out.unit = unit;
+  out.parameters = parameters;
+  out.centred_pattern = centred_pattern;
+  out.descent = descent;
+  out.hessian = hessian;
+  return true;
+}
+
+KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
+                    const GrayImage& target, const PatternWarp& initial,
+                    const KltOptions& options) {
+  KltResult result;
+  result.warp = initial;
+  const int hw = options.half_width;
+  const int hh = options.half_height;
+  KltTemplate prepared;
+  if (options.max_iterations < 1 ||
+      !prepare_klt_template(reference, reference_centre, options, prepared)) {
+    return result;
+  }
+  const double unit = prepared.unit;
+  const Eigen::Index n = prepared.descent.rows();
+  const int parameters = prepared.parameters;
+  const Vector& centred_pattern = prepared.centred_pattern;
+  const Eigen::MatrixXd& descent = prepared.descent;
+  const Eigen::LDLT<Eigen::MatrixXd> solver(prepared.hessian);
 
   const Eigen::Matrix3d to_unit = Eigen::Vector3d(1.0 / unit, 1.0 / unit, 1.0).asDiagonal();
   const Eigen::Matrix3d from_unit = Eigen::Vector3d(unit, unit, 1.0).asDiagonal();

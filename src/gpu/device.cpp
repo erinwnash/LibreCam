@@ -70,6 +70,9 @@ class CpuDevice : public Device {
   bool zncc_scan(const ZnccScanBatch& batch, std::vector<ZnccScanResult>& out) override {
     return cpu_zncc_scan(batch, out);
   }
+  bool klt_batch(const KltBatch& batch, std::vector<KltBatchResult>& out) override {
+    return cpu_klt_batch(batch, out);
+  }
   void sync() override {}
 };
 
@@ -87,6 +90,10 @@ std::unique_ptr<Device> Device::create(bool prefer_gpu) {
 }
 
 bool Device::zncc_scan(const ZnccScanBatch&, std::vector<ZnccScanResult>&) {
+  return false;
+}
+
+bool Device::klt_batch(const KltBatch&, std::vector<KltBatchResult>&) {
   return false;
 }
 
