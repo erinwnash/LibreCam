@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "librecam/geometry.hpp"
+#include "librecam/track/klt.hpp"
 #include "librecam/track/zncc.hpp"
 
 namespace librecam::track {
@@ -25,6 +26,17 @@ struct SequenceOptions {
   /// latest pattern's result is kept and the pattern is held.
   double drift_bound_px = 0.5;
   int confirm_search = 2;
+  /// Shape change the tracker follows. A translation-only match of a pattern that has scaled or
+  /// rolled is biased (most of a pixel at 10 % scale), so each match is refined by KLT with this
+  /// warp, carried from frame to frame, against the pattern the track is anchored to: the first
+  /// frame's for kNone and kDriftBounded, the latest one's for kPeriodic. The refined position
+  /// is taken when it converges, scores at least `matcher.min_score` and no worse than the
+  /// match, and lies within half a pattern half-size of it; for kDriftBounded it then stands in
+  /// for the confirmation above. kTranslation turns the refinement off. Skipped on frames
+  /// matched with more than a pixel of motion blur. A frame with neither a sub-pixel match nor
+  /// a refinement (the pattern has reached the frame edge) ends the track as not found.
+  WarpModel warp = WarpModel::kAffine;
+  int warp_max_iterations = 50;
   /// Blur the pattern along the expected motion over the exposure before matching.
   bool motion_blur = false;
   double shutter = 0.5;                  ///< Exposure as a fraction of the frame interval.
@@ -42,6 +54,9 @@ struct SequenceFrame {
   /// Forward-backward error in pixels; -1 when not computed, infinity when the way back failed.
   double forward_backward_px = -1.0;
   bool template_updated = false;
+  bool warp_refined = false;  ///< Position comes from the warp refinement.
+  /// Warp of the anchor pattern onto this frame, when refined (else the last one known).
+  PatternWarp warp;
 };
 
 /// The pattern around `centre` as its own image, centred on (half_width, half_height), averaged

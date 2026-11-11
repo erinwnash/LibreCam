@@ -14,6 +14,7 @@ using librecam::track::SequenceFrame;
 using librecam::track::SequenceOptions;
 using librecam::track::TemplateUpdate;
 using librecam::track::track_sequence;
+using librecam::track::WarpModel;
 
 namespace {
 
@@ -71,9 +72,10 @@ Shot render_shot(int count, double end_scale, double noise_sigma, unsigned seed,
   return shot;
 }
 
-SequenceOptions options_for(TemplateUpdate update) {
+SequenceOptions options_for(TemplateUpdate update, WarpModel warp = WarpModel::kAffine) {
   SequenceOptions options;
   options.update = update;
+  options.warp = warp;
   options.matcher.search_half_width = 4;
   options.matcher.search_half_height = 4;
   return options;
@@ -106,8 +108,9 @@ TEST_CASE("template_update: pattern extraction is centred and blurs along the mo
   CHECK(extract_pattern(shot.frames.front(), Vec2(3.0, 3.0), 8, 6).width == 0);
 }
 
-TEST_CASE("template_update: drift stays under 0.3 px over 200 frames", "[track][template_update]") {
-  const Shot shot = render_shot(200, 1.02, 0.005, 17);
+TEST_CASE("template_update: drift stays under 0.1 px over 200 frames of 25% scale change",
+          "[track][template_update]") {
+  const Shot shot = render_shot(200, 1.25, 0.005, 17);
   const auto last = static_cast<int>(shot.frames.size()) - 1;
 
   const auto bounded =
@@ -115,7 +118,7 @@ TEST_CASE("template_update: drift stays under 0.3 px over 200 frames", "[track][
   REQUIRE(bounded.size() == 200);
   const double bounded_worst = worst_error(shot, bounded);
   CAPTURE(bounded_worst);
-  CHECK(bounded_worst < 0.3);
+  CHECK(bounded_worst < 0.1);
   const auto updates = std::count_if(bounded.begin(), bounded.end(),
                                      [](const SequenceFrame& f) { return f.template_updated; });
   CHECK(updates > 150);
@@ -125,7 +128,7 @@ TEST_CASE("template_update: drift stays under 0.3 px over 200 frames", "[track][
   REQUIRE(fixed.size() == 200);
   const double fixed_worst = worst_error(shot, fixed);
   CAPTURE(fixed_worst);
-  CHECK(fixed_worst < 0.3);
+  CHECK(fixed_worst < 0.1);
   CHECK(std::none_of(fixed.begin(), fixed.end(),
                      [](const SequenceFrame& f) { return f.template_updated; }));
 
@@ -135,7 +138,8 @@ TEST_CASE("template_update: drift stays under 0.3 px over 200 frames", "[track][
   REQUIRE(stepped.size() == 200);
   const double stepped_worst = worst_error(shot, stepped);
   CAPTURE(stepped_worst);
-  CHECK(stepped_worst < 0.3);
+  // Periodic updates are unconfirmed, so their error accumulates from pattern to pattern.
+  CHECK(stepped_worst < 0.2);
   CHECK(std::count_if(stepped.begin(), stepped.end(),
                       [](const SequenceFrame& f) { return f.template_updated; }) == 19);
 }

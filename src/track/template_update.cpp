@@ -1,5 +1,6 @@
 #include "librecam/track/template_update.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -67,11 +68,22 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
                               .position = start,
                               .score = 1.0,
                               .forward_backward_px = 0.0,
-                              .template_updated = false});
+                              .template_updated = false,
+                              .warp_refined = false,
+                              .warp = PatternWarp{.linear = Eigen::Matrix2d::Identity(),
+                                                  .translation = start,
+                                                  .perspective = Vec2::Zero()}});
 
   ZnccOptions confirm_options = options.matcher;
   confirm_options.search_half_width = options.confirm_search;
   confirm_options.search_half_height = options.confirm_search;
+
+  KltOptions klt_options;
+  klt_options.half_width = hw;
+  klt_options.half_height = hh;
+  klt_options.model = options.warp;
+  klt_options.max_iterations = options.warp_max_iterations;
+  PatternWarp warp = out.front().warp;
 
   PatternSource latest = original;
   Vec2 previous = start;
@@ -95,6 +107,36 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
     result.position = match.position;
     ++since_update;
 
+    // Warp refinement against the pattern the track is anchored to: the first frame's, or for
+    // periodic updates the latest one's. The plain match is biased once the surface has scaled
+    // or sheared, so the refined position is taken whenever it explains the frame at least as
+    // well and has not wandered off the feature.
+    const bool periodic = options.update == TemplateUpdate::kPeriodic;
+    if (options.warp != WarpModel::kTranslation && blur.norm() <= 1.0) {
+      const PatternSource& anchor = periodic ? latest : original;
+      PatternWarp initial = warp;
+      initial.translation = match.position;
+      const KltResult refined =
+          track_klt(frame_at(anchor.frame), anchor.position, frame_at(f), initial, klt_options);
+      if (refined.converged && refined.score >= options.matcher.min_score &&
+          refined.score >= match.score - 1e-3 &&
+          (refined.warp.translation - match.position).norm() <= 0.5 * std::min(hw, hh)) {
+        warp = refined.warp;
+        result.position = refined.warp.translation;
+        result.score = refined.score;
+        result.warp_refined = true;
+      }
+    }
+    if (!match.refined && !result.warp_refined) {
+      // Only a whole-pixel position (typically the pattern has reached the frame edge): that is
+      // not a measurement worth keeping.
+      result.found = false;
+      out.push_back(result);
+      break;
+    }
+    warp.translation = result.position;
+    result.warp = warp;
+
     switch (options.update) {
       case TemplateUpdate::kNone:
         break;
@@ -104,6 +146,10 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
         }
         break;
       case TemplateUpdate::kDriftBounded: {
+        if (result.warp_refined) {
+          result.template_updated = true;  // Confirmed by the first frame's pattern already.
+          break;
+        }
         const GrayImage first_pattern = pattern_of(original, blur);
         if (first_pattern.width == 0) {
           break;
@@ -121,6 +167,11 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
     if (result.template_updated) {
       latest = PatternSource{.frame = f, .position = result.position};
       since_update = 0;
+      if (periodic) {
+        // The warp is measured from the new pattern from here on.
+        warp.linear = Eigen::Matrix2d::Identity();
+        warp.perspective = Vec2::Zero();
+      }
     }
 
     if (options.forward_backward) {
