@@ -43,6 +43,7 @@ add_executable(librecam_tests
   core/staging_test.cpp
   core/track_export_test.cpp
   core/tracker_test.cpp
+  core/two_view_test.cpp
   core/stmap_test.cpp
   core/version_test.cpp
   validate/solvers_test.cpp
