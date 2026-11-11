@@ -2,19 +2,35 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 using Catch::Approx;
 using namespace librecam;
 
 namespace {
 
+// A directory unique to this process, so reruns and parallel test processes never see each
+// other's files. It is removed when the process ends.
+struct ScratchRoot {
+  std::filesystem::path path;
+  ScratchRoot()
+      : path(std::filesystem::temp_directory_path() /
+             ("librecam_metadata_test_" +
+              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
+    std::filesystem::create_directories(path);
+  }
+  ~ScratchRoot() {
+    std::error_code ignored;
+    std::filesystem::remove_all(path, ignored);
+  }
+};
+
 std::filesystem::path scratch(const std::string& name) {
-  const std::filesystem::path dir =
-      std::filesystem::temp_directory_path() / "librecam_metadata_test";
-  std::filesystem::create_directories(dir);
-  return dir / name;
+  static const ScratchRoot root;
+  return root.path / name;
 }
 
 std::filesystem::path write(const std::string& name, const std::string& text) {

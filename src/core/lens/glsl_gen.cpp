@@ -14,7 +14,9 @@
 
 namespace librecam {
 
-typedef struct { double x, y; } LCVector2;
+typedef struct {
+  double x, y;
+} LCVector2;
 
 DistortionForm describe(const LensModel& model) {
   DistortionForm f;
@@ -32,7 +34,9 @@ DistortionForm describe(const LensModel& model) {
   return f;
 }
 
-std::vector<double> model_default_parameters(const LensModel& model) { return model.default_parameters(); }
+std::vector<double> model_default_parameters(const LensModel& model) {
+  return model.default_parameters();
+}
 
 std::vector<DistortionForm> builtin_forms() {
   std::vector<DistortionForm> out;
@@ -52,10 +56,9 @@ std::vector<DistortionForm> builtin_forms() {
   for (auto b : bases) collect(make_fisheye_lens_model(b));
   collect(make_anamorphic_lens_model());
   collect(make_tilt_shift_lens_model());
-  std::sort(out.begin(), out.end(),
-            [](const DistortionForm& a, const DistortionForm& b) {
-              return a.id == b.id ? a.version < b.version : a.id < b.id;
-            });
+  std::sort(out.begin(), out.end(), [](const DistortionForm& a, const DistortionForm& b) {
+    return a.id == b.id ? a.version < b.version : a.id < b.id;
+  });
   return out;
 }
 
@@ -79,8 +82,8 @@ static std::string bcPlainC(int nparams) {
   std::ostringstream s;
   s << "// Brown Conrady radial tangential distort formulation matching docs:\n";
   s << "#ifndef BCORDER" << order << "\n#define BCORDER" << order << "\n";
-  s << "/* parameter vector [" ;
-  for (int i = 0; i < nparams; ++i) s << "param_" << i << "," ;
+  s << "/* parameter vector [";
+  for (int i = 0; i < nparams; ++i) s << "param_" << i << ",";
   s.seekp(s.tellp() - 2, std::ios_base::end);
   s << "] */\n"
        "typedef PointPairXY{double x, y} PBP;\n";
@@ -93,6 +96,8 @@ static std::string bcPlainC(int nparams) {
   return s.str();
 }
 
-std::string generate_plain_c(const LensModel&) { return std::string(); }
+std::string generate_plain_c(const LensModel&) {
+  return std::string();
+}
 
 }  // namespace librecam

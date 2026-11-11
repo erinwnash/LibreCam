@@ -13,33 +13,46 @@ namespace librecam::track {
 
 namespace {
 using nlohmann::json;
-Error fail(std::string m) { return Error{"tracking profile: " + m}; }
+Error fail(std::string m) {
+  return Error{"tracking profile: " + m};
+}
 
 void put(json& object, const char* key, const std::string& v) {
   if (!v.empty()) object[key] = v;
 }
-void put(json& obj, const char* key, bool b) { obj[key] = b; }
-void put(json& obj, const char* key, double d) { obj[key] = d; }
-void put(json& obj, const char* key, int i) { obj[key] = i; }
-} // namespace
+void put(json& obj, const char* key, bool b) {
+  obj[key] = b;
+}
+void put(json& obj, const char* key, double d) {
+  obj[key] = d;
+}
+void put(json& obj, const char* key, int i) {
+  obj[key] = i;
+}
+}  // namespace
 
 const char* to_string(TrackAlgorithm algorithm) {
   switch (algorithm) {
-    case TrackAlgorithm::kZnccTranslation: return "zncc_translation";
-    case TrackAlgorithm::kKltTranslation: return "klt_translation";
-    case TrackAlgorithm::kKltAffine: return "klt_affine";
-    case TrackAlgorithm::kKltPerspective: return "klt_perspective";
-    case TrackAlgorithm::kMarker: return "marker";
-    case TrackAlgorithm::kCorner: return "corner";
+    case TrackAlgorithm::kZnccTranslation:
+      return "zncc_translation";
+    case TrackAlgorithm::kKltTranslation:
+      return "klt_translation";
+    case TrackAlgorithm::kKltAffine:
+      return "klt_affine";
+    case TrackAlgorithm::kKltPerspective:
+      return "klt_perspective";
+    case TrackAlgorithm::kMarker:
+      return "marker";
+    case TrackAlgorithm::kCorner:
+      return "corner";
   }
   return "unknown";
 }
 
 Result<TrackAlgorithm> parse_track_algorithm(std::string_view text) {
-  for (const auto algorithm :
-       {TrackAlgorithm::kZnccTranslation, TrackAlgorithm::kKltTranslation,
-        TrackAlgorithm::kKltAffine, TrackAlgorithm::kKltPerspective, TrackAlgorithm::kMarker,
-        TrackAlgorithm::kCorner}) {
+  for (const auto algorithm : {TrackAlgorithm::kZnccTranslation, TrackAlgorithm::kKltTranslation,
+                               TrackAlgorithm::kKltAffine, TrackAlgorithm::kKltPerspective,
+                               TrackAlgorithm::kMarker, TrackAlgorithm::kCorner}) {
     if (text == to_string(algorithm)) {
       return algorithm;
     }
@@ -49,18 +62,24 @@ Result<TrackAlgorithm> parse_track_algorithm(std::string_view text) {
 
 TrackerMode algorithm_mode(TrackAlgorithm algorithm) {
   switch (algorithm) {
-    case TrackAlgorithm::kMarker: return TrackerMode::kMarker;
-    case TrackAlgorithm::kCorner: return TrackerMode::kCorner;
-    default: break;
+    case TrackAlgorithm::kMarker:
+      return TrackerMode::kMarker;
+    case TrackAlgorithm::kCorner:
+      return TrackerMode::kCorner;
+    default:
+      break;
   }
   return TrackerMode::kPattern;
 }
 
 WarpModel algorithm_warp(TrackAlgorithm algorithm) {
   switch (algorithm) {
-    case TrackAlgorithm::kKltAffine: return WarpModel::kAffine;
-    case TrackAlgorithm::kKltPerspective: return WarpModel::kProjective;
-    default: return WarpModel::kTranslation;
+    case TrackAlgorithm::kKltAffine:
+      return WarpModel::kAffine;
+    case TrackAlgorithm::kKltPerspective:
+      return WarpModel::kProjective;
+    default:
+      return WarpModel::kTranslation;
   }
 }
 

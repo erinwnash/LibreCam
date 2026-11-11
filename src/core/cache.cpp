@@ -145,7 +145,8 @@ std::optional<ProxyImage> DiskCache::get(const CacheKey& key) {
     in.read(reinterpret_cast<char*>(size), sizeof(size));
     ProxyImage image;
     if (in && std::memcmp(magic, kMagic, sizeof(kMagic)) == 0 && size[0] > 0 && size[1] > 0 &&
-        static_cast<std::uint64_t>(size[0]) * static_cast<std::uint64_t>(size[1]) < (4294967296ULL)) {
+        static_cast<std::uint64_t>(size[0]) * static_cast<std::uint64_t>(size[1]) <
+            (4294967296ULL)) {
       image.width = size[0];
       image.height = size[1];
       image.pixels.resize(static_cast<std::size_t>(size[0]) * static_cast<std::size_t>(size[1]));

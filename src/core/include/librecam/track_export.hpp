@@ -25,7 +25,8 @@ const char* to_string(ExportCoordinates c);
 ///   kTsv          as kCsv, tab separated
 ///   kJson         tracks with their samples, and the conventions used
 ///   kAscii        one file per track: "frame x y" lines, '#' comments
-///   kCompositor   Nuke-compatible ASCII: one file holding every track as "# track <name>" blocks of
+///   kCompositor   Nuke-compatible ASCII: one file holding every track as "# track <name>" blocks
+///   of
 ///                 "frame x y" lines in the bottom-left corner convention, for pasting or
 ///                 importing into Nuke and other compositors
 enum class TrackFormat { kCsv, kCsvWide, kTsv, kJson, kAscii, kCompositor };

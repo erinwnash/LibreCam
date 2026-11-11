@@ -34,7 +34,7 @@ WarpModel algorithm_warp(TrackAlgorithm algorithm);
 bool located_algorithm(TrackAlgorithm algorithm);
 
 inline constexpr std::array<const char*, 3> kBuiltInTrackingProfileNames = {"fast", "standard",
-                                                                          "thorough"};
+                                                                            "thorough"};
 
 // A profile gathers autotrack detection settings together with the driver settings for following
 struct TrackingProfile {
@@ -68,9 +68,9 @@ TrackingProfile thorough_tracking_profile();
 const TrackingProfile& find_tracking_profile(const std::string& name);
 bool is_built_in_name(std::string_view name);
 
-Result<TrackingProfileRun> run_tracking_profile(
-    std::span<const GrayImage> frames, const TrackingProfile& profile, unsigned seed = 0,
-    std::span<const Tracker> manual = {});
+Result<TrackingProfileRun> run_tracking_profile(std::span<const GrayImage> frames,
+                                                const TrackingProfile& profile, unsigned seed = 0,
+                                                std::span<const Tracker> manual = {});
 
 std::string serialize_tracking_profile(const TrackingProfile& profile);
 Result<TrackingProfile> parse_tracking_profile(std::string_view json_text);

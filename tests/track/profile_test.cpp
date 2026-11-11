@@ -1,12 +1,11 @@
 #include "librecam/track/profile.hpp"
 
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstddef>
 #include <string>
 #include <vector>
-
-#include <catch2/catch_test_macros.hpp>
 
 using namespace librecam::track;
 
@@ -19,7 +18,9 @@ double texture(double x, double y) {
          0.06 * std::sin(0.71 * y - 0.2);
 }
 
-std::pair<double, double> slide() { return {0.6, -0.35}; }
+std::pair<double, double> slide() {
+  return {0.6, -0.35};
+}
 std::vector<GrayImage> render(int count) {
   std::vector<GrayImage> frames;
   for (int f = 0; f < count; ++f) {
@@ -35,18 +36,15 @@ std::vector<GrayImage> render(int count) {
   return frames;
 }
 
-TEST_CASE("[profile] all six algorithms are individually selectable",
-          "[profile]") {
-  for (const auto algorithm :
-       {TrackAlgorithm::kZnccTranslation, TrackAlgorithm::kKltTranslation,
-        TrackAlgorithm::kKltAffine, TrackAlgorithm::kKltPerspective, TrackAlgorithm::kMarker,
-        TrackAlgorithm::kCorner}) {
+TEST_CASE("[profile] all six algorithms are individually selectable", "[profile]") {
+  for (const auto algorithm : {TrackAlgorithm::kZnccTranslation, TrackAlgorithm::kKltTranslation,
+                               TrackAlgorithm::kKltAffine, TrackAlgorithm::kKltPerspective,
+                               TrackAlgorithm::kMarker, TrackAlgorithm::kCorner}) {
     CHECK(parse_track_algorithm(to_string(algorithm)).ok());
   }
 }
 
-TEST_CASE("[profile] measured synthetic work proves fast is three times as fast",
-          "[profile]") {
+TEST_CASE("[profile] measured synthetic work proves fast is three times as fast", "[profile]") {
   const std::vector<TrackingProfile> profiles{built_in_tracking_profiles()};
   CHECK(!profiles.empty());
   const auto cheap = built_in_tracking_profiles()[0];
