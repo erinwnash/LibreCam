@@ -27,9 +27,9 @@ def test_summary_parsing():
     assert gate.parse_summary("nothing useful") is None
 
 
-def test_throughput_needs_a_gpu_unless_allowed():
+def test_throughput_needs_a_vulkan_device_unless_allowed():
     ok, message = gate.check_throughput(result(0, with_gpu=False), BASELINES, False)
-    assert not ok and "NOT RUN" in message
+    assert not ok and "NOT MEASURED" in message
     ok, message = gate.check_throughput(result(0, with_gpu=False), BASELINES, True)
     assert ok and "allowed" in message
 
@@ -40,6 +40,15 @@ def test_throughput_threshold_comes_from_the_baselines_file():
     assert not ok and "50000" in message
     loose = {"classes": {}, "gate": {"interactive_fps": 1, "interactive_trackers_per_frame": 1000}}
     assert gate.check_throughput(result(40000.0), loose, False)[0]
+
+
+def test_a_software_device_is_not_measured_unless_the_baselines_require_it():
+    soft = result(10.0)
+    soft["gpu"]["device"] = "vulkan: llvmpipe (LLVM 23, 256 bits)"
+    ok, message = gate.check_throughput(soft, BASELINES, False)
+    assert ok and "software device" in message
+    required = dict(BASELINES, gate=dict(BASELINES["gate"], throughput_required=True))
+    assert not gate.check_throughput(soft, required, False)[0]
 
 
 def test_throughput_regression_against_a_recorded_baseline_fails():

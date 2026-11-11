@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """S06 gate: the GPU path matches the CPU, is fast enough, and the CPU fallback still passes (06H).
 
-  1. Parity: the device, ZNCC, KLT, warp and scheduler tests run on the best available device. A
-     parity test that was skipped because no GPU started is NOT a pass: the gate fails unless
+  1. Parity: the device, ZNCC, KLT, warp and scheduler tests run on the best available Vulkan
+     device, a software one (LIBRECAM_GPU=any) when there is no GPU. A parity test that was
+     skipped because no Vulkan device started at all is NOT a pass: the gate fails unless
      --allow-no-gpu says this machine has none (the skip is then printed, never silent).
   2. Fallback: with LIBRECAM_GPU=cpu the whole test suite (ctest) passes. --quick runs only the
      GPU test tags instead.
-  3. Throughput: on a GPU, the ZNCC batch rate covers `interactive_trackers_per_frame` at
+  3. Throughput: on a real GPU, the ZNCC batch rate covers `interactive_trackers_per_frame` at
      `interactive_fps` (thresholds from docs/perf/baselines.md), and no figure has regressed
-     more than 30 % from its recorded baseline.
+     more than 30 % from its recorded baseline. A software device cannot measure that: the check
+     is then reported NOT MEASURED, and fails only if the baselines file sets
+     `throughput_required` (set it once a reference machine exists).
 
 Exit: 0 pass, 1 a check failed, 2 setup error (binary missing, bad baselines).
 """
@@ -51,13 +54,20 @@ def find(explicit, relative):
     return None
 
 
+SOFTWARE = ("llvmpipe", "lavapipe", "swiftshader", "software")
+
+
+def is_software(device_name):
+    return any(word in device_name.lower() for word in SOFTWARE)
+
+
 def run_tests(binary, tags, env=None):
     run = subprocess.run([binary, tags], capture_output=True, text=True, env=env)
     return run.returncode, parse_summary(run.stdout + run.stderr), run.stdout + run.stderr
 
 
 def check_parity(binary, allow_no_gpu):
-    code, summary, _ = run_tests(binary, GPU_TAGS)
+    code, summary, _ = run_tests(binary, GPU_TAGS, dict(os.environ, LIBRECAM_GPU="any"))
     if summary is None:
         return False, "parity: no test summary in the output"
     cases, passed, failed, skipped = summary
@@ -84,10 +94,14 @@ def check_fallback(binary, ctest_preset, quick):
 
 
 def check_throughput(result, baselines, allow_no_gpu):
-    if "gpu" not in result:
-        message = "throughput: NOT RUN, no usable GPU on this machine"
-        return (True, message + " (allowed)") if allow_no_gpu else (False, message)
     gate = baselines.get("gate", {})
+    required = gate.get("throughput_required", False)
+    if "gpu" not in result:
+        message = "throughput: NOT MEASURED, no Vulkan device on this machine"
+        return (True, message + " (allowed)") if allow_no_gpu else (False, message)
+    device = result["gpu"]["device"]
+    if is_software(device) and not required:
+        return True, f"throughput: NOT MEASURED, {device} is a software device"
     needed = gate.get("interactive_trackers_per_frame", 5000) * gate.get("interactive_fps", 10)
     rate = result["gpu"]["results"].get("zncc_trackers_per_s", 0.0)
     failures, _ = gpu_bench.check(result, baselines)
@@ -119,7 +133,7 @@ def main(argv=None):
         print(f"error: {e}", file=sys.stderr)
         return 2
     run = subprocess.run([bench, "--trackers", "5000", "--cpu-trackers", "100", "--repeats", "3"],
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, env=dict(os.environ, LIBRECAM_GPU="any"))
     if run.returncode != 0:
         print(f"error: benchmark failed: {run.stderr.strip()}", file=sys.stderr)
         return 2
