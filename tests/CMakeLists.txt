@@ -1,6 +1,7 @@
 find_package(Catch2 3 CONFIG REQUIRED)
 
 add_executable(librecam_tests
+  core/cache_test.cpp
   core/camera_model_test.cpp
   core/covariance_test.cpp
   core/filmback_test.cpp

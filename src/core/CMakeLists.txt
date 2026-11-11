@@ -10,6 +10,7 @@ find_package(OpenColorIO CONFIG REQUIRED)
 
 add_library(librecam_core STATIC
   bad_tracks.cpp
+  cache.cpp
   calib_profile.cpp
   camera_model.cpp
   covariance.cpp
