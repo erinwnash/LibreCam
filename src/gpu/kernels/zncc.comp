@@ -1,0 +1,107 @@
+#version 450
+// Batch whole-pixel ZNCC scan, one workgroup per tracker. The pattern arrives zero-mean and
+// unit-norm, so  ZNCC = sum(I * t) / sqrt(sum((I - mean)^2))  for a candidate window I.
+// Mirrors cpu_zncc_scan: windows leaving the image or without contrast are skipped and ties
+// keep the first candidate in row-major scan order.
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 0) readonly buffer Image { float img[]; };
+layout(std430, binding = 1) readonly buffer Patterns { float tmpl[]; };
+layout(std430, binding = 2) readonly buffer Centres { ivec2 centres[]; };
+struct Result {
+  float score;
+  int index;  // Candidate index in scan order, or -1.
+};
+layout(std430, binding = 3) writeonly buffer Results { Result results[]; };
+
+layout(push_constant) uniform Params {
+  int width;
+  int height;
+  int count;
+  int half_w;
+  int half_h;
+  int search_w;
+  int search_h;
+} pc;
+
+const int kMaxPixels = 33 * 33;
+shared float pattern[kMaxPixels];
+shared float best_score[64];
+shared int best_index[64];
+
+void main() {
+  const int tracker = int(gl_WorkGroupID.x);
+  if (tracker >= pc.count) {
+    return;
+  }
+  const int pw = 2 * pc.half_w + 1;
+  const int ph = 2 * pc.half_h + 1;
+  const int npix = pw * ph;
+  const int lane = int(gl_LocalInvocationID.x);
+  for (int i = lane; i < npix; i += 64) {
+    pattern[i] = tmpl[tracker * npix + i];
+  }
+  barrier();
+
+  const int dim_w = 2 * pc.search_w + 1;
+  const int candidates = dim_w * (2 * pc.search_h + 1);
+  const ivec2 centre = centres[tracker];
+  float my_score = -2.0;
+  int my_index = -1;
+  for (int cand = lane; cand < candidates; cand += 64) {
+    const ivec2 c = centre + ivec2(cand % dim_w - pc.search_w, cand / dim_w - pc.search_h);
+    if (c.x - pc.half_w < 0 || c.y - pc.half_h < 0 || c.x + pc.half_w > pc.width - 1 ||
+        c.y + pc.half_h > pc.height - 1) {
+      continue;
+    }
+    float sum = 0.0;
+    for (int y = 0; y < ph; ++y) {
+      const int row = (c.y - pc.half_h + y) * pc.width + (c.x - pc.half_w);
+      for (int x = 0; x < pw; ++x) {
+        sum += img[row + x];
+      }
+    }
+    const float mean = sum / float(npix);
+    float centred = 0.0;
+    float dotp = 0.0;
+    for (int y = 0; y < ph; ++y) {
+      const int row = (c.y - pc.half_h + y) * pc.width + (c.x - pc.half_w);
+      for (int x = 0; x < pw; ++x) {
+        const float v = img[row + x] - mean;
+        centred += v * v;
+        dotp += v * pattern[y * pw + x];
+      }
+    }
+    const float norm = sqrt(centred);
+    if (!(norm > 1e-6)) {
+      continue;
+    }
+    const float score = dotp / norm;
+    if (score > my_score) {
+      my_score = score;
+      my_index = cand;
+    }
+  }
+  best_score[lane] = my_score;
+  best_index[lane] = my_index;
+  barrier();
+  for (int stride = 32; stride > 0; stride >>= 1) {
+    if (lane < stride) {
+      const float other = best_score[lane + stride];
+      const int other_index = best_index[lane + stride];
+      const bool better = other > best_score[lane] ||
+                          (other == best_score[lane] && other_index >= 0 &&
+                           (best_index[lane] < 0 || other_index < best_index[lane]));
+      if (other_index >= 0 && better) {
+        best_score[lane] = other;
+        best_index[lane] = other_index;
+      }
+    }
+    barrier();
+  }
+  if (lane == 0) {
+    results[tracker].score = best_score[0];
+    results[tracker].index = best_index[0];
+  }
+}

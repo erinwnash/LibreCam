@@ -1,0 +1,55 @@
+#include "vulkan_device.hpp"
+
+#include <mutex>
+#include <string>
+#include <utility>
+
+#include "vulkan_context.hpp"
+#include "zncc_gpu.hpp"
+
+namespace librecam::gpu {
+
+namespace {
+
+// Generic buffers and the CPU twins of operations the GPU does not run stay on the host device;
+// batch operations go to the GPU and fall back to the twin when a dispatch fails.
+class VulkanDevice final : public Device {
+ public:
+  explicit VulkanDevice(std::unique_ptr<VulkanContext> context)
+      : context_(std::move(context)), host_(Device::create(false)) {}
+
+  std::string backend_name() const override {
+    return "vulkan";
+  }
+  bool is_cpu() const noexcept override {
+    return false;
+  }
+  std::unique_ptr<Buffer> allocate(const BufferSpec& spec) override {
+    return host_->allocate(spec);
+  }
+  std::unique_ptr<Kernel> load_kernel(const std::string& name) override {
+    return host_->load_kernel(name);
+  }
+  bool zncc_scan(const ZnccScanBatch& batch, std::vector<ZnccScanResult>& out) override {
+    const std::scoped_lock lock(mutex_);
+    return vulkan_zncc_scan(*context_, batch, out) || host_->zncc_scan(batch, out);
+  }
+  void sync() override {}
+
+ private:
+  std::mutex mutex_;
+  std::unique_ptr<VulkanContext> context_;
+  std::unique_ptr<Device> host_;
+};
+
+}  // namespace
+
+std::unique_ptr<Device> make_vulkan_device() {
+  std::unique_ptr<VulkanContext> context = VulkanContext::create();
+  if (!context) {
+    return nullptr;
+  }
+  return std::make_unique<VulkanDevice>(std::move(context));
+}
+
+}  // namespace librecam::gpu

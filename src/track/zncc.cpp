@@ -123,6 +123,19 @@ double zncc_score(const GrayImage& reference, const Vec2& reference_centre, cons
   return std::clamp(a.dot(b), -1.0, 1.0);
 }
 
+bool normalised_zncc_pattern(const GrayImage& image, const Vec2& centre, int half_width,
+                             int half_height, std::vector<float>& out) {
+  if (half_width < 1 || half_height < 1 || !window_inside(image, centre, half_width, half_height)) {
+    return false;
+  }
+  Eigen::VectorXd pattern = window(image, centre, half_width, half_height);
+  if (!normalise(pattern)) {
+    return false;
+  }
+  out.assign(pattern.data(), pattern.data() + pattern.size());
+  return true;
+}
+
 ZnccMatch match_zncc(const GrayImage& reference, const Vec2& reference_centre,
                      const GrayImage& target, const Vec2& predicted, const ZnccOptions& options) {
   ZnccMatch match;
@@ -160,6 +173,17 @@ ZnccMatch match_zncc(const GrayImage& reference, const Vec2& reference_centre,
       }
     }
   }
+  return refine_zncc_peak(reference, reference_centre, target, best, best_score, options);
+}
+
+ZnccMatch refine_zncc_peak(const GrayImage& reference, const Vec2& reference_centre,
+                           const GrayImage& target, const Vec2& peak, double peak_score,
+                           const ZnccOptions& options) {
+  const Vec2 best = peak;
+  const double best_score = peak_score;
+  const int hw = options.pattern_half_width;
+  const int hh = options.pattern_half_height;
+  ZnccMatch match;
   if (best_score < options.min_score) {
     match.score = best_score;
     return match;

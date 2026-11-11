@@ -11,6 +11,9 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
+
+#include "librecam/gpu/kernels.hpp"
 
 namespace librecam::gpu {
 
@@ -62,6 +65,10 @@ class Device {
 
   /// Load the named program for execution on this Device.
   [[nodiscard]] virtual std::unique_ptr<Kernel> load_kernel(const std::string& name) = 0;
+
+  /// Run a whole-pixel ZNCC scan (see ZnccScanBatch). False when this device cannot run it, in
+  /// which case the caller uses cpu_zncc_scan.
+  virtual bool zncc_scan(const ZnccScanBatch& batch, std::vector<ZnccScanResult>& out);
 
   virtual void sync();
 };

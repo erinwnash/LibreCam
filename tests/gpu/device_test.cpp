@@ -4,11 +4,16 @@
 #include <string>
 
 TEST_CASE("[device] CPU fallback device is created when no GPU is usable", "[device]") {
-  auto device = librecam::gpu::Device::create();
+  auto device = librecam::gpu::Device::create(/*prefer_gpu=*/false);
   REQUIRE(device != nullptr);
-  INFO("selected backend: " + device->backend_name());
   REQUIRE(device->is_cpu());
   REQUIRE(device->backend_name() == std::string("cpu"));
+
+  // With a GPU preferred, creation still never fails: a GPU if one starts, else the CPU device.
+  auto preferred = librecam::gpu::Device::create();
+  REQUIRE(preferred != nullptr);
+  INFO("selected backend: " + preferred->backend_name());
+  CHECK(preferred->is_cpu() == (preferred->backend_name() == std::string("cpu")));
 }
 
 TEST_CASE("[device] Elementwise copy round trips on the CPU reference device", "[device]") {
@@ -39,7 +44,7 @@ TEST_CASE("[device] Elementwise copy round trips on the CPU reference device", "
 }
 
 TEST_CASE("[device] Dispatches refuse mismatched or undersized buffers", "[device]") {
-  auto device = librecam::gpu::Device::create();
+  auto device = librecam::gpu::Device::create(/*prefer_gpu=*/false);
   REQUIRE(device->is_cpu());
 
   librecam::gpu::BufferSpec full{8u * sizeof(float), true};

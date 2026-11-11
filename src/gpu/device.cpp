@@ -1,9 +1,12 @@
 #include "librecam/gpu/device.hpp"
 
 #include <algorithm>
-#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
+
+#include "vulkan_device.hpp"
 
 namespace librecam::gpu {
 
@@ -64,45 +67,27 @@ class CpuDevice : public Device {
   std::unique_ptr<Kernel> load_kernel(const std::string&) override {
     return std::make_unique<CopyKernel>();
   }
+  bool zncc_scan(const ZnccScanBatch& batch, std::vector<ZnccScanResult>& out) override {
+    return cpu_zncc_scan(batch, out);
+  }
   void sync() override {}
 };
-
-// The GPU device of the ADR; the headers it needs arrive with its build stage.
-class VulkanDevice : public Device {
- public:
-  std::string backend_name() const override {
-    return "vulkan";
-  }
-  bool is_cpu() const noexcept override {
-    return false;
-  }
-  std::unique_ptr<Buffer> allocate(const BufferSpec&) override {
-    return nullptr;
-  }
-  std::unique_ptr<Kernel> load_kernel(const std::string&) override {
-    return nullptr;
-  }
-};
-
-// The ADR primary is Vulkan compute; wiring it up requires the matching SPIR-V
-// kernels under src/gpu/kernels/ which land in later S06 chunks. Until then this
-// function never reports a usable device so every environment exercises the CPU
-// reference device - exactly what the unit test suite relies on when CI has no GPU.
-bool vulkan_backend_usable() {
-  return false;
-}
 
 }  // namespace
 
 std::unique_ptr<Device> Device::create(bool prefer_gpu) {
-  if (prefer_gpu && vulkan_backend_usable()) {
-    try {
-      return std::make_unique<VulkanDevice>();
-    } catch (...) {
-      std::fprintf(stderr, "[gpu] backend failed to start; CPU reference used instead\n");
+  const char* forced = std::getenv("LIBRECAM_GPU");
+  const bool cpu_only = forced != nullptr && std::string(forced) == "cpu";
+  if (prefer_gpu && !cpu_only) {
+    if (std::unique_ptr<Device> gpu = make_vulkan_device()) {
+      return gpu;
     }
   }
   return std::make_unique<CpuDevice>();
+}
+
+bool Device::zncc_scan(const ZnccScanBatch&, std::vector<ZnccScanResult>&) {
+  return false;
 }
 
 void Device::sync() {}

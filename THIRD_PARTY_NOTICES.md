@@ -19,7 +19,7 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | yaml-cpp | 0.9.0 (vcpkg) | MIT (verified in port metadata) | https://github.com/jbeder/yaml-cpp | Reading the YAML sensor and lens records |
 | nanobind | 3.1.0 (PyPI, build-time only for the optional Python module) | BSD-3-Clause (verified in vcpkg port metadata) | https://github.com/wjakob/nanobind | C++/Python bindings |
 | OpenImageIO | vcpkg | BSD-3-Clause | https://github.com/OpenImageIO/oiio | 32-bit float EXR sample-to maps (undistort/redistort), any resolution plus overscan margin |
-| Vulkan-Headers | 1.4.357 (Khronos) | Apache-2.0 OR MIT | https://github.com/KhronosGroup/Vulkan-Headers | Vulkan compute API headers for spike 02C |
+| Vulkan-Headers | 1.4.368 (Khronos; vulkan.h, vulkan_core.h, vk_platform.h vendored in third_party/vulkan-headers) | Apache-2.0 OR MIT | https://github.com/KhronosGroup/Vulkan-Headers | Vulkan compute API declarations for the GPU backend; the loader is opened at run time, nothing links against it |
 | OpenColorIO | 2.6.0 (vcpkg) | BSD-3-Clause (verified in installed copyright file); its dependencies Imath BSD-3-Clause, pystring BSD-3-Clause, expat MIT, yaml-cpp MIT (verified in installed copyright files) | https://github.com/AcademySoftwareFoundation/OpenColorIO | Colour transforms to the tracking working space (built-in config) |
 
 ## Licence decisions (owner sign-off, 2026-11-11)

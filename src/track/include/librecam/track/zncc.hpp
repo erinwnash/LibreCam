@@ -55,4 +55,17 @@ struct ZnccMatch {
                                    const GrayImage& target, const Vec2& predicted,
                                    const ZnccOptions& options = {});
 
+/// The zero-mean, unit-norm pattern around `centre` (row order), as the matcher scans with. False
+/// when the window leaves the image, is smaller than 3x3 or has no contrast.
+[[nodiscard]] bool normalised_zncc_pattern(const GrayImage& image, const Vec2& centre,
+                                           int half_width, int half_height,
+                                           std::vector<float>& out);
+
+/// The part of `match_zncc` after the whole-pixel scan: given the best whole-pixel `peak` and its
+/// ZNCC score, apply the minimum score and refine to sub-pixel. Lets another device (the GPU)
+/// supply the scan and share this refinement, so both return the same match.
+[[nodiscard]] ZnccMatch refine_zncc_peak(const GrayImage& reference, const Vec2& reference_centre,
+                                         const GrayImage& target, const Vec2& peak,
+                                         double peak_score, const ZnccOptions& options = {});
+
 }  // namespace librecam::track
