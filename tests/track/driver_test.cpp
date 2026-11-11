@@ -1,0 +1,318 @@
+#include "librecam/track/driver.hpp"
+
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <cstddef>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+using librecam::FrameRange;
+using librecam::Tracker;
+using librecam::TrackerMode;
+using librecam::TrackerState;
+using librecam::Vec2;
+using librecam::track::DriverOptions;
+using librecam::track::DriverReport;
+using librecam::track::GrayImage;
+using librecam::track::run_tracker;
+using librecam::track::StopEvent;
+using librecam::track::StopReason;
+using librecam::track::TrackDirection;
+
+namespace {
+
+std::mt19937 make_rng(unsigned seed) {
+  return std::mt19937(seed);
+}
+
+double texture(double x, double y) {
+  return 0.5 + 0.18 * std::sin(0.31 * x + 0.5) * std::cos(0.23 * y) +
+         0.14 * std::sin(0.17 * x - 0.41 * y + 1.3) + 0.10 * std::cos(0.45 * x + 0.29 * y) +
+         0.06 * std::sin(0.61 * y - 0.2);
+}
+
+double other_texture(double x, double y) {
+  return 0.5 + 0.2 * std::sin(0.52 * x - 0.11 * y) * std::sin(0.37 * y + 0.9) +
+         0.15 * std::cos(0.21 * x + 0.48 * y);
+}
+
+Vec2 origin() {
+  return {44.0, 40.0};
+}
+
+Vec2 path(int frame, int count) {
+  const double s = static_cast<double>(frame) / (count - 1);
+  return origin() + Vec2(12.0 * std::sin(2.0 * s) + 3.0 * s, 8.0 * (1.0 - std::cos(2.6 * s)));
+}
+
+struct Shot {
+  std::vector<GrayImage> frames;
+  std::vector<Vec2> truth;
+};
+
+// A textured surface sliding along `path`. On frames in `covered` the surface is mixed with an
+// unrelated one: `mix` 1 hides it completely.
+Shot render_shot(int count, unsigned seed, const std::set<int>& covered = {}, double mix = 1.0) {
+  Shot shot;
+  std::mt19937 rng = make_rng(seed);
+  std::normal_distribution<double> noise(0.0, 1.0);
+  for (int f = 0; f < count; ++f) {
+    const Vec2 position = path(f, count);
+    const double m = covered.contains(f) ? mix : 0.0;
+    GrayImage image(104, 88);
+    for (int y = 0; y < image.height; ++y) {
+      for (int x = 0; x < image.width; ++x) {
+        const Vec2 source = origin() + Vec2(x, y) - position;
+        image.at(x, y) = static_cast<float>((1.0 - m) * texture(source.x(), source.y()) +
+                                            m * other_texture(x + 3.0 * f, y) + 0.004 * noise(rng));
+      }
+    }
+    shot.frames.push_back(std::move(image));
+    shot.truth.push_back(position);
+  }
+  return shot;
+}
+
+Tracker make_tracker() {
+  Tracker tracker;
+  tracker.id = 7;
+  tracker.search = librecam::TrackerRegion{.half_width = 5.0, .half_height = 5.0};
+  return tracker;
+}
+
+double worst_error(const Tracker& tracker, const Shot& shot, int first, int last) {
+  double worst = 0.0;
+  for (int f = first; f <= last; ++f) {
+    const auto sample = tracker.sample(f);
+    REQUIRE(sample.has_value());
+    REQUIRE(tracker.usable(f));
+    worst = std::max(worst, (sample.value_or(librecam::TrackerSample{}).position -
+                             shot.truth.at(static_cast<std::size_t>(f)))
+                                .norm());
+  }
+  return worst;
+}
+
+DriverReport run(Tracker& tracker, const Shot& shot, const DriverOptions& options) {
+  auto report = run_tracker(tracker, shot.frames, options);
+  REQUIRE(report.ok());
+  return report.value();
+}
+
+}  // namespace
+
+TEST_CASE("driver: both passes run between anchors and meet them", "[track][driver]") {
+  const Shot shot = render_shot(31, 2);
+  Tracker tracker = make_tracker();
+  tracker.set_start(0, shot.truth.at(0));
+  tracker.set_key(15, shot.truth.at(15));
+  tracker.set_end(30, shot.truth.at(30));
+  const DriverReport report = run(tracker, shot, DriverOptions{});
+  CHECK(report.tracked == 28);
+  CHECK(report.invalid.empty());
+  REQUIRE(report.stops.size() == 4);
+  for (const StopEvent& stop : report.stops) {
+    CHECK(stop.reason == StopReason::kReachedAnchor);
+    CHECK(stop.closure_px >= 0.0);
+    CHECK(stop.closure_px < 0.1);
+  }
+  CHECK(report.stops.at(0).anchor_frame == 0);
+  CHECK(report.stops.at(0).forward);
+  CHECK(report.stops.at(0).frame == 15);
+  CHECK(report.stops.at(1).anchor_frame == 15);
+  CHECK_FALSE(report.stops.at(1).forward);
+  CHECK(report.stops.at(1).frame == 0);
+  CHECK(report.max_pass_disagreement_px < 0.1);
+  const double worst = worst_error(tracker, shot, 0, 30);
+  CAPTURE(worst);
+  CHECK(worst < 0.08);
+  CHECK(tracker.sample(15).value_or(librecam::TrackerSample{}).state == TrackerState::kUserKey);
+  CHECK(tracker.sample(7).value_or(librecam::TrackerSample{}).state == TrackerState::kTracked);
+}
+
+TEST_CASE("driver: direction chooses the passes and open ends run to the last frame",
+          "[track][driver]") {
+  const Shot shot = render_shot(16, 3);
+  DriverOptions options;
+
+  Tracker forward = make_tracker();
+  forward.set_key(6, shot.truth.at(6));
+  options.direction = TrackDirection::kForward;
+  DriverReport report = run(forward, shot, options);
+  REQUIRE(report.stops.size() == 1);
+  CHECK(report.stops.front().reason == StopReason::kEndOfRange);
+  CHECK(report.stops.front().frame == 15);
+  CHECK(report.tracked == 9);
+  CHECK_FALSE(forward.sample(5).has_value());
+  CHECK(worst_error(forward, shot, 6, 15) < 0.08);
+
+  Tracker backward = make_tracker();
+  backward.set_key(6, shot.truth.at(6));
+  options.direction = TrackDirection::kBackward;
+  report = run(backward, shot, options);
+  REQUIRE(report.stops.size() == 1);
+  CHECK(report.stops.front().reason == StopReason::kEndOfRange);
+  CHECK(report.stops.front().frame == 0);
+  CHECK_FALSE(report.stops.front().forward);
+  CHECK(report.tracked == 6);
+  CHECK(worst_error(backward, shot, 0, 6) < 0.08);
+
+  Tracker both = make_tracker();
+  both.set_key(6, shot.truth.at(6));
+  options.direction = TrackDirection::kBoth;
+  report = run(both, shot, options);
+  CHECK(report.stops.size() == 2);
+  CHECK(report.tracked == 15);
+}
+
+TEST_CASE("driver: every error limit stops the pass and is reported", "[track][driver]") {
+  const Shot hidden = render_shot(12, 4, {7, 8, 9, 10, 11}, 1.0);
+  const Shot veiled = render_shot(12, 4, {7, 8, 9, 10, 11}, 0.4);
+  DriverOptions options;
+  options.direction = TrackDirection::kForward;
+
+  SECTION("lost or uncorrelated when the surface is hidden") {
+    Tracker tracker = make_tracker();
+    tracker.set_start(0, hidden.truth.at(0));
+    const DriverReport report = run(tracker, hidden, options);
+    REQUIRE(report.stops.size() == 1);
+    const StopEvent& stop = report.stops.front();
+    CHECK(stop.frame == 7);
+    CHECK((stop.reason == StopReason::kLost || stop.reason == StopReason::kLowCorrelation));
+    CHECK(stop.reacquired_frame == -1);
+    CHECK(report.tracked == 6);
+    REQUIRE(report.invalid.size() == 1);
+    CHECK(report.invalid.front().first == 7);
+    CHECK(report.invalid.front().last == 11);
+    CHECK(worst_error(tracker, hidden, 0, 6) < 0.08);
+    CHECK_FALSE(tracker.usable(9));
+    CHECK(tracker.sample(9).value_or(librecam::TrackerSample{}).state == TrackerState::kInvalid);
+  }
+  SECTION("correlation limit") {
+    Tracker tracker = make_tracker();
+    tracker.set_start(0, veiled.truth.at(0));
+    options.min_correlation = 0.95;
+    options.max_residual_jump = 2.0;
+    options.max_forward_backward_px = 1e9;
+    const DriverReport report = run(tracker, veiled, options);
+    REQUIRE(report.stops.size() == 1);
+    CHECK(report.stops.front().frame == 7);
+    CHECK(report.stops.front().reason == StopReason::kLowCorrelation);
+  }
+  SECTION("residual jump limit") {
+    Tracker tracker = make_tracker();
+    tracker.set_start(0, veiled.truth.at(0));
+    options.min_correlation = 0.0;
+    options.max_residual_jump = 0.05;
+    options.max_forward_backward_px = 1e9;
+    const DriverReport report = run(tracker, veiled, options);
+    REQUIRE(report.stops.size() == 1);
+    CHECK(report.stops.front().frame == 7);
+    CHECK(report.stops.front().reason == StopReason::kResidualJump);
+  }
+  SECTION("forward-backward limit") {
+    Tracker tracker = make_tracker();
+    tracker.set_start(0, veiled.truth.at(0));
+    options.max_forward_backward_px = 1e-9;
+    const DriverReport report = run(tracker, veiled, options);
+    REQUIRE(report.stops.size() == 1);
+    CHECK(report.stops.front().frame == 1);
+    CHECK(report.stops.front().reason == StopReason::kForwardBackward);
+    CHECK(report.tracked == 0);
+  }
+  CHECK(std::string(librecam::track::to_string(StopReason::kResidualJump)) == "residual_jump");
+}
+
+TEST_CASE("driver: the track is picked up again after an occlusion when asked", "[track][driver]") {
+  const Shot shot = render_shot(30, 6, {12, 13, 14, 15, 16, 17}, 1.0);
+  DriverOptions options;
+  options.direction = TrackDirection::kForward;
+
+  Tracker plain = make_tracker();
+  plain.set_start(0, shot.truth.at(0));
+  const DriverReport stopped = run(plain, shot, options);
+  CHECK(stopped.tracked == 11);
+  REQUIRE(stopped.invalid.size() == 1);
+  CHECK(stopped.invalid.front().last == 29);
+
+  Tracker tracker = make_tracker();
+  tracker.set_start(0, shot.truth.at(0));
+  options.reacquire = true;
+  const DriverReport report = run(tracker, shot, options);
+  REQUIRE(report.stops.size() == 2);
+  CHECK(report.stops.at(0).frame == 12);
+  CHECK(report.stops.at(0).reacquired_frame == 18);
+  CHECK(report.stops.at(1).reason == StopReason::kEndOfRange);
+  CHECK(report.tracked == 23);
+  REQUIRE(report.invalid.size() == 1);
+  CHECK(report.invalid.front().first == 12);
+  CHECK(report.invalid.front().last == 17);
+  CHECK(worst_error(tracker, shot, 0, 11) < 0.08);
+  const double after = worst_error(tracker, shot, 18, 29);
+  CAPTURE(after);
+  CHECK(after < 0.15);
+
+  // Without the flag a far anchor does the same job from the other side.
+  Tracker bracketed = make_tracker();
+  bracketed.set_start(0, shot.truth.at(0));
+  bracketed.set_end(29, shot.truth.at(29));
+  options.reacquire = false;
+  options.direction = TrackDirection::kBoth;
+  const DriverReport both = run(bracketed, shot, options);
+  REQUIRE(both.invalid.size() == 1);
+  CHECK(both.invalid.front().first == 12);
+  CHECK(both.invalid.front().last == 17);
+  CHECK(worst_error(bracketed, shot, 18, 29) < 0.08);
+}
+
+TEST_CASE("driver: marker trackers are located frame by frame", "[track][driver]") {
+  std::vector<GrayImage> frames;
+  std::vector<Vec2> truth;
+  for (int f = 0; f < 20; ++f) {
+    const Vec2 centre = path(f, 20);
+    GrayImage image(104, 88);
+    for (int y = 0; y < image.height; ++y) {
+      for (int x = 0; x < image.width; ++x) {
+        const double coverage = std::clamp(3.5 - (Vec2(x, y) - centre).norm() + 0.5, 0.0, 1.0);
+        // The spot is missing on frames 8 and 9.
+        image.at(x, y) = static_cast<float>(0.2 + (f == 8 || f == 9 ? 0.0 : 0.6 * coverage));
+      }
+    }
+    frames.push_back(std::move(image));
+    truth.push_back(centre);
+  }
+  Tracker tracker = make_tracker();
+  tracker.mode = TrackerMode::kMarker;
+  tracker.set_start(0, truth.at(0) + Vec2(0.8, -0.6));
+  DriverOptions options;
+  options.direction = TrackDirection::kForward;
+  options.reacquire = true;
+  const auto report = run_tracker(tracker, frames, options);
+  REQUIRE(report.ok());
+  REQUIRE(report.value().stops.size() == 2);
+  CHECK(report.value().stops.front().frame == 8);
+  CHECK(report.value().stops.front().reason == StopReason::kLost);
+  CHECK(report.value().stops.front().reacquired_frame == 10);
+  CHECK(report.value().tracked == 17);
+  for (int f = 1; f < 20; ++f) {
+    if (f == 8 || f == 9) {
+      CHECK_FALSE(tracker.usable(f));
+      continue;
+    }
+    CHECK((tracker.sample(f).value_or(librecam::TrackerSample{}).position -
+           truth.at(static_cast<std::size_t>(f)))
+              .norm() < 0.05);
+  }
+}
+
+TEST_CASE("driver: a tracker with nothing to start from is refused", "[track][driver]") {
+  const Shot shot = render_shot(3, 1);
+  Tracker tracker = make_tracker();
+  CHECK_FALSE(run_tracker(tracker, shot.frames).ok());
+  CHECK_FALSE(run_tracker(tracker, {}).ok());
+  tracker.set_start(5, origin());
+  CHECK_FALSE(run_tracker(tracker, shot.frames).ok());
+}

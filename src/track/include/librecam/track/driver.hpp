@@ -1,0 +1,67 @@
+#pragma once
+
+#include <span>
+#include <vector>
+
+#include "librecam/result.hpp"
+#include "librecam/track/template_update.hpp"
+#include "librecam/tracker.hpp"
+
+namespace librecam::track {
+
+enum class TrackDirection { kForward, kBackward, kBoth };
+
+/// Why a pass stopped at a frame.
+enum class StopReason {
+  kReachedAnchor,    ///< Arrived at the next start, key or end: nothing went wrong.
+  kEndOfRange,       ///< Ran out of frames: nothing went wrong.
+  kLost,             ///< The matcher found nothing (no match, or the pattern left the image).
+  kLowCorrelation,   ///< Score under `min_correlation`.
+  kForwardBackward,  ///< Forward-backward error over `max_forward_backward_px`.
+  kResidualJump,     ///< Residual (1 - score) rose by more than `max_residual_jump` in one frame.
+};
+
+const char* to_string(StopReason reason);
+
+struct DriverOptions {
+  TrackDirection direction = TrackDirection::kBoth;
+  /// Pattern-mode settings. The pattern and search sizes are taken from the tracker's regions.
+  SequenceOptions sequence;
+  double min_correlation = 0.75;
+  double max_forward_backward_px = 1.0;
+  double max_residual_jump = 0.15;
+  /// After an error stop keep looking in later frames, around the position extrapolated at the
+  /// last known velocity, and carry on from the first frame where the feature is seen again.
+  bool reacquire = false;
+  int reacquire_max_gap = 40;              ///< Frames searched after a stop before giving up.
+  double reacquire_min_correlation = 0.9;  ///< Pattern mode: score needed to pick the track up.
+};
+
+/// One stop of one pass. A pass that is picked up again after a stop reports each stop.
+struct StopEvent {
+  int anchor_frame = 0;  ///< The start, key or end the pass set out from.
+  bool forward = true;
+  int frame = 0;  ///< The frame the pass stopped at; that frame holds no result from this pass.
+  StopReason reason = StopReason::kEndOfRange;
+  int reacquired_frame = -1;  ///< Where the pass picked the feature up again, or -1.
+  /// kReachedAnchor in pattern mode: distance between the tracked and the anchored position.
+  double closure_px = -1.0;
+};
+
+struct DriverReport {
+  std::vector<StopEvent> stops;     ///< In pass order: per segment, forward then backward.
+  std::vector<FrameRange> invalid;  ///< Ranges left without a result, marked invalid.
+  int tracked = 0;                  ///< Frames given a result.
+  /// Largest distance between the forward and the backward result on a frame both reached.
+  double max_pass_disagreement_px = 0.0;
+};
+
+/// Track `tracker` through `frames` (indexed by frame number) from its anchors: forward from
+/// each towards the next, backward from each towards the one before, or both. Where both passes
+/// reach a frame the results are blended by distance to their anchors, so the track meets each
+/// anchor without a step. Frames between anchors that no pass reached are marked invalid.
+/// A tracker with no end (or start) is tracked to the last (or first) frame.
+[[nodiscard]] Result<DriverReport> run_tracker(Tracker& tracker, std::span<const GrayImage> frames,
+                                               const DriverOptions& options = {});
+
+}  // namespace librecam::track

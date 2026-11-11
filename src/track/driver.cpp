@@ -1,0 +1,334 @@
+#include "librecam/track/driver.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <map>
+#include <optional>
+#include <string>
+
+#include "librecam/track/modes.hpp"
+
+namespace librecam::track {
+
+const char* to_string(StopReason reason) {
+  switch (reason) {
+    case StopReason::kReachedAnchor:
+      return "reached_anchor";
+    case StopReason::kEndOfRange:
+      return "end_of_range";
+    case StopReason::kLost:
+      return "lost";
+    case StopReason::kLowCorrelation:
+      return "low_correlation";
+    case StopReason::kForwardBackward:
+      return "forward_backward";
+    case StopReason::kResidualJump:
+      return "residual_jump";
+  }
+  return "lost";
+}
+
+namespace {
+
+struct Anchor {
+  int frame = 0;
+  Vec2 position = Vec2::Zero();
+};
+
+// One pass from `from` towards `to`. `to` is an anchor frame (never written) or the last frame
+// of the range (written).
+struct PassPlan {
+  Anchor from;
+  int to = 0;
+  std::optional<Vec2> to_anchor;
+};
+
+using Positions = std::map<int, Vec2>;
+
+const GrayImage& image_at(std::span<const GrayImage> frames, int frame) {
+  return frames[static_cast<std::size_t>(frame)];
+}
+
+// What stops the pass at a frame with this score, or nullopt to carry on.
+std::optional<StopReason> error_stop(bool found, double score, double forward_backward_px,
+                                     std::optional<double> previous_score,
+                                     const DriverOptions& options) {
+  if (!found) {
+    return StopReason::kLost;
+  }
+  if (score < options.min_correlation) {
+    return StopReason::kLowCorrelation;
+  }
+  if (forward_backward_px > options.max_forward_backward_px) {
+    return StopReason::kForwardBackward;
+  }
+  if (previous_score && *previous_score - score > options.max_residual_jump) {
+    return StopReason::kResidualJump;
+  }
+  return std::nullopt;
+}
+
+class Pass {
+ public:
+  Pass(const Tracker& tracker, std::span<const GrayImage> frames, const DriverOptions& options,
+       const PassPlan& plan)
+      : tracker_(tracker),
+        frames_(frames),
+        options_(options),
+        plan_(plan),
+        step_(plan.to >= plan.from.frame ? 1 : -1),
+        last_good_(plan.from) {
+    sequence_ = options.sequence;
+    const ModeOptions sizes = mode_options_for(tracker);
+    sequence_.matcher.pattern_half_width = sizes.half_width;
+    sequence_.matcher.pattern_half_height = sizes.half_height;
+    sequence_.matcher.search_half_width = sizes.search_half_width;
+    sequence_.matcher.search_half_height = sizes.search_half_height;
+  }
+
+  void run(std::vector<StopEvent>& stops) {
+    Anchor origin = plan_.from;
+    while (true) {
+      StopEvent stop =
+          tracker_.mode == TrackerMode::kPattern ? run_pattern(origin) : run_located(origin);
+      const bool error =
+          stop.reason != StopReason::kReachedAnchor && stop.reason != StopReason::kEndOfRange;
+      std::optional<Anchor> again;
+      if (error && options_.reacquire) {
+        again = reacquire(stop.frame);
+      }
+      if (again) {
+        stop.reacquired_frame = again->frame;
+      }
+      stops.push_back(stop);
+      if (!again) {
+        return;
+      }
+      positions_[again->frame] = again->position;
+      velocity_ = Vec2::Zero();
+      last_good_ = *again;
+      origin = *again;
+      if (again->frame == last_writable()) {
+        stops.push_back(finish(again->frame));
+        return;
+      }
+    }
+  }
+
+  [[nodiscard]] const Positions& positions() const {
+    return positions_;
+  }
+
+ private:
+  // The last frame this pass may write: the frame before an anchor, else the range end.
+  [[nodiscard]] int last_writable() const {
+    return plan_.to_anchor ? plan_.to - step_ : plan_.to;
+  }
+
+  [[nodiscard]] StopEvent event(int frame, StopReason reason) const {
+    return StopEvent{
+        .anchor_frame = plan_.from.frame, .forward = step_ > 0, .frame = frame, .reason = reason};
+  }
+
+  // The pass has written `frame`, its last writable frame.
+  [[nodiscard]] StopEvent finish(int frame) const {
+    return plan_.to_anchor ? event(plan_.to, StopReason::kReachedAnchor)
+                           : event(frame, StopReason::kEndOfRange);
+  }
+
+  void accept(int frame, const Vec2& position) {
+    velocity_ = (position - last_good_.position) / std::abs(frame - last_good_.frame);
+    last_good_ = Anchor{.frame = frame, .position = position};
+    positions_[frame] = position;
+  }
+
+  StopEvent run_pattern(const Anchor& origin) {
+    SequenceOptions sequence = sequence_;
+    sequence.initial_velocity = velocity_;
+    const std::vector<SequenceFrame> track =
+        track_sequence(frames_, origin.frame, plan_.to, origin.position, sequence);
+    std::optional<double> previous_score;
+    for (std::size_t i = 1; i < track.size(); ++i) {
+      const SequenceFrame& f = track[i];
+      if (const auto reason =
+              error_stop(f.found, f.score, f.forward_backward_px, previous_score, options_)) {
+        return event(f.frame, *reason);
+      }
+      previous_score = f.score;
+      if (plan_.to_anchor && f.frame == plan_.to) {
+        StopEvent stop = event(f.frame, StopReason::kReachedAnchor);
+        stop.closure_px = (f.position - *plan_.to_anchor).norm();
+        return stop;
+      }
+      accept(f.frame, f.position);
+    }
+    if (last_good_.frame == last_writable()) {
+      return finish(last_good_.frame);
+    }
+    // track_sequence stopped short without a not-found frame: the origin itself was unusable.
+    return event(last_good_.frame + step_, StopReason::kLost);
+  }
+
+  StopEvent run_located(const Anchor& origin) {
+    std::optional<double> previous_score;
+    for (int frame = origin.frame + step_; frame != last_writable() + step_; frame += step_) {
+      const Vec2 predicted = last_good_.position + velocity_ * std::abs(frame - last_good_.frame);
+      const FeatureLocation found = locate_feature(tracker_, image_at(frames_, frame), predicted);
+      if (const auto reason =
+              error_stop(found.found, found.score, -1.0, previous_score, options_)) {
+        return event(frame, *reason);
+      }
+      previous_score = found.score;
+      accept(frame, found.position);
+    }
+    return finish(last_writable());
+  }
+
+  // Look for the feature in the frames after a stop at `stopped`.
+  std::optional<Anchor> reacquire(int stopped) {
+    ZnccOptions matcher = sequence_.matcher;
+    for (int gap = 1; gap <= options_.reacquire_max_gap; ++gap) {
+      const int frame = stopped + gap * step_;
+      if ((frame - last_writable()) * step_ > 0) {
+        break;
+      }
+      const Vec2 predicted = last_good_.position + velocity_ * std::abs(frame - last_good_.frame);
+      if (tracker_.mode == TrackerMode::kPattern) {
+        const ZnccMatch match = match_zncc(image_at(frames_, last_good_.frame), last_good_.position,
+                                           image_at(frames_, frame), predicted, matcher);
+        if (match.found && match.score >= options_.reacquire_min_correlation) {
+          return Anchor{.frame = frame, .position = match.position};
+        }
+      } else {
+        const FeatureLocation found = locate_feature(tracker_, image_at(frames_, frame), predicted);
+        if (found.found && found.score >= options_.min_correlation) {
+          return Anchor{.frame = frame, .position = found.position};
+        }
+      }
+    }
+    return std::nullopt;
+  }
+
+  const Tracker& tracker_;
+  std::span<const GrayImage> frames_;
+  const DriverOptions& options_;
+  PassPlan plan_;
+  int step_;
+  SequenceOptions sequence_;
+  Anchor last_good_;
+  Vec2 velocity_ = Vec2::Zero();
+  Positions positions_;
+};
+
+bool is_anchor_state(TrackerState state) {
+  return state == TrackerState::kStart || state == TrackerState::kUserKey ||
+         state == TrackerState::kEnd;
+}
+
+void add_invalid(std::vector<FrameRange>& ranges, int frame) {
+  if (!ranges.empty() && ranges.back().last + 1 == frame) {
+    ranges.back().last = frame;
+  } else {
+    ranges.push_back(FrameRange{.first = frame, .last = frame});
+  }
+}
+
+}  // namespace
+
+Result<DriverReport> run_tracker(Tracker& tracker, std::span<const GrayImage> frames,
+                                 const DriverOptions& options) {
+  if (frames.empty()) {
+    return Error{"no frames to track through"};
+  }
+  const int frame_count = static_cast<int>(frames.size());
+  std::vector<Anchor> anchors;
+  bool has_start = false;
+  bool has_end = false;
+  for (const auto& [frame, sample] : tracker.samples()) {
+    if (!is_anchor_state(sample.state)) {
+      continue;
+    }
+    if (frame < 0 || frame >= frame_count) {
+      return Error{"tracker " + std::to_string(tracker.id) + " has an anchor on frame " +
+                   std::to_string(frame) + ", outside the " + std::to_string(frame_count) +
+                   " frames given"};
+    }
+    has_start = has_start || sample.state == TrackerState::kStart;
+    has_end = has_end || sample.state == TrackerState::kEnd;
+    anchors.push_back(Anchor{.frame = frame, .position = sample.position});
+  }
+  if (anchors.empty()) {
+    return Error{"tracker " + std::to_string(tracker.id) +
+                 " has no start, key or end to track from"};
+  }
+  const bool forward = options.direction != TrackDirection::kBackward;
+  const bool backward = options.direction != TrackDirection::kForward;
+
+  DriverReport report;
+  // Blend, write and mark one stretch of frames strictly between `first` and `last` anchors (or
+  // up to and including a range end when that side has no anchor).
+  const auto write = [&](int lo, int hi, const Anchor* before, const Anchor* after,
+                         const Positions& from_before, const Positions& from_after) {
+    for (int frame = lo; frame <= hi; ++frame) {
+      const auto f = from_before.find(frame);
+      const auto b = from_after.find(frame);
+      if (f != from_before.end() && b != from_after.end()) {
+        const double span = after->frame - before->frame;
+        const double w = (after->frame - frame) / span;
+        report.max_pass_disagreement_px =
+            std::max(report.max_pass_disagreement_px, (f->second - b->second).norm());
+        tracker.set_tracked(frame, w * f->second + (1.0 - w) * b->second);
+        ++report.tracked;
+      } else if (f != from_before.end() || b != from_after.end()) {
+        tracker.set_tracked(frame, f != from_before.end() ? f->second : b->second);
+        ++report.tracked;
+      } else {
+        // Keep a straight-line guess as the hint an invalid sample carries.
+        Vec2 hint = before != nullptr ? before->position : after->position;
+        if (before != nullptr && after != nullptr) {
+          const double t =
+              static_cast<double>(frame - before->frame) / (after->frame - before->frame);
+          hint = (1.0 - t) * before->position + t * after->position;
+        }
+        tracker.set_tracked(frame, hint);
+        tracker.invalidate(frame);
+        add_invalid(report.invalid, frame);
+      }
+    }
+  };
+  const auto run = [&](const PassPlan& plan) {
+    Pass pass(tracker, frames, options, plan);
+    pass.run(report.stops);
+    return pass.positions();
+  };
+
+  if (!has_start && backward && anchors.front().frame > 0) {
+    const Positions back = run(PassPlan{.from = anchors.front(), .to = 0, .to_anchor = {}});
+    write(0, anchors.front().frame - 1, nullptr, &anchors.front(), {}, back);
+  }
+  for (std::size_t i = 0; i + 1 < anchors.size(); ++i) {
+    const Anchor& a = anchors[i];
+    const Anchor& b = anchors[i + 1];
+    if (b.frame - a.frame < 2) {
+      continue;
+    }
+    Positions ahead;
+    Positions back;
+    if (forward) {
+      ahead = run(PassPlan{.from = a, .to = b.frame, .to_anchor = b.position});
+    }
+    if (backward) {
+      back = run(PassPlan{.from = b, .to = a.frame, .to_anchor = a.position});
+    }
+    write(a.frame + 1, b.frame - 1, &a, &b, ahead, back);
+  }
+  if (!has_end && forward && anchors.back().frame < frame_count - 1) {
+    const Positions ahead =
+        run(PassPlan{.from = anchors.back(), .to = frame_count - 1, .to_anchor = {}});
+    write(anchors.back().frame + 1, frame_count - 1, &anchors.back(), nullptr, ahead, {});
+  }
+  return report;
+}
+
+}  // namespace librecam::track
