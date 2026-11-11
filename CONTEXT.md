@@ -18,6 +18,11 @@ Terms used in code, docs, logs and the UI. Use these words and no synonyms.
 - **Prior** - a parameter value with covariance entering the solve as a soft constraint.
 - **Provenance** - where a parameter value came from (measured, community, family, generic, solved).
 - **Estimated** - a value the tool guessed because the user supplied none. Always flagged.
+- **Profile** - a named effort level (fast, standard, thorough) for tracking or solving, with its
+  algorithm choices; stored in the project.
+- **Surface** - an optional geometric constraint (plane, sphere, cylinder, mesh) added to a point solve.
+- **Gate (range)** - a disabled keyframe range on a tracker. Proposed from error, applied by the user;
+  not to be confused with a validation or sprint gate.
 - **STMap** - float EXR mapping output pixels to source UV, used for (un)distortion in compositing.
 
 ## Validation
