@@ -26,6 +26,9 @@ class VulkanDevice final : public Device {
   bool is_cpu() const noexcept override {
     return false;
   }
+  std::string description() const override {
+    return "vulkan: " + context_->device_name();
+  }
   std::unique_ptr<Buffer> allocate(const BufferSpec& spec) override {
     return host_->allocate(spec);
   }

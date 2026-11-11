@@ -59,6 +59,10 @@ class Device {
   /// Identifier of the active backend ("cpu" for the reference fallback).
   [[nodiscard]] virtual std::string backend_name() const = 0;
   [[nodiscard]] virtual bool is_cpu() const noexcept = 0;
+  /// Human readable device, for benchmark and log output (the GPU's name, or "cpu").
+  [[nodiscard]] virtual std::string description() const {
+    return backend_name();
+  }
 
   /// Allocate a host visible block whose size is a multiple of sizeof(float).
   [[nodiscard]] virtual std::unique_ptr<Buffer> allocate(const BufferSpec& spec) = 0;

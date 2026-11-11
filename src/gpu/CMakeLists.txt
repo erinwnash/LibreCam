@@ -59,3 +59,7 @@ target_compile_features(librecam_gpu PUBLIC cxx_std_20)
 target_link_libraries(librecam_gpu PUBLIC librecam::track librecam::core)
 
 add_library(librecam::gpu ALIAS librecam_gpu)
+
+find_package(nlohmann_json CONFIG REQUIRED)
+add_executable(librecam-gpu-bench bench_main.cpp)
+target_link_libraries(librecam-gpu-bench PRIVATE librecam::gpu nlohmann_json::nlohmann_json)
