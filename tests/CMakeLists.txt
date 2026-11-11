@@ -30,6 +30,7 @@ add_executable(librecam_tests
   core/solver_test.cpp
   calib/grid_calib_test.cpp
   calib/pool_test.cpp
+  core/bad_tracks_test.cpp
   core/calib_profile_test.cpp
   core/database_test.cpp
   core/line_constraint_test.cpp
