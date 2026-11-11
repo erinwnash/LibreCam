@@ -42,6 +42,7 @@ add_executable(librecam_tests
   track/driver_test.cpp
   track/klt_test.cpp
   track/modes_test.cpp
+  track/quality_test.cpp
   track/template_update_test.cpp
   track/zncc_test.cpp
 )
