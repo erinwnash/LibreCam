@@ -10,6 +10,7 @@ add_library(librecam_gpu STATIC
     device.cpp
     cpu_kernels.cpp
     zncc_gpu.cpp
+    scheduler.cpp
     klt_gpu.cpp
     warp_gpu.cpp
 )
