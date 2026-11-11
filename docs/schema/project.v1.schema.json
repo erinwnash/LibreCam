@@ -199,6 +199,35 @@
           "name": {
             "type": "string"
           },
+          "quality": {
+            "description": "Per-frame quality score, [frame, score] with score in 0..1.",
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "point_group": {
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "pattern",
+              "marker",
+              "corner"
+            ]
+          },
           "pattern": {
             "type": "object",
             "required": [

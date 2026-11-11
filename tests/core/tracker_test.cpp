@@ -135,6 +135,9 @@ TEST_CASE("tracker: round trips through the project file at schema v1", "[core][
   t.pattern = {.half_width = 6.0, .half_height = 9.0};
   t.search = {.half_width = 40.0, .half_height = 24.0};
   t.channel.rgb_weights = {0.0, 1.0, 0.0};
+  t.mode = librecam::TrackerMode::kCorner;
+  t.point_group = 3;
+  t.quality[12] = 0.25;
   t.disable(FrameRange{.first = 2, .last = 3});
   REQUIRE(t.invalidate(13));
 
@@ -143,7 +146,7 @@ TEST_CASE("tracker: round trips through the project file at schema v1", "[core][
   p.camera.image_height = 1080;
   p.trackers.push_back(t);
   const std::string text = librecam::serialize_project(p);
-  CHECK_THAT(text, ContainsSubstring("\"schema_version\": \"1.0\""));
+  CHECK_THAT(text, ContainsSubstring("\"schema_version\": \"1.1\""));
 
   const auto back = librecam::parse_project(text);
   REQUIRE(back.ok());
@@ -154,6 +157,10 @@ TEST_CASE("tracker: round trips through the project file at schema v1", "[core][
   CHECK(r.pattern.half_height == 9.0);
   CHECK(r.search.half_width == 40.0);
   CHECK(r.channel.rgb_weights.at(1) == 1.0);
+  CHECK(r.mode == librecam::TrackerMode::kCorner);
+  CHECK(r.point_group == 3);
+  REQUIRE(r.quality.size() == 1);
+  CHECK(r.quality.at(12) == 0.25);
   REQUIRE(r.disabled().size() == 1);
   CHECK(r.disabled().front().last == 3);
   REQUIRE(r.samples().size() == t.samples().size());
@@ -174,7 +181,7 @@ TEST_CASE("tracker: a v0 project migrates to v1 without trackers", "[core][track
   CHECK(r.value().trackers.empty());
   REQUIRE(r.value().tracks.size() == 1);
   CHECK_THAT(librecam::serialize_project(r.value()),
-             ContainsSubstring("\"schema_version\": \"1.0\""));
+             ContainsSubstring("\"schema_version\": \"1.1\""));
 }
 
 TEST_CASE("tracker: malformed tracker JSON is rejected clearly", "[core][tracker]") {

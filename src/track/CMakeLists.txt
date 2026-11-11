@@ -1,5 +1,7 @@
 add_library(librecam_track STATIC
+  corner.cpp
   klt.cpp
+  marker.cpp
   template_update.cpp
   zncc.cpp
 )

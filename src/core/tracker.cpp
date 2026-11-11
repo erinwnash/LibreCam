@@ -41,6 +41,18 @@ bool region_from_json(const json& j, TrackerRegion& out) {
 
 }  // namespace
 
+const char* to_string(TrackerMode mode) {
+  switch (mode) {
+    case TrackerMode::kPattern:
+      return "pattern";
+    case TrackerMode::kMarker:
+      return "marker";
+    case TrackerMode::kCorner:
+      return "corner";
+  }
+  return "pattern";
+}
+
 const char* to_string(TrackerState state) {
   switch (state) {
     case TrackerState::kStart:
@@ -211,11 +223,18 @@ json Tracker::to_json() const {
   for (const FrameRange& r : disabled_) {
     disabled.push_back({r.first, r.last});
   }
+  json scores = json::array();
+  for (const auto& [frame, score] : quality) {
+    scores.push_back({frame, score});
+  }
   return {{"id", id},
           {"name", name},
+          {"quality", std::move(scores)},
           {"pattern", region_to_json(pattern)},
           {"search", region_to_json(search)},
           {"channel", {{"rgb_weights", channel.rgb_weights}}},
+          {"mode", to_string(mode)},
+          {"point_group", point_group},
           {"disabled", std::move(disabled)},
           {"samples", std::move(samples)}};
 }
@@ -248,6 +267,31 @@ Result<Tracker> Tracker::from_json(const json& j) {
       }
       out.channel.rgb_weights.at(i) = channel["rgb_weights"][i].get<double>();
     }
+  }
+  if (j.contains("mode")) {
+    bool known = false;
+    for (const TrackerMode m :
+         {TrackerMode::kPattern, TrackerMode::kMarker, TrackerMode::kCorner}) {
+      if (j["mode"].is_string() && j["mode"].get<std::string>() == to_string(m)) {
+        out.mode = m;
+        known = true;
+      }
+    }
+    if (!known) {
+      return fail("mode must be pattern, marker or corner");
+    }
+  }
+  if (j.contains("point_group")) {
+    if (!j["point_group"].is_number_integer()) {
+      return fail("point_group must be an integer");
+    }
+    out.point_group = j["point_group"].get<int>();
+  }
+  for (const json& q : j.value("quality", json::array())) {
+    if (!q.is_array() || q.size() != 2 || !q[0].is_number_integer() || !q[1].is_number()) {
+      return fail("quality entries must be [frame, score]");
+    }
+    out.quality[q[0].get<int>()] = q[1].get<double>();
   }
   for (const json& r : j.value("disabled", json::array())) {
     if (!r.is_array() || r.size() != 2 || !r[0].is_number_integer() || !r[1].is_number_integer()) {

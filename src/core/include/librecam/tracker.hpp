@@ -51,6 +51,14 @@ struct FrameRange {
   int last = 0;
 };
 
+/// How the engine finds the feature in each frame.
+///   kPattern  a reference pattern is matched from frame to frame (ZNCC, warp refinement).
+///   kMarker   a symmetric uniform spot; its centre is found afresh in every frame.
+///   kCorner   a corner or saddle; its apex is found afresh in every frame.
+enum class TrackerMode { kPattern, kMarker, kCorner };
+
+const char* to_string(TrackerMode mode);
+
 /// Per-tracker channel mix producing the single-channel image the matcher sees.
 struct ChannelFilter {
   std::array<double, 3> rgb_weights = {0.2126, 0.7152, 0.0722};
@@ -63,6 +71,10 @@ class Tracker {
   TrackerRegion pattern{.half_width = 8.0, .half_height = 8.0};
   TrackerRegion search{.half_width = 32.0, .half_height = 32.0};
   ChannelFilter channel;
+  TrackerMode mode = TrackerMode::kPattern;
+  int point_group = 0;  ///< The point group (camera or object solve) the tracker belongs to.
+  /// Per-frame quality score in [0, 1] (1 is best), for frames that have been scored.
+  std::map<int, double> quality;
 
   // --- User edits (anchors). Each invalidates only the neighbouring engine results. ---
 

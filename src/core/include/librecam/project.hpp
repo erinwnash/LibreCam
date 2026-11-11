@@ -66,7 +66,7 @@ struct Project {
 };
 
 inline constexpr int kProjectSchemaMajor = 1;
-inline constexpr int kProjectSchemaMinor = 0;
+inline constexpr int kProjectSchemaMinor = 1;
 /// Oldest major this build still reads (and migrates on load).
 inline constexpr int kProjectSchemaOldestMajor = 0;
 
