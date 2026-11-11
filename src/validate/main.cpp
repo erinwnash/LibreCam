@@ -35,6 +35,7 @@ struct Args {
   double max_abs_rotation_deg = -1.0;
   double max_point_rmse = -1.0;
   bool lens_recovery = false;
+  bool unknown_lens = false;
 };
 
 int usage(const std::string& message) {
@@ -67,6 +68,8 @@ bool parse_args(const std::vector<std::string>& argv, Args& a, std::string& erro
     std::string v;
     if (arg == "--lens-recovery") {
       a.lens_recovery = true;
+    } else if (arg == "--unknown-lens") {
+      a.unknown_lens = true;
     } else if (arg == "--solver") {
       if (!value("--solver", a.solver.name)) return false;
     } else if (arg == "--seed") {
@@ -108,8 +111,8 @@ bool parse_args(const std::vector<std::string>& argv, Args& a, std::string& erro
     error = "expected <project.json> and <truth.json>";
     return false;
   }
-  if (a.solver.name.empty() && !a.lens_recovery) {
-    error = "--solver or --lens-recovery is required";
+  if (a.solver.name.empty() && !a.lens_recovery && !a.unknown_lens) {
+    error = "--solver, --lens-recovery or --unknown-lens is required";
     return false;
   }
   a.project_path = positional[0];
@@ -144,6 +147,42 @@ int run(int argc, char** argv) {
   const auto truth = librecam::load_truth(args.truth_path);
   if (!truth.ok()) {
     return usage(truth.error().message);
+  }
+  if (args.unknown_lens) {
+    const auto res =
+        librecam::validate::run_unknown_lens(args.solver, project.value(), truth.value());
+    if (!res.ok()) {
+      return usage(res.error().message);
+    }
+    const librecam::validate::UnknownLensResult& r = res.value();
+    json warnings = json::array();
+    for (const auto& w : r.warnings) {
+      warnings.push_back({{"code", w.code}, {"severity", w.severity}});
+    }
+    json lens = json::object();
+    for (std::size_t i = 0; i < r.lens_parameters.size(); ++i) {
+      lens[r.lens_parameters[i]] = r.lens_estimate[i];
+    }
+    const json out = {{"schema_version", "0.1"},
+                      {"mode", "unknown-lens"},
+                      {"converged", r.converged},
+                      {"rms_px", r.rms_px},
+                      {"focal",
+                       {{"truth_px", r.focal_truth_px},
+                        {"estimate_px", r.focal_estimate_px},
+                        {"low_confidence", r.focal_low_confidence},
+                        {"note", r.focal_note}}},
+                      {"selected_model", r.selected_model},
+                      {"lens", lens},
+                      {"field_error_max_px", r.field_error_max_px},
+                      {"field_error_rms_px", r.field_error_rms_px},
+                      {"oracle_field_error_max_px", r.oracle_field_error_max_px},
+                      {"oracle_available", r.oracle_available},
+                      {"median_parallax_deg", r.median_parallax_deg},
+                      {"warnings", warnings},
+                      {"estimated", r.estimated}};
+    std::cout << out.dump(2) << "\n";
+    return 0;
   }
   if (args.lens_recovery) {
     const auto rec =

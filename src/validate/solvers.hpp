@@ -4,8 +4,8 @@
 #include <string>
 #include <vector>
 
-#include "librecam/metrics.hpp"
 #include "librecam/lens_model.hpp"
+#include "librecam/metrics.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
 
@@ -53,6 +53,40 @@ Result<std::shared_ptr<const LensModel>> make_lens_by_id(const std::string& id);
 /// parameters with their 1-sigma values.
 Result<LensRecovery> run_lens_recovery(const SolverOptions& options, const Project& input,
                                        const Truth& truth);
+
+/// One identifiability warning of an unknown-lens run.
+struct UnknownLensWarning {
+  std::string code;
+  std::string severity;
+};
+
+/// Result of a never-blocked unknown-lens run: nothing is entered by hand. The focal length comes
+/// from the tracks, the lens is the generic Brown-Conrady family selected by information
+/// criterion, principal point and everything else start estimated.
+struct UnknownLensResult {
+  bool converged = false;
+  double rms_px = 0.0;
+  double focal_truth_px = 0.0;
+  double focal_estimate_px = 0.0;
+  bool focal_low_confidence = true;
+  std::string focal_note;
+  std::string selected_model;                ///< Candidate chosen by model selection.
+  std::vector<std::string> lens_parameters;  ///< Names, in model order.
+  std::vector<double> lens_estimate;
+  double field_error_max_px = 0.0;  ///< Against the true lens, over 90% of the image.
+  double field_error_rms_px = 0.0;
+  double oracle_field_error_max_px = 0.0;  ///< Same family as the truth, intrinsics known.
+  bool oracle_available = false;
+  std::vector<UnknownLensWarning> warnings;
+  double median_parallax_deg = 0.0;
+  std::vector<std::string> estimated;  ///< Everything that is a guess or an estimate, by name.
+};
+
+/// Runs the self-calibration pipeline on `input` without any lens or sensor data. The truth is
+/// used only to score the result (and to start poses and points near the solution, as the other
+/// validation modes do).
+Result<UnknownLensResult> run_unknown_lens(const SolverOptions& options, const Project& input,
+                                           const Truth& truth);
 
 /// Names of the built-in stand-in solvers, for help text.
 std::vector<std::string> solver_names();

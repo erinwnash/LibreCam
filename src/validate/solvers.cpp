@@ -10,7 +10,11 @@
 #include "lens/division.hpp"
 #include "lens/fisheye.hpp"
 #include "librecam/covariance.hpp"
+#include "librecam/focal_init.hpp"
+#include "librecam/identifiability.hpp"
+#include "librecam/model_select.hpp"
 #include "librecam/solver.hpp"
+#include "librecam/staging.hpp"
 
 namespace librecam::validate {
 
@@ -124,6 +128,34 @@ Project perturb(Project out, const SolverOptions& options) {
   return out;
 }
 
+// How far, in pixels, the estimated camera (focal length, principal point and lens) places the
+// rays of a lattice over the central 90% of the image from where the true camera places them.
+void field_error(const LensModel& est_model, const std::vector<double>& est_params,
+                 const Intrinsics& est_k, const LensModel& true_model,
+                 const std::vector<double>& true_params, const Intrinsics& true_k, int width,
+                 int height, double& max_px, double& rms_px) {
+  double sum = 0.0;
+  int count = 0;
+  max_px = 0.0;
+  for (int j = 0; j <= 14; ++j) {
+    for (int i = 0; i <= 20; ++i) {
+      const Vec2 pixel(0.05 * width + (0.9 * width * i / 20.0),
+                       0.05 * height + (0.9 * height * j / 14.0));
+      Vec2 ray;
+      Vec2 estimated;
+      if (!true_model.undistort(true_params.data(), pixel_to_normalized(true_k, pixel), ray) ||
+          !est_model.distort(est_params.data(), ray, estimated)) {
+        continue;
+      }
+      const double error = (normalized_to_pixel(est_k, estimated) - pixel).norm();
+      max_px = std::max(max_px, error);
+      sum += error * error;
+      ++count;
+    }
+  }
+  rms_px = count > 0 ? std::sqrt(sum / count) : 0.0;
+}
+
 }  // namespace
 
 Result<std::shared_ptr<const LensModel>> make_lens_by_id(const std::string& id) {
@@ -221,6 +253,113 @@ Result<LensRecovery> run_lens_recovery(const SolverOptions& options, const Proje
     r.parameters.push_back(p);
   }
   return r;
+}
+
+Result<UnknownLensResult> run_unknown_lens(const SolverOptions& options, const Project& input,
+                                           const Truth& truth) {
+  if (!truth.lens) {
+    return Error{"truth file has no lens entry"};
+  }
+  const LensTruth& lt = *truth.lens;
+  auto truth_model = make_lens_by_id(lt.id);
+  if (!truth_model.ok()) {
+    return Error{truth_model.error().message};
+  }
+  const int width = input.camera.image_width;
+  const int height = input.camera.image_height;
+  UnknownLensResult result;
+  result.focal_truth_px = truth.intrinsics.fx;
+
+  // Focal length from the tracks alone; the image centre as principal point.
+  Project start = perturb(truth_as_project(input, truth), options);
+  const auto focal = estimate_focal_from_tracks(input.tracks, width, height);
+  double focal_px = std::max(width, height);
+  result.focal_low_confidence = true;
+  result.focal_note = "no estimate; assumed a focal length equal to the larger image side";
+  if (focal.ok() && focal.value().focal_px > 0.0) {
+    focal_px = focal.value().focal_px;
+    result.focal_low_confidence = focal.value().low_confidence;
+    result.focal_note = focal.value().note;
+  }
+  start.camera.fx = focal_px;
+  start.camera.fy = focal_px;
+  start.camera.cx = 0.5 * (width - 1.0);
+  start.camera.cy = 0.5 * (height - 1.0);
+  start.camera.source = ParamSource::kEstimated;
+  result.estimated = {"focal_length_px", "principal_point", "lens"};
+
+  auto generic = make_lens_by_id("brown_conrady");
+  if (!generic.ok()) {
+    return Error{generic.error().message};
+  }
+  auto problem = build_problem(start);
+  if (!problem.ok()) {
+    return Error{problem.error().message};
+  }
+  SolveProblem sp = problem.value();
+  sp.lens = make_lens_block(generic.value());
+  sp.intrinsics.fix(2);
+  sp.intrinsics.fix(3);
+  const auto so_result = make_solver_options(options);
+  if (!so_result.ok()) {
+    return Error{so_result.error().message};
+  }
+  // Stage 1: focal length alone with the ideal lens; stage 2: model selection over nested lens
+  // parameter sets, each started from the ideal lens.
+  StageSchedule schedule;
+  schedule.stages.push_back(Stage{"focal", {"fx", "fy"}});
+  const auto staged = solve_staged(sp, schedule, so_result.value());
+  if (!staged.ok()) {
+    return Error{staged.error().message};
+  }
+  SolveProblem selected_start = staged.value().output.problem;
+  for (double& v : selected_start.lens.parameters.values) {
+    v = 0.0;
+  }
+  const std::vector<ModelCandidate> candidates = {
+      {"k1", {"k1"}}, {"k1_k2", {"k1", "k2"}}, {"k1_k2_p1_p2", {"k1", "k2", "p1", "p2"}}};
+  const auto selection = select_lens_model(selected_start, candidates, so_result.value());
+  if (!selection.ok()) {
+    return Error{selection.error().message};
+  }
+  const SolveOutput& out = selection.value().output;
+  result.selected_model = candidates[selection.value().selected].name;
+  result.converged = out.summary.status == SolveStatus::kConverged;
+  result.rms_px = out.summary.rms_px;
+  result.focal_estimate_px = out.problem.intrinsics.values[0];
+  for (std::size_t i = 0; i < out.problem.lens.parameters.values.size(); ++i) {
+    result.lens_parameters.emplace_back(out.problem.lens.model->parameters()[i].name);
+    result.lens_estimate.push_back(out.problem.lens.parameters.values[i]);
+  }
+  const Intrinsics est_k{out.problem.intrinsics.values[0], out.problem.intrinsics.values[1],
+                         out.problem.intrinsics.values[2], out.problem.intrinsics.values[3]};
+  field_error(*generic.value(), result.lens_estimate, est_k, *truth_model.value(), lt.parameters,
+              truth.intrinsics, width, height, result.field_error_max_px,
+              result.field_error_rms_px);
+
+  const auto ident = analyze_identifiability(out, so_result.value());
+  if (ident.ok()) {
+    result.median_parallax_deg = ident.value().median_parallax_deg;
+    for (const IdentifiabilityWarning& w : ident.value().warnings) {
+      result.warnings.push_back({w.code, to_string(w.severity)});
+    }
+  }
+
+  // The oracle: the true family with the true intrinsics, only the lens unknown.
+  SolverOptions oracle_options = options;
+  const auto oracle = run_lens_recovery(oracle_options, input, truth);
+  if (oracle.ok()) {
+    std::vector<double> estimate;
+    for (const LensParameterResult& p : oracle.value().parameters) {
+      estimate.push_back(p.estimate);
+    }
+    double rms = 0.0;
+    field_error(*truth_model.value(), estimate, truth.intrinsics, *truth_model.value(),
+                lt.parameters, truth.intrinsics, width, height, result.oracle_field_error_max_px,
+                rms);
+    result.oracle_available = true;
+  }
+  return result;
 }
 
 std::vector<std::string> solver_names() {

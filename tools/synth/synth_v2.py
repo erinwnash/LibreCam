@@ -142,7 +142,8 @@ def zoom_focal(frames, focal, scenario, zoom_start, zoom_end):
 
 def generate(scenario, seed, frames, points, noise, outlier_fraction,
              width, height, focal, *, lens="identity", lens_params=None,
-             zoom_start=None, zoom_end=None, rolling_shutter=True, readout_frac=0.07):
+             zoom_start=None, zoom_end=None, rolling_shutter=True, readout_frac=0.07,
+             depth_scale=1.0):
     ss = np.random.SeedSequence(seed)
     geo_ss, noise_ss, outlier_ss = ss.spawn(3)
     geo = np.random.default_rng(geo_ss)
@@ -158,6 +159,9 @@ def generate(scenario, seed, frames, points, noise, outlier_fraction,
     if scenario == "rack":
         pts[:, 2] = pts[:, 2] * (1.0 + 0.4 * np.sin(np.arange(points) * 0.37))
 
+    # Scaling the cloud away from the origin leaves the random streams alone; a large factor
+    # makes a distant scene whose parallax is small (a near pure pan).
+    pts = pts * float(depth_scale)
     phase = geo.uniform(0, 2 * math.pi, 3)
     cams = camera_path(scenario, frames, geo, phase)
 

@@ -1,0 +1,12 @@
+{
+  "description": "Synthetic shots whose lenses are absent from the lens database (chunk 04P). Each is solved with no data entry; the truth is used only to score. `expect_warnings` must be raised, `forbid_critical` shots must raise no critical warning. `depth_scale` pushes the scene away to leave little parallax.",
+  "shots": [
+    {"id": "brown_dolly_n3", "lens": "brown_conrady", "lens_params": [-0.10, 0.02, 0.002, -0.001], "scenario": "dolly", "seed": 4001, "noise_px": 0.3, "depth_scale": 1.0, "forbid_critical": true},
+    {"id": "brown_orbit_n3", "lens": "brown_conrady", "lens_params": [-0.08, 0.01, -0.001, 0.002], "scenario": "orbit", "seed": 4002, "noise_px": 0.3, "depth_scale": 1.0, "forbid_critical": true},
+    {"id": "brown_handheld_n5", "lens": "brown_conrady", "lens_params": [0.06, -0.01, 0.001, 0.001], "scenario": "handheld", "seed": 4003, "noise_px": 0.5, "depth_scale": 1.0, "forbid_critical": true},
+    {"id": "division_dolly_n3", "lens": "division", "lens_params": [-0.05, 0.01, 0.002], "scenario": "dolly", "seed": 4004, "noise_px": 0.3, "depth_scale": 1.0, "forbid_critical": true},
+    {"id": "division_handheld_n3", "lens": "division", "lens_params": [-0.03, 0.005, 0.001], "scenario": "handheld", "seed": 4005, "noise_px": 0.3, "depth_scale": 1.0, "forbid_critical": true},
+    {"id": "ideal_dolly_n3", "lens": "identity", "lens_params": [], "scenario": "dolly", "seed": 4006, "noise_px": 0.3, "depth_scale": 1.0, "forbid_critical": true},
+    {"id": "brown_far_handheld", "lens": "brown_conrady", "lens_params": [-0.10, 0.02, 0.002, -0.001], "scenario": "handheld", "seed": 4007, "noise_px": 0.3, "depth_scale": 40.0, "expect_warnings": ["low_parallax", "focal_depth_ambiguity"]}
+  ]
+}
