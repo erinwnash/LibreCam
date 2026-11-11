@@ -28,6 +28,7 @@ add_executable(librecam_tests
   core/residuals_test.cpp
   core/solve_log_test.cpp
   core/solver_test.cpp
+  calib/grid_calib_test.cpp
   calib/pool_test.cpp
   core/calib_profile_test.cpp
   core/database_test.cpp
@@ -43,7 +44,7 @@ add_executable(librecam_tests
   track/zncc_test.cpp
 )
 target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
-target_link_libraries(librecam_tests PRIVATE librecam::core librecam::track librecam_validate_lib Catch2::Catch2WithMain)
+target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam_validate_lib Catch2::Catch2WithMain)
 
 include(Catch)
 # Catch tags become CTest labels; tests tagged [slow] are excluded by the default test presets.

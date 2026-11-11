@@ -17,6 +17,15 @@
     },
     "openimageio",
     "sqlite3",
-    "yaml-cpp"
+    "yaml-cpp",
+    {
+      "name": "opencv4",
+      "default-features": false,
+      "features": [
+        "calib3d",
+        "intrinsics",
+        "thread"
+      ]
+    }
   ]
 }

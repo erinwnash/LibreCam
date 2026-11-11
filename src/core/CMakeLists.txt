@@ -44,7 +44,6 @@ add_library(librecam_core STATIC
   tracker.cpp
   version.cpp
   stmap.cpp
-  ../calib/pool.cpp
 )
 add_library(librecam::core ALIAS librecam_core)
 
