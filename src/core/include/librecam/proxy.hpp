@@ -1,0 +1,90 @@
+#pragma once
+
+#include <array>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <vector>
+
+#include "librecam/image_source.hpp"
+#include "librecam/result.hpp"
+
+namespace librecam {
+
+/// Which single channel the tracker sees. HSV/HSL hues and Cb/Cr are scaled to 0..1 (Cb and Cr
+/// have 0.5 for no colour difference); Cb and Cr use the Rec. 709 luma weights.
+enum class MixKind {
+  kWeights,  ///< `ProxySpec::weights` applied to R, G, B.
+  kLuma,     ///< Rec. 709 luma.
+  kRed,
+  kGreen,
+  kBlue,
+  kCb,
+  kCr,
+  kHsvHue,
+  kHsvSaturation,
+  kHsvValue,
+  kHslHue,
+  kHslSaturation,
+  kHslLightness,
+};
+
+enum class FilterKind {
+  kNone,
+  kBandPass,  ///< Difference of Gaussians: `low_sigma_px` minus `high_sigma_px`.
+  kEdge,      ///< Gradient magnitude (Sobel) of the image blurred by `low_sigma_px`.
+};
+
+const char* to_string(MixKind kind);
+const char* to_string(FilterKind kind);
+
+/// How a frame becomes the single-channel float image the trackers work on: an optional colour
+/// transform into a working space, a saturation change, a channel mix and a filter. Part of the
+/// project; identical specs give identical images.
+struct ProxySpec {
+  /// Colour spaces of the built-in colour configuration. Both empty: pixels are used as they are.
+  std::string input_space;
+  std::string working_space;
+  double saturation = 1.0;  ///< 0 desaturates to luma, above 1 saturates.
+  MixKind mix = MixKind::kLuma;
+  std::array<double, 3> weights = {0.2126, 0.7152, 0.0722};
+  FilterKind filter = FilterKind::kNone;
+  double low_sigma_px = 1.0;
+  double high_sigma_px = 4.0;
+
+  [[nodiscard]] nlohmann::json to_json() const;
+  [[nodiscard]] static Result<ProxySpec> from_json(const nlohmann::json& j);
+  /// Text that is equal exactly when two specs produce the same proxy; a cache key.
+  [[nodiscard]] std::string cache_key() const;
+  /// Empty when the spec is usable, otherwise why not.
+  [[nodiscard]] std::string validate() const;
+};
+
+struct ProxyImage {
+  int width = 0;
+  int height = 0;
+  std::vector<float> pixels;
+
+  [[nodiscard]] float at(int x, int y) const {
+    return pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                  static_cast<std::size_t>(x)];
+  }
+};
+
+/// Builds proxies for one spec. The colour transform is set up once; calls are thread-safe.
+class ProxyMaker {
+ public:
+  [[nodiscard]] static Result<ProxyMaker> create(const ProxySpec& spec);
+
+  [[nodiscard]] const ProxySpec& spec() const {
+    return spec_;
+  }
+  [[nodiscard]] ProxyImage make(const ImageFrame& frame) const;
+
+ private:
+  struct Transform;
+  ProxySpec spec_;
+  std::shared_ptr<const Transform> transform_;
+};
+
+}  // namespace librecam

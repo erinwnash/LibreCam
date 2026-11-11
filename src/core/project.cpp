@@ -143,8 +143,15 @@ Result<Project> parse_project(std::string_view json_text) {
       }
       p.trackers.push_back(std::move(tracker.value()));
     }
+    if (j.contains("proxy")) {
+      Result<ProxySpec> proxy = ProxySpec::from_json(j["proxy"]);
+      if (!proxy.ok()) {
+        return fail("project " + proxy.error().message);
+      }
+      p.proxy = std::move(proxy.value());
+    }
     p.extra = take_unknown(j, {"schema_version", "camera", "poses", "tracks", "trackers", "points",
-                               "provenance", "priors"});
+                               "provenance", "priors", "proxy"});
   } catch (const json::exception& e) {
     return fail(std::string("project file is malformed: ") + e.what());
   }
@@ -200,6 +207,9 @@ std::string serialize_project(const Project& p) {
   j["provenance"] = p.provenance;
   if (!p.priors.empty()) {
     j["priors"] = priors_to_json(p.priors);
+  }
+  if (p.proxy) {
+    j["proxy"] = p.proxy->to_json();
   }
   return j.dump(2);
 }

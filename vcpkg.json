@@ -16,6 +16,7 @@
       ]
     },
     "openimageio",
+    "opencolorio",
     "sqlite3",
     "yaml-cpp",
     {

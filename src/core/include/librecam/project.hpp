@@ -2,12 +2,14 @@
 
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "librecam/geometry.hpp"
 #include "librecam/prior.hpp"
+#include "librecam/proxy.hpp"
 #include "librecam/result.hpp"
 #include "librecam/tracker.hpp"
 
@@ -62,11 +64,13 @@ struct Project {
   nlohmann::json provenance = nlohmann::json::object();
   /// Named soft priors on parameter blocks, e.g. "focal_length_px". See `librecam/prior.hpp`.
   PriorMap priors;
+  /// How frames become the single-channel images the trackers see; unset means the default luma.
+  std::optional<ProxySpec> proxy;
   nlohmann::json extra = nlohmann::json::object();  ///< Unknown top-level fields.
 };
 
 inline constexpr int kProjectSchemaMajor = 1;
-inline constexpr int kProjectSchemaMinor = 1;
+inline constexpr int kProjectSchemaMinor = 2;
 /// Oldest major this build still reads (and migrates on load).
 inline constexpr int kProjectSchemaOldestMajor = 0;
 
