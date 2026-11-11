@@ -15,7 +15,7 @@ starts at the image centre. The truth only scores the result. The gate checks
   * warnings: shots that name `expect_warnings` must raise them; shots with `forbid_critical`
     must raise no critical warning.
 
-Debug builds work (a shot takes about a minute); there is no need for Release.
+Debug builds work (a shot takes a few minutes); there is no need for Release.
 Exit: 0 pass, 1 a check failed, 2 setup error (binary missing).
 """
 import argparse
@@ -31,12 +31,18 @@ sys.path.insert(0, str(REPO / "tools" / "synth"))
 import synth_v2  # noqa: E402
 
 CORPUS = REPO / "tools" / "synth" / "corpus_unknown_lens.json"
-FRAMES, POINTS = 24, 50
+FRAMES, POINTS = 40, 120
 WIDTH, HEIGHT, FOCAL = 1920, 1080, 1500.0
 SOLVER_ARGS = ["--unknown-lens", "--noise", "0.03", "--seed", "1", "--max-iterations", "60"]
 
-MAX_FIELD_ERROR_PX = 5.0            # healthy shots
-MAX_FIELD_ERROR_DEGENERATE_PX = 12.0  # shots that must raise a weak-geometry warning
+MAX_FIELD_ERROR_PX = 2.0            # healthy shots
+MAX_FIELD_ERROR_STRESS_PX = 4.0     # `stress` shots: several times the noise the trackers deliver
+FOCAL_SIGMAS = 3.0                  # the reported focal uncertainty must cover the focal error
+# Shots that must raise a weak-geometry warning. With almost no parallax the focal length is not
+# identifiable from the points (measured: 23 px, 1.5%), which the critical warning says; the gate
+# bounds the damage but does not pretend this is accurate. Known gap, to be closed by 07E: the
+# reported focal sigma is far too small there, so the credibility check below skips these shots.
+MAX_FIELD_ERROR_DEGENERATE_PX = 30.0
 OVERFIT_EXCESS_PX = 4.0
 MAX_OVERFIT_RATE = 0.20
 REQUIRED_ESTIMATED = ("focal_length_px", "principal_point", "lens")
@@ -92,9 +98,16 @@ def check_shot(shot, result):
     if missing:
         problems.append("not flagged as estimated: " + ", ".join(missing))
     expect = shot.get("expect_warnings", [])
-    limit = MAX_FIELD_ERROR_DEGENERATE_PX if expect else MAX_FIELD_ERROR_PX
+    limit = (MAX_FIELD_ERROR_DEGENERATE_PX if expect else
+             MAX_FIELD_ERROR_STRESS_PX if shot.get("stress") else MAX_FIELD_ERROR_PX)
     if result["field_error_max_px"] > limit:
         problems.append(f"camera error {result['field_error_max_px']:.2f} px > {limit} px")
+    focal = result.get("focal", {})
+    sigma = focal.get("sigma_px", 0.0)
+    if (not expect and sigma > 0.0 and
+            abs(focal["estimate_px"] - focal["truth_px"]) > FOCAL_SIGMAS * sigma):
+        problems.append(f"focal error {abs(focal['estimate_px'] - focal['truth_px']):.2f} px is outside "
+                        f"{FOCAL_SIGMAS:g} sigma ({sigma:.2f} px): the uncertainty is not credible")
     codes = {w["code"] for w in result.get("warnings", [])}
     for code in expect:
         if code not in codes:

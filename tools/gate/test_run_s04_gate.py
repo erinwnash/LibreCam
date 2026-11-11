@@ -10,7 +10,8 @@ import run_s04_gate as gate  # noqa: E402
 def result(**overrides):
     base = {"converged": True, "estimated": ["focal_length_px", "principal_point", "lens"],
             "field_error_max_px": 1.0, "oracle_field_error_max_px": 0.5, "oracle_available": True,
-            "warnings": [], "selected_model": "k1", "rms_px": 0.3}
+            "warnings": [], "selected_model": "k1", "rms_px": 0.3,
+            "focal": {"truth_px": 1500.0, "estimate_px": 1500.5, "sigma_px": 1.0}}
     base.update(overrides)
     return base
 
@@ -35,6 +36,20 @@ def test_problems_are_reported():
     assert any("camera error" in p for p in gate.check_shot(shot, result(field_error_max_px=9.0)))
     critical = result(warnings=[{"code": "focal_depth_ambiguity", "severity": "critical"}])
     assert any("critical" in p for p in gate.check_shot(shot, critical))
+
+
+def test_the_focal_uncertainty_must_cover_the_focal_error():
+    shot = {"forbid_critical": True}
+    off = result(focal={"truth_px": 1500.0, "estimate_px": 1510.0, "sigma_px": 1.0})
+    assert any("not credible" in p for p in gate.check_shot(shot, off))
+    wide = result(focal={"truth_px": 1500.0, "estimate_px": 1510.0, "sigma_px": 5.0})
+    assert gate.check_shot(shot, wide) == []
+
+
+def test_stress_shots_get_a_larger_but_finite_allowance():
+    shot = {"stress": True}
+    assert gate.check_shot(shot, result(field_error_max_px=3.0)) == []
+    assert gate.check_shot(shot, result(field_error_max_px=5.0)) != []
 
 
 def test_expected_warnings_must_be_raised_and_allow_a_larger_error():
