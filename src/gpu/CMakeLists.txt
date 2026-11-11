@@ -4,13 +4,14 @@
 option(LIBRECAM_GPU_VULKAN "Build the Vulkan compute backend (needs glslc)" ON)
 find_program(LIBRECAM_GLSLC NAMES glslc)
 
-set(LIBRECAM_GPU_KERNELS zncc klt)
+set(LIBRECAM_GPU_KERNELS zncc klt warp)
 
 add_library(librecam_gpu STATIC
     device.cpp
     cpu_kernels.cpp
     zncc_gpu.cpp
     klt_gpu.cpp
+    warp_gpu.cpp
 )
 
 if(LIBRECAM_GPU_VULKAN AND LIBRECAM_GLSLC)

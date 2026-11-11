@@ -68,6 +68,17 @@ struct StmapRequest {
   int output_height = 0;
 };
 
+/// The map in memory: RGBA float32 in the layout described at the top (R = U, G = V, A = valid),
+/// `width` x `height` including overscan.
+struct StmapGrid {
+  StmapMetadata metadata;
+  int width = 0;
+  int height = 0;
+  std::vector<float> rgba;
+};
+
+[[nodiscard]] Result<StmapGrid> build_stmap(const StmapRequest& request);
+
 /// Write the map to `path` (extension .exr).
 Status write_stmap(const StmapRequest& request, const std::string& path);
 

@@ -73,6 +73,9 @@ class Device {
   /// Run affine KLT iterations (see KltBatch). False when this device cannot run it.
   virtual bool klt_batch(const KltBatch& batch, std::vector<KltBatchResult>& out);
 
+  /// Resample an image through a map (see WarpJob). False when this device cannot run it.
+  virtual bool warp_image(const WarpJob& job, std::vector<float>& out);
+
   virtual void sync();
 };
 

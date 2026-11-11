@@ -270,3 +270,94 @@ bool cpu_klt_batch(const KltBatch& b, std::vector<KltBatchResult>& out) {
 }
 
 }  // namespace librecam::gpu
+
+namespace librecam::gpu {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+double lanczos3(double x) {
+  const double ax = std::abs(x);
+  if (ax < 1e-9) {
+    return 1.0;
+  }
+  if (ax >= 3.0) {
+    return 0.0;
+  }
+  return 3.0 * std::sin(kPi * ax) * std::sin(kPi * ax / 3.0) / (kPi * kPi * ax * ax);
+}
+
+}  // namespace
+
+bool cpu_warp_image(const WarpJob& job, std::vector<float>& out) {
+  const int channels = job.channels;
+  if (job.image == nullptr || job.map == nullptr || job.width < 1 || job.height < 1 ||
+      job.out_width < 1 || job.out_height < 1 || channels < 1 || channels > 4) {
+    return false;
+  }
+  const std::size_t pixels = std::size_t{static_cast<unsigned>(job.out_width)} *
+                             std::size_t{static_cast<unsigned>(job.out_height)};
+  out.assign(pixels * static_cast<std::size_t>(channels), 0.0F);
+  const bool lanczos = job.filter == WarpFilter::kLanczos3;
+  const int taps = lanczos ? 6 : 4;
+  const int first = lanczos ? -2 : -1;
+  for (std::size_t p = 0; p < pixels; ++p) {
+    const double u = static_cast<double>(job.map[2 * p]);
+    const double v = static_cast<double>(job.map[2 * p + 1]);
+    if (!std::isfinite(u) || !std::isfinite(v)) {
+      continue;
+    }
+    const double x = u * job.width - 0.5;
+    const double y = v * job.height - 0.5;
+    const double fx = std::floor(x);
+    const double fy = std::floor(y);
+    const int ix = static_cast<int>(fx);
+    const int iy = static_cast<int>(fy);
+    double wx[6];
+    double wy[6];
+    if (lanczos) {
+      double sx = 0.0;
+      double sy = 0.0;
+      for (int i = 0; i < 6; ++i) {
+        wx[i] = lanczos3(x - fx - (first + i));
+        wy[i] = lanczos3(y - fy - (first + i));
+        sx += wx[i];
+        sy += wy[i];
+      }
+      for (int i = 0; i < 6; ++i) {
+        wx[i] /= sx;
+        wy[i] /= sy;
+      }
+    } else {
+      for (int axis = 0; axis < 2; ++axis) {
+        const double t = axis == 0 ? x - fx : y - fy;
+        double* w = axis == 0 ? wx : wy;
+        const double t2 = t * t;
+        const double t3 = t2 * t;
+        w[0] = 0.5 * (-t3 + 2.0 * t2 - t);
+        w[1] = 0.5 * (3.0 * t3 - 5.0 * t2 + 2.0);
+        w[2] = 0.5 * (-3.0 * t3 + 4.0 * t2 + t);
+        w[3] = 0.5 * (t3 - t2);
+      }
+    }
+    for (int c = 0; c < channels; ++c) {
+      double value = 0.0;
+      for (int j = 0; j < taps; ++j) {
+        const int yy = std::min(std::max(iy + first + j, 0), job.height - 1);
+        double row = 0.0;
+        for (int i = 0; i < taps; ++i) {
+          const int xx = std::min(std::max(ix + first + i, 0), job.width - 1);
+          row += wx[i] * static_cast<double>(
+                             job.image[(std::ptrdiff_t{yy} * job.width + xx) * channels + c]);
+        }
+        value += wy[j] * row;
+      }
+      out[p * static_cast<std::size_t>(channels) + static_cast<std::size_t>(c)] =
+          static_cast<float>(value);
+    }
+  }
+  return true;
+}
+
+}  // namespace librecam::gpu

@@ -6,6 +6,7 @@
 
 #include "klt_gpu.hpp"
 #include "vulkan_context.hpp"
+#include "warp_gpu_impl.hpp"
 #include "zncc_gpu.hpp"
 
 namespace librecam::gpu {
@@ -38,6 +39,10 @@ class VulkanDevice final : public Device {
   bool klt_batch(const KltBatch& batch, std::vector<KltBatchResult>& out) override {
     const std::scoped_lock lock(mutex_);
     return vulkan_klt_batch(*context_, batch, out) || host_->klt_batch(batch, out);
+  }
+  bool warp_image(const WarpJob& job, std::vector<float>& out) override {
+    const std::scoped_lock lock(mutex_);
+    return vulkan_warp_image(*context_, job, out) || host_->warp_image(job, out);
   }
   void sync() override {}
 

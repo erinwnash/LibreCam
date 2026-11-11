@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <utility>
 
 namespace librecam {
 
@@ -82,7 +83,7 @@ bool valid_intrinsics(const Intrinsics& k) {
 
 }  // namespace
 
-Status write_stmap(const StmapRequest& rq, const std::string& path) {
+Result<StmapGrid> build_stmap(const StmapRequest& rq) {
   if (rq.model == nullptr) return fail("no lens model");
   const int np = rq.model->parameter_count();
   if (rq.params.size() != static_cast<std::size_t>(np)) {
@@ -154,6 +155,19 @@ Status write_stmap(const StmapRequest& rq, const std::string& path) {
     }
   }
 
+  return StmapGrid{.metadata = std::move(meta), .width = w, .height = h, .rgba = std::move(pixels)};
+}
+
+Status write_stmap(const StmapRequest& rq, const std::string& path) {
+  Result<StmapGrid> built = build_stmap(rq);
+  if (!built.ok()) {
+    return built.error();
+  }
+  const StmapGrid& grid = built.value();
+  const StmapMetadata& meta = grid.metadata;
+  const int w = grid.width;
+  const int h = grid.height;
+  const std::vector<float>& pixels = grid.rgba;
   OIIO::ImageSpec spec(w, h, 4, OIIO::TypeDesc::FLOAT);
   spec.channelnames = {"R", "G", "B", "A"};
   spec.alpha_channel = 3;

@@ -73,6 +73,9 @@ class CpuDevice : public Device {
   bool klt_batch(const KltBatch& batch, std::vector<KltBatchResult>& out) override {
     return cpu_klt_batch(batch, out);
   }
+  bool warp_image(const WarpJob& job, std::vector<float>& out) override {
+    return cpu_warp_image(job, out);
+  }
   void sync() override {}
 };
 
@@ -94,6 +97,10 @@ bool Device::zncc_scan(const ZnccScanBatch&, std::vector<ZnccScanResult>&) {
 }
 
 bool Device::klt_batch(const KltBatch&, std::vector<KltBatchResult>&) {
+  return false;
+}
+
+bool Device::warp_image(const WarpJob&, std::vector<float>&) {
   return false;
 }
 

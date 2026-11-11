@@ -80,4 +80,24 @@ struct KltBatchResult {
 /// CPU twin of Device::klt_batch.
 bool cpu_klt_batch(const KltBatch& batch, std::vector<KltBatchResult>& out);
 
+enum class WarpFilter : std::int32_t { kBicubic = 0, kLanczos3 = 1 };
+
+/// Resample an image through a sample-position map (the STMap convention: normalised U, V of the
+/// sampled image, the centre of pixel (i, j) at ((i + 0.5) / width, (j + 0.5) / height)). Entries
+/// that are NaN give zero in every channel. Edges clamp. Bicubic is Catmull-Rom (the reference
+/// matcher's `sample`); Lanczos3 weights are normalised per sample.
+struct WarpJob {
+  const float* image = nullptr;  ///< Interleaved channels, row-major.
+  int width = 0;
+  int height = 0;
+  int channels = 1;            ///< 1 to 4.
+  const float* map = nullptr;  ///< out_width * out_height * 2 floats (U, V).
+  int out_width = 0;
+  int out_height = 0;
+  WarpFilter filter = WarpFilter::kBicubic;
+};
+
+/// CPU twin of Device::warp_image. `out` gets out_width * out_height * channels floats.
+bool cpu_warp_image(const WarpJob& job, std::vector<float>& out);
+
 }  // namespace librecam::gpu
