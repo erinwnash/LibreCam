@@ -28,6 +28,7 @@ add_library(librecam_core STATIC
   lens/division.cpp
   lens/fisheye.cpp
   lens/rational.cpp
+  lens/smooth_warp.cpp
   lens/tilt_shift.cpp
   lens_inverse.cpp
   lens_profile.cpp

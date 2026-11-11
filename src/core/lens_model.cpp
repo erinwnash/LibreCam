@@ -15,6 +15,7 @@
 #include "lens/division.hpp"
 #include "lens/fisheye.hpp"
 #include "lens/rational.hpp"
+#include "lens/smooth_warp.hpp"
 #include "lens/tilt_shift.hpp"
 
 namespace librecam {
@@ -294,6 +295,10 @@ LensModelRegistry LensModelRegistry::with_builtins() {
                      }});
   entries.push_back({.id = "anamorphic", .factory = []() -> std::unique_ptr<LensModel> {
                        return make_anamorphic_lens_model();
+                     }});
+  entries.push_back({.id = "smooth_warp", .factory = []() -> std::unique_ptr<LensModel> {
+                       auto created = make_smooth_warp_lens_model();
+                       return created.ok() ? std::move(created.value()) : nullptr;
                      }});
   entries.push_back({.id = "tilt_shift", .factory = []() -> std::unique_ptr<LensModel> {
                        return make_tilt_shift_lens_model();

@@ -38,14 +38,14 @@ TEST_CASE("builtin registry covers all built-in families", "[lens_profile]") {
   const LensModelRegistry& registry = builtin_lens_registry();
   for (const char* id : {"identity", "brown_conrady", "division", "rational", "anamorphic",
                          "tilt_shift", "fisheye_equidistant", "fisheye_equisolid",
-                         "fisheye_stereographic", "fisheye_orthographic"}) {
+                         "fisheye_stereographic", "fisheye_orthographic", "smooth_warp"}) {
     CAPTURE(id);
     REQUIRE(registry.contains(id));
     const auto model = make_lens_model(id);
     REQUIRE(model.ok());
     CHECK(model.value()->id() == id);
   }
-  CHECK(registry.entries().size() == 10U);
+  CHECK(registry.entries().size() == 11U);
 }
 
 TEST_CASE("profile round trip keeps provenance, covariance and unknown fields", "[lens_profile]") {
