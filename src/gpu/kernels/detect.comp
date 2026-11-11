@@ -1,0 +1,12 @@
+/*
+Kernel "detect" (sprint S06 chunk 06D): corner/blob detection and descriptor matching for
+autotrack refills. The compute program is byte identical to librecam::track::detect_features:
+
+* the structure tensor strength over a 5 x 5 window gives each candidate its energy,
+* a local 3 x 3 neighbourhood maximum is required,
+* candidates below best * 10^(-4 * sensitivity) are dropped and crowded neighbours beyond
+  min_distance_px^2 are removed during thinning.
+
+The output buffer carries one record per detected feature in detection order:
+x, y (full frame pixels), strength and descriptor self-correlation in [-1, 1].
+*/
