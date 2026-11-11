@@ -20,3 +20,14 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | nanobind | 3.1.0 (PyPI, build-time only for the optional Python module) | BSD-3-Clause (verified in vcpkg port metadata) | https://github.com/wjakob/nanobind | C++/Python bindings |
 | OpenImageIO | vcpkg | BSD-3-Clause | https://github.com/OpenImageIO/oiio | 32-bit float EXR sample-to maps (undistort/redistort), any resolution plus overscan margin |
 | Vulkan-Headers | 1.4.357 (Khronos) | Apache-2.0 OR MIT | https://github.com/KhronosGroup/Vulkan-Headers | Vulkan compute API headers for spike 02C |
+
+## Licence decisions (owner sign-off, 2026-11-11)
+
+| Item | Decision |
+|---|---|
+| FFmpeg (LGPL) | Approved for movie decoding. LGPL-only build (no `--enable-gpl`, no nonfree, no GPL codecs such as x264/x265), linked dynamically, notices shipped. |
+| Eigen (MPL-2.0) | Approved: header-only, unmodified. |
+| SQLite (public domain) | Approved. |
+| Qt 6, PySide6 and a docking library (LGPL) | Approved when linked dynamically with notices. Ask again for GPL or commercial-dual libraries. |
+| FBX SDK (proprietary) | Not used. FBX export is dropped from 12E; Alembic and USD only. |
+| Data (lens, sensor, plates) | CC0, public domain, CC-BY and ODC-By only, with attribution recorded here. No CC-BY-SA, ODbL, NC or unclear terms. |
