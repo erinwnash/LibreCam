@@ -26,7 +26,7 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 
 | Item | Decision |
 |---|---|
-| FFmpeg (LGPL) | Approved for movie decoding. LGPL-only build (no `--enable-gpl`, no nonfree, no GPL codecs such as x264/x265), linked dynamically, notices shipped. |
+| FFmpeg (LGPL) | Approved for movie decoding, which is tabled to a later version (not in the first build alpha). LGPL-only build (no `--enable-gpl`, no nonfree, no GPL codecs such as x264/x265), linked dynamically, notices shipped. |
 | Eigen (MPL-2.0) | Approved: header-only, unmodified. |
 | SQLite (public domain) | Approved. |
 | Qt 6, PySide6 and a docking library (LGPL) | Approved when linked dynamically with notices. Ask again for GPL or commercial-dual libraries. |

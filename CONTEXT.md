@@ -5,7 +5,7 @@ Terms used in code, docs, logs and the UI. Use these words and no synonyms.
 - **Epic / Sprint / Chunk / Work order / Declared files / Protected path / Gate** - as defined in
 
 ## Tracking and solving
-- **Plate** - the source image sequence or movie.
+- **Plate** - the source image sequence. Movie files are tabled to a later version (`docs/plan/later/L01_movie-decoding.md`).
 - **Tracker** - a 2D feature followed across frames; has a **pattern** and a **search area**.
 - **Track** - the 2D positions a tracker produced. **Autotrack** - tracker created automatically.
 - **Point** - the 3D position a solved tracker maps to. **Point group** - points tied to one rigid
