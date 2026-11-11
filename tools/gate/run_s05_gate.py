@@ -2,7 +2,7 @@
 """S05 gate: image sequence -> tracks -> cleaned solve, end to end (chunk 05O).
 
 Synthetic plates: textured planar scenes are rendered to 16 bit PNG sequences with a known camera
-path. `librecam run` tracks them from perturbed poses and the gate checks
+path. `librecam run --remove-bad` tracks them from perturbed poses and the gate checks
 
   * track yield (tracks kept per plate),
   * median and 75th percentile track error against the known surface (px),
@@ -142,7 +142,7 @@ def check_synthetic(cli, spec, work):
     start, out = work / f"{spec['id']}_start.json", work / f"{spec['id']}_solved.json"
     posed_project(scene, start)
     proc = subprocess.run([str(cli), "run", str(folder), "-o", str(out), "--project", str(start),
-                           "--min-length", "6", "--fix-intrinsics"], capture_output=True, text=True)
+                           "--min-length", "6", "--fix-intrinsics", "--remove-bad"], capture_output=True, text=True)
     problems, numbers = [], {}
     if proc.returncode != 0:
         return [f"librecam run exited {proc.returncode}: {proc.stderr.strip()[-300:]}"], numbers

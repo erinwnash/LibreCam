@@ -138,23 +138,35 @@ def test_track_is_deterministic(plate, tmp_path):
     assert a.read_text() == b.read_text()
 
 
-def test_run_tracks_cleans_and_solves_from_a_camera_path(plate, tmp_path):
+def test_run_solves_from_a_camera_path_and_removes_nothing_unless_asked(plate, tmp_path):
     start = posed_project(tmp_path / "start.json", shift=0.01)
     out = tmp_path / "solved.json"
-    proc = run("run", plate, "-o", out, "--project", start, "--min-length", 6,
-               "--fix-intrinsics")
-    assert proc.returncode == 0, proc.stderr
+    proc = run("run", plate, "-o", out, "--project", start, "--min-length", 6, "--fix-intrinsics")
+    assert proc.returncode in (0, 1), proc.stderr
     names = [e["event"] for e in events(proc)]
-    for name in ("tracked", "triangulated", "solving", "solved", "cleaned", "saved"):
+    for name in ("tracked", "triangulated", "solving", "solved", "saved"):
         assert name in names
+    assert "cleaned" not in names  # Which tracks to drop is the user's call, not the pipeline's.
+    project = json.loads(out.read_text())
+    assert len(project["poses"]) == FRAMES
+    assert len(project["points"]) == len(project["tracks"]) >= 40
+    assert "clean" not in project["provenance"]
+
+
+def test_run_removes_the_bad_tracks_only_when_asked(plate, tmp_path):
+    start = posed_project(tmp_path / "start.json", shift=0.01)
+    out = tmp_path / "solved.json"
+    proc = run("run", plate, "-o", out, "--project", start, "--min-length", 6, "--fix-intrinsics",
+               "--remove-bad")
+    assert proc.returncode == 0, proc.stderr
     final = next(e for e in events(proc) if e["event"] == "cleaned")
     assert final["status"] == "converged"
     assert final["rms_px"] < 0.1
+    assert final["removed_tracks"]
     project = json.loads(out.read_text())
-    assert len(project["poses"]) == FRAMES
     assert len(project["points"]) == len(project["tracks"]) >= 20
     assert project["provenance"]["solve"]["status"] == "converged"
-    assert "removed_tracks" in project["provenance"]["clean"]
+    assert project["provenance"]["clean"]["removed_tracks"] == final["removed_tracks"]
 
 
 def test_run_without_a_camera_path_saves_the_tracks_and_says_why(plate, tmp_path):

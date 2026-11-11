@@ -23,7 +23,9 @@
 // Options of run only:
 //   --loss, --loss-scale, --max-iterations, --threads   as for solve (loss defaults to cauchy)
 //   --fix-intrinsics       hold fx, fy, cx, cy at the project values
-//   --keep-bad             do not remove tracks judged bad before the final solve
+//   --remove-bad           remove the tracks judged bad and solve again; off by default, because
+//                          which tracks to drop is the user's choice (see the guided review in the
+//                          UI)
 //
 // `run` solves from the camera path of --project (an initial pose per frame); new tracks are
 // triangulated from it. Without one it stops after tracking: solving a plate from nothing
@@ -82,7 +84,7 @@ int usage(const std::string& message) {
                "         [--search-interval N] [--image-scale N] [--pattern PX] [--search PX]\n"
                "         [--seed N] [--focal-px F]\n"
                "       run only: [--loss none|huber|cauchy|tukey] [--loss-scale PX]\n"
-               "         [--max-iterations N] [--threads N] [--keep-bad] [--fix-intrinsics]\n";
+               "         [--max-iterations N] [--threads N] [--remove-bad] [--fix-intrinsics]\n";
   return kExitUsage;
 }
 
@@ -101,7 +103,7 @@ struct TrackArgs {
   double loss_scale = 2.0;
   int max_iterations = 100;
   int threads = 1;
-  bool keep_bad = false;
+  bool remove_bad = false;
   bool fix_intrinsics = false;
 };
 
@@ -185,8 +187,8 @@ bool parse_args(const std::vector<std::string>& argv, bool solve, TrackArgs& a,
       ok = integer(a.threads);
     } else if (solve && arg == "--fix-intrinsics") {
       a.fix_intrinsics = true;
-    } else if (solve && arg == "--keep-bad") {
-      a.keep_bad = true;
+    } else if (solve && arg == "--remove-bad") {
+      a.remove_bad = true;
     } else if (!arg.empty() && arg[0] == '-') {
       error = "unknown option " + arg;
       return false;
@@ -487,7 +489,7 @@ int run_track_command(const std::vector<std::string>& argv, bool solve) {
 
   // --- Clean: drop the tracks judged bad and solve again. ---
   std::vector<int> removed;
-  if (!args.keep_bad) {
+  if (args.remove_bad) {
     auto cleaned = librecam::remove_worst_and_resolve(solved.value(), 100.0, solver, {}, true);
     if (!cleaned.ok()) {
       progress({{"event", "error"}, {"message", cleaned.error().message}});
@@ -518,7 +520,10 @@ int run_track_command(const std::vector<std::string>& argv, bool solve) {
                              {"status", librecam::to_string(summary.status)},
                              {"rms_px", summary.rms_px},
                              {"iterations", summary.iterations}};
-  out.provenance["clean"] = {{"removed_tracks", removed}, {"untriangulated_tracks", dropped}};
+  out.provenance["solve"]["untriangulated_tracks"] = dropped;
+  if (args.remove_bad) {
+    out.provenance["clean"] = {{"removed_tracks", removed}};
+  }
   const int saved = save(out);
   if (saved != kExitOk) {
     return saved;
