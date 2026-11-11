@@ -34,6 +34,7 @@ add_library(librecam_core STATIC
   lens_profile.cpp
   lens_model.cpp
   loss.cpp
+  metadata.cpp
   metrics.cpp
   model_select.cpp
   prior.cpp
