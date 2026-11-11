@@ -30,6 +30,10 @@ add_subdirectory(src/track)
 add_subdirectory(src/cli)
 add_subdirectory(src/validate)
 
+# GPU device/buffer/kernel interface (ADR 0002, chunk S06 06A): the CPU reference
+# device is what the build falls back to when no GPU backend can be initialised.
+add_subdirectory(src/gpu)
+
 if(LIBRECAM_BUILD_SPIKES)
   add_subdirectory(spikes/solver_scale)
 endif()
