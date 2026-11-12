@@ -59,6 +59,7 @@ add_library(librecam_core STATIC
   tracker.cpp
   two_view.cpp
   version.cpp
+  zoom.cpp
   stmap.cpp
 )
 add_library(librecam::core ALIAS librecam_core)

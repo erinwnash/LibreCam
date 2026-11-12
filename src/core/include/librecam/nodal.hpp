@@ -9,6 +9,7 @@
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
 #include "librecam/sfm.hpp"
+#include "librecam/zoom.hpp"
 
 namespace librecam {
 
@@ -17,6 +18,10 @@ struct NodalOptions {
   bool refine_focal = true;  ///< Solve the focal length from rotation consistency.
   double homography_threshold_px = 3.0;
   int min_shared_tracks = 12;  ///< Tracks a frame must share with the reference frame.
+  /// The focal length changes over the shot (a zoom): every frame gets its own, tied to its
+  /// neighbours by `focal_smoothness_sigma` (pixels per frame squared).
+  bool variable_focal = false;
+  double focal_smoothness_sigma = 1.0;
   int ba_iterations = 40;
   LossConfig loss{LossKind::kCauchy, 2.0};
 };
@@ -24,7 +29,8 @@ struct NodalOptions {
 struct NodalResult {
   /// The input with rotation-only poses (translation exactly zero) and points on the unit sphere.
   Project project;
-  double focal_px = 0.0;
+  double focal_px = 0.0;  ///< The first frame's focal length.
+  ZoomCurve zoom;         ///< Per frame; constant unless NodalOptions::variable_focal.
   double rms_px = 0.0;
   std::vector<int> unregistered;
   std::vector<SfmDiagnostic> diagnostics;

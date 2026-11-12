@@ -51,6 +51,7 @@ add_executable(librecam_tests
   core/two_view_test.cpp
   core/stmap_test.cpp
   core/version_test.cpp
+  core/zoom_test.cpp
   validate/solvers_test.cpp
   track/autotrack_test.cpp
   track/driver_test.cpp

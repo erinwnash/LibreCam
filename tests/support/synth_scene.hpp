@@ -26,8 +26,11 @@ struct SceneSpec {
   int width = 1920;
   int height = 1080;
   double focal_px = 1500.0;
+  double focal_end_px = 0.0;  ///< Zoom: focal at the last frame (0 = no zoom, constant focal).
   double depth_min = 5.0;
   double depth_max = 12.0;
+  bool partial_visibility =
+      false;              ///< Points may leave the frame; tracks hold only the frames they are in.
   bool planar = false;    ///< All points on the plane z = (depth_min + depth_max) / 2.
   double baseline = 3.0;  ///< Total camera travel (dolly) in scene units.
   double orbit_degrees = 40.0;
@@ -40,6 +43,7 @@ struct Scene {
   Truth truth;
   SceneSpec spec;
   Intrinsics k;
+  std::vector<double> focal_per_frame;  ///< True focal of every frame, in frame order.
 };
 
 inline std::mt19937 scene_rng(unsigned seed) {
@@ -54,6 +58,15 @@ inline Scene make_scene(const SceneSpec& spec) {
   scene.spec = spec;
   scene.k = Intrinsics{spec.focal_px, spec.focal_px, 0.5 * spec.width, 0.5 * spec.height};
   scene.truth.intrinsics = scene.k;
+  const auto focal_at = [&](int f) {
+    if (spec.focal_end_px <= 0.0 || spec.frames < 2) {
+      return spec.focal_px;
+    }
+    return spec.focal_px + (spec.focal_end_px - spec.focal_px) * f / (spec.frames - 1);
+  };
+  for (int f = 0; f < spec.frames; ++f) {
+    scene.focal_per_frame.push_back(focal_at(f));
+  }
   const double mid_depth = 0.5 * (spec.depth_min + spec.depth_max);
 
   // Camera path, camera_from_world per frame.
@@ -104,15 +117,20 @@ inline Scene make_scene(const SceneSpec& spec) {
     track.id = id;
     bool visible = true;
     for (const auto& [frame, pose] : scene.truth.poses) {
-      const auto uv = project(Pose{pose}, scene.k, world);
-      if (!uv || uv->x() < 10 || uv->y() < 10 || uv->x() > spec.width - 10 ||
-          uv->y() > spec.height - 10) {
-        visible = false;
-        break;
+      const Intrinsics kf{focal_at(frame), focal_at(frame), scene.k.cx, scene.k.cy};
+      const auto uv = project(Pose{pose}, kf, world);
+      const bool inside = uv && uv->x() >= 10 && uv->y() >= 10 && uv->x() <= spec.width - 10 &&
+                          uv->y() <= spec.height - 10;
+      if (!inside) {
+        if (!spec.partial_visibility) {
+          visible = false;
+          break;
+        }
+        continue;
       }
       track.observations.push_back(Observation{frame, *uv + Vec2(noise(rng), noise(rng))});
     }
-    if (!visible) {
+    if (!visible || (spec.partial_visibility && track.observations.size() < 6)) {
       continue;
     }
     for (Observation& o : track.observations) {

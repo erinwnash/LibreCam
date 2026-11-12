@@ -1,5 +1,7 @@
 #include "librecam/nodal.hpp"
 
+#include <ceres/ceres.h>
+
 #include <Eigen/Dense>
 #include <algorithm>
 #include <cmath>
@@ -63,9 +65,11 @@ Pairing fit_homography(const std::map<int, Vec2>& a, const std::map<int, Vec2>& 
 }
 
 // For a pure rotation K^-1 H K is a rotation up to scale. The cost is how far it is from one.
-double rotation_inconsistency(const Mat3& h, double f, const Intrinsics& k) {
+double rotation_inconsistency(const Mat3& h, double f, const Intrinsics& k,
+                              double f_reference = 0.0) {
   const Mat3 km = camera_matrix(f, k);
-  Mat3 r = km.inverse() * h * km;
+  const Mat3 kref = f_reference > 0.0 ? camera_matrix(f_reference, k) : km;
+  Mat3 r = km.inverse() * h * kref;
   const double det = r.determinant();
   if (!(std::abs(det) > 1e-12)) {
     return 1e9;
@@ -73,6 +77,27 @@ double rotation_inconsistency(const Mat3& h, double f, const Intrinsics& k) {
   r /= std::cbrt(det);
   return (r.transpose() * r - Mat3::Identity()).squaredNorm();
 }
+
+// Residual of a known world direction seen at a pixel through rotation q and focal f.
+struct DirectionCost {
+  DirectionCost(const Vec3& direction, const Vec2& uv, const Intrinsics& k)
+      : direction_(direction), uv_(uv), cx_(k.cx), cy_(k.cy) {}
+  template <typename T>
+  bool operator()(const T* q, const T* focal, T* r) const {
+    const Eigen::Quaternion<T> rotation(q[3], q[0], q[1], q[2]);
+    const Eigen::Matrix<T, 3, 1> xc = rotation * direction_.template cast<T>();
+    if (xc.z() <= T(1e-9)) {
+      return false;
+    }
+    r[0] = focal[0] * xc.x() / xc.z() + T(cx_) - T(uv_.x());
+    r[1] = focal[0] * xc.y() / xc.z() + T(cy_) - T(uv_.y());
+    return true;
+  }
+  Vec3 direction_;
+  Vec2 uv_;
+  double cx_;
+  double cy_;
+};
 
 Mat3 nearest_rotation(const Mat3& m) {
   const Eigen::JacobiSVD<Mat3> svd(m, Eigen::ComputeFullU | Eigen::ComputeFullV);
@@ -122,7 +147,7 @@ Result<NodalResult> solve_nodal(const Project& project, const NodalOptions& opti
 
   // Focal length: the value that makes the pair homographies closest to rotations.
   double focal = k0.fx;
-  if (options.refine_focal) {
+  if (options.refine_focal && !options.variable_focal) {
     const auto cost = [&](double f) {
       double sum = 0.0;
       for (const auto& [frame, pairing] : to_reference) {
@@ -157,16 +182,109 @@ Result<NodalResult> solve_nodal(const Project& project, const NodalOptions& opti
   }
   const Mat3 km = camera_matrix(focal, k0);
 
-  // Rotations (camera_from_world, world = the reference camera) and directions.
+  // Rotations (camera_from_world, world = the reference camera) and directions. On a zoom each
+  // frame also gets its own focal length, found against the reference frame's.
   std::map<int, Sophus::SO3d> rotation;
+  std::map<int, double> frame_focal;
   rotation[reference] = Sophus::SO3d();
+  frame_focal[reference] = focal;
   for (const auto& [frame, pairing] : to_reference) {
     if (!pairing.ok) {
       continue;
     }
-    Mat3 r = km.inverse() * pairing.homography * km;
+    double f = focal;
+    if (options.variable_focal) {
+      const auto cost = [&](double candidate) {
+        return rotation_inconsistency(pairing.homography, candidate, k0, focal);
+      };
+      double best_f = focal;
+      double best_cost = 1e30;
+      for (int i = 0; i <= 80; ++i) {
+        const double candidate =
+            focal * std::exp(std::log(3.0) * (static_cast<double>(i) / 80.0 - 0.5) * 2.0);
+        const double c = cost(candidate);
+        if (c < best_cost) {
+          best_cost = c;
+          best_f = candidate;
+        }
+      }
+      double lo = best_f / 1.05;
+      double hi = best_f * 1.05;
+      for (int it = 0; it < 60; ++it) {
+        const double m1 = hi - 0.618034 * (hi - lo);
+        const double m2 = lo + 0.618034 * (hi - lo);
+        if (cost(m1) < cost(m2)) {
+          hi = m2;
+        } else {
+          lo = m1;
+        }
+      }
+      f = 0.5 * (lo + hi);
+    }
+    frame_focal[frame] = f;
+    Mat3 r = camera_matrix(f, k0).inverse() * pairing.homography * km;
     r /= std::cbrt(r.determinant());
     rotation[frame] = Sophus::SO3d(nearest_rotation(r));
+  }
+  // Frames that share too few tracks with the reference are placed from tracks they share with
+  // frames already placed: two points are enough (4 equations for 3 angles and a focal length).
+  for (bool progress = true; progress;) {
+    progress = false;
+    for (const int f : frames) {
+      if (rotation.count(f) != 0) {
+        continue;
+      }
+      std::vector<std::pair<Vec3, Vec2>> known;  // World direction, pixel in this frame.
+      for (const auto& [track, uv] : observations[f]) {
+        for (const auto& [other, rot] : rotation) {
+          const auto seen = observations[other].find(track);
+          if (seen != observations[other].end()) {
+            const double fo = frame_focal.at(other);
+            const Vec3 ray((seen->second.x() - k0.cx) / fo, (seen->second.y() - k0.cy) / fo, 1.0);
+            known.emplace_back((rot.inverse() * ray).normalized(), uv);
+            break;
+          }
+        }
+      }
+      if (known.size() < 2) {
+        continue;
+      }
+      // Start from the nearest placed frame's rotation and focal length.
+      int nearest = reference;
+      for (const auto& [other, rot] : rotation) {
+        if (std::abs(other - f) < std::abs(nearest - f)) {
+          nearest = other;
+        }
+      }
+      double q_start[4];
+      const Eigen::Quaterniond qs = rotation.at(nearest).unit_quaternion();
+      q_start[0] = qs.x();
+      q_start[1] = qs.y();
+      q_start[2] = qs.z();
+      q_start[3] = qs.w();
+      double focal_start[1] = {frame_focal.at(nearest)};
+      ceres::Problem small;
+      small.AddParameterBlock(q_start, 4, new ceres::EigenQuaternionManifold);
+      small.AddParameterBlock(focal_start, 1);
+      for (const auto& [direction, uv] : known) {
+        const Intrinsics centre = k0;
+        small.AddResidualBlock(new ceres::AutoDiffCostFunction<DirectionCost, 2, 4, 1>(
+                                   new DirectionCost(direction, uv, centre)),
+                               nullptr, q_start, focal_start);
+      }
+      ceres::Solver::Options so;
+      so.linear_solver_type = ceres::DENSE_QR;
+      so.logging_type = ceres::SILENT;
+      ceres::Solver::Summary summary;
+      ceres::Solve(so, &small, &summary);
+      if (summary.termination_type == ceres::FAILURE || !(focal_start[0] > 0.0)) {
+        continue;
+      }
+      rotation[f] = Sophus::SO3d(
+          Eigen::Quaterniond(q_start[3], q_start[0], q_start[1], q_start[2]).normalized());
+      frame_focal[f] = options.variable_focal ? focal_start[0] : focal;
+      progress = true;
+    }
   }
   for (const int f : frames) {
     if (rotation.count(f) == 0) {
@@ -193,7 +311,8 @@ Result<NodalResult> solve_nodal(const Project& project, const NodalOptions& opti
       if (r == rotation.end()) {
         continue;
       }
-      const Vec3 ray((o.uv.x() - k0.cx) / focal, (o.uv.y() - k0.cy) / focal, 1.0);
+      const double f_here = frame_focal.count(o.frame) != 0 ? frame_focal.at(o.frame) : focal;
+      const Vec3 ray((o.uv.x() - k0.cx) / f_here, (o.uv.y() - k0.cy) / f_here, 1.0);
       point_of[t.id] = static_cast<int>(sp.track_ids.size());
       sp.track_ids.push_back(t.id);
       sp.points.push_back((r->second.inverse() * ray).normalized());
@@ -222,6 +341,22 @@ Result<NodalResult> solve_nodal(const Project& project, const NodalOptions& opti
       sp.intrinsics.fix(i);
     }
   }
+  if (options.variable_focal) {
+    give_each_camera_own_focal(sp);
+    for (std::size_t i = 0; i < sp.cameras.size(); ++i) {
+      const double f = frame_focal.at(sp.frames[i]);
+      ParamBlock& block =
+          sp.camera_intrinsics[i] == 0
+              ? sp.intrinsics
+              : sp.extra_intrinsics[static_cast<std::size_t>(sp.camera_intrinsics[i]) - 1];
+      block.values[0] = block.values[1] = f;
+      if (!options.refine_focal) {
+        block.fix(0);
+        block.fix(1);
+      }
+    }
+    add_focal_smoothness(sp, options.focal_smoothness_sigma);
+  }
   SolverOptions so;
   so.loss = options.loss;
   so.max_iterations = options.ba_iterations;
@@ -238,7 +373,9 @@ Result<NodalResult> solve_nodal(const Project& project, const NodalOptions& opti
   for (std::size_t i = 0; i < out.track_ids.size(); ++i) {
     result.project.points.push_back(PointEntry{out.track_ids[i], out.points[i]});
   }
-  result.focal_px = out.intrinsics.values[0];
+  result.zoom = zoom_curve_of(out);
+  result.focal_px =
+      result.zoom.focal.empty() ? out.intrinsics.values[0] : result.zoom.focal.front();
   result.project.camera.fx = out.intrinsics.values[0];
   result.project.camera.fy = out.intrinsics.values[1];
   result.project.camera.source =

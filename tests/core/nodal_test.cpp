@@ -82,3 +82,54 @@ TEST_CASE("nodal: unusable input is an error and outliers are tolerated", "[noda
   REQUIRE(result.ok());
   CHECK(worst_rotation_error_deg(scene, result.value()) < 0.2);
 }
+
+TEST_CASE("nodal: a pan-and-zoom on a tripod solves with a handful of points", "[nodal][zoom]") {
+  SceneSpec spec = pan_spec();
+  spec.focal_end_px = 2100.0;  // A 1.4x zoom while panning.
+  spec.points = 10;
+  spec.frames = 20;
+  Scene scene = make_scene(spec);
+  scene.project.camera.fx = scene.project.camera.fy = 1450.0;  // The lens at the start, roughly.
+  NodalOptions options;
+  options.variable_focal = true;
+  options.min_shared_tracks = 6;
+  const auto result = solve_nodal(scene.project, options);
+  if (!result.ok()) {
+    FAIL(result.error().message);
+  }
+  REQUIRE(result.ok());
+  CHECK(worst_rotation_error_deg(scene, result.value()) < 0.3);
+  const ZoomCurve& zoom = result.value().zoom;
+  REQUIRE(zoom.focal.size() == scene.focal_per_frame.size());
+  for (std::size_t i = 0; i < zoom.focal.size(); ++i) {
+    CHECK(std::abs(zoom.focal[i] - scene.focal_per_frame[i]) / scene.focal_per_frame[i] < 0.03);
+  }
+}
+
+TEST_CASE("nodal: frames sharing only two points with their neighbours are still placed",
+          "[nodal][zoom]") {
+  SceneSpec spec = pan_spec();
+  spec.pan_degrees = 70.0;  // Points drift out of view as the camera turns.
+  spec.partial_visibility = true;
+  spec.points = 60;
+  spec.frames = 24;
+  Scene scene = make_scene(spec);
+  // Every frame must see a few points, none may see a lot: the interesting regime.
+  std::map<int, int> per_frame;
+  for (const Track& t : scene.project.tracks) {
+    for (const Observation& o : t.observations) {
+      ++per_frame[o.frame];
+    }
+  }
+  int fewest = 1000000;
+  for (const auto& [frame, n] : per_frame) {
+    fewest = std::min(fewest, n);
+  }
+  REQUIRE(fewest >= 2);
+  NodalOptions options;
+  options.min_shared_tracks = 6;
+  const auto result = solve_nodal(scene.project, options);
+  REQUIRE(result.ok());
+  CHECK(result.value().unregistered.empty());
+  CHECK(worst_rotation_error_deg(scene, result.value()) < 0.3);
+}
