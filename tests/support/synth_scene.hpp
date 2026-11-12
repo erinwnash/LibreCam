@@ -30,8 +30,10 @@ struct SceneSpec {
   double depth_min = 5.0;
   double depth_max = 12.0;
   bool partial_visibility =
-      false;              ///< Points may leave the frame; tracks hold only the frames they are in.
-  bool planar = false;    ///< All points on the plane z = (depth_min + depth_max) / 2.
+      false;  ///< Points may leave the frame; tracks hold only the frames they are in.
+  double rolling_readout =
+      0.0;              ///< Frame periods from the top row to the bottom row (0 = global shutter).
+  bool planar = false;  ///< All points on the plane z = (depth_min + depth_max) / 2.
   double baseline = 3.0;  ///< Total camera travel (dolly) in scene units.
   double orbit_degrees = 40.0;
   double pan_degrees = 30.0;
@@ -48,6 +50,22 @@ struct Scene {
 
 inline std::mt19937 scene_rng(unsigned seed) {
   return std::mt19937(seed);
+}
+
+// Camera pose at frame time f + s, interpolated (and extrapolated past the last frame) the way
+// the solver's rolling-shutter residual does.
+inline Sophus::SE3d pose_at_time(const std::map<int, Sophus::SE3d>& poses, int frame, double s) {
+  const auto it = poses.find(frame);
+  const auto next = poses.find(frame + 1);
+  const bool forward = next != poses.end();
+  const Sophus::SE3d& a = it->second;
+  const Sophus::SE3d& b = forward ? next->second : poses.at(frame - 1);
+  const double t = forward ? s : -s;
+  const Vec3 centre =
+      a.inverse().translation() + t * (b.inverse().translation() - a.inverse().translation());
+  const Sophus::SO3d rotation =
+      a.so3() * Sophus::SO3d::exp(t * (a.so3().inverse() * b.so3()).log());
+  return Sophus::SE3d(rotation, -(rotation * centre));
 }
 
 inline Scene make_scene(const SceneSpec& spec) {
@@ -118,7 +136,14 @@ inline Scene make_scene(const SceneSpec& spec) {
     bool visible = true;
     for (const auto& [frame, pose] : scene.truth.poses) {
       const Intrinsics kf{focal_at(frame), focal_at(frame), scene.k.cx, scene.k.cy};
-      const auto uv = project(Pose{pose}, kf, world);
+      auto uv = project(Pose{pose}, kf, world);
+      if (uv && spec.rolling_readout > 0.0) {
+        // The row that sees the point is exposed later by readout * row / height: iterate to it.
+        for (int iteration = 0; iteration < 6 && uv; ++iteration) {
+          const double s = spec.rolling_readout * std::clamp(uv->y() / spec.height, 0.0, 1.0);
+          uv = project(Pose{pose_at_time(scene.truth.poses, frame, s)}, kf, world);
+        }
+      }
       const bool inside = uv && uv->x() >= 10 && uv->y() >= 10 && uv->x() <= spec.width - 10 &&
                           uv->y() <= spec.height - 10;
       if (!inside) {

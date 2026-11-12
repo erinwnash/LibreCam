@@ -46,6 +46,14 @@ struct SolveProblem {
   /// unknown sensors are assumed to have square pixels; this keeps fx and fy from absorbing noise.
   double pixel_aspect_sigma = 0.0;
   std::vector<ProblemObservation> observations;
+  /// Rolling shutter: rows are exposed at different times (see RollingShutterReprojectionCost).
+  /// Not combined with a lens block.
+  struct RollingShutter {
+    bool enabled = false;
+    double readout = 0.0;  ///< Frame periods from the first to the last row.
+    bool solve_readout = false;
+    int image_height = 0;
+  } rolling_shutter;
   /// Parallax-free (nodal) mode: camera translations are held at their initial values and points
   /// are directions on the unit sphere, so the solver cannot trade depth for motion. Points in
   /// `points` are normalised on entry.

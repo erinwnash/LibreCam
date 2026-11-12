@@ -172,7 +172,40 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
     problem.AddParameterBlock(c.t, 3);
   }
   built->reprojection_blocks.reserve(input.observations.size());
+  const bool rolling = input.rolling_shutter.enabled && input.rolling_shutter.image_height > 0 &&
+                       input.cameras.size() >= 2 && !has_lens;
+  std::vector<std::size_t> neighbour(input.cameras.size(), 0);
+  if (rolling) {
+    built->readout = {input.rolling_shutter.readout};
+    problem.AddParameterBlock(built->readout.data(), 1);
+    if (!input.rolling_shutter.solve_readout) {
+      problem.SetParameterBlockConstant(built->readout.data());
+    }
+    std::vector<std::size_t> order(input.cameras.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      order[i] = i;
+    }
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t a, std::size_t b) { return input.frames[a] < input.frames[b]; });
+    for (std::size_t k = 0; k < order.size(); ++k) {
+      neighbour[order[k]] = k + 1 < order.size() ? order[k + 1] : order[k - 1];
+    }
+  }
   for (const ProblemObservation& o : input.observations) {
+    if (rolling) {
+      const auto camera = static_cast<std::size_t>(o.camera_index);
+      CameraParams& c = built->cameras[camera];
+      CameraParams& other = built->cameras[neighbour[camera]];
+      Vec3& x = built->points[static_cast<std::size_t>(o.point_index)];
+      const double gap =
+          static_cast<double>(input.frames[neighbour[camera]] - input.frames[camera]);
+      built->reprojection_blocks.push_back(problem.AddResidualBlock(
+          RollingShutterReprojectionCost::create(
+              o.uv, o.weight, o.uv.y() / input.rolling_shutter.image_height, gap),
+          make_loss(options.loss), c.q, c.t, other.q, other.t, x.data(),
+          intrinsics_for(o.camera_index), built->readout.data()));
+      continue;
+    }
     CameraParams& c = built->cameras[static_cast<std::size_t>(o.camera_index)];
     Vec3& x = built->points[static_cast<std::size_t>(o.point_index)];
     if (has_lens) {
@@ -319,6 +352,9 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
   }
   out.problem.points = built->points;
   out.problem.intrinsics.values = built->intrinsics;
+  if (!built->readout.empty()) {
+    out.problem.rolling_shutter.readout = built->readout[0];
+  }
   for (std::size_t i = 0; i < built->extra_intrinsics.size(); ++i) {
     out.problem.extra_intrinsics[i].values = built->extra_intrinsics[i];
   }

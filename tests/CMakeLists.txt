@@ -32,6 +32,7 @@ add_executable(librecam_tests
   core/problem_test.cpp
   core/project_test.cpp
   core/residuals_test.cpp
+  core/rolling_shutter_test.cpp
   core/solve_log_test.cpp
   core/nodal_test.cpp
   core/path_prior_test.cpp

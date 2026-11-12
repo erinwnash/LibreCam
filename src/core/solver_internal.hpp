@@ -23,8 +23,9 @@ struct BuiltProblem {
   std::vector<Vec3> points;
   std::vector<double> intrinsics;
   std::vector<std::vector<double>>
-      extra_intrinsics;      ///< Parallel to SolveProblem::extra_intrinsics.
-  std::vector<double> lens;  ///< Lens parameters; empty when the problem has no lens block.
+      extra_intrinsics;         ///< Parallel to SolveProblem::extra_intrinsics.
+  std::vector<double> readout;  ///< One value when rolling shutter is on.
+  std::vector<double> lens;     ///< Lens parameters; empty when the problem has no lens block.
   std::unique_ptr<ceres::Problem> problem;
   std::vector<std::pair<std::string, std::vector<ceres::ResidualBlockId>>> term_blocks;
   std::vector<ceres::ResidualBlockId> reprojection_blocks;  ///< One per observation, in order.
