@@ -19,6 +19,21 @@ target_compile_features(librecam_jobs PUBLIC cxx_std_20)
 
 add_library(librecam::jobs ALIAS librecam_jobs)
 
+// Named workspaces (chunk S08 08E): saved arrangements of panes keyed by name. The five shipped
+// arrangements Tracking, Camera, Lens, QA and 3D are held read only while the rest is kept per-user
+// under a single user data directory. Switching applies the cached layout of the picked arrangement
+// to the pane tree with no disk round trip so it completes well under a hundred milliseconds.
+add_library(librecam_workspaces STATIC
+    panes/workspaces.cpp
+)
+
+target_include_directories(librecam_workspaces PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+)
+target_compile_features(librecam_workspaces PUBLIC cxx_std_20)
+
+add_library(librecam::workspaces ALIAS librecam_workspaces)
+
 add_executable(librecam_gui
     main.cpp
     main_window.cpp
@@ -28,6 +43,7 @@ add_executable(librecam_gui
 target_link_libraries(librecam_gui PRIVATE
     librecam::core
     librecam::jobs
+    librecam::workspaces
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
