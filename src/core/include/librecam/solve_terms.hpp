@@ -20,12 +20,16 @@ struct TermContext {
   ceres::Problem& problem;
   std::vector<CameraParams>& cameras;
   std::vector<Vec3>& points;
-  std::vector<double>& intrinsics;  ///< [fx, fy, cx, cy]
+  std::vector<double>& intrinsics;                     ///< Main set [fx, fy, cx, cy]
+  std::vector<std::vector<double>>& extra_intrinsics;  ///< Sets 1.. in the same layout.
+  const std::vector<int>& camera_intrinsics;           ///< Per camera: 0 main, k extra set k - 1.
   const std::vector<int>& frames;
   const std::vector<int>& track_ids;
 
   /// Camera index of a frame id, or -1.
   [[nodiscard]] int camera_of(int frame) const;
+  /// The intrinsics block a camera uses.
+  [[nodiscard]] double* intrinsics_of(int camera) const;
   /// Point index of a track id, or -1.
   [[nodiscard]] int point_of(int track) const;
 };

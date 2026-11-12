@@ -22,6 +22,8 @@ struct BuiltProblem {
   std::vector<CameraParams> cameras;
   std::vector<Vec3> points;
   std::vector<double> intrinsics;
+  std::vector<std::vector<double>>
+      extra_intrinsics;      ///< Parallel to SolveProblem::extra_intrinsics.
   std::vector<double> lens;  ///< Lens parameters; empty when the problem has no lens block.
   std::unique_ptr<ceres::Problem> problem;
   std::vector<std::pair<std::string, std::vector<ceres::ResidualBlockId>>> term_blocks;

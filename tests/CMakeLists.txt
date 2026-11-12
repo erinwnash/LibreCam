@@ -35,6 +35,7 @@ add_executable(librecam_tests
   core/solve_log_test.cpp
   core/nodal_test.cpp
   core/path_prior_test.cpp
+  core/reference_stills_test.cpp
   core/sfm_test.cpp
   core/solver_test.cpp
   calib/grid_calib_test.cpp

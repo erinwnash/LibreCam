@@ -50,6 +50,7 @@ add_library(librecam_core STATIC
   solve_log.cpp
   nodal.cpp
   path_prior.cpp
+  reference_stills.cpp
   sfm.cpp
   solver.cpp
   squeeze_detect.cpp

@@ -36,6 +36,11 @@ struct SolveProblem {
   std::vector<Sophus::SE3d> cameras;  ///< Initial camera_from_world per frame.
   std::vector<Vec3> points;           ///< Initial world position per track.
   ParamBlock intrinsics;              ///< Pinhole [fx, fy, cx, cy] with parameter states.
+  /// Further pinhole intrinsic sets for cameras that are not the main camera (zoom steps, reference
+  /// stills from other bodies). `camera_intrinsics[i]` is 0 for the main set or k for
+  /// `extra_intrinsics[k - 1]`; empty means every camera uses the main set.
+  std::vector<ParamBlock> extra_intrinsics;
+  std::vector<int> camera_intrinsics;
   LensBlock lens;  ///< Lens distortion applied to the projection; null/empty model = ideal plate.
   /// Soft square-pixel constraint: when positive, (fy / fx - 1) / sigma is a residual. Cameras with
   /// unknown sensors are assumed to have square pixels; this keeps fx and fy from absorbing noise.

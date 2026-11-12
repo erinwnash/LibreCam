@@ -30,6 +30,14 @@ int TermContext::camera_of(int frame) const {
   return it == frames.end() ? -1 : static_cast<int>(it - frames.begin());
 }
 
+double* TermContext::intrinsics_of(int camera) const {
+  const std::size_t k =
+      camera_intrinsics.empty()
+          ? 0
+          : static_cast<std::size_t>(camera_intrinsics[static_cast<std::size_t>(camera)]);
+  return k == 0 ? intrinsics.data() : extra_intrinsics[k - 1].data();
+}
+
 int TermContext::point_of(int track) const {
   const auto it = std::find(track_ids.begin(), track_ids.end(), track);
   return it == track_ids.end() ? -1 : static_cast<int>(it - track_ids.begin());
@@ -135,6 +143,17 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
     }
   }
   built->intrinsics = input.intrinsics.values;
+  built->extra_intrinsics.reserve(input.extra_intrinsics.size());
+  for (const ParamBlock& b : input.extra_intrinsics) {
+    built->extra_intrinsics.push_back(b.values);
+  }
+  const auto intrinsics_for = [&](int camera) {
+    const std::size_t k =
+        input.camera_intrinsics.empty()
+            ? 0
+            : static_cast<std::size_t>(input.camera_intrinsics[static_cast<std::size_t>(camera)]);
+    return k == 0 ? built->intrinsics.data() : built->extra_intrinsics[k - 1].data();
+  };
   const bool has_lens = input.lens.model && input.lens.model->parameter_count() > 0;
   if (has_lens) {
     built->lens = input.lens.parameters.values;
@@ -159,26 +178,31 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
     if (has_lens) {
       built->reprojection_blocks.push_back(problem.AddResidualBlock(
           LensReprojectionCost::create(input.lens.model, o.uv, o.weight), make_loss(options.loss),
-          c.q, c.t, x.data(), built->intrinsics.data(), built->lens.data()));
+          c.q, c.t, x.data(), intrinsics_for(o.camera_index), built->lens.data()));
     } else {
       built->reprojection_blocks.push_back(problem.AddResidualBlock(
           ReprojectionCost::create(o.uv, o.weight), make_loss(options.loss), c.q, c.t, x.data(),
-          built->intrinsics.data()));
+          intrinsics_for(o.camera_index)));
     }
   }
 
-  // Gaussian priors on intrinsics ("fine adjust"): extra residuals, weighted by 1/sigma.
-  for (std::size_t i = 0; i < input.intrinsics.states.size(); ++i) {
-    const ParamBlockState& st = input.intrinsics.states[i];
-    if (st.state == ParamState::kPrior && st.prior_sigma > 0.0) {
-      problem.AddResidualBlock(
-          PriorCost::create<4>(static_cast<int>(i), st.prior_value, st.prior_sigma), nullptr,
-          built->intrinsics.data());
+  // Gaussian priors on intrinsics ("fine adjust") and the square-pixel constraint, per set.
+  const auto add_intrinsics_terms = [&](const ParamBlock& block, double* data) {
+    for (std::size_t i = 0; i < block.states.size(); ++i) {
+      const ParamBlockState& st = block.states[i];
+      if (st.state == ParamState::kPrior && st.prior_sigma > 0.0) {
+        problem.AddResidualBlock(
+            PriorCost::create<4>(static_cast<int>(i), st.prior_value, st.prior_sigma), nullptr,
+            data);
+      }
     }
-  }
-  if (input.pixel_aspect_sigma > 0.0) {
-    problem.AddResidualBlock(PixelAspectCost::create(input.pixel_aspect_sigma), nullptr,
-                             built->intrinsics.data());
+    if (input.pixel_aspect_sigma > 0.0) {
+      problem.AddResidualBlock(PixelAspectCost::create(input.pixel_aspect_sigma), nullptr, data);
+    }
+  };
+  add_intrinsics_terms(input.intrinsics, built->intrinsics.data());
+  for (std::size_t i = 0; i < input.extra_intrinsics.size(); ++i) {
+    add_intrinsics_terms(input.extra_intrinsics[i], built->extra_intrinsics[i].data());
   }
   if (has_lens) {
     for (std::size_t i = 0; i < input.lens.parameters.states.size(); ++i) {
@@ -192,8 +216,9 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
     }
   }
   {
-    TermContext context{problem,           built->cameras, built->points,
-                        built->intrinsics, input.frames,   input.track_ids};
+    TermContext context{problem,           built->cameras,          built->points,
+                        built->intrinsics, built->extra_intrinsics, input.camera_intrinsics,
+                        input.frames,      input.track_ids};
     for (const std::shared_ptr<const SolveTerm>& term : input.terms) {
       built->term_blocks.emplace_back(term->name(), term->add_to(context));
     }
@@ -216,6 +241,9 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
     apply_lens_states(problem, built->lens.data(), input.lens.parameters.states);
   }
   apply_intrinsics_states(problem, built->intrinsics, input.intrinsics);
+  for (std::size_t i = 0; i < input.extra_intrinsics.size(); ++i) {
+    apply_intrinsics_states(problem, built->extra_intrinsics[i], input.extra_intrinsics[i]);
+  }
   return built;
 }
 
@@ -291,6 +319,9 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
   }
   out.problem.points = built->points;
   out.problem.intrinsics.values = built->intrinsics;
+  for (std::size_t i = 0; i < built->extra_intrinsics.size(); ++i) {
+    out.problem.extra_intrinsics[i].values = built->extra_intrinsics[i];
+  }
   if (!built->lens.empty()) {
     out.problem.lens.parameters.values = built->lens;
   }
