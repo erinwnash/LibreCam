@@ -45,9 +45,10 @@ librecam_app_library(librecam_python_host python_host python/panel_host.cpp)
 # 08K: properties panel framework.
 librecam_app_library(librecam_props props props/properties_panel.cpp)
 
-# 09A/09B/09C/09D: tracker creation and editing tool; tracker list panel; track actions; autotrack panel.
-librecam_app_library(librecam_tracking tracking tracking/tracker_tool.cpp tracking/tracker_list.cpp tracking/track_actions.cpp tracking/autotrack_panel.cpp)
-target_link_libraries(librecam_tracking PUBLIC librecam::track librecam::jobs librecam::model librecam::overlays librecam::panes)
+# 09A/09B/09C/09D/09F: tracker creation and editing tool; tracker list panel; track actions; autotrack panel; proxy panel.
+librecam_app_library(librecam_tracking tracking tracking/tracker_tool.cpp tracking/tracker_list.cpp tracking/track_actions.cpp tracking/autotrack_panel.cpp tracking/proxy_panel.cpp)
+set_source_files_properties(tracking/proxy_panel.cpp PROPERTIES COMPILE_OPTIONS "-O3")
+target_link_libraries(librecam_tracking PUBLIC librecam::track librecam::jobs librecam::model librecam::overlays librecam::panes librecam::viewer)
 
 add_executable(librecam_gui
   main.cpp

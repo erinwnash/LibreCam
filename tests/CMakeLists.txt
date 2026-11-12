@@ -94,6 +94,7 @@ if(LIBRECAM_BUILD_GUI)
     app/overlay_test.cpp
     app/pane_manager_test.cpp
     app/properties_test.cpp
+    app/proxy_panel_test.cpp
     app/theme_test.cpp
     app/timeline_test.cpp
     app/track_actions_test.cpp
