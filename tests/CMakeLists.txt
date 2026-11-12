@@ -99,6 +99,7 @@ if(LIBRECAM_BUILD_GUI)
     app/theme_test.cpp
     app/timeline_test.cpp
     app/track_actions_test.cpp
+    app/track_health_test.cpp
     app/tracker_list_test.cpp
     app/tracker_tool_test.cpp
     app/undo_test.cpp
