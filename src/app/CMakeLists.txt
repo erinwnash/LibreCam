@@ -71,6 +71,10 @@ target_link_libraries(librecam_camera PUBLIC librecam::core librecam::props libr
 librecam_app_library(librecam_solve solve solve/solve_actions.cpp solve/progress_panel.cpp)
 target_link_libraries(librecam_solve PUBLIC librecam::core librecam::jobs librecam::model librecam::panes librecam::props)
 
+# 10C: deviation browser: worst-first list and per-frame, per-tracker deviation curves; rubber-band select outliers; clicking jumps viewer to the offending frame.
+librecam_app_library(librecam_qa qa qa/deviation_browser.cpp)
+target_link_libraries(librecam_qa PUBLIC librecam::core librecam::model librecam::solve librecam::tracking librecam::panes librecam::viewer)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
@@ -96,6 +100,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::project
   librecam::camera
   librecam::solve
+  librecam::qa
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
