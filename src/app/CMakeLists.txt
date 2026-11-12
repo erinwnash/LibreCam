@@ -63,6 +63,10 @@ target_compile_definitions(librecam_commands PRIVATE LIBRECAM_SOURCE_DIR="${PROJ
 librecam_app_library(librecam_project project project/project_actions.cpp)
 target_link_libraries(librecam_project PUBLIC librecam::core librecam::model)
 
+# 10A: camera setup panel: filmback, focal/angle, pixel aspect, lens centre, lens models.
+librecam_app_library(librecam_camera camera camera/camera_panel.cpp)
+target_link_libraries(librecam_camera PUBLIC librecam::core librecam::props librecam::model)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
@@ -86,6 +90,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::playback
   librecam::commands
   librecam::project
+  librecam::camera
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
