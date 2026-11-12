@@ -48,6 +48,9 @@ json solution_json(const SolveProblem& p) {
 }
 
 const char* gauge_name(GaugeKind k) {
+  if (k == GaugeKind::kNone) {
+    return "none";
+  }
   return k == GaugeKind::kFixFirstCamera ? "fix_first_camera" : "fix_first_camera_and_scale";
 }
 
@@ -159,6 +162,8 @@ Result<SolverOptions> options_from_json(const json& j) {
     const std::string g = j.at("gauge").get<std::string>();
     if (g == "fix_first_camera") {
       o.gauge.kind = GaugeKind::kFixFirstCamera;
+    } else if (g == "none") {
+      o.gauge.kind = GaugeKind::kNone;
     } else if (g == "fix_first_camera_and_scale") {
       o.gauge.kind = GaugeKind::kFixFirstCameraAndScale;
     } else {

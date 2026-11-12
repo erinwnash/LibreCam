@@ -38,6 +38,14 @@ struct IterationRecord {
   double step_norm = 0.0;
 };
 
+/// What one extra term contributed at the solution.
+struct TermSummary {
+  std::string name;
+  int residual_blocks = 0;
+  double cost = 0.0;  ///< Half the sum of squared residuals of the term's blocks.
+  double rms = 0.0;   ///< Root mean square of the term's residuals (unit-less: sigma-scaled).
+};
+
 struct SolveSummary {
   SolveStatus status = SolveStatus::kFailed;
   std::string message;
@@ -51,6 +59,7 @@ struct SolveSummary {
   int camera_count = 0;
   int point_count = 0;
   int observation_count = 0;
+  std::vector<TermSummary> terms;  ///< One per extra term, in the order given.
 };
 
 struct SolveOutput {

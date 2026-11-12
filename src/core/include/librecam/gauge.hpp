@@ -26,6 +26,9 @@ enum class GaugeKind {
   kFixFirstCameraAndScale,
   /// Hold camera 0 only; use when the scale is pinned elsewhere (survey, known distance).
   kFixFirstCamera,
+  /// Hold nothing: the world is pinned by terms (survey points, camera constraints). Without
+  /// them the problem is rank deficient.
+  kNone,
 };
 
 struct GaugeConfig {

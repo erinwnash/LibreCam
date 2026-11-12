@@ -6,6 +6,8 @@
 #include <ceres/ceres.h>
 
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "librecam/gauge.hpp"
@@ -22,6 +24,7 @@ struct BuiltProblem {
   std::vector<double> intrinsics;
   std::vector<double> lens;  ///< Lens parameters; empty when the problem has no lens block.
   std::unique_ptr<ceres::Problem> problem;
+  std::vector<std::pair<std::string, std::vector<ceres::ResidualBlockId>>> term_blocks;
   std::vector<ceres::ResidualBlockId> reprojection_blocks;  ///< One per observation, in order.
 };
 

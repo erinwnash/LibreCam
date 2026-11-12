@@ -15,6 +15,7 @@ add_library(librecam_core STATIC
   cache.cpp
   calib_profile.cpp
   camera_model.cpp
+  constraints.cpp
   covariance.cpp
   database.cpp
   filmback.cpp

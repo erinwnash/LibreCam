@@ -8,6 +8,7 @@
 #include "librecam/lens_residual.hpp"
 #include "librecam/param_state.hpp"
 #include "librecam/residuals.hpp"
+#include "librecam/solve_terms.hpp"
 #include "solver_internal.hpp"
 
 namespace librecam {
@@ -22,6 +23,16 @@ const char* to_string(SolveStatus s) {
       return "failed";
   }
   return "failed";
+}
+
+int TermContext::camera_of(int frame) const {
+  const auto it = std::find(frames.begin(), frames.end(), frame);
+  return it == frames.end() ? -1 : static_cast<int>(it - frames.begin());
+}
+
+int TermContext::point_of(int track) const {
+  const auto it = std::find(track_ids.begin(), track_ids.end(), track);
+  return it == track_ids.end() ? -1 : static_cast<int>(it - track_ids.begin());
 }
 
 namespace detail {
@@ -180,6 +191,13 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
       }
     }
   }
+  {
+    TermContext context{problem,           built->cameras, built->points,
+                        built->intrinsics, input.frames,   input.track_ids};
+    for (const std::shared_ptr<const SolveTerm>& term : input.terms) {
+      built->term_blocks.emplace_back(term->name(), term->add_to(context));
+    }
+  }
   if (input.nodal) {
     // No translation exists to solve for; the first camera's rotation fixes the world frame.
     for (CameraParams& c : built->cameras) {
@@ -288,6 +306,26 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
   double sum = 0.0;
   for (const double r : residuals) {
     sum += r * r;
+  }
+  for (const auto& [name, blocks] : built->term_blocks) {
+    TermSummary t;
+    t.name = name;
+    t.residual_blocks = static_cast<int>(blocks.size());
+    if (!blocks.empty()) {
+      ceres::Problem::EvaluateOptions term_eval;
+      term_eval.apply_loss_function = false;
+      term_eval.residual_blocks = blocks;
+      std::vector<double> r;
+      if (problem.Evaluate(term_eval, nullptr, &r, nullptr, nullptr)) {
+        double ss = 0.0;
+        for (const double v : r) {
+          ss += v * v;
+        }
+        t.cost = 0.5 * ss;
+        t.rms = r.empty() ? 0.0 : std::sqrt(ss / static_cast<double>(r.size()));
+      }
+    }
+    out.summary.terms.push_back(t);
   }
   out.summary.rms_px =
       residuals.empty() ? 0.0 : std::sqrt(sum / static_cast<double>(residuals.size()));

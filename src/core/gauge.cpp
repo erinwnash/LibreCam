@@ -56,7 +56,7 @@ int scale_fix_camera(const std::vector<CameraParams>& cameras) {
 
 void apply_gauge(ceres::Problem& problem, std::vector<CameraParams>& cameras,
                  const GaugeConfig& config) {
-  if (cameras.empty()) {
+  if (cameras.empty() || config.kind == GaugeKind::kNone) {
     return;
   }
   problem.SetParameterBlockConstant(cameras[0].q);

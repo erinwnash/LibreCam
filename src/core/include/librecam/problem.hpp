@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <vector>
 
 #include "librecam/camera_model.hpp"
@@ -9,6 +10,8 @@
 #include "librecam/result.hpp"
 
 namespace librecam {
+
+class SolveTerm;
 
 struct ProblemObservation {
   int camera_index = 0;  ///< Index into SolveProblem::cameras.
@@ -42,6 +45,8 @@ struct SolveProblem {
   /// are directions on the unit sphere, so the solver cannot trade depth for motion. Points in
   /// `points` are normalised on entry.
   bool nodal = false;
+  /// Extra named residual terms (see solve_terms.hpp). Empty = the point-only solve.
+  std::vector<std::shared_ptr<const SolveTerm>> terms;
   ObservationStats stats;
 };
 
