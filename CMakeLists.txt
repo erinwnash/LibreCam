@@ -11,6 +11,15 @@ option(LIBRECAM_BUILD_TESTS "Build the unit tests" ON)
 option(LIBRECAM_BUILD_SPIKES "Build throwaway spike programs" OFF)
 option(LIBRECAM_TIDY "Run clang-tidy bugprone checks (errors) while compiling our own targets" OFF)
 option(LIBRECAM_BUILD_PYTHON "Build the nanobind Python module (Release; needs pip install nanobind)" OFF)
+option(LIBRECAM_BUILD_GUI "Build the Qt6 desktop GUI application (src/app) and its headless smoke test" ON)
+
+# Consumers such as the Qt6 GUI target link librecam_core dynamically, so with the GUI enabled it is
+# built shared while the historical static core stays the default otherwise.
+if(LIBRECAM_BUILD_GUI)
+  set(LIBRECAM_CORE_LIBRARY_TYPE SHARED CACHE INTERNAL "Type of the librecam_core library")
+else()
+  set(LIBRECAM_CORE_LIBRARY_TYPE STATIC CACHE INTERNAL "Type of the librecam_core library")
+endif()
 
 if(LIBRECAM_TIDY)
   find_program(LIBRECAM_CLANG_TIDY NAMES clang-tidy)
@@ -40,6 +49,10 @@ endif()
 
 if(LIBRECAM_BUILD_PYTHON)
   add_subdirectory(src/python)
+endif()
+
+if(LIBRECAM_BUILD_GUI)
+  add_subdirectory(src/app)
 endif()
 
 if(LIBRECAM_BUILD_TESTS)

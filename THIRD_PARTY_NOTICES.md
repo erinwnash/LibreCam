@@ -21,6 +21,7 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | OpenImageIO | vcpkg | BSD-3-Clause | https://github.com/OpenImageIO/oiio | 32-bit float EXR sample-to maps (undistort/redistort), any resolution plus overscan margin |
 | Vulkan-Headers | 1.4.368 (Khronos; vulkan.h, vulkan_core.h, vk_platform.h vendored in third_party/vulkan-headers) | Apache-2.0 OR MIT | https://github.com/KhronosGroup/Vulkan-Headers | Vulkan compute API declarations for the GPU backend; the loader is opened at run time, nothing links against it |
 | OpenColorIO | 2.6.0 (vcpkg) | BSD-3-Clause (verified in installed copyright file); its dependencies Imath BSD-3-Clause, pystring BSD-3-Clause, expat MIT, yaml-cpp MIT (verified in installed copyright files) | https://github.com/AcademySoftwareFoundation/OpenColorIO | Colour transforms to the tracking working space (built-in config) |
+| Qt 6 | vcpkg / system install | **LGPL-3.0** - dynamic linking required (LGPL v3 allows static linking only with a compliance offering) | https://www.qt.io | Application framework for the desktop GUI (`src/app`); used by the `librecam_gui` target through the imported targets `Qt6::Core`, `Qt6::Gui` and `Qt6::Widgets`, all consumed as shared libraries so users can swap the Qt libraries at run time |
 
 ## Licence decisions (owner sign-off, 2026-11-11)
 
@@ -29,6 +30,6 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | FFmpeg (LGPL) | Approved for movie decoding, which is tabled to a later version (not in the first build alpha). LGPL-only build (no `--enable-gpl`, no nonfree, no GPL codecs such as x264/x265), linked dynamically, notices shipped. |
 | Eigen (MPL-2.0) | Approved: header-only, unmodified. |
 | SQLite (public domain) | Approved. |
-| Qt 6, PySide6 and a docking library (LGPL) | Approved when linked dynamically with notices. Ask again for GPL or commercial-dual libraries. |
+| Qt 6, PySide6 and the docking library (LGPL) | Approved when the GUI links dynamically with the licence notices recorded above (Qt imported targets plus the shared librecam_core); LibreCam core itself carries no UI dependencies. Ask again for GPL or commercial-dual libraries. |
 | FBX SDK (proprietary) | Not used. FBX export is dropped from 12E; Alembic and USD only. |
 | Data (lens, sensor, plates) | CC0, public domain, CC-BY and ODC-By only, with attribution recorded here. No CC-BY-SA, ODbL, NC or unclear terms. |
