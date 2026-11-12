@@ -700,7 +700,7 @@ Result<TrackResult> TrackActions::run_tracker_impl(Tracker& tracker,
       // Blend results strictly between the anchors
       const int lo = fwd_plan.from_frame + 1;
       const int hi = fwd_plan.to_frame - 1;
-      const double span = static_cast<double>(fwd_plan.to_frame - fwd_plan.from_frame);
+      const auto span = static_cast<double>(fwd_plan.to_frame - fwd_plan.from_frame);
 
       for (int f = lo; f <= hi; ++f) {
         const auto it_f = fwd_positions.find(f);
