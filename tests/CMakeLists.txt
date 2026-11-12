@@ -90,6 +90,7 @@ if(LIBRECAM_BUILD_GUI)
   target_sources(librecam_tests PRIVATE
     app/autotrack_panel_test.cpp
     app/command_registry_test.cpp
+    app/export_action_test.cpp
     app/job_system_test.cpp
     app/key_edit_test.cpp
     app/overlay_test.cpp
