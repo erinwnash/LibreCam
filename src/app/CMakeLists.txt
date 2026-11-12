@@ -75,6 +75,10 @@ target_link_libraries(librecam_solve PUBLIC librecam::core librecam::jobs librec
 librecam_app_library(librecam_qa qa qa/deviation_browser.cpp)
 target_link_libraries(librecam_qa PUBLIC librecam::core librecam::model librecam::solve librecam::tracking librecam::panes librecam::viewer)
 
+# 10D: general curve editor for camera path, focal, distortion, tracker curves: select, drag, smooth, filter, overlay deviation.
+librecam_app_library(librecam_curves curves curves/curve_editor.cpp)
+target_link_libraries(librecam_curves PUBLIC librecam::core librecam::model librecam::solve librecam::tracking librecam::panes librecam::viewer librecam::qa)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
@@ -101,6 +105,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::camera
   librecam::solve
   librecam::qa
+  librecam::curves
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
