@@ -89,6 +89,7 @@ target_compile_definitions(librecam_tests PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT
 if(LIBRECAM_BUILD_GUI)
   target_sources(librecam_tests PRIVATE
     app/autotrack_panel_test.cpp
+    app/command_registry_test.cpp
     app/job_system_test.cpp
     app/key_edit_test.cpp
     app/overlay_test.cpp
@@ -108,7 +109,7 @@ if(LIBRECAM_BUILD_GUI)
     app/workspaces_test.cpp
   )
   target_link_libraries(librecam_tests PRIVATE
-    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback)
+    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands)
 endif()
 
 include(Catch)

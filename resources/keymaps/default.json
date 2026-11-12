@@ -1,0 +1,217 @@
+{
+  "name": "default",
+  "version": 1,
+  "description": "Default keymap following reference hotkey conventions",
+  "bindings": [
+    {
+      "command": "playback.step_back_grid",
+      "shortcut": "Left",
+      "context": "global",
+      "description": "Jump back by frame step grid"
+    },
+    {
+      "command": "playback.step_forward_grid",
+      "shortcut": "Right",
+      "context": "global",
+      "description": "Jump forward by frame step grid"
+    },
+    {
+      "command": "playback.step_prev_frame",
+      "shortcut": "Ctrl+Left",
+      "context": "global",
+      "description": "Step one frame backward"
+    },
+    {
+      "command": "playback.step_next_frame",
+      "shortcut": "Ctrl+Right",
+      "context": "global",
+      "description": "Step one frame forward"
+    },
+    {
+      "command": "track.select_prev_point",
+      "shortcut": "Up",
+      "context": "global",
+      "description": "Select previous point"
+    },
+    {
+      "command": "track.select_next_point",
+      "shortcut": "Down",
+      "context": "global",
+      "description": "Select next point"
+    },
+    {
+      "command": "timeline.prev_key",
+      "shortcut": "PageUp",
+      "context": "global",
+      "description": "Previous key of selected point"
+    },
+    {
+      "command": "timeline.next_key",
+      "shortcut": "PageDown",
+      "context": "global",
+      "description": "Next key of selected point"
+    },
+    {
+      "command": "playback.first_frame",
+      "shortcut": "Home",
+      "context": "global",
+      "description": "First frame of sequence"
+    },
+    {
+      "command": "playback.last_frame",
+      "shortcut": "End",
+      "context": "global",
+      "description": "Last frame of sequence"
+    },
+    {
+      "command": "mode.manual_tracking",
+      "shortcut": "F1",
+      "context": "viewer",
+      "description": "Manual tracking mode"
+    },
+    {
+      "command": "mode.lens_distortion_edit",
+      "shortcut": "F2",
+      "context": "viewer",
+      "description": "Lens distortion edit mode"
+    },
+    {
+      "command": "mode.auto_tracking",
+      "shortcut": "F3",
+      "context": "viewer",
+      "description": "Auto tracking mode"
+    },
+    {
+      "command": "viewer.center_marker",
+      "shortcut": "c",
+      "context": "viewer",
+      "description": "Centre marker on feature"
+    },
+    {
+      "command": "viewer.center_marker",
+      "shortcut": "Numpad 0",
+      "context": "viewer",
+      "description": "Centre marker on feature (numpad)"
+    },
+    {
+      "command": "edit.undo",
+      "shortcut": "u",
+      "context": "viewer",
+      "description": "Undo last edit"
+    },
+    {
+      "command": "edit.undo",
+      "shortcut": "Alt+U",
+      "context": "viewer",
+      "description": "Undo last edit (alternate)"
+    },
+    {
+      "command": "viewer.mark_obsolete",
+      "shortcut": "o",
+      "context": "viewer",
+      "description": "Mark curves obsolete"
+    },
+    {
+      "command": "viewer.remove_user_key",
+      "shortcut": "r",
+      "context": "viewer",
+      "description": "Remove user-set key"
+    },
+    {
+      "command": "viewer.merge_curves",
+      "shortcut": "m",
+      "context": "viewer",
+      "description": "Merge curves"
+    },
+    {
+      "command": "file.new",
+      "shortcut": "Ctrl+N",
+      "context": "global",
+      "description": "New project"
+    },
+    {
+      "command": "file.open",
+      "shortcut": "Ctrl+O",
+      "context": "global",
+      "description": "Open project"
+    },
+    {
+      "command": "file.save",
+      "shortcut": "Ctrl+S",
+      "context": "global",
+      "description": "Save project"
+    },
+    {
+      "command": "file.save_as",
+      "shortcut": "Ctrl+Shift+S",
+      "context": "global",
+      "description": "Save project as"
+    },
+    {
+      "command": "file.quit",
+      "shortcut": "Ctrl+Q",
+      "context": "global",
+      "description": "Quit application"
+    },
+    {
+      "command": "edit.undo",
+      "shortcut": "Ctrl+Z",
+      "context": "global",
+      "description": "Global undo"
+    },
+    {
+      "command": "edit.redo",
+      "shortcut": "Ctrl+Shift+Z",
+      "context": "global",
+      "description": "Global redo"
+    },
+    {
+      "command": "playback.toggle_play",
+      "shortcut": "Space",
+      "context": "global",
+      "description": "Play / pause playback"
+    },
+    {
+      "command": "timeline.reset_view",
+      "shortcut": "Ctrl+R",
+      "context": "timeline",
+      "description": "Reset timeline view"
+    },
+    {
+      "command": "timeline.hide_selected",
+      "shortcut": "Ctrl+H",
+      "context": "timeline",
+      "description": "Hide selected curves"
+    },
+    {
+      "command": "timeline.show_all",
+      "shortcut": "Ctrl+A",
+      "context": "timeline",
+      "description": "Show all curves"
+    },
+    {
+      "command": "timeline.delete_segments",
+      "shortcut": "Ctrl+D",
+      "context": "timeline",
+      "description": "Delete segments"
+    },
+    {
+      "command": "timeline.clear_keys",
+      "shortcut": "Ctrl+K",
+      "context": "timeline",
+      "description": "Clear user keys"
+    },
+    {
+      "command": "timeline.trim",
+      "shortcut": "Ctrl+T",
+      "context": "timeline",
+      "description": "Trim curve segments"
+    },
+    {
+      "command": "timeline.merge",
+      "shortcut": "Ctrl+M",
+      "context": "timeline",
+      "description": "Merge curve segments"
+    }
+  ]
+}

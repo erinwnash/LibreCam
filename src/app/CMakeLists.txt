@@ -54,11 +54,18 @@ target_link_libraries(librecam_tracking PUBLIC librecam::track librecam::jobs li
 librecam_app_library(librecam_playback playback playback/playback.cpp)
 target_link_libraries(librecam_playback PUBLIC librecam::model librecam::theme)
 
+# 09J: command registry, shortcut bindings, and palette.
+librecam_app_library(librecam_commands commands commands/command_registry.cpp)
+target_link_libraries(librecam_commands PUBLIC librecam::core)
+target_compile_definitions(librecam_commands PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
   main_window.hpp
 )
+
+target_link_directories(librecam_gui PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)
 
 target_link_libraries(librecam_gui PRIVATE
   librecam::core
@@ -73,6 +80,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::props
   librecam::tracking
   librecam::playback
+  librecam::commands
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
