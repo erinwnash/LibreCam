@@ -59,6 +59,10 @@ librecam_app_library(librecam_commands commands commands/command_registry.cpp)
 target_link_libraries(librecam_commands PUBLIC librecam::core)
 target_compile_definitions(librecam_commands PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
+# 09K: project open/save, recents, crash-safe autosave with recovery.
+librecam_app_library(librecam_project project project/project_actions.cpp)
+target_link_libraries(librecam_project PUBLIC librecam::core librecam::model)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
@@ -81,6 +85,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::tracking
   librecam::playback
   librecam::commands
+  librecam::project
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
