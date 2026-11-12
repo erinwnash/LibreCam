@@ -99,6 +99,7 @@ if(LIBRECAM_BUILD_GUI)
     app/project_actions_test.cpp
     app/properties_test.cpp
     app/proxy_panel_test.cpp
+    app/range_gating_test.cpp
     app/theme_test.cpp
     app/timeline_test.cpp
     app/track_actions_test.cpp
