@@ -22,6 +22,7 @@ add_library(librecam_core STATIC
   filmback.cpp
   degenerate.cpp
   focal_init.cpp
+  global_sfm.cpp
   gravity.cpp
   gauge.cpp
   geometry.cpp
@@ -44,6 +45,7 @@ add_library(librecam_core STATIC
   metadata.cpp
   metrics.cpp
   model_select.cpp
+  pipeline.cpp
   prior.cpp
   prior_resolve.cpp
   problem.cpp

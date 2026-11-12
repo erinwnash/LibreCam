@@ -8,6 +8,7 @@ add_executable(librecam_tests
   core/filmback_test.cpp
   core/degenerate_test.cpp
   core/focal_init_test.cpp
+  core/global_sfm_test.cpp
   core/gravity_test.cpp
   core/gauge_test.cpp
   core/geometry_test.cpp
@@ -28,6 +29,7 @@ add_executable(librecam_tests
   core/metrics_test.cpp
   core/model_select_test.cpp
   core/param_state_test.cpp
+  core/pipeline_test.cpp
   core/prior_test.cpp
   core/proxy_test.cpp
   core/prior_resolve_test.cpp

@@ -1,0 +1,339 @@
+#include "librecam/global_sfm.hpp"
+
+#include <ceres/ceres.h>
+
+#include <Eigen/Dense>
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <queue>
+#include <set>
+
+#include "librecam/focal_init.hpp"
+#include "librecam/two_view.hpp"
+#include "sfm_internal.hpp"
+
+namespace librecam {
+
+namespace {
+
+struct Edge {
+  int a = 0;  // Index into the frame list.
+  int b = 0;
+  Eigen::Matrix3d relative_rotation;  // camera_b from camera_a.
+  Vec3 relative_translation;          // Unit, same convention.
+  double weight = 1.0;
+};
+
+struct RotationEdgeCost {
+  RotationEdgeCost(const Eigen::Quaterniond& relative, double weight) : q_(relative), w_(weight) {}
+  template <typename T>
+  bool operator()(const T* qa, const T* qb, T* r) const {
+    const Eigen::Quaternion<T> a(qa[3], qa[0], qa[1], qa[2]);
+    const Eigen::Quaternion<T> b(qb[3], qb[0], qb[1], qb[2]);
+    // b = relative * a  =>  b * a^-1 * relative^-1 = identity.
+    Eigen::Quaternion<T> d = b * a.conjugate() * q_.conjugate().template cast<T>();
+    if (d.w() < T(0.0)) {
+      d.coeffs() = -d.coeffs();
+    }
+    for (int i = 0; i < 3; ++i) {
+      r[i] = T(w_) * T(2.0) * d.vec()(i);
+    }
+    return true;
+  }
+  Eigen::Quaterniond q_;
+  double w_;
+};
+
+}  // namespace
+
+const char* to_string(SolveStrategy strategy) {
+  switch (strategy) {
+    case SolveStrategy::kAuto:
+      return "auto";
+    case SolveStrategy::kIncremental:
+      return "incremental";
+    case SolveStrategy::kGlobal:
+      return "global";
+  }
+  return "auto";
+}
+
+Result<SfmResult> solve_global(const Project& project, const GlobalSfmOptions& options) {
+  SfmResult result;
+  result.project = project;
+  Intrinsics k{project.camera.fx, project.camera.fy, project.camera.cx, project.camera.cy};
+  if (!(k.fx > 0.0) || !(k.fy > 0.0)) {
+    return Error{"global sfm: the camera needs a focal length (a guess is fine)"};
+  }
+  const SfmOptions& sfm = options.sfm;
+  if (sfm.refine_intrinsics) {
+    const auto focal = estimate_focal_from_tracks(project.tracks, project.camera.image_width,
+                                                  project.camera.image_height);
+    if (focal.ok() && !focal.value().low_confidence && focal.value().focal_px > 0.0) {
+      k.fx = k.fy = focal.value().focal_px;
+    }
+  }
+  detail::FrameObservationMap observations;
+  detail::TrackViews by_track;
+  for (const Track& t : project.tracks) {
+    for (const Observation& o : t.observations) {
+      observations[o.frame][t.id] = o.uv;
+      by_track[t.id].emplace_back(o.frame, o.uv);
+    }
+  }
+  std::vector<int> frames;
+  for (const auto& [f, obs] : observations) {
+    frames.push_back(f);
+  }
+  const int n = static_cast<int>(frames.size());
+  if (n < 3) {
+    return Error{"global sfm: needs observations in at least three frames [code: too_few_frames]"};
+  }
+
+  // ---- Pairwise relative poses.
+  std::vector<Edge> edges;
+  std::set<std::pair<int, int>> tried;
+  for (const int stride : options.frame_strides) {
+    for (int i = 0; i + stride < n; ++i) {
+      if (!tried.emplace(i, i + stride).second) {
+        continue;
+      }
+      const auto& oa = observations[frames[static_cast<std::size_t>(i)]];
+      const auto& ob =
+          observations[frames[static_cast<std::size_t>(i) + static_cast<std::size_t>(stride)]];
+      std::vector<Match> matches;
+      for (const auto& [track, uv] : oa) {
+        const auto other = ob.find(track);
+        if (other != ob.end()) {
+          matches.push_back(Match{uv, other->second});
+        }
+      }
+      if (static_cast<int>(matches.size()) < options.min_pair_matches) {
+        continue;
+      }
+      TwoViewOptions two;
+      two.calibration = k;
+      two.seed = sfm.seed;
+      two.threshold_px = 2.0;
+      const auto fit = estimate_relative_pose(matches, two);
+      if (!fit.ok()) {
+        continue;
+      }
+      Edge e;
+      e.a = i;
+      e.b = i + stride;
+      e.relative_rotation = fit.value().relative.camera_from_world.rotationMatrix();
+      e.relative_translation = fit.value().relative.camera_from_world.translation();
+      e.weight = std::sqrt(static_cast<double>(fit.value().inliers.size()));
+      edges.push_back(e);
+    }
+  }
+  if (edges.empty()) {
+    return Error{
+        "global sfm: no frame pair had enough shared tracks and parallax [code: no_pairs]"};
+  }
+
+  // ---- Rotation averaging: spanning tree for a start, robust least squares to finish.
+  std::vector<std::vector<std::size_t>> adjacency(static_cast<std::size_t>(n));
+  for (std::size_t e = 0; e < edges.size(); ++e) {
+    adjacency[static_cast<std::size_t>(edges[e].a)].push_back(e);
+    adjacency[static_cast<std::size_t>(edges[e].b)].push_back(e);
+  }
+  std::vector<Eigen::Matrix3d> rotation(static_cast<std::size_t>(n), Eigen::Matrix3d::Identity());
+  std::vector<bool> placed(static_cast<std::size_t>(n), false);
+  std::queue<int> queue;
+  placed[0] = true;
+  queue.push(0);
+  while (!queue.empty()) {
+    const int i = queue.front();
+    queue.pop();
+    for (const std::size_t e : adjacency[static_cast<std::size_t>(i)]) {
+      const Edge& edge = edges[e];
+      const int j = edge.a == i ? edge.b : edge.a;
+      if (placed[static_cast<std::size_t>(j)]) {
+        continue;
+      }
+      rotation[static_cast<std::size_t>(j)] =
+          edge.a == i
+              ? Eigen::Matrix3d(edge.relative_rotation * rotation[static_cast<std::size_t>(i)])
+              : Eigen::Matrix3d(edge.relative_rotation.transpose() *
+                                rotation[static_cast<std::size_t>(i)]);
+      placed[static_cast<std::size_t>(j)] = true;
+      queue.push(j);
+    }
+  }
+  std::vector<std::array<double, 4>> q(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    const Eigen::Quaterniond quaternion(rotation[static_cast<std::size_t>(i)]);
+    q[static_cast<std::size_t>(i)] = {quaternion.x(), quaternion.y(), quaternion.z(),
+                                      quaternion.w()};
+  }
+  ceres::Problem problem;
+  for (int i = 0; i < n; ++i) {
+    if (placed[static_cast<std::size_t>(i)]) {
+      problem.AddParameterBlock(q[static_cast<std::size_t>(i)].data(), 4,
+                                new ceres::EigenQuaternionManifold);
+    }
+  }
+  for (const Edge& e : edges) {
+    if (placed[static_cast<std::size_t>(e.a)] && placed[static_cast<std::size_t>(e.b)]) {
+      problem.AddResidualBlock(
+          new ceres::AutoDiffCostFunction<RotationEdgeCost, 3, 4, 4>(
+              new RotationEdgeCost(Eigen::Quaterniond(e.relative_rotation), e.weight)),
+          new ceres::HuberLoss(0.05 * e.weight), q[static_cast<std::size_t>(e.a)].data(),
+          q[static_cast<std::size_t>(e.b)].data());
+    }
+  }
+  problem.SetParameterBlockConstant(q[0].data());
+  ceres::Solver::Options so;
+  so.linear_solver_type = ceres::DENSE_QR;
+  so.logging_type = ceres::SILENT;
+  so.max_num_iterations = 50;
+  ceres::Solver::Summary summary;
+  ceres::Solve(so, &problem, &summary);
+  for (int i = 0; i < n; ++i) {
+    const auto& v = q[static_cast<std::size_t>(i)];
+    rotation[static_cast<std::size_t>(i)] =
+        Eigen::Quaterniond(v[3], v[0], v[1], v[2]).normalized().toRotationMatrix();
+  }
+
+  // ---- Translation averaging: camera centres whose baselines point along the measured directions.
+  std::vector<Eigen::Index> index_of(static_cast<std::size_t>(n), -1);
+  Eigen::Index variables = 0;
+  for (int i = 1; i < n; ++i) {  // Frame 0 is the origin.
+    if (placed[static_cast<std::size_t>(i)]) {
+      index_of[static_cast<std::size_t>(i)] = variables++;
+    }
+  }
+  std::vector<Edge> usable;
+  for (const Edge& e : edges) {
+    if (placed[static_cast<std::size_t>(e.a)] && placed[static_cast<std::size_t>(e.b)]) {
+      usable.push_back(e);
+    }
+  }
+  Eigen::MatrixXd a =
+      Eigen::MatrixXd::Zero(3 * static_cast<Eigen::Index>(usable.size()), 3 * variables);
+  std::vector<Vec3> direction(usable.size());
+  for (std::size_t r = 0; r < usable.size(); ++r) {
+    const Edge& e = usable[r];
+    // Camera b's centre in camera a's frame is -R_ab^T t_ab; in the world that is R_a^T of it.
+    direction[r] = (rotation[static_cast<std::size_t>(e.a)].transpose() *
+                    (-(e.relative_rotation.transpose() * e.relative_translation)))
+                       .normalized();
+    const Eigen::Matrix3d projector =
+        Eigen::Matrix3d::Identity() - direction[r] * direction[r].transpose();
+    const Eigen::Index ja = index_of[static_cast<std::size_t>(e.a)];
+    const Eigen::Index jb = index_of[static_cast<std::size_t>(e.b)];
+    const auto row = 3 * static_cast<Eigen::Index>(r);
+    if (jb >= 0) {
+      a.block<3, 3>(row, 3 * jb) += e.weight * projector;
+    }
+    if (ja >= 0) {
+      a.block<3, 3>(row, 3 * ja) -= e.weight * projector;
+    }
+  }
+  const Eigen::JacobiSVD<Eigen::MatrixXd> svd(a, Eigen::ComputeThinV);
+  Eigen::VectorXd centres = svd.matrixV().col(3 * variables - 1);
+  // Sign: baselines must run along their measured directions.
+  double agreement = 0.0;
+  for (std::size_t r = 0; r < usable.size(); ++r) {
+    const Edge& e = usable[r];
+    const Eigen::Index ja = index_of[static_cast<std::size_t>(e.a)];
+    const Eigen::Index jb = index_of[static_cast<std::size_t>(e.b)];
+    const Vec3 ca = ja >= 0 ? Vec3(centres.segment<3>(3 * ja)) : Vec3::Zero();
+    const Vec3 cb = jb >= 0 ? Vec3(centres.segment<3>(3 * jb)) : Vec3::Zero();
+    agreement += direction[r].dot(cb - ca);
+  }
+  if (agreement < 0.0) {
+    centres = -centres;
+  }
+  // Unit scale: the longest span between camera centres is 1 (the scale is arbitrary anyway).
+  double extent = 1e-12;
+  for (Eigen::Index i = 0; i < variables; ++i) {
+    extent = std::max(extent, Vec3(centres.segment<3>(3 * i)).norm());
+  }
+  centres /= extent;
+
+  detail::SfmModel model;
+  for (int i = 0; i < n; ++i) {
+    if (!placed[static_cast<std::size_t>(i)]) {
+      result.unregistered.push_back(frames[static_cast<std::size_t>(i)]);
+      result.diagnostics.push_back({"frame_unregistered",
+                                    "frame " + std::to_string(frames[static_cast<std::size_t>(i)]) +
+                                        " has no usable pair with the rest of the shot",
+                                    frames[static_cast<std::size_t>(i)], -1});
+      continue;
+    }
+    const Vec3 c = index_of[static_cast<std::size_t>(i)] >= 0
+                       ? Vec3(centres.segment<3>(3 * index_of[static_cast<std::size_t>(i)]))
+                       : Vec3::Zero();
+    model.cameras[frames[static_cast<std::size_t>(i)]] =
+        Sophus::SE3d(Sophus::SO3d(rotation[static_cast<std::size_t>(i)]),
+                     -(rotation[static_cast<std::size_t>(i)] * c));
+    result.registered.push_back(frames[static_cast<std::size_t>(i)]);
+  }
+
+  // ---- Structure and a final bundle adjustment, shared with the incremental strategy.
+  double rms = 0.0;
+  detail::sfm_retriangulate(by_track, model, k, sfm);
+  if (model.points.size() < 10) {
+    return Error{"global sfm: the averaged poses triangulated too few points [code: weak_poses]"};
+  }
+  detail::sfm_bundle_adjust(observations, model, k, sfm, false, nullptr, &rms);
+  detail::sfm_retriangulate(by_track, model, k, sfm);
+  Intrinsics refined = k;
+  detail::sfm_bundle_adjust(observations, model, k, sfm, sfm.refine_intrinsics, &refined, &rms);
+  if (sfm.refine_intrinsics) {
+    result.project.camera.fx = refined.fx;
+    result.project.camera.fy = refined.fy;
+    result.project.camera.cx = refined.cx;
+    result.project.camera.cy = refined.cy;
+    result.project.camera.source = ParamSource::kSolved;
+  }
+  result.project.poses.clear();
+  for (const auto& [frame, pose] : model.cameras) {
+    result.project.poses.push_back(FramePose{frame, pose});
+  }
+  result.project.points.clear();
+  for (const auto& [track, x] : model.points) {
+    result.project.points.push_back(PointEntry{track, x});
+  }
+  result.points = static_cast<int>(model.points.size());
+  result.rms_px = rms;
+  return result;
+}
+
+Result<SfmResult> solve_shot(const Project& project, const StrategyOptions& options,
+                             SolveStrategy* used) {
+  std::set<int> frames;
+  for (const Track& t : project.tracks) {
+    for (const Observation& o : t.observations) {
+      frames.insert(o.frame);
+    }
+  }
+  SolveStrategy choice = options.strategy;
+  if (choice == SolveStrategy::kAuto) {
+    choice = static_cast<int>(frames.size()) >= options.auto_global_min_frames
+                 ? SolveStrategy::kGlobal
+                 : SolveStrategy::kIncremental;
+  }
+  if (choice == SolveStrategy::kGlobal) {
+    GlobalSfmOptions global;
+    global.sfm = options.sfm;
+    auto solved = solve_global(project, global);
+    if (solved.ok() || options.strategy == SolveStrategy::kGlobal) {
+      if (used != nullptr) {
+        *used = SolveStrategy::kGlobal;
+      }
+      return solved;
+    }
+    // Auto: the global averaging failed (a weak pair graph); the incremental solve may not.
+  }
+  if (used != nullptr) {
+    *used = SolveStrategy::kIncremental;
+  }
+  return solve_from_tracks(project, options.sfm);
+}
+
+}  // namespace librecam

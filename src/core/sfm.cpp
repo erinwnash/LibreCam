@@ -13,6 +13,7 @@
 #include "librecam/problem.hpp"
 #include "librecam/solver.hpp"
 #include "librecam/two_view.hpp"
+#include "sfm_internal.hpp"
 
 namespace librecam {
 
@@ -442,5 +443,26 @@ Result<SfmResult> solve_from_tracks(const Project& project, const SfmOptions& op
   }
   return result;
 }
+
+namespace detail {
+
+void sfm_retriangulate(const TrackViews& by_track, SfmModel& model, const Intrinsics& k,
+                       const SfmOptions& options) {
+  Model m{model.cameras, model.points};
+  retriangulate_all(by_track, m, k, options);
+  model.points = std::move(m.points);
+}
+
+bool sfm_bundle_adjust(const FrameObservationMap& observations, SfmModel& model,
+                       const Intrinsics& k, const SfmOptions& options, bool free_intrinsics,
+                       Intrinsics* refined, double* rms) {
+  Model m{model.cameras, model.points};
+  const bool ok = bundle_adjust(observations, m, k, options, free_intrinsics, refined, rms);
+  model.cameras = std::move(m.cameras);
+  model.points = std::move(m.points);
+  return ok;
+}
+
+}  // namespace detail
 
 }  // namespace librecam

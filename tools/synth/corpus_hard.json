@@ -1,0 +1,153 @@
+{
+ "corpus": "hard_v1",
+ "schema_version": "0.1",
+ "success_rate_target": 0.85,
+ "note": "thresholds are recorded by run_s07_gate.py --calibrate",
+ "cases": [
+  {
+   "id": "pure_pan",
+   "targets_failure": "no parallax: a general solver finds no initial pair and invents depth; the shot must go nodal",
+   "generate": {
+    "scenario": "pan",
+    "seed": 7001,
+    "frames": 40,
+    "points": 120,
+    "noise_px": 0.2
+   },
+   "pipeline": {},
+   "metrics": [
+    "rel_rotation_mean_deg"
+   ],
+   "thresholds": {}
+  },
+  {
+   "id": "planar_orbit",
+   "targets_failure": "planar scene: two-fold homography ambiguity and an ill-conditioned essential matrix",
+   "generate": {
+    "scenario": "orbit",
+    "seed": 7002,
+    "frames": 40,
+    "points": 150,
+    "noise_px": 0.2,
+    "planar": true
+   },
+   "pipeline": {},
+   "metrics": [
+    "abs_rotation_mean_deg",
+    "rel_rotation_mean_deg"
+   ],
+   "thresholds": {}
+  },
+  {
+   "id": "planar_dolly",
+   "targets_failure": "planar scene with sideways travel: depth and focal length trade off",
+   "generate": {
+    "scenario": "dolly",
+    "seed": 7003,
+    "frames": 40,
+    "points": 150,
+    "noise_px": 0.2,
+    "planar": true
+   },
+   "pipeline": {},
+   "metrics": [
+    "rel_rotation_mean_deg"
+   ],
+   "thresholds": {}
+  },
+  {
+   "id": "low_parallax",
+   "targets_failure": "a distant scene: rays are almost parallel and depth is barely observable",
+   "generate": {
+    "scenario": "handheld",
+    "seed": 7004,
+    "frames": 40,
+    "points": 150,
+    "noise_px": 0.2,
+    "depth_scale": 6.0
+   },
+   "pipeline": {},
+   "metrics": [
+    "abs_rotation_mean_deg",
+    "rel_rotation_mean_deg"
+   ],
+   "thresholds": {}
+  },
+  {
+   "id": "long_drift",
+   "targets_failure": "a long shot: small errors accumulate frame to frame unless the whole shot is solved together",
+   "generate": {
+    "scenario": "handheld",
+    "seed": 7005,
+    "frames": 120,
+    "points": 220,
+    "noise_px": 0.3
+   },
+   "pipeline": {},
+   "metrics": [
+    "abs_rotation_mean_deg",
+    "rel_rotation_mean_deg"
+   ],
+   "thresholds": {}
+  },
+  {
+   "id": "heavy_turnover",
+   "targets_failure": "every track is short and the shot is long: weak connections between distant frames",
+   "generate": {
+    "scenario": "turnover",
+    "seed": 7006,
+    "frames": 100,
+    "points": 260,
+    "noise_px": 0.3
+   },
+   "pipeline": {},
+   "metrics": [
+    "rel_rotation_mean_deg"
+   ],
+   "thresholds": {}
+  },
+  {
+   "id": "zoom",
+   "targets_failure": "the focal length changes during the shot: a constant focal length bends the whole solve",
+   "generate": {
+    "scenario": "zoom",
+    "seed": 7007,
+    "frames": 50,
+    "points": 150,
+    "noise_px": 0.2,
+    "lens": "identity",
+    "zoom_start": 1500.0,
+    "zoom_end": 2400.0
+   },
+   "pipeline": {
+    "variable_focal": true
+   },
+   "metrics": [
+    "abs_rotation_mean_deg",
+    "rel_rotation_mean_deg"
+   ],
+   "thresholds": {}
+  },
+  {
+   "id": "rolling_shutter",
+   "targets_failure": "rows are exposed at different times: fast motion shears the image and inflates every residual",
+   "generate": {
+    "scenario": "handheld",
+    "seed": 7008,
+    "frames": 50,
+    "points": 160,
+    "noise_px": 0.15,
+    "rolling_shutter": true,
+    "readout_frac": 0.6
+   },
+   "pipeline": {
+    "rolling_shutter_readout": 0.6
+   },
+   "metrics": [
+    "abs_rotation_mean_deg",
+    "rel_rotation_mean_deg"
+   ],
+   "thresholds": {}
+  }
+ ]
+}

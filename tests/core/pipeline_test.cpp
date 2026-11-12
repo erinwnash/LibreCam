@@ -1,0 +1,122 @@
+// End-to-end robust pipeline (chunk 07Q).
+
+#include "librecam/pipeline.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "support/synth_scene.hpp"
+
+using namespace librecam;
+using namespace librecam::synth;
+
+namespace {
+
+SceneSpec base_spec() {
+  SceneSpec spec;
+  spec.frames = 14;
+  spec.points = 100;
+  spec.noise_px = 0.2;
+  return spec;
+}
+
+Metrics score(const Scene& scene, const Project& solved) {
+  const auto m = evaluate(solved, scene.truth);
+  REQUIRE(m.ok());
+  return m.value();
+}
+
+}  // namespace
+
+TEST_CASE("pipeline: one call takes a general shot from tracks to a solved project", "[pipeline]") {
+  const Scene scene = make_scene(base_spec());
+  const auto solved = solve_pipeline(scene.project);
+  if (!solved.ok()) {
+    FAIL(solved.error().message);
+  }
+  const PipelineResult& r = solved.value();
+  CHECK(r.health.mode == PipelineMode::kGeneral);
+  CHECK(r.health.registered_frames == 14);
+  const Metrics m = score(scene, r.project);
+  CHECK(m.abs_rotation_mean_deg < 0.3);
+  CHECK(m.point_median_error < 0.05);
+
+  // The health report: RMS, parallax distribution, depth uncertainty, warnings.
+  CHECK(r.health.rms_px < 0.5);
+  CHECK(r.health.parallax.median > 1.0);
+  CHECK(r.health.parallax.p90 >= r.health.parallax.median);
+  CHECK(r.health.parallax.maximum >= r.health.parallax.p90);
+  CHECK(r.health.depth_uncertainty_median > 0.0);
+  CHECK(r.health.depth_uncertainty_p90 >= r.health.depth_uncertainty_median);
+  CHECK(r.health.depth_uncertainty_median < 0.05);
+  CHECK_FALSE(r.health.notes.empty());
+}
+
+TEST_CASE("pipeline: a pure pan takes the nodal route and says so", "[pipeline]") {
+  SceneSpec spec = base_spec();
+  spec.path = PathKind::kPan;
+  spec.pan_degrees = 30.0;
+  const Scene scene = make_scene(spec);
+  const auto solved = solve_pipeline(scene.project);
+  REQUIRE(solved.ok());
+  CHECK(solved.value().health.mode == PipelineMode::kNodal);
+  for (const FramePose& p : solved.value().project.poses) {
+    CHECK(p.camera_from_world.translation().norm() == 0.0);
+  }
+  bool said_nodal = false;
+  for (const IdentifiabilityWarning& w : solved.value().health.warnings) {
+    said_nodal = said_nodal || w.code == "nodal_mode";
+  }
+  CHECK(said_nodal);
+}
+
+TEST_CASE("pipeline: a planar shot is classified and solved", "[pipeline]") {
+  SceneSpec spec = base_spec();
+  spec.planar = true;
+  spec.path = PathKind::kOrbit;
+  spec.orbit_degrees = 35.0;
+  const Scene scene = make_scene(spec);
+  const auto solved = solve_pipeline(scene.project);
+  REQUIRE(solved.ok());
+  CHECK(solved.value().health.mode == PipelineMode::kPlanar);
+  CHECK(score(scene, solved.value().project).abs_rotation_mean_deg < 0.5);
+}
+
+TEST_CASE("pipeline: bad tracks are reported and kept unless removal is requested", "[pipeline]") {
+  SceneSpec spec = base_spec();
+  const Scene scene = make_scene(spec);
+  Project damaged = scene.project;
+  for (std::size_t t = 0; t < 4; ++t) {  // Four tracks drift away as the shot goes on.
+    for (Observation& o : damaged.tracks[t].observations) {
+      o.uv += Vec2(1.5 * o.frame, -1.0 * o.frame);
+    }
+  }
+  const auto kept = solve_pipeline(damaged);
+  REQUIRE(kept.ok());
+  CHECK(kept.value().health.tracks_removed == 0);
+  CHECK(kept.value().health.bad_tracks.size() >= 3);
+  CHECK(kept.value().project.points.size() == damaged.tracks.size());  // Nothing was pruned.
+
+  PipelineOptions options;
+  options.remove_bad_tracks = true;
+  const auto cleaned = solve_pipeline(damaged, options);
+  REQUIRE(cleaned.ok());
+  CHECK(cleaned.value().health.tracks_removed >= 3);
+  CHECK(cleaned.value().health.rms_px < kept.value().health.rms_px);
+}
+
+TEST_CASE("pipeline: a wrong focal guess is corrected on a shot that constrains it", "[pipeline]") {
+  SceneSpec spec = base_spec();
+  spec.path = PathKind::kOrbit;
+  spec.orbit_degrees = 50.0;
+  Scene scene = make_scene(spec);
+  scene.project.camera.fx = scene.project.camera.fy = 1200.0;
+  const auto solved = solve_pipeline(scene.project);
+  REQUIRE(solved.ok());
+  CHECK(std::abs(solved.value().project.camera.fx - spec.focal_px) / spec.focal_px < 0.03);
+}
+
+TEST_CASE("pipeline: unusable input is an error", "[pipeline]") {
+  Project empty;
+  empty.camera.fx = empty.camera.fy = 1000.0;
+  CHECK_FALSE(solve_pipeline(empty).ok());
+}
