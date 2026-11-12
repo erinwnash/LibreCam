@@ -50,6 +50,10 @@ librecam_app_library(librecam_tracking tracking tracking/tracker_tool.cpp tracki
 set_source_files_properties(tracking/proxy_panel.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 target_link_libraries(librecam_tracking PUBLIC librecam::track librecam::jobs librecam::model librecam::overlays librecam::panes librecam::viewer)
 
+# 09I: real-time playback and frame cache UI.
+librecam_app_library(librecam_playback playback playback/playback.cpp)
+target_link_libraries(librecam_playback PUBLIC librecam::model librecam::theme)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
@@ -68,6 +72,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::python_host
   librecam::props
   librecam::tracking
+  librecam::playback
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
