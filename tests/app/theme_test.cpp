@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <catch2/catch_test_macros.hpp>
 #include <cctype>
 #include <cstdio>
 #include <fstream>
@@ -18,10 +19,11 @@
 
 #include "theme/tokens.hpp"
 
-#define CATCH_CONFIG_MAIN
-#include <catch2/catch_test_macros.hpp>
-
 namespace {
+
+bool isHexChar(char c) {
+  return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+}
 
 // Counts a colour literal when '#' is followed either by 3 or by 6 hexadecimal digits in a row
 // and no other hexadecimal character continues the token.
@@ -59,21 +61,22 @@ std::string readFile(const std::string& path) {
 // Widget sources must contain no hex colours: the theme owns all of them.
 TEST_CASE("theme no hard-coded colours in widgets", "[theme]") {
   static const char* const widgetFiles[] = {
-      "../src/app/main.cpp",
-      "../src/app/main_window.cpp",
-      "../src/app/main_window.hpp",
+      LIBRECAM_SOURCE_DIR "/src/app/main.cpp",
+      LIBRECAM_SOURCE_DIR "/src/app/main_window.cpp",
+      LIBRECAM_SOURCE_DIR "/src/app/main_window.hpp",
       nullptr,
   };
 
   for (std::size_t i = 0; widgetFiles[i] != nullptr; ++i) {
     const std::string text = readFile(widgetFiles[i]);
     const std::size_t found = countColourLiterals(text);
-    INFO("widget file with literal colours: " << rel);
+    INFO("widget file with literal colours: " << widgetFiles[i]);
     CHECK(found == 0);
   }
 
   // The theme package itself is allowed to carry the only colours in the system.
-  const char* const themes[] = {"../src/app/theme/tokens.hpp", "../src/app/theme/dark.qss"};
+  const char* const themes[] = {LIBRECAM_SOURCE_DIR "/src/app/theme/tokens.hpp",
+                                LIBRECAM_SOURCE_DIR "/src/app/theme/dark.qss"};
   for (std::size_t i = 0; i < sizeof(themes) / sizeof(themes[0]); ++i) {
     const char* themeFile = themes[i];
     INFO("theme source file readable: " << themeFile);
@@ -82,14 +85,16 @@ TEST_CASE("theme no hard-coded colours in widgets", "[theme]") {
 
   // The design language must spell out both the rules and the state colour set.
   {
-    const std::string lang = readFile("../docs/ui/design-language.md");
+    std::string lang = readFile(LIBRECAM_SOURCE_DIR "/docs/ui/design-language.md");
+    std::transform(lang.begin(), lang.end(), lang.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     CHECK(lang.find("low-chroma") != std::string::npos);
     CHECK(lang.find("one restrained accent") != std::string::npos);
     CHECK(lang.find("colour reserved for meaning") != std::string::npos);
     CHECK(lang.find("colour-blind-safe") != std::string::npos);
-    CHECK(lang.find("#009E73") != std::string::npos);  // BluishGreen success state
-    CHECK(lang.find("#D55E00") != std::string::npos);  // Vermillion error severity
-    CHECK(lang.find("WCAG") != std::string::npos);
+    CHECK(lang.find("#009e73") != std::string::npos);  // BluishGreen success state
+    CHECK(lang.find("#d55e00") != std::string::npos);  // Vermillion error severity
+    CHECK(lang.find("wcag") != std::string::npos);
   }
 }
 
@@ -171,13 +176,13 @@ TEST_CASE("theme tokens stay in one place", "[theme]") {
 // Density settings must give denser steps smaller space/type and still keep everything readable.
 TEST_CASE("theme density settings are monotone and readable", "[theme]") {
   using namespace LibreCam;
-  CHECK(kMarginFor(Compact) < kMarginFor(Normal));
-  CHECK(kMarginFor(Normal) < kMarginFor(Spacious));
-  CHECK(kGapFor(Compact) < kGapFor(Normal));
-  CHECK(kGapFor(Normal) < kGapFor(Spacious));
-  CHECK(kBodySizeFor(Compact) < kBodySizeFor(Normal));
-  CHECK(kBodySizeFor(Normal) < kBodySizeFor(Spacious));
+  CHECK(kMarginFor(Density::Compact) < kMarginFor(Density::Normal));
+  CHECK(kMarginFor(Density::Normal) < kMarginFor(Density::Spacious));
+  CHECK(kGapFor(Density::Compact) < kGapFor(Density::Normal));
+  CHECK(kGapFor(Density::Normal) < kGapFor(Density::Spacious));
+  CHECK(kBodySizeFor(Density::Compact) < kBodySizeFor(Density::Normal));
+  CHECK(kBodySizeFor(Density::Normal) < kBodySizeFor(Density::Spacious));
   // The Compact smallest size is enforced by the readability clamp everywhere.
-  CHECK(kMinReadablePt(Compact) <= kBodySizeFor(Compact));
-  CHECK(kMinReadablePt(Spacious) <= kTitleSizeFor(Spacious));
+  CHECK(kMinReadablePt(Density::Compact) <= kBodySizeFor(Density::Compact));
+  CHECK(kMinReadablePt(Density::Spacious) <= kTitleSizeFor(Density::Spacious));
 }

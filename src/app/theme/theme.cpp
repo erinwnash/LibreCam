@@ -1,4 +1,3 @@
-#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -6,70 +5,6 @@
 #include "theme/tokens.hpp"
 
 namespace LibreCam {
-
-namespace {
-
-// Palette table, indexed by Theme::colourHex argument order:
-// background, surface, surfaceAlt, border,
-// textPrimary, textSecondary, textMuted, accent,
-// stateIdle, stateTracked, stateWarning, stateError
-constexpr std::array<const char*, Theme::kColourCount> kPalette{{
-    Theme::kBackground,
-    Theme::kSurface,
-    Theme::kSurfaceAlt,
-    Theme::kBorder,
-    Theme::kTextPrimary,
-    Theme::kTextSecondary,
-    Theme::kTextMuted,
-    Theme::kAccent,
-    Theme::kStateIdle,
-    Theme::kStateTracked,
-    Theme::kStateWarning,
-    Theme::kStateError,
-}};
-
-// State colours in the fixed order of TrackerState: Idle, Tracked, Warning, Failed.
-constexpr const char* kStates[] = {
-    Theme::kStateIdle,
-    Theme::kStateTracked,
-    Theme::kStateWarning,
-    Theme::kStateError,
-};
-
-// Density settings (index follows Compact, Normal, Spacious).
-constexpr int kMargins[] = {4, 8, 12};
-constexpr int kGaps[] = {4, 6, 10};
-constexpr float kBodySizes[] = {11.0f, 13.0f, 15.0f};
-constexpr float kTitleSizes[] = {20.0f, 16.0f, 14.0f};
-constexpr int kMinReadable[] = {8, 9, 10};
-
-}  // namespace
-
-// --- Density ------------------------------------------------------------------------
-constexpr int kMarginFor(Density d) noexcept {
-  return kMargins[static_cast<int>(d)];
-}
-constexpr int kGapFor(Density d) noexcept {
-  return kGaps[static_cast<int>(d)];
-}
-constexpr float kBodySizeFor(Density d) noexcept {
-  return kBodySizes[static_cast<int>(d)];
-}
-constexpr float kTitleSizeFor(Density d) noexcept {
-  return kTitleSizes[static_cast<int>(d)];
-}
-constexpr int kMinReadablePt(Density d) noexcept {
-  return kMinReadable[static_cast<int>(d)];
-}
-
-// --- Tracker state and error severity ----------------------------------------------
-constexpr const char* stateHex(TrackerState s) noexcept {
-  return kStates[static_cast<int>(s)];
-}
-
-[[nodiscard]] constexpr const char* colourHex(std::size_t index) noexcept {
-  return index < kPalette.size() ? kPalette[index] : "";
-}
 
 // --- WCAG 2 contrast ----------------------------------------------------------------
 //

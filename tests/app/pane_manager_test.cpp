@@ -10,19 +10,11 @@
 // suite stays headless.
 #include "../src/app/panes/pane_manager.hpp"
 
-#include "../src/app/panes/panel_registry.hpp"
-
-#define CATCH_CONFIG_MAIN
 #include <catch2/catch_test_macros.hpp>
 
-using namespace LibreCam;
+#include "../src/app/panes/panel_registry.hpp"
 
-static PanelRegistry freshRegistry() {
-  PanelRegistry registry;
-  PaneManager manager(registry);
-  manager.registerDefaults();
-  return registry;
-}
+using namespace LibreCam;
 
 TEST_CASE("pane manager registers the default panel types", "[pane][pane_manager]") {
   PanelRegistry registry;

@@ -83,7 +83,7 @@ TEST_CASE("one EV doubles the linear brightness of the grey midtones", "[viewer]
   REQUIRE(averageByte(neutral) > 0);
 }
 
-TEST_CASE("a gamma greater than one darkens encoded output away from unity", "[viewer]") {
+TEST_CASE("a gamma greater than one lifts mid-tones, the usual viewer convention", "[viewer]") {
   const Plate plate = gradientPlate();
   std::vector<unsigned char> base;
   compose(plate, {}, DisplayChannel::kWeights, 0.0, 1.0, base);
@@ -92,8 +92,12 @@ TEST_CASE("a gamma greater than one darkens encoded output away from unity", "[v
 
   const int baseAvg = averageByte(base);
   const int gammaAvg = averageByte(gamma2);
-  // Raising the gamma above the identity lowers the raised intensity to a power above one.
-  CHECK(gammaAvg <= baseAvg + kEpsilon);
+  // The viewer applies value^(1/gamma): above 1 it lifts mid-tones, below 1 it deepens them, and
+  // black and white stay put.
+  CHECK(gammaAvg > baseAvg);
+  std::vector<unsigned char> gamma_half;
+  compose(plate, {}, DisplayChannel::kWeights, 0.0, 0.5, gamma_half);
+  CHECK(averageByte(gamma_half) < baseAvg);
 }
 
 TEST_CASE("A/B wipe distinguishes among the three supported axes", "[viewer]") {

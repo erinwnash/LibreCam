@@ -82,6 +82,24 @@ add_executable(librecam_tests
 target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam::gpu librecam_validate_lib Catch2::Catch2WithMain)
 
+target_compile_definitions(librecam_tests PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+
+# The Qt-free logic of the desktop application (src/app) is tested here without Qt.
+if(LIBRECAM_BUILD_GUI)
+  target_sources(librecam_tests PRIVATE
+    app/job_system_test.cpp
+    app/overlay_test.cpp
+    app/pane_manager_test.cpp
+    app/theme_test.cpp
+    app/timeline_test.cpp
+    app/undo_test.cpp
+    app/viewer_test.cpp
+    app/workspaces_test.cpp
+  )
+  target_link_libraries(librecam_tests PRIVATE
+    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays)
+endif()
+
 include(Catch)
 # Catch tags become CTest labels; tests tagged [slow] are excluded by the default test presets.
 catch_discover_tests(librecam_tests ADD_TAGS_AS_LABELS)

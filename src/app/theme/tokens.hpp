@@ -27,11 +27,28 @@ enum class Density : std::uint8_t {
   Spacious = 2,  // presentation / review panes
 };
 
-constexpr int kMarginFor(Density d) noexcept;       // widget outer margin (px)
-constexpr int kGapFor(Density d) noexcept;          // gap between siblings (px)
-constexpr float kBodySizeFor(Density d) noexcept;   // body text size (pt)
-constexpr float kTitleSizeFor(Density d) noexcept;  // headings / titles (pt)
-constexpr int kMinReadablePt(Density d) noexcept;   // smallest allowed type size
+// Density settings (index follows Compact, Normal, Spacious).
+inline constexpr int kMargins[] = {4, 8, 12};
+inline constexpr int kGaps[] = {4, 6, 10};
+inline constexpr float kBodySizes[] = {11.0F, 13.0F, 15.0F};
+inline constexpr float kTitleSizes[] = {20.0F, 16.0F, 14.0F};
+inline constexpr int kMinReadable[] = {8, 9, 10};
+
+[[nodiscard]] constexpr int kMarginFor(Density d) noexcept {  // widget outer margin (px)
+  return kMargins[static_cast<int>(d)];
+}
+[[nodiscard]] constexpr int kGapFor(Density d) noexcept {  // gap between siblings (px)
+  return kGaps[static_cast<int>(d)];
+}
+[[nodiscard]] constexpr float kBodySizeFor(Density d) noexcept {  // body text size (pt)
+  return kBodySizes[static_cast<int>(d)];
+}
+[[nodiscard]] constexpr float kTitleSizeFor(Density d) noexcept {  // headings / titles (pt)
+  return kTitleSizes[static_cast<int>(d)];
+}
+[[nodiscard]] constexpr int kMinReadablePt(Density d) noexcept {  // smallest allowed type size
+  return kMinReadable[static_cast<int>(d)];
+}
 
 enum class TrackerState : std::uint8_t {
   Idle = 0,     // no tracking on this range
@@ -39,8 +56,6 @@ enum class TrackerState : std::uint8_t {
   Warning = 2,  // marginal quality worth inspecting first
   Failed = 3,   // hard error surfaced as error severity
 };
-
-[[nodiscard]] constexpr const char* stateHex(TrackerState s) noexcept;
 
 // Palette lives in its own named scope so no global clutter pollutes widgets that merely
 // include this header.
@@ -68,9 +83,33 @@ inline constexpr const char* kStateError = "#D55E00";
 
 inline constexpr std::size_t kColourCount = 12;
 
-[[nodiscard]] constexpr const char* colourHex(std::size_t index) noexcept;
+// Palette table, in declaration order: background, surface, surfaceAlt, border, textPrimary,
+// textSecondary, textMuted, accent, stateIdle, stateTracked, stateWarning, stateError.
+inline constexpr const char* kPalette[kColourCount] = {
+    kBackground, kSurface, kSurfaceAlt, kBorder,       kTextPrimary,  kTextSecondary,
+    kTextMuted,  kAccent,  kStateIdle,  kStateTracked, kStateWarning, kStateError,
+};
+
+[[nodiscard]] constexpr const char* colourHex(std::size_t index) noexcept {
+  return index < kColourCount ? kPalette[index] : "";
+}
 
 }  // namespace Theme
+
+// State colours in the fixed order of TrackerState: Idle, Tracked, Warning, Failed.
+[[nodiscard]] constexpr const char* stateHex(TrackerState s) noexcept {
+  switch (s) {
+    case TrackerState::Idle:
+      return Theme::kStateIdle;
+    case TrackerState::Tracked:
+      return Theme::kStateTracked;
+    case TrackerState::Warning:
+      return Theme::kStateWarning;
+    case TrackerState::Failed:
+      return Theme::kStateError;
+  }
+  return Theme::kStateIdle;
+}
 
 // Contrast utilities also used by the unit test suite to check text on surfaces (WCAG AA).
 [[nodiscard]] double relativeLuminance(const char* hex) noexcept;

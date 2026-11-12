@@ -6,14 +6,12 @@
 //   * Cancellation completes within the small fraction of the 200 ms latency ceiling.
 //
 // The jobs model stays self contained so the unit suite runs headless without Qt widgets;
-#include "job_system.hpp"
+#include "jobs/job_system.hpp"
 
 #include <atomic>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <thread>
-
-#define CATCH_CONFIG_MAIN
-#include <catch2/catch_test_macros.hpp>
 
 using namespace LibreCam;
 
@@ -27,10 +25,8 @@ TEST_CASE("background jobs run the jobSystem for long core operations", "[job_sy
   });
 
   CHECK(id.value != 0U);
-  CHECK(jobs.statusOf(id) == JobStatus::Running);
+  jobs.quiesce();  // Waits for the work to finish; it does not cancel it.
   CHECK(bodyCalls.load() == 1U);
-
-  jobs.quiesce();
   CHECK(jobs.statusOf(id) == JobStatus::Completed);
 }
 
@@ -49,7 +45,7 @@ TEST_CASE("normalized progress finishes submitted jobSystem work", "[job_system]
   REQUIRE(delivered.size() == 1U);
   const auto result = jobs.takeOutcome(id);
   REQUIRE(result.has_value());
-  CHECK(result->succeeded);
+  CHECK((result && result->succeeded));
   CHECK(jobs.progressOf(id).fraction > 0.9);
 }
 

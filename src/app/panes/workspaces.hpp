@@ -46,9 +46,9 @@ class WorkspaceStore {
   explicit WorkspaceStore(std::string path = {});
 
   // --- shipped, read-only catalogue ------------------------------------------
-  [[nodiscard]] static std::size_t defaultCount() noexcept;
+  [[nodiscard]] static std::size_t defaultCount();
   [[nodiscard]] const WorkspaceEntry* findDefault(const std::string& name);
-  [[nodiscard]] bool isReadOnly(const std::string& name) const noexcept;
+  [[nodiscard]] bool isReadOnly(const std::string& name) const;
 
   // --- merged catalogue: shipped defaults overlaid with per-user entries ------
   [[nodiscard]] std::size_t count() const noexcept;

@@ -9,11 +9,10 @@
 
 #include "../src/app/panes/workspaces.hpp"
 
-#include <chrono>
-#include <iostream>
-
-#define CATCH_CONFIG_MAIN
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <filesystem>
+#include <iostream>
 
 using namespace LibreCam;
 
@@ -71,7 +70,11 @@ TEST_CASE("saving into a shipped default is refused by the per-user store", "[wo
 }
 
 TEST_CASE("a user workspace round trips through its on-disk document", "[workspaces]") {
-  const std::string path = "/tmp/workspace_rt_probe/ws.json";
+  const std::filesystem::path dir =
+      std::filesystem::temp_directory_path() /
+      ("librecam_workspace_rt_" +
+       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  const std::string path = (dir / "nested" / "ws.json").string();
   {
     WorkspaceStore store(path);
     CHECK(store.save("MyScene", makeEntry("MyScene").layout));
@@ -86,11 +89,12 @@ TEST_CASE("a user workspace round trips through its on-disk document", "[workspa
     REQUIRE(restored != nullptr);
     CHECK(restored->layout.at("type") == "tabs");
   }
-  std::remove(path.c_str());
+  std::error_code ignored;
+  std::filesystem::remove_all(dir, ignored);
 }
 
 TEST_CASE("reset discards only the per-user entries", "[workspaces]") {
-  WorkspaceStore store("/tmp/workspace_reset_probe.json");
+  WorkspaceStore store{std::string{}};
   WorkspaceEntry personal = makeEntry("Ephemeral");
   CHECK(store.save("Ephemeral", personal.layout));
   store.reset();

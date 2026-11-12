@@ -2,6 +2,7 @@
 
 #include "panes/workspaces.hpp"
 
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -9,18 +10,21 @@ namespace LibreCam {
 
 namespace {
 
-const std::vector<std::pair<std::string, nlohmann::json>> kDefaults = {
-    {"Tracking", nlohmann::json::parse(R"({"type":"tabs","panels":["viewer","properties"]})")},
-    {"Camera", nlohmann::json::parse(R"({"type":"tabs","panels":["camera"]})")},
-    {"Lens", nlohmann::json::parse(R"({"type":"tabs","panels":["lens","distortion"]})")},
-    {"QA", nlohmann::json::parse(R"({"type":"tabs","panels":["tracker","overlay"]})")},
-    {"3D", nlohmann::json::parse(R"({"type":"tabs","panels":["viewport","scene"]})")},
-};
+const std::vector<std::pair<std::string, nlohmann::json>>& defaultsTable() {
+  static const std::vector<std::pair<std::string, nlohmann::json>> table = {
+      {"Tracking", nlohmann::json::parse(R"({"type":"tabs","panels":["viewer","properties"]})")},
+      {"Camera", nlohmann::json::parse(R"({"type":"tabs","panels":["camera"]})")},
+      {"Lens", nlohmann::json::parse(R"({"type":"tabs","panels":["lens","distortion"]})")},
+      {"QA", nlohmann::json::parse(R"({"type":"tabs","panels":["tracker","overlay"]})")},
+      {"3D", nlohmann::json::parse(R"({"type":"tabs","panels":["viewport","scene"]})")},
+  };
+  return table;
+}
 
 }  // namespace
 
 [[nodiscard]] const std::vector<std::pair<std::string, nlohmann::json>>& shippedDefaults() {
-  return kDefaults;
+  return defaultsTable();
 }
 
 [[nodiscard]] const std::vector<std::string>& shippedDefaultNames() {
@@ -29,7 +33,7 @@ const std::vector<std::pair<std::string, nlohmann::json>> kDefaults = {
 }
 
 bool isReadOnlyName(const std::string& name) {
-  for (const auto& pair : kDefaults) {
+  for (const auto& pair : defaultsTable()) {
     if (pair.first == name) {
       return true;
     }
@@ -62,7 +66,7 @@ bool isReadOnlyName(const std::string& name) {
 }
 
 WorkspaceStore::WorkspaceStore(std::string path) : path_(std::move(path)) {
-  for (const auto& pair : kDefaults) {
+  for (const auto& pair : defaultsTable()) {
     WorkspaceEntry entry;
     entry.name = pair.first;
     entry.layout = pair.second;
@@ -71,8 +75,8 @@ WorkspaceStore::WorkspaceStore(std::string path) : path_(std::move(path)) {
   }
 }
 
-[[nodiscard]] std::size_t WorkspaceStore::defaultCount() noexcept {
-  return kDefaults.size();
+[[nodiscard]] std::size_t WorkspaceStore::defaultCount() {
+  return defaultsTable().size();
 }
 
 const WorkspaceEntry* WorkspaceStore::findDefault(const std::string& name) {
@@ -83,7 +87,7 @@ const WorkspaceEntry* WorkspaceStore::findDefault(const std::string& name) {
   return &it->second;
 }
 
-[[nodiscard]] bool WorkspaceStore::isReadOnly(const std::string& name) const noexcept {
+[[nodiscard]] bool WorkspaceStore::isReadOnly(const std::string& name) const {
   return isReadOnlyName(name);
 }
 
@@ -180,6 +184,11 @@ bool WorkspaceStore::writeBack() {
   nlohmann::json doc = emptyDocument();
   for (const auto& kv : entries_) {
     doc["workspaces"].push_back({{"name", kv.second.name}, {"layout", kv.second.layout}});
+  }
+  std::error_code ignored;
+  const std::filesystem::path parent = std::filesystem::path(path_).parent_path();
+  if (!parent.empty()) {
+    std::filesystem::create_directories(parent, ignored);  // The per-user folder may not exist yet.
   }
   std::ofstream out(path_, std::ios::trunc);
   if (!out) {

@@ -50,7 +50,11 @@ JobRecord* JobSystem::findMutable(JobId id) {
 
 JobStatus JobSystem::statusOf(JobId id) const noexcept {
   const auto* rec = findConst(id);
-  return rec == nullptr ? JobStatus::Pending : rec->job.status;
+  if (rec == nullptr) {
+    return JobStatus::Pending;
+  }
+  std::lock_guard<std::mutex> lock(rec->mu);
+  return rec->job.status;
 }
 
 Progress JobSystem::progressOf(JobId id) const {
@@ -95,9 +99,6 @@ void JobSystem::quiesce() {
     }
   }
   for (const auto& rec : copies) {
-    if (rec->worker.joinable()) {
-      rec->worker.request_stop();
-    }
     std::unique_lock<std::mutex> lock(rec->mu);
     for (int i = 0; i < 400 && !rec->finished; ++i) {
       rec->cv.wait_for(lock, kPollInterval, [&rec] { return rec->finished; });

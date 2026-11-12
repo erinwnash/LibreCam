@@ -152,6 +152,9 @@ class JobSystem {
 
   [[nodiscard]] std::size_t activeCount() const noexcept;
 
+  /// Jobs finished since the last call, in order of completion (the UI drains this).
+  [[nodiscard]] std::vector<JobId> takeDeliveries();
+
  private:
   JobRecord* findMutable(JobId id);
   const JobRecord* findConst(JobId id) const noexcept;
@@ -165,8 +168,6 @@ class JobSystem {
   mutable std::mutex deliveriesMutex;
   std::vector<JobId> deliveries;
   std::atomic<std::uint64_t> nextId{1};
-
-  [[nodiscard]] std::vector<JobId> takeDeliveries();
 };
 
 }  // namespace LibreCam
