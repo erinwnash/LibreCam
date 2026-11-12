@@ -116,6 +116,13 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
     built->cameras.push_back(to_params(c));
   }
   built->points = input.points;
+  if (input.nodal) {
+    for (Vec3& x : built->points) {
+      if (x.norm() > 0.0) {
+        x.normalize();
+      }
+    }
+  }
   built->intrinsics = input.intrinsics.values;
   const bool has_lens = input.lens.model && input.lens.model->parameter_count() > 0;
   if (has_lens) {
@@ -173,7 +180,20 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
       }
     }
   }
-  apply_gauge(problem, built->cameras, options.gauge);
+  if (input.nodal) {
+    // No translation exists to solve for; the first camera's rotation fixes the world frame.
+    for (CameraParams& c : built->cameras) {
+      problem.SetParameterBlockConstant(c.t);
+    }
+    if (!built->cameras.empty()) {
+      problem.SetParameterBlockConstant(built->cameras.front().q);
+    }
+    for (Vec3& x : built->points) {
+      problem.SetManifold(x.data(), new ceres::SphereManifold<3>);
+    }
+  } else {
+    apply_gauge(problem, built->cameras, options.gauge);
+  }
   if (has_lens) {
     apply_lens_states(problem, built->lens.data(), input.lens.parameters.states);
   }
