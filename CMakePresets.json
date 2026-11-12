@@ -72,6 +72,13 @@
       "filter": { "exclude": { "label": "slow" } }
     },
     {
+      "name": "linux-debug-slow",
+      "configurePreset": "linux-debug",
+      "output": { "outputOnFailure": true },
+      "filter": { "include": { "label": "slow" } },
+      "execution": { "timeout": 3600 }
+    },
+    {
       "name": "linux-slow",
       "configurePreset": "linux-release",
       "output": { "outputOnFailure": true },

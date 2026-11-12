@@ -60,6 +60,8 @@ add_library(librecam_core STATIC
   path_prior.cpp
   reference_stills.cpp
   sfm.cpp
+  surface.cpp
+  solve_profile.cpp
   solver.cpp
   squeeze_detect.cpp
   staging.cpp

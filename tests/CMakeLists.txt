@@ -45,7 +45,9 @@ add_executable(librecam_tests
   core/path_prior_test.cpp
   core/reference_stills_test.cpp
   core/sfm_test.cpp
+  core/solve_profile_test.cpp
   core/solver_test.cpp
+  core/surface_test.cpp
   calib/grid_calib_test.cpp
   calib/pool_test.cpp
   core/alignment_test.cpp

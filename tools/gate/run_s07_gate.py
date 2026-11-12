@@ -13,7 +13,7 @@ with `expected_to_solve: false` is reported but not counted against the rate.
 
 The solver tests tagged [slow] (incremental and global SfM, the pipeline, object groups, reference
 stills, rolling shutter, path priors) are left out of the per-chunk `ctest`, so the gate runs them
-(`ctest --preset linux-slow`; `--skip-slow-tests` turns that off).
+(`ctest --preset linux-debug-slow`; `--skip-slow-tests` turns that off).
 
 Exit: 0 pass, 1 below the target or a slow test failed, 2 setup error (binary missing, bad corpus).
 """
@@ -133,7 +133,7 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--only", nargs="*", help="run only these case ids")
     ap.add_argument("--skip-slow-tests", action="store_true")
-    ap.add_argument("--ctest-preset", default="linux-slow")
+    ap.add_argument("--ctest-preset", default="linux-debug-slow")
     a = ap.parse_args(argv)
 
     cli = find_cli(a.cli)

@@ -18,7 +18,9 @@
    "metrics": [
     "rel_rotation_mean_deg"
    ],
-   "thresholds": {}
+   "thresholds": {
+    "rel_rotation_mean_deg": 0.02
+   }
   },
   {
    "id": "planar_orbit",
@@ -36,7 +38,10 @@
     "abs_rotation_mean_deg",
     "rel_rotation_mean_deg"
    ],
-   "thresholds": {}
+   "thresholds": {
+    "abs_rotation_mean_deg": 0.058072,
+    "rel_rotation_mean_deg": 0.02
+   }
   },
   {
    "id": "planar_dolly",
@@ -53,7 +58,9 @@
    "metrics": [
     "rel_rotation_mean_deg"
    ],
-   "thresholds": {}
+   "thresholds": {
+    "rel_rotation_mean_deg": 0.057867
+   }
   },
   {
    "id": "low_parallax",
@@ -71,7 +78,10 @@
     "abs_rotation_mean_deg",
     "rel_rotation_mean_deg"
    ],
-   "thresholds": {}
+   "thresholds": {
+    "abs_rotation_mean_deg": 0.503661,
+    "rel_rotation_mean_deg": 0.044303
+   }
   },
   {
    "id": "long_drift",
@@ -88,7 +98,10 @@
     "abs_rotation_mean_deg",
     "rel_rotation_mean_deg"
    ],
-   "thresholds": {}
+   "thresholds": {
+    "abs_rotation_mean_deg": 0.05,
+    "rel_rotation_mean_deg": 0.040225
+   }
   },
   {
    "id": "heavy_turnover",
@@ -104,7 +117,9 @@
    "metrics": [
     "rel_rotation_mean_deg"
    ],
-   "thresholds": {}
+   "thresholds": {
+    "rel_rotation_mean_deg": 0.072635
+   }
   },
   {
    "id": "zoom",
@@ -126,7 +141,10 @@
     "abs_rotation_mean_deg",
     "rel_rotation_mean_deg"
    ],
-   "thresholds": {}
+   "thresholds": {
+    "abs_rotation_mean_deg": 0.51146,
+    "rel_rotation_mean_deg": 0.061837
+   }
   },
   {
    "id": "rolling_shutter",
@@ -147,7 +165,10 @@
     "abs_rotation_mean_deg",
     "rel_rotation_mean_deg"
    ],
-   "thresholds": {}
+   "thresholds": {
+    "abs_rotation_mean_deg": 0.05,
+    "rel_rotation_mean_deg": 0.060676
+   }
   }
  ]
 }
