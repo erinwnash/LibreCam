@@ -93,12 +93,13 @@ if(LIBRECAM_BUILD_GUI)
     app/properties_test.cpp
     app/theme_test.cpp
     app/timeline_test.cpp
+    app/tracker_tool_test.cpp
     app/undo_test.cpp
     app/viewer_test.cpp
     app/workspaces_test.cpp
   )
   target_link_libraries(librecam_tests PRIVATE
-    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props)
+    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking)
 endif()
 
 include(Catch)
