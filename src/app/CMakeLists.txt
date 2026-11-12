@@ -44,8 +44,8 @@ librecam_app_library(librecam_python_host python_host python/panel_host.cpp)
 # 08K: properties panel framework.
 librecam_app_library(librecam_props props props/properties_panel.cpp)
 
-# 09A: tracker creation and editing tool.
-librecam_app_library(librecam_tracking tracking tracking/tracker_tool.cpp)
+# 09A/09B: tracker creation and editing tool; tracker list panel.
+librecam_app_library(librecam_tracking tracking tracking/tracker_tool.cpp tracking/tracker_list.cpp)
 
 add_executable(librecam_gui
   main.cpp

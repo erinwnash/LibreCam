@@ -81,6 +81,7 @@ add_executable(librecam_tests
 )
 target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam::gpu librecam_validate_lib Catch2::Catch2WithMain)
+target_link_directories(librecam_tests PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)
 
 target_compile_definitions(librecam_tests PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
@@ -93,6 +94,7 @@ if(LIBRECAM_BUILD_GUI)
     app/properties_test.cpp
     app/theme_test.cpp
     app/timeline_test.cpp
+    app/tracker_list_test.cpp
     app/tracker_tool_test.cpp
     app/undo_test.cpp
     app/viewer_test.cpp
