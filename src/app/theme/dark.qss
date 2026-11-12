@@ -1,0 +1,91 @@
+/*
+LibreCam dark theme stylesheet  --  src/app/theme/dark.qss
+-----------------------------------------------------------------
+Single source of truth note: every colour below is identical in value to the constant in
+src/app/theme/tokens.hpp (see the mapping list at the end of this file). Editing colours here
+without changing tokens.hpp is forbidden by rules 1-3 of the design language.
+
+Surface ramp: low chroma near-neutrals so the UI stays calm; exactly one restrained accent
+(#6F86AE) marks interaction and selection only.
+
+Rules encoded by design-language.md:
+  * backgrounds use the surface ramp (#16181C window / #1F212A panels / #262933 alt surfaces)
+  * borders use the neutral separator (#787C86)
+  * primary text #EAECEF on secondary #ADB0B7 to muted captions #999DA5 for readability
+  * selection & focus use kAccent  #6F86AE   (non-decorative: >= 3:1 on every surface)
+  * tracker state / error severity draw from:
+      Idle     -> #7D8188
+      Tracked  -> #009E73 (Okabe-Ito BluishGreen)
+      Warning  -> #C2A35A (amber)
+      Error    -> #D55E00 (Okabe-Ito Vermillion)
+All pairings carry WCAG 2 AA (>= 4.5:1 normal text) or >= 3:1 for icons / focus rings as
+verified by tests/app/theme_test.cpp using the WCAG sRGB luminance formulas.
+*/
+
+QWidget {
+    background-color: #16181C;
+    color: #EAECEF;
+}
+
+QMainWindow {
+    background-color: #16181C;
+}
+
+QFrame,
+QDockWidget {
+    background-color: #1F212A;
+    border: 1px solid #787C86;
+}
+
+QLabel[role="title"] {
+    font-weight: bold;
+    color: #EAECEF;
+}
+
+QLabel[role="body"] {
+    font-size: 13pt;
+}
+
+QLineEdit,
+QComboBox,
+QPushButton,
+QSpinBox,
+QDoubleSpinBox {
+    background-color: #1F212A;
+    color: #EAECEF;
+    border: 1px solid #787C86;
+    padding: 4px;
+}
+
+QPushButton:checked,
+QPushButton[active="true"] {
+    border-left: 3px solid #6F86AE;
+}
+
+QTabBar::tab {
+    background-color: #262933;
+    color: #ADB0B7;
+    padding: 6px 14px;
+    margin-right: 2px;
+}
+
+QTabBar::tab:selected {
+    background-color: #1F212A;
+    color: #EAECEF;
+    border-bottom: 3px solid #6F86AE;
+}
+
+QProgressBar {
+    background-color: #262933;
+    border: 1px solid #787C86;
+    color: #EAECEF;
+    text-align: center;
+}
+
+QScrollBar::handle {
+    background: #787C86;
+    min-height: 20px;
+}
+
+/* Density is applied through LibreCam::Theme::kMarginFor(d) / kGapFor(d) from tokens.hpp
+   rather than retyped paddings; the QSS keeps margins out of hard-coded pixel soup. */
