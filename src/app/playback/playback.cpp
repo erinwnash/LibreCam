@@ -324,8 +324,10 @@ void PlaybackController::set_out_point(int frame) {
 }
 
 void PlaybackController::set_range(int in_frame, int out_frame) {
-  const int clamped_in = std::clamp(in_frame, seq_first_, seq_last_);
-  const int clamped_out = std::clamp(out_frame, clamped_in, seq_last_);
+  const int lower = std::min(in_frame, out_frame);
+  const int upper = std::max(in_frame, out_frame);
+  const int clamped_in = std::clamp(lower, seq_first_, seq_last_);
+  const int clamped_out = std::clamp(upper, clamped_in, seq_last_);
   in_point_ = clamped_in;
   out_point_ = clamped_out;
   clamp_current_frame();
@@ -346,6 +348,7 @@ bool PlaybackController::is_in_range(int frame) const noexcept {
 }
 
 void PlaybackController::set_current_frame(int frame) {
+  accumulated_time_ = 0.0;
   current_frame_ = std::clamp(frame, seq_first_, seq_last_);
   notify_frame(current_frame_);
 }

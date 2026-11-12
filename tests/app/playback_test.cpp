@@ -49,6 +49,12 @@ TEST_CASE("playback: in/out range clamps to sequence and bounds playhead", "[pla
   CHECK(ctrl.in_point() == 0);
   CHECK(ctrl.out_point() == 100);
 
+  // Inverted range order is normalized automatically
+  ctrl.set_range(70, 30);
+  CHECK(ctrl.in_point() == 30);
+  CHECK(ctrl.out_point() == 70);
+  ctrl.reset_range();
+
   // Changing sequence range updates in/out points and clamps playhead
   ctrl.set_sequence_range(20, 80);
   CHECK(ctrl.sequence_first() == 20);
