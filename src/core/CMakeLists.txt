@@ -11,6 +11,7 @@ find_package(yaml-cpp CONFIG REQUIRED)
 find_package(OpenColorIO CONFIG REQUIRED)
 
 add_library(librecam_core STATIC
+  alignment.cpp
   bad_tracks.cpp
   cache.cpp
   calib_profile.cpp
@@ -20,6 +21,7 @@ add_library(librecam_core STATIC
   database.cpp
   filmback.cpp
   focal_init.cpp
+  gravity.cpp
   gauge.cpp
   geometry.cpp
   identifiability.cpp

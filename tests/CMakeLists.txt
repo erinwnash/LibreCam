@@ -7,6 +7,7 @@ add_executable(librecam_tests
   core/covariance_test.cpp
   core/filmback_test.cpp
   core/focal_init_test.cpp
+  core/gravity_test.cpp
   core/gauge_test.cpp
   core/geometry_test.cpp
   core/identifiability_test.cpp
@@ -44,6 +45,7 @@ add_executable(librecam_tests
   core/solver_test.cpp
   calib/grid_calib_test.cpp
   calib/pool_test.cpp
+  core/alignment_test.cpp
   core/bad_tracks_test.cpp
   core/calib_profile_test.cpp
   core/database_test.cpp

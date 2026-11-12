@@ -71,7 +71,7 @@ inline Sophus::SE3d pose_at_time(const std::map<int, Sophus::SE3d>& poses, int f
 inline Scene make_scene(const SceneSpec& spec) {
   std::mt19937 rng = scene_rng(spec.seed);
   std::uniform_real_distribution<double> unit(0.0, 1.0);
-  std::normal_distribution<double> noise(0.0, spec.noise_px);
+  std::normal_distribution<double> noise(0.0, std::max(spec.noise_px, 1e-12));
   Scene scene;
   scene.spec = spec;
   scene.k = Intrinsics{spec.focal_px, spec.focal_px, 0.5 * spec.width, 0.5 * spec.height};
