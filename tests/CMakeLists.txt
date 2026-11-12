@@ -90,6 +90,7 @@ if(LIBRECAM_BUILD_GUI)
     app/job_system_test.cpp
     app/overlay_test.cpp
     app/pane_manager_test.cpp
+    app/properties_test.cpp
     app/theme_test.cpp
     app/timeline_test.cpp
     app/undo_test.cpp
@@ -97,7 +98,7 @@ if(LIBRECAM_BUILD_GUI)
     app/workspaces_test.cpp
   )
   target_link_libraries(librecam_tests PRIVATE
-    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays)
+    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props)
 endif()
 
 include(Catch)

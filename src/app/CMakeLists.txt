@@ -41,6 +41,9 @@ librecam_app_library(librecam_model model model/selection.cpp model/undo.cpp)
 # 08J: Python panel, overlay and tool host; script editor.
 librecam_app_library(librecam_python_host python_host python/panel_host.cpp)
 
+# 08K: properties panel framework.
+librecam_app_library(librecam_props props props/properties_panel.cpp)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
@@ -57,6 +60,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::model
   librecam::overlays
   librecam::python_host
+  librecam::props
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
