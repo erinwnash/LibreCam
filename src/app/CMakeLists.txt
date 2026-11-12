@@ -67,6 +67,10 @@ target_link_libraries(librecam_project PUBLIC librecam::core librecam::model)
 librecam_app_library(librecam_camera camera camera/camera_panel.cpp)
 target_link_libraries(librecam_camera PUBLIC librecam::core librecam::props librecam::model)
 
+# 10B: solve controls and live progress: one-key solve, live cost curve, stop at any time and keep best, precision control, fine-tuning cycles.
+librecam_app_library(librecam_solve solve solve/solve_actions.cpp solve/progress_panel.cpp)
+target_link_libraries(librecam_solve PUBLIC librecam::core librecam::jobs librecam::model librecam::panes librecam::props)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
@@ -91,6 +95,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::commands
   librecam::project
   librecam::camera
+  librecam::solve
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets

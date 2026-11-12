@@ -102,6 +102,7 @@ if(LIBRECAM_BUILD_GUI)
     app/properties_test.cpp
     app/proxy_panel_test.cpp
     app/range_gating_test.cpp
+    app/solve_actions_test.cpp
     app/theme_test.cpp
     app/timeline_test.cpp
     app/track_actions_test.cpp
@@ -113,7 +114,7 @@ if(LIBRECAM_BUILD_GUI)
     app/workspaces_test.cpp
   )
   target_link_libraries(librecam_tests PRIVATE
-    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands librecam::project librecam::camera)
+    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands librecam::project librecam::camera librecam::solve)
 endif()
 
 include(Catch)
