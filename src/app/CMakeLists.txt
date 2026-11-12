@@ -29,8 +29,9 @@ librecam_app_library(librecam_theme theme theme/theme.cpp)
 # 08F: image viewer panel: pan and zoom, channel readouts, exposure, A/B wipe.
 librecam_app_library(librecam_viewer viewer viewer/viewer_panel.cpp viewer/render.cpp)
 
-# 08H: timeline panel.
-librecam_app_library(librecam_timeline timeline timeline/timeline_panel.cpp)
+# 08H/09E: timeline panel and keyframe/range editing.
+librecam_app_library(librecam_timeline timeline timeline/timeline_panel.cpp timeline/key_edit.cpp)
+target_link_libraries(librecam_timeline PUBLIC librecam::track librecam::jobs librecam::model librecam::tracking)
 
 # 08G: composable overlays and their registry.
 librecam_app_library(librecam_overlays overlays viewer/overlay_registry.cpp)
