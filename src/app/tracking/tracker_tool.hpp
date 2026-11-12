@@ -68,6 +68,7 @@ class CreateTrackerCommand final : public Command {
  private:
   Tracker tracker_;
   SelectionModel* selection_{nullptr};
+  std::optional<int> previous_track_id_{std::nullopt};
 };
 
 /// Undoable command for modifying tracker state (position, keyframes, pattern/search regions).

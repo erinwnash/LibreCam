@@ -91,18 +91,24 @@ TEST_CASE("tracker_tool: clicking multiple times creates sequential trackers wit
   // Undo in reverse order
   REQUIRE(stack.undo(project));
   CHECK(project.trackers.size() == 2);
+  CHECK(selection.selected_track().value_or(-1) == 2);
   REQUIRE(stack.undo(project));
   CHECK(project.trackers.size() == 1);
+  CHECK(selection.selected_track().value_or(-1) == 1);
   REQUIRE(stack.undo(project));
   CHECK(project.trackers.empty());
+  CHECK_FALSE(selection.has_selection());
 
   // Redo back up
   REQUIRE(stack.redo(project));
   CHECK(project.trackers.size() == 1);
+  CHECK(selection.selected_track().value_or(-1) == 1);
   REQUIRE(stack.redo(project));
   CHECK(project.trackers.size() == 2);
+  CHECK(selection.selected_track().value_or(-1) == 2);
   REQUIRE(stack.redo(project));
   CHECK(project.trackers.size() == 3);
+  CHECK(selection.selected_track().value_or(-1) == 3);
 }
 
 TEST_CASE("tracker_tool: dragging pattern and search handles resizes boxes and folds undo",
@@ -410,4 +416,37 @@ TEST_CASE("tracker_tool: overlay integration builds marks and handles external d
   Tracker* t = tool.find_tracker(1);
   REQUIRE(t != nullptr);
   CHECK_THAT(t->pattern.half_width, WithinAbs(12.0, 1e-6));
+}
+
+TEST_CASE("tracker_tool: pointer interaction cycle drags and applies release position",
+          "[tracker_tool][pointer]") {
+  Project project = make_empty_project();
+  EditStack stack;
+  SelectionModel selection;
+  TrackerTool tool(project, stack, selection);
+
+  tool.set_current_frame(0);
+  const int id = tool.create_tracker(50.0, 50.0);
+  Tracker* t = tool.find_tracker(id);
+  REQUIRE(t != nullptr);
+
+  // Press on centre handle
+  CHECK(tool.pointer_press(LibreCam::Point2{.x = 50.0, .y = 50.0}));
+  CHECK(tool.is_dragging());
+
+  // Move
+  CHECK(tool.pointer_move(LibreCam::Point2{.x = 60.0, .y = 70.0}));
+  CHECK_THAT(position_at(*t, 0).x(), WithinAbs(60.0, 1e-6));
+  CHECK_THAT(position_at(*t, 0).y(), WithinAbs(70.0, 1e-6));
+
+  // Release at final position
+  CHECK(tool.pointer_release(LibreCam::Point2{.x = 65.0, .y = 75.0}));
+  CHECK_FALSE(tool.is_dragging());
+  CHECK_THAT(position_at(*t, 0).x(), WithinAbs(65.0, 1e-6));
+  CHECK_THAT(position_at(*t, 0).y(), WithinAbs(75.0, 1e-6));
+
+  // Undoes the drag as a single step back to (50, 50)
+  REQUIRE(stack.undo(project));
+  CHECK_THAT(position_at(*t, 0).x(), WithinAbs(50.0, 1e-6));
+  CHECK_THAT(position_at(*t, 0).y(), WithinAbs(50.0, 1e-6));
 }

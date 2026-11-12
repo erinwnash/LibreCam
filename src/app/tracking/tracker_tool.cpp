@@ -30,7 +30,10 @@ double distance_pt(const LibreCam::Point2& a, const LibreCam::Point2& b) {
 // ---- CreateTrackerCommand ----------------------------------------------------
 
 CreateTrackerCommand::CreateTrackerCommand(Tracker tracker, SelectionModel* selection)
-    : Command(Kind::kTrackDrag), tracker_(std::move(tracker)), selection_(selection) {}
+    : Command(Kind::kTrackDrag),
+      tracker_(std::move(tracker)),
+      selection_(selection),
+      previous_track_id_(selection != nullptr ? selection->selected_track() : std::nullopt) {}
 
 void CreateTrackerCommand::do_edit(Project& project) const {
   auto it = std::ranges::find_if(project.trackers,
@@ -47,8 +50,12 @@ void CreateTrackerCommand::do_edit(Project& project) const {
 
 void CreateTrackerCommand::undid_on(Project& project) const {
   std::erase_if(project.trackers, [this](const Tracker& t) { return t.id == tracker_.id; });
-  if (selection_ != nullptr && selection_->selected_track() == tracker_.id) {
-    selection_->clear();
+  if (selection_ != nullptr) {
+    if (previous_track_id_.has_value()) {
+      selection_->select_track(*previous_track_id_);
+    } else {
+      selection_->clear();
+    }
   }
 }
 
@@ -251,8 +258,9 @@ bool TrackerTool::pointer_move(const LibreCam::Point2& pos) {
   return false;
 }
 
-bool TrackerTool::pointer_release(const LibreCam::Point2& /*pos*/) {
+bool TrackerTool::pointer_release(const LibreCam::Point2& pos) {
   if (dragging_) {
+    drag_to(pos);
     end_drag();
     return true;
   }
