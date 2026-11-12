@@ -47,6 +47,7 @@ add_library(librecam_core STATIC
   proxy.cpp
   project.cpp
   solve_log.cpp
+  sfm.cpp
   solver.cpp
   squeeze_detect.cpp
   staging.cpp

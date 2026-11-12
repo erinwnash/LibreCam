@@ -1,0 +1,136 @@
+// Synthetic shots for the solver tests: known camera path and points, tracks with noise and
+// gross outliers, and the truth to score against. Header only; deterministic for a seed.
+#pragma once
+
+#include <Eigen/Geometry>
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <random>
+#include <vector>
+
+#include "librecam/geometry.hpp"
+#include "librecam/metrics.hpp"
+#include "librecam/project.hpp"
+
+namespace librecam::synth {
+
+enum class PathKind { kDolly, kOrbit, kPan, kHandheld };
+
+struct SceneSpec {
+  PathKind path = PathKind::kDolly;
+  int frames = 24;
+  int points = 160;
+  double noise_px = 0.2;
+  double outlier_fraction = 0.0;  ///< Fraction of observations replaced by gross outliers.
+  int width = 1920;
+  int height = 1080;
+  double focal_px = 1500.0;
+  double depth_min = 5.0;
+  double depth_max = 12.0;
+  bool planar = false;    ///< All points on the plane z = (depth_min + depth_max) / 2.
+  double baseline = 3.0;  ///< Total camera travel (dolly) in scene units.
+  double orbit_degrees = 40.0;
+  double pan_degrees = 30.0;
+  unsigned seed = 1;
+};
+
+struct Scene {
+  Project project;  ///< Camera (true focal), tracks; no poses or points.
+  Truth truth;
+  SceneSpec spec;
+  Intrinsics k;
+};
+
+inline std::mt19937 scene_rng(unsigned seed) {
+  return std::mt19937(seed);
+}
+
+inline Scene make_scene(const SceneSpec& spec) {
+  std::mt19937 rng = scene_rng(spec.seed);
+  std::uniform_real_distribution<double> unit(0.0, 1.0);
+  std::normal_distribution<double> noise(0.0, spec.noise_px);
+  Scene scene;
+  scene.spec = spec;
+  scene.k = Intrinsics{spec.focal_px, spec.focal_px, 0.5 * spec.width, 0.5 * spec.height};
+  scene.truth.intrinsics = scene.k;
+  const double mid_depth = 0.5 * (spec.depth_min + spec.depth_max);
+
+  // Camera path, camera_from_world per frame.
+  for (int f = 0; f < spec.frames; ++f) {
+    const double s = spec.frames > 1 ? static_cast<double>(f) / (spec.frames - 1) - 0.5 : 0.0;
+    Sophus::SE3d pose;
+    switch (spec.path) {
+      case PathKind::kDolly: {
+        const Vec3 centre(s * spec.baseline, 0.15 * std::sin(6.0 * s), 0.1 * s);
+        pose = Sophus::SE3d(Sophus::SO3d(), -centre);
+        break;
+      }
+      case PathKind::kOrbit: {
+        const double angle = s * spec.orbit_degrees * 3.14159265358979 / 180.0;
+        const Eigen::Matrix3d rotation = Eigen::AngleAxisd(angle, Vec3::UnitY()).toRotationMatrix();
+        const Vec3 target(0.0, 0.0, mid_depth);
+        pose = Sophus::SE3d(Sophus::SO3d(rotation), target - rotation * target);
+        break;
+      }
+      case PathKind::kPan: {
+        const double angle = s * spec.pan_degrees * 3.14159265358979 / 180.0;
+        pose = Sophus::SE3d(
+            Sophus::SO3d(Eigen::AngleAxisd(angle, Vec3::UnitY()).toRotationMatrix()), Vec3::Zero());
+        break;
+      }
+      case PathKind::kHandheld: {
+        const Vec3 centre(s * spec.baseline + 0.05 * std::sin(17.0 * s), 0.08 * std::sin(11.0 * s),
+                          0.05 * std::cos(13.0 * s));
+        const Eigen::Matrix3d rotation =
+            (Eigen::AngleAxisd(0.03 * std::sin(9.0 * s), Vec3::UnitY()) *
+             Eigen::AngleAxisd(0.02 * std::sin(7.0 * s), Vec3::UnitX()))
+                .toRotationMatrix();
+        pose = Sophus::SE3d(Sophus::SO3d(rotation), -(rotation * centre));
+        break;
+      }
+    }
+    scene.truth.poses[f] = pose;
+  }
+
+  // Points visible in every frame (keeps tracks long and the bookkeeping simple).
+  int id = 1;
+  int attempts = 0;
+  while (static_cast<int>(scene.truth.points.size()) < spec.points && attempts++ < 200000) {
+    const double z =
+        spec.planar ? mid_depth : spec.depth_min + unit(rng) * (spec.depth_max - spec.depth_min);
+    const Vec3 world((unit(rng) - 0.5) * 8.0, (unit(rng) - 0.5) * 4.5, z);
+    Track track;
+    track.id = id;
+    bool visible = true;
+    for (const auto& [frame, pose] : scene.truth.poses) {
+      const auto uv = project(Pose{pose}, scene.k, world);
+      if (!uv || uv->x() < 10 || uv->y() < 10 || uv->x() > spec.width - 10 ||
+          uv->y() > spec.height - 10) {
+        visible = false;
+        break;
+      }
+      track.observations.push_back(Observation{frame, *uv + Vec2(noise(rng), noise(rng))});
+    }
+    if (!visible) {
+      continue;
+    }
+    for (Observation& o : track.observations) {
+      if (unit(rng) < spec.outlier_fraction) {
+        o.uv = Vec2(unit(rng) * spec.width, unit(rng) * spec.height);
+      }
+    }
+    scene.truth.points[id] = world;
+    scene.project.tracks.push_back(std::move(track));
+    ++id;
+  }
+  scene.project.camera.image_width = spec.width;
+  scene.project.camera.image_height = spec.height;
+  scene.project.camera.fx = scene.project.camera.fy = spec.focal_px;
+  scene.project.camera.cx = 0.5 * spec.width;
+  scene.project.camera.cy = 0.5 * spec.height;
+  scene.project.camera.source = ParamSource::kEstimated;
+  return scene;
+}
+
+}  // namespace librecam::synth
