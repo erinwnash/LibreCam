@@ -55,6 +55,41 @@ target_compile_features(librecam_viewer PUBLIC cxx_std_20)
 
 add_library(librecam::viewer ALIAS librecam_viewer)
 
+// Timeline panel (chunk S08 08H): a frame ruler over the whole recorded sequence with an open
+// playback range clamped at both ends and every tracker drawn as a lifespan between its anchor
+// first and last frames with the user placed keyframes marked along the bar; disable and forced
+// disable intervals subtract the covered stretch while force enabled brings it back and the
+// solved stages stamp vertical markers at the finished frames above a playhead scrubbing inside
+// the open bounds. Lane populations of 10000 are handled through row windowing so a steady pass
+// paints only the strip in view rather than the whole population at once, which is the trick that
+// keeps the widget live at full density on ordinary hardware per the plan entry for chunk S08 08H.
+add_library(librecam_timeline STATIC
+    timeline/timeline_panel.cpp
+    timeline/timeline_panel.hpp
+)
+
+target_include_directories(librecam_timeline PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+)
+target_compile_features(librecam_timeline PUBLIC cxx_std_20)
+
+add_library(librecam::timeline ALIAS librecam_timeline)
+
+// Composable toggleable overlays (chunk S08 08G): trackers, pattern and search boxes, residual
+// vectors, the lens grid with its safe margins, measured survey points, the horizon and ground
+// reference plane and the UI safe areas; third-party modules such as Python later register over
+// this very same interface through the OverlayRegistry of this library.
+add_library(librecam_overlays STATIC
+    viewer/overlay_registry.cpp
+)
+
+target_include_directories(librecam_overlays PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+)
+target_compile_features(librecam_overlays PUBLIC cxx_std_20)
+
+add_library(librecam::overlays ALIAS librecam_overlays)
+
 add_executable(librecam_gui
     main.cpp
     main_window.cpp
@@ -66,6 +101,8 @@ target_link_libraries(librecam_gui PRIVATE
     librecam::jobs
     librecam::workspaces
     librecam::viewer
+    librecam::timeline
+    librecam::overlays
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
