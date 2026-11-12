@@ -38,6 +38,9 @@ librecam_app_library(librecam_overlays overlays viewer/overlay_registry.cpp)
 # 08I: the shared selection and the command stack of project edits.
 librecam_app_library(librecam_model model model/selection.cpp model/undo.cpp)
 
+# 08J: Python panel, overlay and tool host; script editor.
+librecam_app_library(librecam_python_host python_host python/panel_host.cpp)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
@@ -53,6 +56,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::timeline
   librecam::model
   librecam::overlays
+  librecam::python_host
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
