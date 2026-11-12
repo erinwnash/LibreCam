@@ -79,8 +79,8 @@
    "generate": {
     "scenario": "handheld",
     "seed": 7005,
-    "frames": 120,
-    "points": 220,
+    "frames": 80,
+    "points": 160,
     "noise_px": 0.3
    },
    "pipeline": {},

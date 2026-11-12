@@ -59,7 +59,7 @@ double centre_error(const Scene& scene, const SolveProblem& solved) {
 }  // namespace
 
 TEST_CASE("path_prior: smoothness improves pose error on jittery tracks within a deviation budget",
-          "[path_prior]") {
+          "[path_prior][slow]") {
   const Scene scene = jittery_scene();
   SolverOptions options;
   options.loss = LossConfig{LossKind::kCauchy, 3.0};
@@ -91,7 +91,7 @@ TEST_CASE("path_prior: smoothness improves pose error on jittery tracks within a
   CHECK(smooth.value().summary.terms.front().name == "path smoothness");
 }
 
-TEST_CASE("path_prior: strength is per axis and zero switches an axis off", "[path_prior]") {
+TEST_CASE("path_prior: strength is per axis and zero switches an axis off", "[path_prior][slow]") {
   const Scene scene = jittery_scene();
   SolveProblem problem = start_near_truth(scene, 0.0);
   SmoothnessPrior prior;
@@ -106,7 +106,7 @@ TEST_CASE("path_prior: strength is per axis and zero switches an axis off", "[pa
 }
 
 TEST_CASE("path_prior: a spline path with fewer knots is stiffer and exposes its control points",
-          "[path_prior]") {
+          "[path_prior][slow]") {
   const Scene scene = jittery_scene();
   SolveProblem problem = start_near_truth(scene, 0.03);
   const auto term = add_spline_path_prior(problem, SplinePathPrior{10, 0.003});

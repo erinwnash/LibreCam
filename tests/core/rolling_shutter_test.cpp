@@ -45,7 +45,7 @@ SolveProblem at_truth(const Scene& scene, bool rolling, double readout, bool sol
 }  // namespace
 
 TEST_CASE("rolling_shutter: modelling it reduces residuals against ignoring it",
-          "[rolling_shutter]") {
+          "[rolling_shutter][slow]") {
   const Scene scene = make_scene(fast_pan());
   SolverOptions options;
   options.max_iterations = 60;
@@ -60,7 +60,7 @@ TEST_CASE("rolling_shutter: modelling it reduces residuals against ignoring it",
 }
 
 TEST_CASE("rolling_shutter: the readout time is recovered within 10% on a fast pan",
-          "[rolling_shutter]") {
+          "[rolling_shutter][slow]") {
   const Scene scene = make_scene(fast_pan());
   SolverOptions options;
   options.max_iterations = 100;
@@ -71,7 +71,7 @@ TEST_CASE("rolling_shutter: the readout time is recovered within 10% on a fast p
 }
 
 TEST_CASE("rolling_shutter: a global shutter shot is unchanged by the model at zero readout",
-          "[rolling_shutter]") {
+          "[rolling_shutter][slow]") {
   SceneSpec spec = fast_pan();
   spec.rolling_readout = 0.0;
   const Scene scene = make_scene(spec);

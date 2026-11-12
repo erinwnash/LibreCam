@@ -58,7 +58,8 @@ Sophus::SE3d other_position(double x, double yaw) {
 
 }  // namespace
 
-TEST_CASE("reference_stills: separate intrinsics per still are solved", "[reference_stills]") {
+TEST_CASE("reference_stills: separate intrinsics per still are solved",
+          "[reference_stills][slow]") {
   SceneSpec spec;
   spec.frames = 8;
   spec.points = 60;
@@ -92,7 +93,8 @@ TEST_CASE("reference_stills: separate intrinsics per still are solved", "[refere
   CHECK(solved.value().summary.rms_px < 1.0);
 }
 
-TEST_CASE("reference_stills: too few shared points is a clear message", "[reference_stills]") {
+TEST_CASE("reference_stills: too few shared points is a clear message",
+          "[reference_stills][slow]") {
   SceneSpec spec;
   spec.frames = 6;
   spec.points = 30;
@@ -112,7 +114,7 @@ TEST_CASE("reference_stills: too few shared points is a clear message", "[refere
   CHECK_FALSE(solve_with_reference_stills(problem, {clash}, ReferenceSolveOptions{}).ok());
 }
 
-TEST_CASE("reference_stills: stills give a nodal shot its depth", "[reference_stills]") {
+TEST_CASE("reference_stills: stills give a nodal shot its depth", "[reference_stills][slow]") {
   SceneSpec spec;
   spec.path = PathKind::kPan;
   spec.pan_degrees = 20.0;

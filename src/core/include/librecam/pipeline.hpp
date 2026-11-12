@@ -14,6 +14,7 @@
 #include "librecam/global_sfm.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
+#include "librecam/zoom.hpp"
 
 namespace librecam {
 
@@ -26,6 +27,12 @@ struct PipelineOptions {
   bool self_calibrate = true;      ///< Solve the focal length when the shot can tell.
   bool remove_bad_tracks = false;  ///< Opt in: re-solve without the tracks judged bad.
   BadTrackOptions bad_tracks;
+  /// The sequence is flagged as having a changing focal length (a zoom): every frame gets its own,
+  /// smooth in time. The curve is returned in the health report.
+  bool variable_focal = false;
+  /// Rows are exposed at different times; the readout (frame periods, top to bottom row) is known.
+  /// 0 means a global shutter.
+  double rolling_shutter_readout = 0.0;
   /// Force a mode instead of classifying the shot.
   bool force_mode = false;
   PipelineMode mode = PipelineMode::kGeneral;
@@ -54,6 +61,7 @@ struct HealthReport {
   std::vector<IdentifiabilityWarning> warnings;  ///< From the identifiability analysis.
   std::vector<TrackVerdict> bad_tracks;          ///< Only the tracks judged bad.
   int tracks_removed = 0;                        ///< Nonzero only with remove_bad_tracks.
+  ZoomCurve zoom;                                ///< Focal length per frame when variable_focal.
   std::vector<std::string> notes;                ///< What the pipeline did, in order.
 };
 

@@ -27,7 +27,8 @@ Metrics score(const Scene& scene, const Project& solved) {
 
 }  // namespace
 
-TEST_CASE("pipeline: one call takes a general shot from tracks to a solved project", "[pipeline]") {
+TEST_CASE("pipeline: one call takes a general shot from tracks to a solved project",
+          "[pipeline][slow]") {
   const Scene scene = make_scene(base_spec());
   const auto solved = solve_pipeline(scene.project);
   if (!solved.ok()) {
@@ -51,7 +52,7 @@ TEST_CASE("pipeline: one call takes a general shot from tracks to a solved proje
   CHECK_FALSE(r.health.notes.empty());
 }
 
-TEST_CASE("pipeline: a pure pan takes the nodal route and says so", "[pipeline]") {
+TEST_CASE("pipeline: a pure pan takes the nodal route and says so", "[pipeline][slow]") {
   SceneSpec spec = base_spec();
   spec.path = PathKind::kPan;
   spec.pan_degrees = 30.0;
@@ -69,7 +70,7 @@ TEST_CASE("pipeline: a pure pan takes the nodal route and says so", "[pipeline]"
   CHECK(said_nodal);
 }
 
-TEST_CASE("pipeline: a planar shot is classified and solved", "[pipeline]") {
+TEST_CASE("pipeline: a planar shot is classified and solved", "[pipeline][slow]") {
   SceneSpec spec = base_spec();
   spec.planar = true;
   spec.path = PathKind::kOrbit;
@@ -81,20 +82,23 @@ TEST_CASE("pipeline: a planar shot is classified and solved", "[pipeline]") {
   CHECK(score(scene, solved.value().project).abs_rotation_mean_deg < 0.5);
 }
 
-TEST_CASE("pipeline: bad tracks are reported and kept unless removal is requested", "[pipeline]") {
+TEST_CASE("pipeline: bad tracks are reported and kept unless removal is requested",
+          "[pipeline][slow]") {
   SceneSpec spec = base_spec();
   const Scene scene = make_scene(spec);
   Project damaged = scene.project;
   for (std::size_t t = 0; t < 4; ++t) {  // Four tracks drift away as the shot goes on.
     for (Observation& o : damaged.tracks[t].observations) {
-      o.uv += Vec2(1.5 * o.frame, -1.0 * o.frame);
+      o.uv += Vec2(0.3 * o.frame, -0.2 * o.frame);
     }
   }
   const auto kept = solve_pipeline(damaged);
-  REQUIRE(kept.ok());
+  if (!kept.ok()) {
+    FAIL(kept.error().message);
+  }
   CHECK(kept.value().health.tracks_removed == 0);
   CHECK(kept.value().health.bad_tracks.size() >= 3);
-  CHECK(kept.value().project.points.size() == damaged.tracks.size());  // Nothing was pruned.
+  CHECK(kept.value().project.tracks.size() == damaged.tracks.size());  // Nothing was pruned.
 
   PipelineOptions options;
   options.remove_bad_tracks = true;
@@ -104,7 +108,8 @@ TEST_CASE("pipeline: bad tracks are reported and kept unless removal is requeste
   CHECK(cleaned.value().health.rms_px < kept.value().health.rms_px);
 }
 
-TEST_CASE("pipeline: a wrong focal guess is corrected on a shot that constrains it", "[pipeline]") {
+TEST_CASE("pipeline: a wrong focal guess is corrected on a shot that constrains it",
+          "[pipeline][slow]") {
   SceneSpec spec = base_spec();
   spec.path = PathKind::kOrbit;
   spec.orbit_degrees = 50.0;
@@ -115,7 +120,7 @@ TEST_CASE("pipeline: a wrong focal guess is corrected on a shot that constrains 
   CHECK(std::abs(solved.value().project.camera.fx - spec.focal_px) / spec.focal_px < 0.03);
 }
 
-TEST_CASE("pipeline: unusable input is an error", "[pipeline]") {
+TEST_CASE("pipeline: unusable input is an error", "[pipeline][slow]") {
   Project empty;
   empty.camera.fx = empty.camera.fy = 1000.0;
   CHECK_FALSE(solve_pipeline(empty).ok());

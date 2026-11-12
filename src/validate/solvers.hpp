@@ -22,6 +22,9 @@ struct SolverOptions {
   int max_iterations = 50;
   /// Hold fx, fy, cx, cy at the project values (typical when the lens is known).
   bool fix_intrinsics = false;
+  /// robust-pipeline: the sequence is a zoom; rows are exposed over this many frame periods.
+  bool variable_focal = false;
+  double rolling_shutter_readout = 0.0;
 };
 
 /// One recovered lens parameter.

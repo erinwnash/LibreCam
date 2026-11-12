@@ -78,6 +78,11 @@ bool parse_args(const std::vector<std::string>& argv, Args& a, std::string& erro
     } else if (arg == "--noise") {
       if (!value("--noise", v)) return false;
       a.solver.noise = std::strtod(v.c_str(), nullptr);
+    } else if (arg == "--variable-focal") {
+      a.solver.variable_focal = true;
+    } else if (arg == "--rolling-shutter-readout") {
+      if (!value("--rolling-shutter-readout", v)) return false;
+      a.solver.rolling_shutter_readout = std::strtod(v.c_str(), nullptr);
     } else if (arg == "--fix-intrinsics") {
       a.solver.fix_intrinsics = true;
     } else if (arg == "--loss") {

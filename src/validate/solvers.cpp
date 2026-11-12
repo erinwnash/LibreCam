@@ -13,6 +13,7 @@
 #include "librecam/focal_init.hpp"
 #include "librecam/identifiability.hpp"
 #include "librecam/model_select.hpp"
+#include "librecam/pipeline.hpp"
 #include "librecam/solver.hpp"
 #include "librecam/staging.hpp"
 
@@ -373,10 +374,22 @@ Result<UnknownLensResult> run_unknown_lens(const SolverOptions& options, const P
 }
 
 std::vector<std::string> solver_names() {
-  return {"identity-truth", "perturbed-truth", "bundle-adjust"};
+  return {"identity-truth", "perturbed-truth", "bundle-adjust", "robust-pipeline"};
 }
 
 Result<Project> run_solver(const SolverOptions& options, const Project& input, const Truth& truth) {
+  if (options.name == "robust-pipeline") {
+    // From the tracks alone: no truth poses or points are used to start.
+    PipelineOptions pipeline;
+    pipeline.variable_focal = options.variable_focal;
+    pipeline.rolling_shutter_readout = options.rolling_shutter_readout;
+    pipeline.strategy.sfm.seed = options.seed;
+    const auto solved = solve_pipeline(input, pipeline);
+    if (!solved.ok()) {
+      return Error{solved.error().message};
+    }
+    return solved.value().project;
+  }
   Project out = truth_as_project(input, truth);
   if (options.name == "identity-truth") {
     return out;

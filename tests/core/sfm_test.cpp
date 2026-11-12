@@ -19,7 +19,7 @@ Metrics score(const Scene& scene, const SfmResult& r) {
 
 }  // namespace
 
-TEST_CASE("sfm: a dolly shot solves from tracks with no truth seeding", "[sfm]") {
+TEST_CASE("sfm: a dolly shot solves from tracks with no truth seeding", "[sfm][slow]") {
   SceneSpec spec;
   spec.frames = 16;
   spec.points = 120;
@@ -34,7 +34,7 @@ TEST_CASE("sfm: a dolly shot solves from tracks with no truth seeding", "[sfm]")
   CHECK(m.point_median_error < 0.05);
 }
 
-TEST_CASE("sfm: orbit and handheld shots with 10% outliers solve", "[sfm]") {
+TEST_CASE("sfm: orbit and handheld shots with 10% outliers solve", "[sfm][slow]") {
   for (const PathKind path : {PathKind::kOrbit, PathKind::kHandheld}) {
     SceneSpec spec;
     spec.frames = 16;
@@ -52,7 +52,7 @@ TEST_CASE("sfm: orbit and handheld shots with 10% outliers solve", "[sfm]") {
   }
 }
 
-TEST_CASE("sfm: a wrong focal guess is corrected on a shot that constrains it", "[sfm]") {
+TEST_CASE("sfm: a wrong focal guess is corrected on a shot that constrains it", "[sfm][slow]") {
   // A pure dolly cannot tell focal length from scene depth; an orbit can.
   SceneSpec spec;
   spec.frames = 16;
@@ -69,7 +69,7 @@ TEST_CASE("sfm: a wrong focal guess is corrected on a shot that constrains it", 
   CHECK(std::abs(result.value().project.camera.fx - spec.focal_px) / spec.focal_px < 0.03);
 }
 
-TEST_CASE("sfm: failures come back as structured diagnostics", "[sfm]") {
+TEST_CASE("sfm: failures come back as structured diagnostics", "[sfm][slow]") {
   SceneSpec spec;
   spec.frames = 16;
   spec.points = 120;
@@ -89,7 +89,7 @@ TEST_CASE("sfm: failures come back as structured diagnostics", "[sfm]") {
   CHECK_FALSE(solve_from_tracks(no_focal, SfmOptions{}).ok());
 }
 
-TEST_CASE("sfm: a planar scene solves", "[sfm][planar]") {
+TEST_CASE("sfm: a planar scene solves", "[sfm][planar][slow]") {
   for (const PathKind path : {PathKind::kDolly, PathKind::kOrbit}) {
     SceneSpec spec;
     spec.frames = 14;

@@ -34,7 +34,8 @@ Metrics score(const Scene& scene, const SfmResult& r) {
 
 }  // namespace
 
-TEST_CASE("global_sfm: rotation and translation averaging solve a long shot", "[global_sfm]") {
+TEST_CASE("global_sfm: rotation and translation averaging solve a long shot",
+          "[global_sfm][slow]") {
   const Scene scene = long_shot(36);
   GlobalSfmOptions options;
   const auto solved = solve_global(scene.project, options);
@@ -47,7 +48,8 @@ TEST_CASE("global_sfm: rotation and translation averaging solve a long shot", "[
   CHECK(m.point_median_error < 0.1);
 }
 
-TEST_CASE("global_sfm: the strategy is selectable and auto can be overridden", "[global_sfm]") {
+TEST_CASE("global_sfm: the strategy is selectable and auto can be overridden",
+          "[global_sfm][slow]") {
   const Scene scene = long_shot(24);
   SolveStrategy used = SolveStrategy::kAuto;
   StrategyOptions options;
@@ -66,7 +68,7 @@ TEST_CASE("global_sfm: the strategy is selectable and auto can be overridden", "
   CHECK(std::string(to_string(SolveStrategy::kGlobal)) == "global");
 }
 
-TEST_CASE("global_sfm: unusable input is an error", "[global_sfm]") {
+TEST_CASE("global_sfm: unusable input is an error", "[global_sfm][slow]") {
   Project empty;
   empty.camera.fx = empty.camera.fy = 1000.0;
   CHECK_FALSE(solve_global(empty, GlobalSfmOptions{}).ok());

@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 
+#include "librecam/camera_model.hpp"
 #include "librecam/nodal.hpp"
 #include "librecam/problem.hpp"
 #include "librecam/solver.hpp"
@@ -96,7 +97,8 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   // ---- 2. Solve.
   if (mode == PipelineMode::kNodal) {
     NodalOptions nodal;
-    nodal.refine_focal = options.self_calibrate;
+    nodal.refine_focal = options.self_calibrate || options.variable_focal;
+    nodal.variable_focal = options.variable_focal;
     nodal.min_shared_tracks = 6;
     const auto solved = solve_nodal(tracks, nodal);
     if (!solved.ok()) {
@@ -106,6 +108,7 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
     health.registered_frames = static_cast<int>(solved.value().project.poses.size());
     health.points = static_cast<int>(solved.value().project.points.size());
     health.rms_px = solved.value().rms_px;
+    health.zoom = solved.value().zoom;
     health.strategy = SolveStrategy::kIncremental;
     health.notes.push_back("nodal solve: rotations and a focal length, no depth");
     health.warnings.push_back(IdentifiabilityWarning{
@@ -116,21 +119,70 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   }
 
   StrategyOptions strategy = options.strategy;
-  strategy.sfm.refine_intrinsics = options.self_calibrate;
   SolveStrategy used = SolveStrategy::kIncremental;
+  // The focal length is held at the value given first. Self-calibration then tries a free focal
+  // length and keeps it only when it explains the tracks clearly better (the residual falls by
+  // more than 30 %): a lateral dolly cannot tell focal length from depth, and a free focal length
+  // there drifts to fit noise without improving the fit.
+  strategy.sfm.refine_intrinsics = false;
   auto solved = solve_shot(tracks, strategy, &used);
   if (!solved.ok()) {
     return Error{"pipeline: " + solved.error().message};
   }
+  bool calibrated = false;
+  if (options.self_calibrate && solved.value().rms_px <= 0.5) {
+    health.notes.push_back("the tracks already fit to within half a pixel; focal length held");
+  } else if (options.self_calibrate) {
+    StrategyOptions free_focal = options.strategy;
+    free_focal.sfm.refine_intrinsics = true;
+    SolveStrategy used_free = used;
+    auto trial = solve_shot(tracks, free_focal, &used_free);
+    if (trial.ok() && trial.value().rms_px < 0.7 * solved.value().rms_px) {
+      health.notes.push_back("a free focal length explained the tracks clearly better (" +
+                             std::to_string(trial.value().rms_px) + " px against " +
+                             std::to_string(solved.value().rms_px) + " px); kept it");
+      solved = std::move(trial);
+      used = used_free;
+      calibrated = true;
+    } else {
+      health.notes.push_back(
+          "a free focal length did not explain the tracks clearly better; "
+          "the focal length given was kept");
+    }
+  }
   health.strategy = used;
-  health.notes.push_back(std::string("solved with the ") + to_string(used) + " strategy");
+  health.notes.push_back(std::string("solved with the ") + to_string(used) + " strategy" +
+                         (calibrated ? ", focal length solved" : ", focal length held"));
   out.project = solved.value().project;
   health.registered_frames = static_cast<int>(solved.value().registered.size());
   health.points = solved.value().points;
   health.rms_px = solved.value().rms_px;
 
   // ---- 3. Measure the result.
-  auto problem = build_problem(out.project);
+  // Tracks that never triangulated take no part in the measurement; they are reported as bad (a
+  // negative RMS says there was no fit at all) and stay in the project.
+  Project measured = out.project;
+  {
+    std::set<int> has_point;
+    for (const PointEntry& p : out.project.points) {
+      has_point.insert(p.track_id);
+    }
+    measured.tracks.clear();
+    for (const Track& t : out.project.tracks) {
+      if (has_point.count(t.id) != 0) {
+        measured.tracks.push_back(t);
+      } else {
+        TrackVerdict v;
+        v.track_id = t.id;
+        v.length = static_cast<int>(t.observations.size());
+        v.rms_px = -1.0;
+        v.badness = 1e9;
+        v.bad = true;
+        health.bad_tracks.push_back(v);
+      }
+    }
+  }
+  auto problem = build_problem(measured);
   if (!problem.ok()) {
     return Error{"pipeline: " + problem.error().message};
   }
@@ -141,11 +193,33 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   SolverOptions robust;
   robust.loss = LossConfig{LossKind::kCauchy, 2.0};
   robust.max_iterations = 20;
+  // A zoom or a rolling shutter changes the model, so the polish solves that model instead.
+  if (options.variable_focal) {
+    sp.intrinsics.states[0].state = ParamState::kFree;
+    sp.intrinsics.states[1].state = ParamState::kFree;
+    give_each_camera_own_focal(sp);
+    add_focal_smoothness(sp, 1.0);
+    robust.max_iterations = 80;
+    health.notes.push_back("variable focal length: one focal per frame, smooth in time");
+  }
+  if (options.rolling_shutter_readout > 0.0) {
+    sp.rolling_shutter.enabled = true;
+    sp.rolling_shutter.readout = options.rolling_shutter_readout;
+    sp.rolling_shutter.image_height = out.project.camera.image_height;
+    robust.max_iterations = std::max(robust.max_iterations, 60);
+    health.notes.push_back("rolling shutter: readout " +
+                           std::to_string(options.rolling_shutter_readout) + " frame periods");
+  }
   const auto polished = solve(sp, robust);
   if (polished.ok()) {
     sp = polished.value().problem;
+    if (options.variable_focal || options.rolling_shutter_readout > 0.0) {
+      out.project = apply_solution(out.project, polished.value());
+      if (options.variable_focal) {
+        health.zoom = zoom_curve_of(sp);
+      }
+    }
     health.rms_px = polished.value().summary.rms_px;
-    health.bad_tracks.clear();
     for (const TrackVerdict& v : detect_bad_tracks(polished.value(), options.bad_tracks)) {
       if (v.bad) {
         health.bad_tracks.push_back(v);

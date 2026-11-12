@@ -71,7 +71,7 @@ Shot make_shot(unsigned seed) {
 
 }  // namespace
 
-TEST_CASE("object_group: at most one camera group and no shared tracks", "[object_group]") {
+TEST_CASE("object_group: at most one camera group and no shared tracks", "[object_group][slow]") {
   TrackGroup a{"world", GroupKind::kCamera, {1, 2, 3}};
   TrackGroup b{"car", GroupKind::kObject, {10, 11}};
   CHECK(validate_groups({a, b}).ok);
@@ -86,7 +86,7 @@ TEST_CASE("object_group: at most one camera group and no shared tracks", "[objec
   CHECK_FALSE(validate_groups({TrackGroup{"empty", GroupKind::kObject, {}}}).ok);
 }
 
-TEST_CASE("object_group: a moving car and a moving camera both recover", "[object_group]") {
+TEST_CASE("object_group: a moving car and a moving camera both recover", "[object_group][slow]") {
   const Shot shot = make_shot(7);
   REQUIRE(shot.car_tracks.size() >= 20);
   const TrackGroup car{"car", GroupKind::kObject, shot.car_tracks};
@@ -122,7 +122,8 @@ TEST_CASE("object_group: a moving car and a moving camera both recover", "[objec
   CHECK(worst < 0.15);
 }
 
-TEST_CASE("object_group: without a known size the scale is a flagged guess", "[object_group]") {
+TEST_CASE("object_group: without a known size the scale is a flagged guess",
+          "[object_group][slow]") {
   const Shot shot = make_shot(8);
   const TrackGroup car{"car", GroupKind::kObject, shot.car_tracks};
   const auto solved = solve_objects(shot.scene.project, {car}, ObjectOptions{});
@@ -131,7 +132,8 @@ TEST_CASE("object_group: without a known size the scale is a flagged guess", "[o
   CHECK(solved.value().front().scale == 1.0);
 }
 
-TEST_CASE("object_group: invalid groups and an unsolved camera are errors", "[object_group]") {
+TEST_CASE("object_group: invalid groups and an unsolved camera are errors",
+          "[object_group][slow]") {
   const Shot shot = make_shot(9);
   CHECK_FALSE(solve_objects(shot.scene.project,
                             {TrackGroup{"a", GroupKind::kCamera, {1}},
