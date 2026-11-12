@@ -88,3 +88,23 @@ TEST_CASE("sfm: failures come back as structured diagnostics", "[sfm]") {
   no_focal.camera.fx = 0.0;
   CHECK_FALSE(solve_from_tracks(no_focal, SfmOptions{}).ok());
 }
+
+TEST_CASE("sfm: a planar scene solves", "[sfm][planar]") {
+  for (const PathKind path : {PathKind::kDolly, PathKind::kOrbit}) {
+    SceneSpec spec;
+    spec.frames = 14;
+    spec.points = 100;
+    spec.path = path;
+    spec.planar = true;
+    spec.orbit_degrees = 35.0;
+    const Scene scene = make_scene(spec);
+    const auto result = solve_from_tracks(scene.project, SfmOptions{});
+    if (!result.ok()) {
+      FAIL(result.error().message);
+    }
+    CHECK(result.value().unregistered.empty());
+    const Metrics m = score(scene, result.value());
+    CHECK(m.abs_rotation_mean_deg < 0.5);
+    CHECK(m.rel_translation_rmse < 0.15 * spec.baseline);
+  }
+}

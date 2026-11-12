@@ -20,6 +20,7 @@ add_library(librecam_core STATIC
   covariance.cpp
   database.cpp
   filmback.cpp
+  degenerate.cpp
   focal_init.cpp
   gravity.cpp
   gauge.cpp

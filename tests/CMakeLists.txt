@@ -6,6 +6,7 @@ add_executable(librecam_tests
   core/constraints_test.cpp
   core/covariance_test.cpp
   core/filmback_test.cpp
+  core/degenerate_test.cpp
   core/focal_init_test.cpp
   core/gravity_test.cpp
   core/gauge_test.cpp
