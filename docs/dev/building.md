@@ -79,5 +79,5 @@ get under 30 minutes:
 If you build in Release for the gates, that is a separate build tree and a second configure and
 build.
 
-Sanity check that the build works: `ctest --preset linux-debug -R graph` runs in a second and fails
-with a clear message if a dependency is missing.
+Sanity check that the build works: `ctest --preset linux-debug -R graph` is a quick, small set (a
+second or two) that exercises the library end to end.
