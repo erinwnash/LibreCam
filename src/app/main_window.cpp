@@ -1,7 +1,10 @@
 #include "main_window.hpp"
 
 #include <QAction>
+#include <QDockWidget>
 #include <QFileDialog>
+#include <QListWidget>
+#include <QPlainTextEdit>
 #include <QMenuBar>
 #include <QMetaObject>
 #include <QMouseEvent>
@@ -67,6 +70,10 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
   painter.setRenderHint(QPainter::Antialiasing);
   for (const librecam::Marker& m : m_markers) {
     const QPointF c(target.left() + (m.x + 0.5) * scale, target.top() + (m.y + 0.5) * scale);
+    if (m.track_id == m_selected) {
+      painter.setPen(QPen(QColor(255, 80, 80), 2.0));
+      painter.drawEllipse(c, 9.0, 9.0);
+    }
     painter.setPen(QPen(m.solved ? QColor(80, 220, 120) : QColor(240, 200, 60), 1.5));
     painter.drawLine(QPointF(c.x() - 5, c.y()), QPointF(c.x() + 5, c.y()));
     painter.drawLine(QPointF(c.x(), c.y() - 5), QPointF(c.x(), c.y() + 5));
@@ -109,6 +116,23 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     a->setEnabled(false);
   }
 
+  m_trackList = new QListWidget(this);
+  auto* trackDock = new QDockWidget(tr("Tracks"), this);
+  trackDock->setWidget(m_trackList);
+  addDockWidget(Qt::RightDockWidgetArea, trackDock);
+  m_health = new QPlainTextEdit(this);
+  m_health->setReadOnly(true);
+  auto* healthDock = new QDockWidget(tr("Solve health"), this);
+  healthDock->setWidget(m_health);
+  addDockWidget(Qt::RightDockWidgetArea, healthDock);
+  connect(m_trackList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
+    m_view->setSelected(item != nullptr ? item->data(Qt::UserRole).toInt() : -1);
+  });
+  auto* del = new QAction(tr("Delete tracker"), this);
+  del->setShortcut(QKeySequence::Delete);
+  connect(del, &QAction::triggered, this, [this] { deleteSelectedTracker(); });
+  addAction(del);
+  calc->addAction(del);
   connect(m_view, &PlateView::clicked, this, [this](double x, double y) {
     if (m_busy || !m_session.has_sequence()) {
       return;
@@ -184,6 +208,67 @@ void MainWindow::showFrame(int frame) {
   }
   m_view->setImage(out);
   m_view->setMarkers(m_session.markers_at(frame));
+  if (!m_busy) {
+    refreshPanels();
+  }
+}
+
+void MainWindow::deleteSelectedTracker() {
+  const QListWidgetItem* item = m_trackList->currentItem();
+  if (m_busy || item == nullptr) {
+    return;
+  }
+  const auto removed = m_session.remove_tracker(item->data(Qt::UserRole).toInt());
+  m_statusLabel->setText(removed.ok() ? tr("tracker deleted; solve again to use the rest")
+                                      : QString::fromStdString(removed.error().message));
+  showFrame(m_slider->value());
+}
+
+void MainWindow::refreshPanels() {
+  const int keep = m_trackList->currentItem() != nullptr
+                       ? m_trackList->currentItem()->data(Qt::UserRole).toInt()
+                       : -1;
+  m_trackList->clear();
+  for (const librecam::TrackRow& r : m_session.track_rows()) {
+    auto* item = new QListWidgetItem(
+        tr("#%1  %2 frames%3%4%5")
+            .arg(r.id)
+            .arg(r.length)
+            .arg(r.solved ? tr("  solved") : QString())
+            .arg(r.manual ? tr("  manual") : QString())
+            .arg(!r.bad ? QString()
+                        : (r.rms_px < 0.0 ? tr("  BAD (no 3D point)")
+                                          : tr("  BAD (%1 px)").arg(r.rms_px, 0, 'f', 2))));
+    item->setData(Qt::UserRole, r.id);
+    m_trackList->addItem(item);
+    if (r.id == keep) {
+      m_trackList->setCurrentItem(item);
+    }
+  }
+  const auto& health = m_session.health();
+  if (!health.has_value()) {
+    m_health->setPlainText(tr("Not solved yet."));
+    return;
+  }
+  const librecam::HealthReport& h = health.value_or(librecam::HealthReport{});
+  QString text = tr("RMS %1 px over %2 points\nframes registered %3 of %4\n"
+                    "parallax (deg): min %5, median %6, 90th %7\n"
+                    "depth uncertainty: median %8, 90th %9\n")
+                     .arg(h.rms_px, 0, 'f', 3)
+                     .arg(h.points)
+                     .arg(h.registered_frames)
+                     .arg(h.frames)
+                     .arg(h.parallax.minimum, 0, 'f', 2)
+                     .arg(h.parallax.median, 0, 'f', 2)
+                     .arg(h.parallax.p90, 0, 'f', 2)
+                     .arg(h.depth_uncertainty_median, 0, 'g', 3)
+                     .arg(h.depth_uncertainty_p90, 0, 'g', 3);
+  for (const std::string& note : h.notes) {
+    text += QStringLiteral("- ") + QString::fromStdString(note) + QLatin1Char('\n');
+  }
+  text += tr("%1 tracks look bad; none are removed, review them in the list.")
+              .arg(h.bad_tracks.size());
+  m_health->setPlainText(text);
 }
 
 void MainWindow::setBusy(bool busy) {

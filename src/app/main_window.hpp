@@ -14,6 +14,9 @@
 #include "session/session.hpp"
 
 class QAction;
+class QListWidget;
+class QPlainTextEdit;
+class QThread;
 
 // Main window of the LibreCam desktop application (Qt6 Widgets).
 //
@@ -30,6 +33,10 @@ class PlateView : public QWidget {
   explicit PlateView(QWidget* parent = nullptr);
   void setImage(const QImage& image);
   void setMarkers(std::vector<librecam::Marker> markers);
+  void setSelected(int trackId) {
+    m_selected = trackId;
+    update();
+  }
 
  signals:
   /// A click on the plate, in image pixels.
@@ -42,6 +49,7 @@ class PlateView : public QWidget {
  private:
   QRectF imageRect() const;
   QImage m_image;
+  int m_selected = -1;
   std::vector<librecam::Marker> m_markers;
 };
 
@@ -77,6 +85,8 @@ class MainWindow : public QMainWindow {
 
  private:
   void showFrame(int frame);
+  void refreshPanels();
+  void deleteSelectedTracker();
   void startStep(bool track, bool solve);
   void setBusy(bool busy);
   void openSequenceDialog();
@@ -88,11 +98,13 @@ class MainWindow : public QMainWindow {
   QSlider* m_slider = nullptr;
   QLabel* m_statusLabel = nullptr;
   QProgressBar* m_progress = nullptr;
+  QListWidget* m_trackList = nullptr;
+  QPlainTextEdit* m_health = nullptr;
   QAction* m_trackAction = nullptr;
   QAction* m_solveAction = nullptr;
   QAction* m_runAction = nullptr;
   bool m_busy = false;
-  class QThread* m_worker = nullptr;
+  QThread* m_worker = nullptr;
 };
 
 }  // namespace LibreCam

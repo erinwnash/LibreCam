@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,16 @@ struct Marker {
   double x = 0.0;
   double y = 0.0;
   bool solved = false;  ///< The track has a solved 3D point.
+};
+
+/// One line of the track list.
+struct TrackRow {
+  int id = 0;
+  int length = 0;        ///< Observations.
+  bool solved = false;   ///< Has a solved 3D point.
+  bool manual = false;   ///< Placed by hand.
+  bool bad = false;      ///< Judged bad by the last solve. Reported only; never removed for you.
+  double rms_px = 0.0;   ///< Residual RMS from the last solve; 0 when it was not judged bad.
 };
 
 struct TrackSummary {
@@ -70,6 +81,17 @@ class Session {
   /// sequence. Returns its id, or an error outside the frame or without a sequence.
   [[nodiscard]] Result<int> add_tracker(int frame, double x, double y);
 
+  /// Delete a tracker and everything solved from it. The rest of the solve is left as it was, so
+  /// solve again to use the smaller set.
+  [[nodiscard]] Status remove_tracker(int id);
+
+  /// The health report of the last solve; empty before one and after the tracks change.
+  [[nodiscard]] const std::optional<HealthReport>& health() const noexcept {
+    return health_;
+  }
+  /// One row per track, in id order.
+  [[nodiscard]] std::vector<TrackRow> track_rows() const;
+
   /// Where each track sits on `frame`, for the viewer.
   [[nodiscard]] std::vector<Marker> markers_at(int frame) const;
 
@@ -80,6 +102,7 @@ class Session {
  private:
   std::unique_ptr<ImageSource> source_;
   Project project_;
+  std::optional<HealthReport> health_;
 };
 
 }  // namespace librecam

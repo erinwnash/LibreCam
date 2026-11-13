@@ -55,6 +55,7 @@ Status Session::open_sequence(const std::filesystem::path& spec) {
   fresh.camera.source = ParamSource::kEstimated;
   source_ = std::move(opened.value());
   project_ = std::move(fresh);
+  health_.reset();
   return ok_status();
 }
 
@@ -139,6 +140,7 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   // A new track set makes any earlier solve stale.
   project_.poses.clear();
   project_.points.clear();
+  health_.reset();
   return TrackSummary{static_cast<int>(project_.tracks.size()), report.discarded_short};
 }
 
@@ -157,6 +159,7 @@ Result<SolveReport> Session::solve(const PipelineOptions& options) {
   SolveReport report{health.frames, health.registered_frames, health.points, health.rms_px,
                      health.notes};
   project_ = std::move(solved.value().project);
+  health_ = solved.value().health;
   return report;
 }
 
@@ -183,6 +186,49 @@ Result<int> Session::add_tracker(int frame, double x, double y) {
   tracker.set_start(frame, Vec2(x, y));
   project_.trackers.push_back(std::move(tracker));
   return id;
+}
+
+Status Session::remove_tracker(int id) {
+  const auto has_id = [&](const auto& item) { return item.id == id; };
+  const std::size_t before = project_.trackers.size() + project_.tracks.size();
+  std::erase_if(project_.trackers, has_id);
+  std::erase_if(project_.tracks, has_id);
+  std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == id; });
+  if (project_.trackers.size() + project_.tracks.size() == before) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  return ok_status();
+}
+
+std::vector<TrackRow> Session::track_rows() const {
+  std::set<int> solved;
+  for (const PointEntry& p : project_.points) {
+    solved.insert(p.track_id);
+  }
+  std::set<int> manual;
+  for (const Tracker& t : project_.trackers) {
+    if (t.name.rfind("manual", 0) == 0) {
+      manual.insert(t.id);
+    }
+  }
+  std::vector<TrackRow> rows;
+  for (const Track& t : project_.tracks) {
+    TrackRow row;
+    row.id = t.id;
+    row.length = static_cast<int>(t.observations.size());
+    row.solved = solved.contains(t.id);
+    row.manual = manual.contains(t.id);
+    if (health_) {
+      for (const TrackVerdict& v : health_->bad_tracks) {
+        if (v.track_id == t.id) {
+          row.bad = v.bad;
+          row.rms_px = v.rms_px;
+        }
+      }
+    }
+    rows.push_back(row);
+  }
+  return rows;
 }
 
 std::vector<Marker> Session::markers_at(int frame) const {
@@ -221,6 +267,7 @@ Status Session::load(const std::filesystem::path& path) {
     return loaded.error();
   }
   project_ = std::move(loaded.value());
+  health_.reset();
   return ok_status();
 }
 

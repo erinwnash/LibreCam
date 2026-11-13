@@ -121,6 +121,16 @@ TEST_CASE("session: track then solve a plate from nothing", "[session]") {
   CHECK(solved.value().registered_frames == kFrames);
   CHECK(solved.value().rms_px < 1.5);
   CHECK(session.project().poses.size() == static_cast<std::size_t>(kFrames));
+  CHECK(session.health().has_value());
+  CHECK(session.health().value_or(librecam::HealthReport{}).registered_frames == kFrames);
+  const auto rows = session.track_rows();
+  CHECK(rows.size() == session.project().tracks.size());
+  int solved_rows = 0;
+  for (const auto& r : rows) {
+    solved_rows += r.solved ? 1 : 0;
+    CHECK(r.length >= 2);
+  }
+  CHECK(solved_rows >= 10);
   int solved_markers = 0;
   for (const auto& m : session.markers_at(kFrames)) {
     solved_markers += m.solved ? 1 : 0;
@@ -164,4 +174,30 @@ TEST_CASE("session: a manual tracker is followed by the next track", "[session]"
     }
   }
   CHECK(followed);
+}
+
+TEST_CASE("session: removing a tracker drops its track and point, and an unknown id is an error",
+          "[session]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  const auto rows = session.track_rows();
+  REQUIRE_FALSE(rows.empty());
+  const int id = rows.front().id;
+  CHECK(session.remove_tracker(id).ok());
+  CHECK(session.track_rows().size() == rows.size() - 1);
+  for (const auto& r : session.track_rows()) {
+    CHECK(r.id != id);
+  }
+  for (const auto& p : session.project().points) {
+    CHECK(p.track_id != id);
+  }
+  CHECK_FALSE(session.remove_tracker(id).ok());
+  CHECK_FALSE(session.remove_tracker(987654).ok());
+  // A new track set makes the old health report stale.
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  CHECK_FALSE(session.health().has_value());
 }
