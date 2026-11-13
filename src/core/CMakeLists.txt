@@ -46,6 +46,7 @@ add_library(librecam_core STATIC
   lens/brown_conrady.cpp
   lens/anamorphic.cpp
   lens/division.cpp
+  lens/focus_breathing.cpp
   lens/fisheye.cpp
   lens/rational.cpp
   lens/smooth_warp.cpp

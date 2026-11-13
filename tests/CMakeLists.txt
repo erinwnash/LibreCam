@@ -21,6 +21,7 @@ add_executable(librecam_tests
   core/identifiability_test.cpp
   core/image_source_test.cpp
   core/lens_anamorphic_test.cpp
+  core/lens_breathing_test.cpp
   core/lens_brown_test.cpp
   core/lens_division_test.cpp
   core/lens_warp_test.cpp
