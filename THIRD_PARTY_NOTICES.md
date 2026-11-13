@@ -2,6 +2,8 @@
 
 Record every third-party library, dataset or asset: name, version, licence (verified), source URL, how used.
 
+`python tools/legal/audit_licences.py` checks this file: every licence must be recognised and allowed (GPL, AGPL, non-commercial and unknown fail), every weak-copyleft library (LGPL, MPL) needs an approval line in the decisions table below, and every dependency in `vcpkg.json` must be listed.
+
 | Name | Version | Licence | Source | Use |
 |---|---|---|---|---|
 | Catch2 | 3.x (vcpkg) | BSL-1.0 | https://github.com/catchorg/Catch2 | Unit test framework (test-only) |
