@@ -42,7 +42,7 @@ GraphEdge edge(const char* a, const char* b) {
 
 }  // namespace
 
-TEST_CASE("graph editor: keyboard-first node creation", "[graph_editor]") {
+TEST_CASE("graph_editor: keyboard-first node creation", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
 
@@ -68,7 +68,7 @@ TEST_CASE("graph editor: keyboard-first node creation", "[graph_editor]") {
   CHECK(id2.value() != id.value());  // ids stay unique
 }
 
-TEST_CASE("graph editor: connect, disconnect, remove with undo", "[graph_editor]") {
+TEST_CASE("graph_editor: connect, disconnect, remove with undo", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   const std::string a = m.create_node("test_source", 0, 0).value();
@@ -94,7 +94,7 @@ TEST_CASE("graph editor: connect, disconnect, remove with undo", "[graph_editor]
   CHECK(m.position(a).has_value());  // layout comes back with the node
 }
 
-TEST_CASE("graph editor: a failed edit is not an undo step", "[graph_editor]") {
+TEST_CASE("graph_editor: a failed edit is not an undo step", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   const std::string a = m.create_node("test_source", 0, 0).value();
@@ -106,7 +106,7 @@ TEST_CASE("graph editor: a failed edit is not an undo step", "[graph_editor]") {
   CHECK_FALSE(m.can_undo());
 }
 
-TEST_CASE("graph editor: a new edit clears redo and the history is bounded", "[graph_editor]") {
+TEST_CASE("graph_editor: a new edit clears redo and the history is bounded", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   REQUIRE(m.create_node("write", 0, 0).ok());
@@ -125,7 +125,7 @@ TEST_CASE("graph editor: a new edit clears redo and the history is bounded", "[g
   CHECK(steps == static_cast<int>(GraphEditorModel::kUndoLimit));
 }
 
-TEST_CASE("graph editor: dragging is one undo step per node", "[graph_editor]") {
+TEST_CASE("graph_editor: dragging is one undo step per node", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   const std::string a = m.create_node("write", 10, 10).value();
@@ -140,7 +140,7 @@ TEST_CASE("graph editor: dragging is one undo step per node", "[graph_editor]") 
   CHECK_FALSE(m.move_node("ghost", 0, 0).ok());
 }
 
-TEST_CASE("graph editor: parameter edits merge per parameter", "[graph_editor]") {
+TEST_CASE("graph_editor: parameter edits merge per parameter", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   const std::string s = m.create_node("stabilize", 0, 0).value();
@@ -159,7 +159,7 @@ TEST_CASE("graph editor: parameter edits merge per parameter", "[graph_editor]")
   CHECK_FALSE(m.set_param("ghost", "dx", 1).ok());
 }
 
-TEST_CASE("graph editor: inspector lists ports and what feeds them", "[graph_editor]") {
+TEST_CASE("graph_editor: inspector lists ports and what feeds them", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   const std::string a = m.create_node("test_source", 0, 0).value();
@@ -174,7 +174,7 @@ TEST_CASE("graph editor: inspector lists ports and what feeds them", "[graph_edi
   CHECK_FALSE(m.inspect("ghost").ok());
 }
 
-TEST_CASE("graph editor: selection by click and rubber band", "[graph_editor]") {
+TEST_CASE("graph_editor: selection by click and rubber band", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   const std::string a = m.create_node("write", 0, 0).value();
@@ -200,7 +200,7 @@ TEST_CASE("graph editor: selection by click and rubber band", "[graph_editor]") 
   CHECK_FALSE(m.node_rect("ghost").has_value());
 }
 
-TEST_CASE("graph editor: remove_selected drops nodes and their edges", "[graph_editor]") {
+TEST_CASE("graph_editor: remove_selected drops nodes and their edges", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   const std::string a = m.create_node("test_source", 0, 0).value();
@@ -221,7 +221,7 @@ TEST_CASE("graph editor: remove_selected drops nodes and their edges", "[graph_e
   CHECK_FALSE(m.remove_selected().ok());  // nothing selected
 }
 
-TEST_CASE("graph editor: copy and paste keeps inner edges and remaps ids", "[graph_editor]") {
+TEST_CASE("graph_editor: copy and paste keeps inner edges and remaps ids", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   const std::string a = m.create_node("test_source", 0, 0).value();
@@ -256,7 +256,7 @@ TEST_CASE("graph editor: copy and paste keeps inner edges and remaps ids", "[gra
   CHECK(m.copy_selection().find("\"nodes\":[]") != std::string::npos);
 }
 
-TEST_CASE("graph editor: previews are shrunk images, only for image outputs", "[graph_editor]") {
+TEST_CASE("graph_editor: previews are shrunk images, only for image outputs", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   const std::string a = m.create_node("test_source", 0, 0).value();
@@ -281,7 +281,7 @@ TEST_CASE("graph editor: previews are shrunk images, only for image outputs", "[
   CHECK_FALSE(m.preview("ghost", 16).has_value());
 }
 
-TEST_CASE("graph editor: pan and zoom keep the point under the cursor", "[graph_editor]") {
+TEST_CASE("graph_editor: pan and zoom keep the point under the cursor", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   m.pan(30, -20);
@@ -298,7 +298,7 @@ TEST_CASE("graph editor: pan and zoom keep the point under the cursor", "[graph_
   CHECK(m.view().zoom == EditorView::kMinZoom);
 }
 
-TEST_CASE("graph editor: save and load keeps graph, positions and view", "[graph_editor]") {
+TEST_CASE("graph_editor: save and load keeps graph, positions and view", "[graph_editor]") {
   const NodeRegistry reg = make_registry();
   GraphEditorModel m(reg);
   const std::string a = m.create_node("test_source", 12, 34).value();
