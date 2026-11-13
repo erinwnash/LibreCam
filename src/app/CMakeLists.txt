@@ -65,7 +65,8 @@ librecam_app_library(librecam_project project project/project_actions.cpp)
 target_link_libraries(librecam_project PUBLIC librecam::core librecam::model)
 
 # 10A: camera setup panel: filmback, focal/angle, pixel aspect, lens centre, lens models.
-librecam_app_library(librecam_camera camera camera/camera_panel.cpp)
+# 13B: rig panel: create rigs, link cameras and trackers, side by side with synced playback and selection.
+librecam_app_library(librecam_camera camera camera/camera_panel.cpp camera/rig_panel.cpp)
 target_link_libraries(librecam_camera PUBLIC librecam::core librecam::props librecam::model)
 
 # 10B: solve controls and live progress: one-key solve, live cost curve, stop at any time and keep best, precision control, fine-tuning cycles.
