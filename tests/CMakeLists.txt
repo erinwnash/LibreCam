@@ -112,11 +112,12 @@ if(LIBRECAM_BUILD_GUI)
     app/tracker_list_test.cpp
     app/tracker_tool_test.cpp
     app/undo_test.cpp
+    app/view3d_test.cpp
     app/viewer_test.cpp
     app/workspaces_test.cpp
   )
   target_link_libraries(librecam_tests PRIVATE
-    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands librecam::project librecam::camera librecam::solve librecam::qa librecam::curves)
+    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands librecam::project librecam::camera librecam::solve librecam::qa librecam::curves librecam::view3d)
 endif()
 
 include(Catch)

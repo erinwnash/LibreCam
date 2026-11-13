@@ -79,6 +79,11 @@ target_link_libraries(librecam_qa PUBLIC librecam::core librecam::model librecam
 librecam_app_library(librecam_curves curves curves/curve_editor.cpp)
 target_link_libraries(librecam_curves PUBLIC librecam::core librecam::model librecam::solve librecam::tracking librecam::panes librecam::viewer librecam::qa)
 
+# 10E: 3D viewport and point cloud: camera path, frustum, points coloured by deviation (uncertainty optional), ground plane, dummies, selection tools synced with the shared selection.
+librecam_app_library(librecam_view3d view3d view3d/view3d.cpp)
+set_source_files_properties(view3d/view3d.cpp PROPERTIES COMPILE_OPTIONS "-O3")
+target_link_libraries(librecam_view3d PUBLIC librecam::core librecam::model librecam::panes librecam::viewer librecam::qa)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
@@ -106,6 +111,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::solve
   librecam::qa
   librecam::curves
+  librecam::view3d
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
