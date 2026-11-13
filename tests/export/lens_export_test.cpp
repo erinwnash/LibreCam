@@ -1,0 +1,281 @@
+#include "librecam/export/lens_export.hpp"
+
+// Catch2 after the Ceres headers: both define CHECK, and the last include wins.
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#include "librecam/image_source.hpp"
+#include "librecam/lens_profile.hpp"
+#include "librecam/stmap.hpp"
+
+using namespace librecam;  // NOLINT(google-build-using-namespace)
+using Catch::Approx;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr int kW = 64;
+constexpr int kH = 48;
+
+Project make_project(int frames = 3) {
+  Project p;
+  p.camera.image_width = kW;
+  p.camera.image_height = kH;
+  p.camera.fx = 60.0;
+  p.camera.fy = 60.0;
+  p.camera.cx = kW / 2.0;
+  p.camera.cy = kH / 2.0;
+  for (int f = 1; f <= frames; ++f) {
+    p.poses.push_back(FramePose{.frame = f, .camera_from_world = Sophus::SE3d()});
+  }
+  return p;
+}
+
+ExportInput make_input(const Project& p) {
+  ExportInput in;
+  in.project = &p;
+  in.filmback = Filmback::user(36.0, 24.0);
+  auto made = make_lens_model("brown_conrady");
+  REQUIRE(made.ok());
+  in.lens = std::shared_ptr<const LensModel>(std::move(made.value()));
+  in.lens_params = {-0.10, 0.01, 0.0, 0.0};
+  in.lens_estimated = {false, false, true, true};
+  in.lens_provenance = Provenance::kMeasured;
+  return in;
+}
+
+const ExportFile* find_file(const ExportResult& r, const std::string& name) {
+  for (const ExportFile& f : r.files) {
+    if (f.name == name) {
+      return &f;
+    }
+  }
+  return nullptr;
+}
+
+fs::path scratch(const std::string& name) {
+  const fs::path dir = fs::temp_directory_path() / "librecam_lens_export_test";
+  fs::create_directories(dir);
+  return dir / name;
+}
+
+fs::path dump(const ExportFile& f) {
+  const fs::path path = scratch(f.name);
+  std::ofstream(path, std::ios::binary)
+      .write(f.bytes.data(), static_cast<std::streamsize>(f.bytes.size()));
+  return path;
+}
+
+ExportResult run(const ExportInput& in, const json& settings = json::object()) {
+  const LensExporter exporter;
+  auto made = exporter.run(in, settings);
+  REQUIRE(made.ok());
+  return std::move(made.value());
+}
+
+std::size_t count_prefix(const ExportResult& r, const std::string& prefix) {
+  return static_cast<std::size_t>(std::ranges::count_if(
+      r.files, [&](const ExportFile& f) { return f.name.starts_with(prefix); }));
+}
+
+}  // namespace
+
+TEST_CASE("lens_export: a fixed lens gives one map of each kind, the parameters and the profile",
+          "[lens_export]") {
+  const Project p = make_project();
+  const ExportResult r = run(make_input(p));
+  REQUIRE(find_file(r, "stmap_undistort.exr") != nullptr);
+  REQUIRE(find_file(r, "stmap_redistort.exr") != nullptr);
+  REQUIRE(find_file(r, "lens.ofx.json") != nullptr);
+  REQUIRE(find_file(r, "lens_profile.json") != nullptr);
+  CHECK(r.files.size() == 4);
+  CHECK(LensExporter().id() == "lens");
+}
+
+TEST_CASE("lens_export: the maps are the STMaps the core builds, with the parameters embedded",
+          "[lens_export]") {
+  const Project p = make_project();
+  const ExportInput in = make_input(p);
+  const ExportResult r = run(in);
+  const fs::path file = dump(*find_file(r, "stmap_undistort.exr"));
+
+  const auto meta = read_stmap_metadata(file.string());
+  REQUIRE(meta.ok());
+  CHECK(meta.value().lens_model_id == "brown_conrady");
+  REQUIRE(meta.value().parameters.size() == 4);
+  CHECK(meta.value().parameters[0].value == -0.10);
+  CHECK_FALSE(meta.value().parameters[0].estimated);
+  CHECK(meta.value().parameters[2].estimated);  // guesses stay flagged in the file
+  CHECK(meta.value().kind == StmapKind::kUndistort);
+
+  StmapRequest rq;
+  rq.model = in.lens.get();
+  rq.params = in.lens_params;
+  rq.kind = StmapKind::kUndistort;
+  rq.width = kW;
+  rq.height = kH;
+  rq.source_width = kW;
+  rq.source_height = kH;
+  rq.source_intrinsics = Intrinsics{.fx = 60.0, .fy = 60.0, .cx = kW / 2.0, .cy = kH / 2.0};
+  rq.output_intrinsics = rq.source_intrinsics;
+  const auto expected = build_stmap(rq);
+  REQUIRE(expected.ok());
+  const auto back = read_image_file(file);
+  REQUIRE(back.ok());
+  REQUIRE(back.value().rgba.size() == expected.value().rgba.size());
+  for (std::size_t i = 0; i < back.value().rgba.size(); ++i) {
+    const float want = expected.value().rgba[i];
+    if (std::isnan(want)) {
+      continue;
+    }
+    REQUIRE(back.value().rgba[i] == Approx(want).margin(1e-6));
+  }
+}
+
+TEST_CASE("lens_export: the kind setting picks the maps", "[lens_export]") {
+  const Project p = make_project();
+  const ExportInput in = make_input(p);
+  CHECK(find_file(run(in, json{{"kind", "undistort"}}), "stmap_redistort.exr") == nullptr);
+  CHECK(find_file(run(in, json{{"kind", "redistort"}}), "stmap_undistort.exr") == nullptr);
+  const LensExporter e;
+  CHECK_FALSE(e.run(in, json{{"kind", "sideways"}}).ok());
+  CHECK_FALSE(e.run(in, json{{"overscan", -3}}).ok());
+  CHECK_FALSE(e.run(in, json{{"overscan", "lots"}}).ok());
+}
+
+TEST_CASE("lens_export: overscan grows the maps", "[lens_export]") {
+  const Project p = make_project();
+  const ExportResult r = run(make_input(p), json{{"overscan", 8}, {"kind", "undistort"}});
+  const auto meta = read_stmap_metadata(dump(*find_file(r, "stmap_undistort.exr")).string());
+  REQUIRE(meta.ok());
+  CHECK(meta.value().overscan == 8);
+  const auto img = read_image_file(scratch("stmap_undistort.exr"));
+  REQUIRE(img.ok());
+  CHECK(img.value().width == kW + 16);
+  CHECK(img.value().height == kH + 16);
+}
+
+TEST_CASE("lens_export: a zoom and focus shot gets a map per frame and animated parameters",
+          "[lens_export]") {
+  const Project p = make_project(3);
+  ExportInput in = make_input(p);
+  in.lens_params_by_frame[2] = {-0.12, 0.01, 0.0, 0.0};
+  in.lens_params_by_frame[3] = {-0.15, 0.01, 0.0, 0.0};
+  const ExportResult r = run(in, json{{"kind", "undistort"}});
+  CHECK(count_prefix(r, "stmap_undistort.") == 3);
+  REQUIRE(find_file(r, "stmap_undistort.0001.exr") != nullptr);
+  REQUIRE(find_file(r, "stmap_undistort.0003.exr") != nullptr);
+  CHECK(find_file(r, "stmap_undistort.exr") == nullptr);
+
+  // The maps differ because the lens does.
+  CHECK(find_file(r, "stmap_undistort.0001.exr")->bytes !=
+        find_file(r, "stmap_undistort.0003.exr")->bytes);
+  const auto meta3 = read_stmap_metadata(dump(*find_file(r, "stmap_undistort.0003.exr")).string());
+  REQUIRE(meta3.ok());
+  CHECK(meta3.value().parameters[0].value == -0.15);
+
+  const json ofx = json::parse(find_file(r, "lens.ofx.json")->bytes);
+  CHECK(ofx["animated"] == true);
+  REQUIRE(ofx["frames"].size() == 3);
+  CHECK(ofx["frames"][0]["frame"] == 1);
+  CHECK(ofx["frames"][2]["parameters"]["k1"] == -0.15);
+
+  const auto profile = parse_lens_profile(find_file(r, "lens_profile.json")->bytes);
+  REQUIRE(profile.ok());
+  CHECK(profile.value().extra["animated"]["frames"] == json::array({1, 2, 3}));
+}
+
+TEST_CASE("lens_export: a zoom curve alone also animates", "[lens_export]") {
+  const Project p = make_project(3);
+  ExportInput in = make_input(p);
+  in.zoom.frames = {1, 2, 3};
+  in.zoom.focal = {60.0, 66.0, 72.0};
+  const ExportResult r = run(in, json{{"kind", "undistort"}});
+  CHECK(count_prefix(r, "stmap_undistort.") == 3);
+  const json ofx = json::parse(find_file(r, "lens.ofx.json")->bytes);
+  CHECK(ofx["animated"] == true);
+  CHECK(ofx["frames"][1]["fx"] == 66.0);
+  CHECK(ofx["frames"][1]["fy"] == 66.0);
+  CHECK(ofx["frames"][0]["cx"] == kW / 2.0);
+  CHECK(find_file(r, "stmap_undistort.0001.exr")->bytes !=
+        find_file(r, "stmap_undistort.0003.exr")->bytes);
+}
+
+TEST_CASE("lens_export: the frame range limits a zoom shot", "[lens_export]") {
+  const Project p = make_project(5);
+  ExportInput in = make_input(p);
+  in.lens_params_by_frame[4] = {-0.2, 0.0, 0.0, 0.0};
+  const ExportResult r = run(in, json{{"kind", "undistort"}, {"frames", {3, 4}}});
+  CHECK(count_prefix(r, "stmap_undistort.") == 2);
+  CHECK(find_file(r, "stmap_undistort.0003.exr") != nullptr);
+  CHECK(find_file(r, "stmap_undistort.0001.exr") == nullptr);
+}
+
+TEST_CASE("lens_export: the ofx file carries the lens and the intrinsics", "[lens_export]") {
+  const Project p = make_project();
+  const ExportResult r = run(make_input(p));
+  const json ofx = json::parse(find_file(r, "lens.ofx.json")->bytes);
+  CHECK(ofx["format"] == "librecam.ofx_params");
+  CHECK(ofx["lens_model"]["id"] == "brown_conrady");
+  CHECK(ofx["lens_model"]["version"] == 1);
+  CHECK(ofx["width"] == kW);
+  CHECK(ofx["animated"] == false);
+  REQUIRE(ofx["frames"].size() == 1);
+  CHECK(ofx["frames"][0]["fx"] == 60.0);
+  CHECK(ofx["frames"][0]["parameters"]["k1"] == -0.10);
+  CHECK(ofx["estimated"]["p1"] == true);
+  CHECK(ofx["estimated"]["k1"] == false);
+}
+
+TEST_CASE("lens_export: the profile is a lens profile that reads back", "[lens_export]") {
+  const Project p = make_project();
+  const ExportResult r = run(make_input(p));
+  const auto profile = parse_lens_profile(find_file(r, "lens_profile.json")->bytes);
+  REQUIRE(profile.ok());
+  CHECK(profile.value().model_id == "brown_conrady");
+  CHECK(profile.value().parameters == std::vector<double>{-0.10, 0.01, 0.0, 0.0});
+  CHECK(profile.value().provenance == Provenance::kMeasured);
+  CHECK_FALSE(profile.value().extra.contains("animated"));
+}
+
+TEST_CASE("lens_export: bad input is an error", "[lens_export]") {
+  const Project p = make_project();
+  const LensExporter e;
+  ExportInput none = make_input(p);
+  none.lens = nullptr;
+  CHECK_FALSE(e.run(none, json::object()).ok());
+
+  ExportInput wrong = make_input(p);
+  wrong.lens_params = {0.1};
+  CHECK_FALSE(e.run(wrong, json::object()).ok());
+
+  ExportInput bad_frame = make_input(p);
+  bad_frame.lens_params_by_frame[2] = {0.1};  // wrong length
+  CHECK_FALSE(e.run(bad_frame, json::object()).ok());
+
+  Project noposes = make_project();
+  noposes.poses.clear();
+  ExportInput animated = make_input(noposes);
+  animated.zoom.frames = {1, 2};
+  animated.zoom.focal = {60.0, 70.0};
+  CHECK(e.run(animated, json::object()).ok() == false);  // no frames to map
+}
+
+TEST_CASE("lens_export: it goes through run_export beside a report", "[lens_export]") {
+  const fs::path dir = fs::temp_directory_path() / "librecam_lens_export_run";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  ExporterRegistry reg;
+  REQUIRE(reg.add(std::make_unique<LensExporter>()).ok());
+  const Project p = make_project();
+  const auto out = run_export(reg, "lens", make_input(p), json::object(), dir);
+  REQUIRE(out.ok());
+  CHECK(fs::exists(dir / "stmap_undistort.exr"));
+  CHECK(fs::exists(dir / kReportFileName));
+  CHECK(out.value().report.files.size() == 4);
+  fs::remove_all(dir, ec);
+}

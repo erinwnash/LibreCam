@@ -24,6 +24,7 @@
 #include "librecam/project.hpp"
 #include "librecam/provenance.hpp"
 #include "librecam/result.hpp"
+#include "librecam/zoom.hpp"
 
 namespace librecam {
 
@@ -37,6 +38,11 @@ struct ExportInput {
   /// Per parameter; empty means all estimated. A guessed value must stay flagged.
   std::vector<bool> lens_estimated;
   Provenance lens_provenance = Provenance::kEstimated;
+  /// Zoom and focus shots: the lens parameters of the frames where they differ from `lens_params`
+  /// (frame -> full parameter vector). A frame not listed uses `lens_params`.
+  std::map<int, std::vector<double>> lens_params_by_frame;
+  /// Focal length in pixels by frame for a zoom shot; empty means the project camera's.
+  ZoomCurve zoom;
   Filmback filmback;             ///< Its state says known, estimated or user.
   std::vector<int> tracker_ids;  ///< The selection; empty means all.
 };

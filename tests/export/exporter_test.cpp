@@ -1,5 +1,6 @@
 #include "librecam/export/exporter.hpp"
 
+// Catch2 after the Ceres headers: both define CHECK, and the last include wins.
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <fstream>

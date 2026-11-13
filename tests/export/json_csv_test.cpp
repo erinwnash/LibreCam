@@ -1,3 +1,6 @@
+#include "librecam/export/basic.hpp"
+
+// Catch2 after the Ceres headers: both define CHECK, and the last include wins.
 #include <Eigen/Geometry>
 #include <array>
 #include <catch2/catch_approx.hpp>
@@ -9,8 +12,6 @@
 #include <sstream>
 #include <string>
 #include <vector>
-
-#include "librecam/export/basic.hpp"
 
 using namespace librecam;  // NOLINT(google-build-using-namespace)
 using Catch::Approx;

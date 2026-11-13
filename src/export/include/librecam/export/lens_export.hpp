@@ -1,0 +1,44 @@
+#pragma once
+
+// Shot lens export (chunk 12I): STMaps, the parameter file for the OFX distortion plugin, and the
+// lens profile, in one go.
+//
+// Files, for a lens that is the same on every frame:
+//   stmap_undistort.exr / stmap_redistort.exr   one map each (see librecam/stmap.hpp)
+//   lens.ofx.json                               parameters for the OFX plugin
+//   lens_profile.json                           the lens profile (librecam/lens_profile.hpp)
+// For a zoom or focus shot (the parameters differ between frames, or a zoom curve is given) the
+// maps are written per frame, "stmap_undistort.0001.exr", the OFX file lists every frame with
+// "animated": true, and the profile carries the per-frame values under extra["animated"].
+//
+// lens.ofx.json: {format: "librecam.ofx_params", version: 1, lens_model: {id, version}, width,
+// height, animated, frames: [{frame, fx, fy, cx, cy, parameters: {name: value}}], estimated:
+// {name: bool}}. Values that were guessed are marked in "estimated", and in the STMap files'
+// own metadata.
+//
+// Settings: "kind": "undistort" | "redistort" | "both" (default both); "overscan": pixels added on
+// every side of each map (default 0); "frames": [first, last] for per-frame output.
+
+#include <string>
+#include <vector>
+
+#include "librecam/export/exporter.hpp"
+
+namespace librecam {
+
+class LensExporter final : public Exporter {
+ public:
+  [[nodiscard]] std::string id() const override {
+    return "lens";
+  }
+  [[nodiscard]] std::string title() const override {
+    return "Lens: STMaps, OFX parameters and profile";
+  }
+  [[nodiscard]] std::vector<std::string> extensions() const override {
+    return {"exr", "json"};
+  }
+  [[nodiscard]] Result<ExportResult> run(const ExportInput& input,
+                                         const nlohmann::json& settings) const override;
+};
+
+}  // namespace librecam

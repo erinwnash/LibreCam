@@ -4,6 +4,7 @@ add_executable(librecam_tests
   core/cache_test.cpp
   export/exporter_test.cpp
   export/json_csv_test.cpp
+  export/lens_export_test.cpp
   core/graph_test.cpp
   core/nodes_test.cpp
   core/camera_model_test.cpp
