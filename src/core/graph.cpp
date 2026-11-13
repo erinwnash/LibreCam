@@ -319,6 +319,9 @@ Result<Graph> Graph::from_json(const NodeRegistry& registry, const nlohmann::jso
         !n["type"].is_string()) {
       return Error{"A graph node needs string 'id' and 'type'."};
     }
+    if (n.contains("version") && !n["version"].is_number_integer()) {
+      return Error{"A graph node's version must be a whole number."};
+    }
     const NodeType* type = registry.find(n["type"].get<std::string>());
     if (type != nullptr && n.value("version", type->version) > type->version) {
       return Error{"Node '" + n["id"].get<std::string>() + "' was saved by a newer version of '" +

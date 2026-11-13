@@ -4,6 +4,8 @@ add_executable(librecam_tests
   core/cache_test.cpp
   export/dcc_test.cpp
   export/exporter_test.cpp
+  fuzz/loaders_fuzz_test.cpp
+  stress/long_shot_test.cpp
   export/json_csv_test.cpp
   export/lens_export_test.cpp
   core/graph_test.cpp

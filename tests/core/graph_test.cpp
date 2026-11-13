@@ -255,3 +255,13 @@ TEST_CASE("graph: disconnect and remove_node edit the graph", "[graph]") {
   REQUIRE(
       g.connect({.from_node = "a2", .from_port = "out", .to_node = "a1", .to_port = "in"}).ok());
 }
+
+TEST_CASE("graph: a node version that is not a whole number is an error, not a throw", "[graph]") {
+  const NodeRegistry reg = make_registry();
+  json j = chain(reg).to_json();
+  for (const json bad : {json::object(), json::array(), json("one"), json(1.5), json(nullptr)}) {
+    j["nodes"][0]["version"] = bad;
+    Result<Graph> r = Graph::from_json(reg, j);
+    CHECK_FALSE(r.ok());
+  }
+}

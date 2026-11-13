@@ -1,6 +1,8 @@
 #include "librecam/project.hpp"
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <fstream>
 #include <initializer_list>
 #include <sstream>
@@ -104,7 +106,15 @@ Result<Project> parse_project(std::string_view json_text) {
       if (q.size() != 4 || t.size() != 3) {
         return fail("pose needs q=[w,x,y,z] and t=[x,y,z]");
       }
-      const Eigen::Quaterniond quat(q[0], q[1], q[2], q[3]);
+      // Normalise by the largest component first: the norm of components near the double limit
+      // overflows, and a non-unit or non-finite quaternion aborts inside Sophus.
+      const double scale =
+          std::max({std::abs(q[0]), std::abs(q[1]), std::abs(q[2]), std::abs(q[3])});
+      if (!(scale > 0.0) || !std::isfinite(scale) || !std::isfinite(t[0]) || !std::isfinite(t[1]) ||
+          !std::isfinite(t[2])) {
+        return fail("pose rotation must be finite and not zero, and the translation finite");
+      }
+      const Eigen::Quaterniond quat(q[0] / scale, q[1] / scale, q[2] / scale, q[3] / scale);
       p.poses.push_back(FramePose{jp.at("frame").get<int>(),
                                   Sophus::SE3d(quat.normalized(), Vec3(t[0], t[1], t[2]))});
     }

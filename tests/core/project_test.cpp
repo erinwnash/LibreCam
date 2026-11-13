@@ -117,3 +117,19 @@ TEST_CASE("save and load via a file", "[core][project]") {
   REQUIRE_FALSE(missing.ok());
   CHECK_THAT(missing.error().message, ContainsSubstring("open"));
 }
+
+TEST_CASE("project: a pose quaternion that is huge, zero or not finite is refused", "[project]") {
+  const auto with_pose = [](const std::string& q, const std::string& t) {
+    return R"({"schema_version":"1.2","camera":{"image_width":64,"image_height":48,"fx":50,)"
+           R"("fy":50,"cx":32,"cy":24,"source":"estimated"},"poses":[{"frame":0,"q":)" +
+           q + R"(,"t":)" + t + "}]}";
+  };
+  // Components near the double limit overflow the norm; this used to abort inside Sophus.
+  const auto huge = parse_project(with_pose("[1.0,0.0,-1e308,0.0]", "[0,0,0]"));
+  if (huge.ok()) {
+    CHECK(std::abs(huge.value().poses[0].camera_from_world.unit_quaternion().norm() - 1.0) < 1e-12);
+  }
+  CHECK_FALSE(parse_project(with_pose("[0,0,0,0]", "[0,0,0]")).ok());
+  CHECK_FALSE(parse_project(with_pose("[1,0,0,0]", "[1e999,0,0]")).ok());
+  CHECK(parse_project(with_pose("[2,0,0,0]", "[0,0,0]")).ok());  // not unit: normalised
+}
