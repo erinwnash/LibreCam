@@ -112,6 +112,7 @@ if(LIBRECAM_BUILD_GUI)
     app/track_health_test.cpp
     app/tracker_list_test.cpp
     app/tracker_tool_test.cpp
+    app/uncertainty_overlay_test.cpp
     app/undo_test.cpp
     app/view3d_test.cpp
     app/viewer_test.cpp
