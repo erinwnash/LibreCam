@@ -67,6 +67,7 @@ add_library(librecam_core STATIC
   project.cpp
   solve_log.cpp
   nodal.cpp
+  nonrigid.cpp
   object_group.cpp
   path_filter.cpp
   path_edit.cpp
