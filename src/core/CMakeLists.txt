@@ -30,6 +30,11 @@ add_library(librecam_core STATIC
   focal_init.cpp
   global_sfm.cpp
   graph.cpp
+  nodes/proxy.cpp
+  nodes/read.cpp
+  nodes/stabilize.cpp
+  nodes/undistort.cpp
+  nodes/write.cpp
   gravity.cpp
   gauge.cpp
   geometry.cpp
