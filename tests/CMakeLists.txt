@@ -52,6 +52,7 @@ add_executable(librecam_tests
   core/nodal_test.cpp
   core/object_group_test.cpp
   core/path_edit_test.cpp
+  core/photometric_test.cpp
   core/path_filter_test.cpp
   core/path_prior_test.cpp
   core/reference_stills_test.cpp

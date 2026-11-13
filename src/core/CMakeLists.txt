@@ -72,6 +72,7 @@ add_library(librecam_core STATIC
   path_filter.cpp
   path_edit.cpp
   path_prior.cpp
+  photometric.cpp
   reference_stills.cpp
   rig.cpp
   sfm.cpp
@@ -102,3 +103,7 @@ target_compile_definitions(librecam_core PRIVATE LIBRECAM_VERSION="${PROJECT_VER
 # The rig solve differentiates a long chain of matrix products with Ceres jets; unoptimised that is
 # slow enough to dominate the debug test run.
 set_source_files_properties(rig.cpp PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-O2>")
+
+# The photometric refinement evaluates a bicubic image sampler thousands of times per iteration;
+# unoptimised that dominates the debug test run.
+set_source_files_properties(photometric.cpp PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-O2>")
