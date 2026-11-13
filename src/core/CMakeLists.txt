@@ -71,6 +71,7 @@ add_library(librecam_core STATIC
   path_edit.cpp
   path_prior.cpp
   reference_stills.cpp
+  rig.cpp
   sfm.cpp
   surface.cpp
   solve_profile.cpp
@@ -95,3 +96,7 @@ target_link_libraries(librecam_core PRIVATE unofficial::sqlite3::sqlite3 yaml-cp
 target_include_directories(librecam_core PRIVATE ${PICOSHA2_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(librecam_core PUBLIC cxx_std_20)
 target_compile_definitions(librecam_core PRIVATE LIBRECAM_VERSION="${PROJECT_VERSION}")
+
+# The rig solve differentiates a long chain of matrix products with Ceres jets; unoptimised that is
+# slow enough to dominate the debug test run.
+set_source_files_properties(rig.cpp PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-O2>")
