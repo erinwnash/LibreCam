@@ -29,6 +29,7 @@ add_library(librecam_core STATIC
   degenerate.cpp
   focal_init.cpp
   global_sfm.cpp
+  graph.cpp
   gravity.cpp
   gauge.cpp
   geometry.cpp
