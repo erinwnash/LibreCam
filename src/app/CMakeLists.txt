@@ -72,7 +72,8 @@ librecam_app_library(librecam_solve solve solve/solve_actions.cpp solve/progress
 target_link_libraries(librecam_solve PUBLIC librecam::core librecam::jobs librecam::model librecam::panes librecam::props)
 
 # 10C: deviation browser: worst-first list and per-frame, per-tracker deviation curves; rubber-band select outliers; clicking jumps viewer to the offending frame.
-librecam_app_library(librecam_qa qa qa/deviation_browser.cpp)
+# 10F: solve health report: RMS, parallax distribution, depth uncertainty, degenerate warnings with plain-language advice.
+librecam_app_library(librecam_qa qa qa/deviation_browser.cpp qa/health_panel.cpp)
 target_link_libraries(librecam_qa PUBLIC librecam::core librecam::model librecam::solve librecam::tracking librecam::panes librecam::viewer)
 
 # 10D: general curve editor for camera path, focal, distortion, tracker curves: select, drag, smooth, filter, overlay deviation.

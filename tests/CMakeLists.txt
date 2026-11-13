@@ -94,6 +94,7 @@ if(LIBRECAM_BUILD_GUI)
     app/curve_editor_test.cpp
     app/deviation_browser_test.cpp
     app/export_action_test.cpp
+    app/health_panel_test.cpp
     app/job_system_test.cpp
     app/key_edit_test.cpp
     app/overlay_test.cpp
