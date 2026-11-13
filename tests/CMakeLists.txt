@@ -88,6 +88,7 @@ target_compile_definitions(librecam_tests PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT
 # The Qt-free logic of the desktop application (src/app) is tested here without Qt.
 if(LIBRECAM_BUILD_GUI)
   target_sources(librecam_tests PRIVATE
+    app/alignment_tools_test.cpp
     app/autotrack_panel_test.cpp
     app/camera_panel_test.cpp
     app/command_registry_test.cpp

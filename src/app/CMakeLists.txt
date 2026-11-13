@@ -84,7 +84,8 @@ librecam_app_library(librecam_curves curves curves/curve_editor.cpp curves/lens_
 target_link_libraries(librecam_curves PUBLIC librecam::core librecam::model librecam::solve librecam::tracking librecam::panes librecam::viewer librecam::qa)
 
 # 10E: 3D viewport and point cloud: camera path, frustum, points coloured by deviation (uncertainty optional), ground plane, dummies, selection tools synced with the shared selection.
-librecam_app_library(librecam_view3d view3d view3d/view3d.cpp)
+# 10J: alignment and survey UI: ground, origin, scale from points, survey point entry/weights, dummy placement.
+librecam_app_library(librecam_view3d view3d view3d/view3d.cpp view3d/alignment_tools.cpp)
 set_source_files_properties(view3d/view3d.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 target_link_libraries(librecam_view3d PUBLIC librecam::core librecam::model librecam::panes librecam::viewer librecam::qa)
 
