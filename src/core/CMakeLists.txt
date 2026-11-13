@@ -42,6 +42,7 @@ add_library(librecam_core STATIC
   image_source.cpp
   lens_block.cpp
   lens_residual.cpp
+  lens_stage.cpp
   line_constraint.cpp
   lens/brown_conrady.cpp
   lens/anamorphic.cpp

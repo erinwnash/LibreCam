@@ -49,10 +49,15 @@ def camera(frame, frames):
     return centre, r_wc
 
 
-def render(frame, frames, rng, noise):
+def render(frame, frames, rng, noise, k1=0.0):
     centre, r_wc = camera(frame, frames)
     v, u = np.mgrid[0:H, 0:W].astype(float)
-    d_cam = np.stack([(u - 0.5 * (W - 1)) / FOCAL, (v - 0.5 * (H - 1)) / FOCAL, np.ones_like(u)], -1)
+    xd, yd = (u - 0.5 * (W - 1)) / FOCAL, (v - 0.5 * (H - 1)) / FOCAL
+    xu, yu = xd.copy(), yd.copy()
+    for _ in range(20):  # invert x_d = x_u (1 + k1 r_u^2) by fixed point
+        scale = 1.0 + k1 * (xu * xu + yu * yu)
+        xu, yu = xd / scale, yd / scale
+    d_cam = np.stack([xu, yu, np.ones_like(u)], -1)
     d = d_cam @ r_wc.T                                         # world directions
     img = np.zeros((H, W))
     best = np.full((H, W), np.inf)
@@ -75,13 +80,14 @@ def main():
     ap.add_argument("--frames", type=int, default=16)
     ap.add_argument("--noise", type=float, default=0.004)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--k1", type=float, default=0.0, help="radial distortion, Brown-Conrady k1")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(a.seed)
-    truth = {"focal_px": FOCAL, "width": W, "height": H, "frames": []}
+    truth = {"k1": a.k1, "focal_px": FOCAL, "width": W, "height": H, "frames": []}
     for f in range(a.frames):
-        write_png16(out / f"shot.{f + 1:04d}.png", render(f, a.frames, rng, a.noise))
+        write_png16(out / f"shot.{f + 1:04d}.png", render(f, a.frames, rng, a.noise, a.k1))
         c, r = camera(f, a.frames)
         truth["frames"].append({"frame": f + 1, "centre": c.tolist(), "r_world_from_camera": r.tolist()})
     (out / "truth.json").write_text(json.dumps(truth))

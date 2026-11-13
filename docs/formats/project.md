@@ -16,6 +16,7 @@ solved result (camera path and 3D points). The schema is `docs/schema/project.v1
 | `trackers` | no | Editable trackers (version 1): `{id, name, mode, pattern, search, channel, point_group, quality, disabled, samples}`. |
 | `points` | no | Solved 3D points: `{track, xyz}`. |
 | `priors` | no | Named soft Gaussian priors on parameter blocks: `{value, covariance, provenance, confidence}`. |
+| `lens` | no | Lens distortion of the plate (version 1.3): `model`, `version`, `params` in the model's order, `source` (known, estimated, solved). Absent means an ideal plate. A lens fitted from the tracks is stored as `estimated`. |
 | `proxy` | no | How frames become the single-channel images trackers see (version 1.2). Unset means luma. |
 | `provenance` | no | Where results came from (library version, input description). Free-form. |
 
@@ -48,10 +49,9 @@ Each version is listed with what it changed. Rules for moving between them are i
 | 1.0 | S05 (05E) | Adds `trackers` with the frame state machine. Readers migrate a 0.x file by giving it no trackers. |
 | 1.1 | S05 (05I) | Trackers gain `mode` (pattern, marker, corner), `point_group` and `quality`. |
 | 1.2 | S05 (05B) | Adds the project-level `proxy` (colour transform, channel mix, filter). |
+| 1.3 | lens stage | Adds the project-level `lens`. |
 
-Known gap: `docs/schema/project.v1.schema.json` does not yet describe `proxy`. The schema allows
-additional properties, so a 1.2 file validates, but the field is unchecked. Add it to the schema
-when the schema is next touched.
+The schema describes `proxy` (1.2) and `lens` (1.3).
 
 ## Reading and writing
 

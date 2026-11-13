@@ -31,6 +31,17 @@ struct CameraDef {
   nlohmann::json extra = nlohmann::json::object();  ///< Unknown fields, preserved on round trip.
 };
 
+/// The lens the observations were seen through (schema 1.3). Absent means an ideal plate. `params`
+/// follow the model's own order and units (see `LensModel::parameters`); `source` says whether they
+/// were given (kKnown), guessed or fitted from the tracks (kEstimated), or solved in a refine
+/// (kSolved). A fitted lens stays flagged as an estimate.
+struct ProjectLens {
+  std::string model;  ///< Registry id, e.g. "brown_conrady".
+  int version = 1;
+  std::vector<double> params;
+  ParamSource source = ParamSource::kEstimated;
+};
+
 struct FramePose {
   int frame = 0;
   Sophus::SE3d camera_from_world;
@@ -66,11 +77,13 @@ struct Project {
   PriorMap priors;
   /// How frames become the single-channel images the trackers see; unset means the default luma.
   std::optional<ProxySpec> proxy;
+  /// Lens distortion of the plate (schema 1.3); unset means an ideal, undistorted plate.
+  std::optional<ProjectLens> lens;
   nlohmann::json extra = nlohmann::json::object();  ///< Unknown top-level fields.
 };
 
 inline constexpr int kProjectSchemaMajor = 1;
-inline constexpr int kProjectSchemaMinor = 2;
+inline constexpr int kProjectSchemaMinor = 3;
 /// Oldest major this build still reads (and migrates on load).
 inline constexpr int kProjectSchemaOldestMajor = 0;
 

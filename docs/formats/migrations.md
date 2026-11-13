@@ -46,6 +46,7 @@ changing them and the list of what each version changed. The per-format tables a
 | Project | 1.0 | Adds `trackers`. A 0.x file migrates to a project with no trackers. |
 | Project | 1.1 | Tracker `mode`, `point_group`, `quality`. |
 | Project | 1.2 | Project-level `proxy`. |
+| Project | 1.3 | Project-level `lens` (model, version, params, source). A file without it is an ideal plate. |
 | Lens profile | 0.1 | First version. |
 | Calibration profile | 0.1 | First version. |
 | Lens database | 0.1 | First version. |

@@ -160,8 +160,32 @@ Result<Project> parse_project(std::string_view json_text) {
       }
       p.proxy = std::move(proxy.value());
     }
+    if (j.contains("lens")) {
+      const json& jl = j["lens"];
+      if (!jl.is_object() || !jl.contains("model") || !jl["model"].is_string() ||
+          !jl.contains("params") || !jl["params"].is_array()) {
+        return fail("project lens needs a model string and a params array");
+      }
+      ProjectLens lens;
+      lens.model = jl["model"].get<std::string>();
+      const json& version = jl.value("version", json(1));
+      if (!version.is_number_integer()) {
+        return fail("project lens version must be an integer");
+      }
+      lens.version = version.get<int>();
+      for (const json& v : jl["params"]) {
+        if (!v.is_number() || !std::isfinite(v.get<double>())) {
+          return fail("project lens params must be finite numbers");
+        }
+        lens.params.push_back(v.get<double>());
+      }
+      if (!parse_source(jl.value("source", std::string("estimated")), lens.source)) {
+        return fail("project lens source must be known, estimated or solved");
+      }
+      p.lens = std::move(lens);
+    }
     p.extra = take_unknown(j, {"schema_version", "camera", "poses", "tracks", "trackers", "points",
-                               "provenance", "priors", "proxy"});
+                               "provenance", "priors", "proxy", "lens"});
   } catch (const json::exception& e) {
     return fail(std::string("project file is malformed: ") + e.what());
   }
@@ -220,6 +244,12 @@ std::string serialize_project(const Project& p) {
   }
   if (p.proxy) {
     j["proxy"] = p.proxy->to_json();
+  }
+  if (p.lens) {
+    j["lens"] = {{"model", p.lens->model},
+                 {"version", p.lens->version},
+                 {"params", p.lens->params},
+                 {"source", to_string(p.lens->source)}};
   }
   return j.dump(2);
 }

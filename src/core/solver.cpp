@@ -445,6 +445,12 @@ Project apply_solution(const Project& base, const SolveOutput& output) {
   p.camera.cx = k[2];
   p.camera.cy = k[3];
   p.camera.source = ParamSource::kSolved;
+  // A lens fitted in the solve is carried with the project; a given (known) one is left as it was.
+  if (sp.lens.model && sp.lens.model->id() != "identity" &&
+      !(p.lens && p.lens->source == ParamSource::kKnown)) {
+    p.lens = ProjectLens{std::string(sp.lens.model->id()), sp.lens.model->version(),
+                         sp.lens.parameters.values, ParamSource::kEstimated};
+  }
   return p;
 }
 

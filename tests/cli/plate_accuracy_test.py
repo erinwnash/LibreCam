@@ -45,24 +45,50 @@ def quat_to_matrix(q):
                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
-@pytest.fixture(scope="module")
-def solved(tmp_path_factory):
+K1 = -0.15  # the distorted plate
+
+
+def make_solved(tmp_path_factory, k1, *extra):
     folder = tmp_path_factory.mktemp("plate")
     rng = np.random.default_rng(0)
     truth = {"frames": []}
     for f in range(FRAMES):
         render_plate.write_png16(folder / f"shot.{f + 1:04d}.png",
-                                 render_plate.render(f, FRAMES, rng, 0.004))
+                                 render_plate.render(f, FRAMES, rng, 0.004, k1))
         c, r = render_plate.camera(f, FRAMES)
         truth["frames"].append((c, r))
     out = folder / "solved.json"
-    proc = subprocess.run([str(CLI), "run", str(folder), "-o", str(out)], capture_output=True, text=True)
+    proc = subprocess.run([str(CLI), "run", str(folder), "-o", str(out), *extra],
+                          capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr[-800:]
     return json.loads(out.read_text()), truth
 
 
+@pytest.fixture(scope="module")
+def solved(tmp_path_factory):
+    return make_solved(tmp_path_factory, 0.0)
+
+
+@pytest.fixture(scope="module")
+def solved_distorted(tmp_path_factory):
+    return make_solved(tmp_path_factory, K1)
+
+
 def test_camera_path_and_focal_against_truth(solved):
     project, truth = solved
+    assert "lens" not in project, "a lens was invented for an undistorted plate"
+    check_against_truth(project, truth, centre_max=0.05, rotation_max=1.0, focal_max=10.0)
+
+
+def test_a_distorted_plate_recovers_the_lens_and_the_camera(solved_distorted):
+    project, truth = solved_distorted
+    lens = project["lens"]
+    assert lens["source"] == "estimated"
+    assert abs(lens["params"][0] - K1) < 0.02
+    check_against_truth(project, truth, centre_max=0.02, rotation_max=0.5, focal_max=3.0)
+
+
+def check_against_truth(project, truth, centre_max, rotation_max, focal_max):
     poses = sorted(project["poses"], key=lambda p: p["frame"])
     assert len(poses) == FRAMES
     est_c, est_r = [], []
@@ -93,6 +119,6 @@ def test_camera_path_and_focal_against_truth(solved):
               "rotation_max_deg": float(max(rot_err)), "focal_px": focal,
               "focal_error_pct": 100 * abs(focal - render_plate.FOCAL) / render_plate.FOCAL}
     print("ACCURACY", json.dumps(report))
-    assert report["centre_rmse_over_path"] < 0.05
-    assert report["rotation_max_deg"] < 1.0
-    assert report["focal_error_pct"] < 10.0
+    assert report["centre_rmse_over_path"] < centre_max
+    assert report["rotation_max_deg"] < rotation_max
+    assert report["focal_error_pct"] < focal_max

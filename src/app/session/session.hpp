@@ -48,6 +48,7 @@ struct SolveReport {
   int points = 0;
   double rms_px = 0.0;
   std::vector<std::string> notes;
+  std::string lens = "none";  ///< "none" or the fitted model's candidate name; an estimate.
 };
 
 class Session {
@@ -75,7 +76,10 @@ class Session {
   [[nodiscard]] Result<TrackSummary> track(const track::AutotrackSettings& settings, unsigned seed,
                                            const Progress& progress);
   /// Solve camera and points from the tracks alone. Bad tracks are reported, never removed.
-  [[nodiscard]] Result<SolveReport> solve(const PipelineOptions& options = {});
+  /// With `fit_lens` the distortion is estimated after the initial solve and kept only when it
+  /// earns its place (see lens_stage.hpp); it is stored on the project as an estimate.
+  [[nodiscard]] Result<SolveReport> solve(const PipelineOptions& options = {},
+                                          bool fit_lens = true);
 
   /// A manual tracker starting at (x, y) on `frame`; the next track() follows it through the
   /// sequence. Returns its id, or an error outside the frame or without a sequence.

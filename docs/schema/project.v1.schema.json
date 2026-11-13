@@ -137,6 +137,22 @@
         }
       }
     },
+    "lens": {
+      "type": "object",
+      "description": "Lens distortion of the plate (version 1.3). Absent means an ideal, undistorted plate. A fitted lens is an estimate, not a measurement.",
+      "required": ["model", "params"],
+      "properties": {
+        "model": {"type": "string", "description": "Lens model registry id, e.g. brown_conrady."},
+        "version": {"type": "integer", "default": 1},
+        "params": {"type": "array", "items": {"type": "number"}, "description": "In the model's own order and units."},
+        "source": {"enum": ["known", "estimated", "solved"], "default": "estimated"}
+      }
+    },
+    "proxy": {
+      "type": "object",
+      "description": "How frames become the single-channel images trackers see (version 1.2). Unset means luma.",
+      "additionalProperties": true
+    },
     "priors": {
       "type": "object",
       "description": "Named soft Gaussian priors on parameter blocks. Information of a source is confidence * inverse(covariance).",

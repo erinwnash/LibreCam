@@ -23,6 +23,8 @@
 // Options of run only:
 //   --loss, --loss-scale, --max-iterations, --threads   as for solve (loss defaults to cauchy)
 //   --fix-intrinsics       hold fx, fy, cx, cy at the project values
+//   --no-lens              do not fit lens distortion after the initial solve (default: fitted
+//                          from the tracks and kept only if it earns its place; an estimate)
 //   --remove-bad           remove the tracks judged bad and solve again; off by default, because
 //                          which tracks to drop is the user's choice (see the guided review in the
 //                          UI)
@@ -47,6 +49,7 @@
 
 #include "librecam/bad_tracks.hpp"
 #include "librecam/image_source.hpp"
+#include "librecam/lens_stage.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/problem.hpp"
 #include "librecam/project.hpp"
@@ -85,7 +88,7 @@ int usage(const std::string& message) {
                "         [--search-interval N] [--image-scale N] [--pattern PX] [--search PX]\n"
                "         [--seed N] [--focal-px F]\n"
                "       run only: [--loss none|huber|cauchy|tukey] [--loss-scale PX]\n"
-               "         [--max-iterations N] [--threads N] [--remove-bad] [--fix-intrinsics]\n";
+               "         [--max-iterations N] [--threads N] [--remove-bad] [--fix-intrinsics] [--no-lens]\n";
   return kExitUsage;
 }
 
@@ -105,6 +108,7 @@ struct TrackArgs {
   int max_iterations = 100;
   int threads = 1;
   bool remove_bad = false;
+  bool fit_lens = true;
   bool fix_intrinsics = false;
 };
 
@@ -188,6 +192,8 @@ bool parse_args(const std::vector<std::string>& argv, bool solve, TrackArgs& a,
       ok = integer(a.threads);
     } else if (solve && arg == "--fix-intrinsics") {
       a.fix_intrinsics = true;
+    } else if (solve && arg == "--no-lens") {
+      a.fit_lens = false;
     } else if (solve && arg == "--remove-bad") {
       a.remove_bad = true;
     } else if (!arg.empty() && arg[0] == '-') {
@@ -450,9 +456,34 @@ int run_track_command(const std::vector<std::string>& argv, bool solve) {
               {"points", health.points},
               {"notes", health.notes}});
     librecam::Project out = std::move(started.value().project);
+    std::string lens_note = "none";
+    double final_rms = health.rms_px;
+    if (args.fit_lens) {
+      auto fitted = librecam::calibrate_lens(out);
+      if (fitted.ok() && fitted.value().applied) {
+        out = std::move(fitted.value().project);
+        lens_note = fitted.value().chosen;
+        final_rms = fitted.value().rms_px;
+      }
+      json candidates = json::array();
+      if (fitted.ok()) {
+        for (const librecam::CandidateScore& c : fitted.value().scores) {
+          candidates.push_back({{"name", c.name},
+                                {"rss_px2", c.rss_px2},
+                                {"criterion", c.criterion},
+                                {"min_significance", c.min_significance},
+                                {"accepted", c.accepted}});
+        }
+      }
+      progress({{"event", "lens"},
+                {"model", lens_note},
+                {"rms_px", final_rms},
+                {"candidates", candidates}});
+    }
     out.provenance["solve"] = {{"librecam_version", std::string(librecam::version())},
                                {"initialised", true},
-                               {"rms_px", health.rms_px},
+                               {"lens", lens_note},
+                               {"rms_px", final_rms},
                                {"registered_frames", health.registered_frames},
                                {"notes", health.notes}};
     return save(out);

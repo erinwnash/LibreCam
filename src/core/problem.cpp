@@ -2,6 +2,10 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
+#include <utility>
+
+#include "librecam/lens_model.hpp"
 
 namespace librecam {
 
@@ -80,6 +84,25 @@ Result<SolveProblem> build_problem(const Project& project) {
 
   sp.intrinsics = ParamBlock::from_intrinsics(
       Intrinsics{project.camera.fx, project.camera.fy, project.camera.cx, project.camera.cy});
+  if (project.lens) {
+    auto made = make_lens_model(project.lens->model, project.lens->version);
+    if (!made.ok()) {
+      return fail("project lens: " + made.error().message);
+    }
+    std::shared_ptr<const LensModel> model(std::move(made.value()));
+    if (static_cast<int>(project.lens->params.size()) != model->parameter_count()) {
+      return fail("project lens " + project.lens->model + " takes " +
+                  std::to_string(model->parameter_count()) + " parameters, the file has " +
+                  std::to_string(project.lens->params.size()));
+    }
+    sp.lens = make_lens_block(model);
+    sp.lens.parameters.values = project.lens->params;
+    if (project.lens->source == ParamSource::kKnown) {
+      for (int i = 0; i < sp.lens.parameter_count(); ++i) {
+        sp.lens.fix(i);
+      }
+    }
+  }
   sp.stats.observation_count = static_cast<int>(sp.observations.size());
   sp.stats.track_count = static_cast<int>(tracks.size());
   sp.stats.min_track_length = min_len;

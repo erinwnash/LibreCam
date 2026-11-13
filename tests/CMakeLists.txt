@@ -30,6 +30,7 @@ add_executable(librecam_tests
   core/metadata_test.cpp
   core/nonrigid_test.cpp
   core/lens_bundle_test.cpp
+  core/lens_stage_test.cpp
   core/lens_fisheye_test.cpp
   core/lens_inverse_test.cpp
   core/lens_model_test.cpp

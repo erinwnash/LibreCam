@@ -6,6 +6,7 @@
 #include <set>
 #include <utility>
 
+#include "librecam/lens_stage.hpp"
 #include "librecam/tracker.hpp"
 
 namespace librecam {
@@ -144,7 +145,7 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   return TrackSummary{static_cast<int>(project_.tracks.size()), report.discarded_short};
 }
 
-Result<SolveReport> Session::solve(const PipelineOptions& options) {
+Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens) {
   if (!source_) {
     return no_sequence();
   }
@@ -160,6 +161,20 @@ Result<SolveReport> Session::solve(const PipelineOptions& options) {
                      health.notes};
   project_ = std::move(solved.value().project);
   health_ = solved.value().health;
+  if (fit_lens) {
+    auto lens = calibrate_lens(project_);
+    if (!lens.ok()) {
+      report.notes.push_back("lens fit skipped: " + lens.error().message);
+    } else if (lens.value().applied) {
+      report.rms_px = lens.value().rms_px;
+      project_ = std::move(lens.value().project);
+      report.lens = lens.value().chosen;
+      report.notes.push_back("lens distortion estimated (" + lens.value().chosen +
+                             "); it is a fit from the tracks, not a measurement");
+    } else {
+      report.notes.push_back("no lens distortion needed to explain the tracks");
+    }
+  }
   return report;
 }
 
