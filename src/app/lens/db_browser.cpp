@@ -103,7 +103,7 @@ fs::path unique_path(const fs::path& directory, const std::string& stem, const s
   fs::path candidate = directory / (stem + ext);
   for (int n = 2; fs::exists(candidate); ++n) {
     std::string name = stem;
-    name += "-";
+    name += '-';
     name += std::to_string(n);
     name += ext;
     candidate = directory / name;
