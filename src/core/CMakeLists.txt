@@ -4,6 +4,12 @@ find_package(Eigen3 CONFIG REQUIRED)
 find_package(Sophus CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Ceres CONFIG REQUIRED)
+# Ceres lists a bare `gflags` target; static vcpkg gflags only defines gflags::gflags_static, so the
+# linker would otherwise be handed -lgflags.
+if(NOT TARGET gflags AND TARGET gflags::gflags_static)
+  add_library(gflags INTERFACE IMPORTED GLOBAL)
+  target_link_libraries(gflags INTERFACE gflags::gflags_static)
+endif()
 find_path(PICOSHA2_INCLUDE_DIR picosha2.h REQUIRED)
 find_package(OpenImageIO CONFIG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
