@@ -36,6 +36,7 @@ endif()
 add_subdirectory(src/core)
 add_subdirectory(src/calib)
 add_subdirectory(src/track)
+add_subdirectory(src/export)
 add_subdirectory(src/cli)
 add_subdirectory(src/validate)
 

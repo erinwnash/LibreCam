@@ -2,6 +2,7 @@ find_package(Catch2 3 CONFIG REQUIRED)
 
 add_executable(librecam_tests
   core/cache_test.cpp
+  export/exporter_test.cpp
   core/graph_test.cpp
   core/nodes_test.cpp
   core/camera_model_test.cpp
@@ -82,7 +83,7 @@ add_executable(librecam_tests
   gpu/scheduler_test.cpp
 )
 target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
-target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam::gpu librecam_validate_lib Catch2::Catch2WithMain)
+target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam::exporters librecam::gpu librecam_validate_lib Catch2::Catch2WithMain)
 target_link_directories(librecam_tests PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)
 
 target_compile_definitions(librecam_tests PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
