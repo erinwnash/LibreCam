@@ -79,7 +79,8 @@ target_link_libraries(librecam_qa PUBLIC librecam::core librecam::model librecam
 
 # 10D: general curve editor for camera path, focal, distortion, tracker curves: select, drag, smooth, filter, overlay deviation.
 # 10H: focal and distortion curves over time: zoom and distortion curves with edit, filter and lock for zoom shots.
-librecam_app_library(librecam_curves curves curves/curve_editor.cpp curves/lens_curves.cpp)
+# 10I: postfilter strengths with deviation readout, edit-then-restore-consistency actions, stabilising points.
+librecam_app_library(librecam_curves curves curves/curve_editor.cpp curves/lens_curves.cpp curves/path_tools.cpp)
 target_link_libraries(librecam_curves PUBLIC librecam::core librecam::model librecam::solve librecam::tracking librecam::panes librecam::viewer librecam::qa)
 
 # 10E: 3D viewport and point cloud: camera path, frustum, points coloured by deviation (uncertainty optional), ground plane, dummies, selection tools synced with the shared selection.

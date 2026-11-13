@@ -100,6 +100,7 @@ if(LIBRECAM_BUILD_GUI)
     app/lens_curves_test.cpp
     app/overlay_test.cpp
     app/pane_manager_test.cpp
+    app/path_tools_test.cpp
     app/pattern_viewer_test.cpp
     app/playback_test.cpp
     app/project_actions_test.cpp
