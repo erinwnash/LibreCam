@@ -12,3 +12,8 @@ target_include_directories(librecam_calib PUBLIC
 target_link_libraries(librecam_calib PUBLIC librecam::core)
 target_link_libraries(librecam_calib PRIVATE opencv_core opencv_imgproc opencv_calib3d opencv_objdetect)
 target_compile_features(librecam_calib PUBLIC cxx_std_20)
+
+# A plumbing check over a folder of real checkerboard images: detection and calibration, printed as JSON.
+find_package(OpenImageIO CONFIG REQUIRED)
+add_executable(librecam-grid-check grid_check.cpp)
+target_link_libraries(librecam-grid-check PRIVATE librecam::calib OpenImageIO::OpenImageIO)
