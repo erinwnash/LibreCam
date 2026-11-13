@@ -53,3 +53,31 @@ vcpkg DLLs it needs.
 ## Gates
 Gates use the Release build: `cmake --preset windows-release`, build `librecam-validate` and
 `librecam`, then `python tools/gate/run_s00_gate.py` and `python tools/gate/run_s01_gate.py`.
+
+## New contributor: from clone to green tests
+
+What you do, and how long it takes. The time that decides is the first configure, because vcpkg
+builds every dependency from source.
+
+| Step | Time on a desktop CPU |
+|---|---|
+| Install the toolchain and clone vcpkg (above) | 5 to 10 minutes |
+| First `cmake --preset linux-debug` (builds Ceres, OpenImageIO, OpenColorIO, OpenCV from source) | **about 30 minutes**, measured by the project on its Linux machine |
+| First `cmake --build --preset linux-debug` (the application and the tests) | 10 to 40 minutes, depending on cores |
+| `ctest --preset linux-debug` (the default set, in Debug) | several minutes |
+
+So a clean first build is **not** under 30 minutes unless you start from a vcpkg binary cache. To
+get under 30 minutes:
+
+1. Use a shared binary cache: set `VCPKG_BINARY_SOURCES` to a folder or server that holds the
+   packages from an earlier build with the same compiler, triplet and `vcpkg.json`. The first person
+   to build fills it; everyone after restores in a few minutes.
+2. Build only what you work on: `cmake --build --preset linux-debug --target librecam_tests` builds
+   the tests, `--target librecam_core` only the library.
+3. Run only your area's tests: `ctest --preset linux-debug -R your_area`.
+
+If you build in Release for the gates, that is a separate build tree and a second configure and
+build.
+
+Sanity check that the build works: `ctest --preset linux-debug -R graph` runs in a second and fails
+with a clear message if a dependency is missing.
