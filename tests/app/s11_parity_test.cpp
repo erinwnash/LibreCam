@@ -7,6 +7,7 @@
 // Catch2 after the Ceres headers: both define CHECK, and the last include wins.
 #include <Eigen/Geometry>
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <filesystem>
@@ -39,7 +40,7 @@ Intrinsics truth() {
 std::shared_ptr<const LensModel> brown() {
   auto made = make_lens_model("brown_conrady");
   REQUIRE(made.ok());
-  return std::shared_ptr<const LensModel>(std::move(made.value()));
+  return {std::move(made.value())};
 }
 
 std::vector<double> lens_params(const LensModel& m) {
@@ -216,11 +217,12 @@ TEST_CASE("s11_parity: a graph-driven proxy equals the proxy made straight from 
     };
     w.add(src);
     Graph g(w);
-    char name[32];
-    std::snprintf(name, sizeof name, "plate.%04d.exr", f);
+    std::array<char, 32> name{};
+    std::snprintf(name.data(), name.size(), "plate.%04d.exr", f);
     REQUIRE(g.add_node({.id = "m", .type = "mem", .params = {}}).ok());
     REQUIRE(
-        g.add_node({.id = "w", .type = "write", .params = {{"path", (dir / name).string()}}}).ok());
+        g.add_node({.id = "w", .type = "write", .params = {{"path", (dir / name.data()).string()}}})
+            .ok());
     REQUIRE(
         g.connect({.from_node = "m", .from_port = "out", .to_node = "w", .to_port = "in"}).ok());
     REQUIRE(g.evaluate("w").ok());
@@ -249,9 +251,9 @@ TEST_CASE("s11_parity: a graph-driven proxy equals the proxy made straight from 
   const auto maker = ProxyMaker::create(proxy);
   REQUIRE(maker.ok());
   for (int f = 1; f <= 3; ++f) {
-    char name[32];
-    std::snprintf(name, sizeof name, "plate.%04d.exr", f);
-    const auto frame = read_image_file(dir / name);
+    std::array<char, 32> name{};
+    std::snprintf(name.data(), name.size(), "plate.%04d.exr", f);
+    const auto frame = read_image_file(dir / name.data());
     REQUIRE(frame.ok());
     const ProxyImage expected = maker.value().make(frame.value());
     const auto got = bridge.proxy_for_frame(f);
