@@ -12,6 +12,9 @@ namespace librecam {
 
 namespace {
 
+// Appended to any label whose covariance was guessed rather than taken from the solver.
+constexpr const char* kEstimatedTag = " (estimated)";
+
 std::string format_double(double val, int precision = 2) {
   std::ostringstream ss;
   ss << std::fixed << std::setprecision(precision) << val;
@@ -217,8 +220,10 @@ void PointUncertaintyOverlay2D::load_from_project(const Project& project,
 
     // 3D covariance matrix
     Eigen::Matrix3d cov_3d = Eigen::Matrix3d::Identity() * 0.01;
+    bool estimated = true;
     if (cov != nullptr && pt_idx < cov->points.size()) {
       cov_3d = cov->points[pt_idx];
+      estimated = false;
     } else {
       // Parallax-based physical depth uncertainty estimate
       const double depth = p_cam.z();
@@ -234,7 +239,10 @@ void PointUncertaintyOverlay2D::load_from_project(const Project& project,
     // 2D image pixel covariance: J * Sigma_3D * J^T
     Eigen::Matrix2d cov_2d = j_world * cov_3d * j_world.transpose();
 
-    // Floor variance to 0.25 px^2 for visibility
+    // Floor variance to 0.25 px^2 for visibility; a floored value is no longer the solver's.
+    if (cov_2d(0, 0) < 0.25 || cov_2d(1, 1) < 0.25) {
+      estimated = true;
+    }
     cov_2d(0, 0) = std::max(cov_2d(0, 0), 0.25);
     cov_2d(1, 1) = std::max(cov_2d(1, 1), 0.25);
 
@@ -243,6 +251,7 @@ void PointUncertaintyOverlay2D::load_from_project(const Project& project,
     item.position =
         LibreCam::Point2{.x = fx * p_cam.x() * inv_z + cx, .y = fy * p_cam.y() * inv_z + cy};
     item.covariance = cov_2d;
+    item.estimated = estimated;
     items_.push_back(std::move(item));
   }
 }
@@ -300,6 +309,9 @@ void PointUncertaintyOverlay2D::draw(const LibreCam::OverlayContext&,
     } else {
       label.text = "Pt #" + std::to_string(item.track_id) + " uncert (" + format_scale(scale_) +
                    "σ): ±" + format_double(a, 2) + " px";
+    }
+    if (item.estimated) {
+      label.text += kEstimatedTag;
     }
     out.push_back(std::move(label));
   }
@@ -402,6 +414,7 @@ void CameraUncertaintyOverlay2D::load_from_project(const Project& project, int f
   const std::size_t n_obs = project.tracks.size();
   const double sigma_cam_px = 1.5 / std::sqrt(std::max<double>(1.0, static_cast<double>(n_obs)));
   item.covariance = Eigen::Matrix2d::Identity() * (sigma_cam_px * sigma_cam_px);
+  item.estimated = true;  // No solver covariance feeds the camera overlays.
   items_.push_back(std::move(item));
 }
 
@@ -463,6 +476,9 @@ void CameraUncertaintyOverlay2D::draw(const LibreCam::OverlayContext&,
     } else {
       label.text = "Camera #" + std::to_string(item.frame) + " pose uncert (" +
                    format_scale(scale_) + "σ): ±" + format_double(a, 2) + " px";
+    }
+    if (item.estimated) {
+      label.text += kEstimatedTag;
     }
     out.push_back(std::move(label));
   }
@@ -530,6 +546,7 @@ void PointUncertaintyOverlay3D::load_from_project(const Project& project,
     } else {
       // Approximate physical baseline covariance
       item.covariance = Eigen::Matrix3d::Identity() * 0.0025;
+      item.estimated = true;
     }
 
     items_.push_back(std::move(item));
@@ -573,6 +590,9 @@ std::vector<Annotation3D> PointUncertaintyOverlay3D::labels() const {
       ann.text = "Pt #" + std::to_string(item.track_id) + " uncert (" + format_scale(scale_) +
                  "σ): ±" + format_double(radius, 3) + " m";
     }
+    if (item.estimated) {
+      ann.text += kEstimatedTag;
+    }
     out.push_back(std::move(ann));
   }
 
@@ -609,6 +629,7 @@ void CameraUncertaintyOverlay3D::load_from_project(const Project& project) {
 
     // Default physical camera pose position covariance (e.g. 2 cm std dev)
     item.position_covariance = Eigen::Matrix3d::Identity() * (0.02 * 0.02);
+    item.estimated = true;
     items_.push_back(std::move(item));
   }
 }
@@ -650,6 +671,9 @@ std::vector<Annotation3D> CameraUncertaintyOverlay3D::labels() const {
     } else {
       ann.text = "Camera #" + std::to_string(item.frame) + " uncert (" + format_scale(scale_) +
                  "σ): ±" + format_double(radius, 3) + " m";
+    }
+    if (item.estimated) {
+      ann.text += kEstimatedTag;
     }
     out.push_back(std::move(ann));
   }

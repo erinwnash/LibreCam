@@ -26,6 +26,7 @@ struct PointUncertainty2D {
   LibreCam::Point2 position;                                 ///< Center in image pixels.
   Eigen::Matrix2d covariance = Eigen::Matrix2d::Identity();  ///< 2x2 covariance in pixels^2.
   std::string label;                                         ///< Optional custom label.
+  bool estimated = false;  ///< Guessed, not from the solver; labelled "estimated".
 };
 
 /// 2D uncertainty entity for camera pose in image space.
@@ -35,6 +36,7 @@ struct CameraUncertainty2D {
   Eigen::Matrix2d covariance =
       Eigen::Matrix2d::Identity();  ///< Projected camera pointing/position covariance in pixels^2.
   std::string label;
+  bool estimated = false;  ///< Guessed, not from the solver; labelled "estimated".
 };
 
 /// 3D uncertainty entity for a landmark point in world space.
@@ -44,6 +46,7 @@ struct PointUncertainty3D {
   Vec3 position = Vec3::Zero();                              ///< 3D position in world units.
   Eigen::Matrix3d covariance = Eigen::Matrix3d::Identity();  ///< 3x3 covariance in world units^2.
   std::string label;
+  bool estimated = false;  ///< Guessed, not from the solver; labelled "estimated".
 };
 
 /// 3D uncertainty entity for a camera in world space.
@@ -53,6 +56,7 @@ struct CameraUncertainty3D {
   Eigen::Matrix3d position_covariance =
       Eigen::Matrix3d::Identity();  ///< 3x3 position covariance in world units^2.
   std::string label;
+  bool estimated = false;  ///< Guessed, not from the solver; labelled "estimated".
 };
 
 /// 3D label/annotation.

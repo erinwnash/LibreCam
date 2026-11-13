@@ -423,3 +423,63 @@ TEST_CASE("uncertainty_overlay: UncertaintyOverlayManager coordinates 2D and 3D 
   CHECK_THAT(manager.point_overlay_3d().scale(), WithinAbs(2.5, 1e-4));
   CHECK_THAT(manager.camera_overlay_3d().scale(), WithinAbs(2.5, 1e-4));
 }
+
+// ===========================================================================
+// Guessed values are carried as estimated and shown as such
+// ===========================================================================
+
+TEST_CASE("uncertainty_overlay: guessed covariances are flagged and labelled estimated",
+          "[uncertainty_overlay]") {
+  const Project project = make_test_project();
+
+  // Solver covariance supplied: points are measured; the camera has no covariance source.
+  CovarianceResult cov;
+  cov.points.resize(2);
+  cov.points[0] = Eigen::Matrix3d::Identity() * 0.01;
+  cov.points[1] = Eigen::Matrix3d::Identity() * 0.04;
+
+  PointUncertaintyOverlay3D measured_3d(project, &cov, 1.0);
+  PointUncertaintyOverlay3D guessed_3d(project, nullptr, 1.0);
+  REQUIRE(measured_3d.items().size() == 2);
+  REQUIRE(guessed_3d.items().size() == 2);
+  CHECK_FALSE(measured_3d.items()[0].estimated);
+  CHECK(guessed_3d.items()[0].estimated);
+
+  measured_3d.set_visible(true);
+  guessed_3d.set_visible(true);
+  CHECK(measured_3d.labels()[0].text.find("estimated") == std::string::npos);
+  CHECK(guessed_3d.labels()[0].text.find("estimated") != std::string::npos);
+
+  CameraUncertaintyOverlay3D cam_3d(project);
+  REQUIRE_FALSE(cam_3d.items().empty());
+  CHECK(cam_3d.items()[0].estimated);
+  cam_3d.set_visible(true);
+  CHECK(cam_3d.labels()[0].text.find("estimated") != std::string::npos);
+
+  const LibreCam::OverlayContext ctx{};
+  const auto texts = [&](const LibreCam::Overlay& o) {
+    std::vector<LibreCam::DrawCommand> cmds;
+    o.draw(ctx, cmds);
+    std::string all;
+    for (const auto& c : cmds) {
+      all += c.text + "\n";
+    }
+    return all;
+  };
+
+  PointUncertaintyOverlay2D guessed_2d(project, nullptr, 1, 1.0);
+  CameraUncertaintyOverlay2D cam_2d(project, 1, 1.0);
+  REQUIRE_FALSE(guessed_2d.items().empty());
+  REQUIRE_FALSE(cam_2d.items().empty());
+  CHECK(guessed_2d.items()[0].estimated);
+  CHECK(cam_2d.items()[0].estimated);
+  guessed_2d.setVisible(true);
+  cam_2d.setVisible(true);
+  CHECK(texts(guessed_2d).find("estimated") != std::string::npos);
+  CHECK(texts(cam_2d).find("estimated") != std::string::npos);
+
+  PointUncertaintyOverlay2D measured_2d(project, &cov, 1, 1.0);
+  measured_2d.setVisible(true);
+  CHECK_FALSE(measured_2d.items()[0].estimated);
+  CHECK(texts(measured_2d).find("estimated") == std::string::npos);
+}
