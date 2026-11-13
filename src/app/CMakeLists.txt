@@ -90,6 +90,9 @@ librecam_app_library(librecam_view3d view3d view3d/view3d.cpp view3d/alignment_t
 set_source_files_properties(view3d/view3d.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 target_link_libraries(librecam_view3d PUBLIC librecam::core librecam::model librecam::panes librecam::viewer librecam::qa)
 
+# 11C: node graph editor model: create, connect, select, copy/paste, inspect, previews, undo, layout save.
+librecam_app_library(librecam_graph graph graph/graph_editor.cpp)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp

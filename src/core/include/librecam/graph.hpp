@@ -44,6 +44,8 @@ class NodeRegistry {
   /// False when a type of that name is already registered.
   bool add(NodeType type);
   [[nodiscard]] const NodeType* find(const std::string& name) const;
+  /// Registered type names, alphabetical.
+  [[nodiscard]] std::vector<std::string> names() const;
 
  private:
   std::map<std::string, NodeType> types_;
@@ -81,6 +83,10 @@ class Graph {
   /// Fails on unknown nodes or ports, a port type mismatch, an input that is already fed, or an
   /// edge that would close a cycle (the graph is left unchanged).
   [[nodiscard]] Status connect(const GraphEdge& edge);
+  /// Drops the edge feeding input `to_port` of `to_node`.
+  [[nodiscard]] Status disconnect(const std::string& to_node, const std::string& to_port);
+  /// Drops a node and every edge that touches it.
+  [[nodiscard]] Status remove_node(const std::string& node_id);
   [[nodiscard]] Status set_params(const std::string& node_id, nlohmann::json params);
 
   [[nodiscard]] const std::vector<GraphNode>& nodes() const {

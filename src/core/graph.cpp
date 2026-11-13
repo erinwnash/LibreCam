@@ -37,6 +37,15 @@ const NodeType* NodeRegistry::find(const std::string& name) const {
   return it == types_.end() ? nullptr : &it->second;
 }
 
+std::vector<std::string> NodeRegistry::names() const {
+  std::vector<std::string> out;
+  out.reserve(types_.size());
+  for (const auto& entry : types_) {
+    out.push_back(entry.first);
+  }
+  return out;
+}
+
 Graph::Graph(const NodeRegistry& registry) : registry_(&registry) {}
 
 const GraphNode* Graph::find_node(const std::string& id) const {
@@ -115,6 +124,27 @@ Status Graph::connect(const GraphEdge& edge) {
     return Error{"Connecting '" + from->id + "' to '" + to->id + "' would make a cycle."};
   }
   edges_.push_back(edge);
+  return ok_status();
+}
+
+Status Graph::disconnect(const std::string& to_node, const std::string& to_port) {
+  const auto it = std::ranges::find_if(
+      edges_, [&](const GraphEdge& e) { return e.to_node == to_node && e.to_port == to_port; });
+  if (it == edges_.end()) {
+    return Error{"Input '" + to_port + "' of '" + to_node + "' is not connected."};
+  }
+  edges_.erase(it);
+  return ok_status();
+}
+
+Status Graph::remove_node(const std::string& node_id) {
+  const auto it = std::ranges::find_if(nodes_, [&](const GraphNode& n) { return n.id == node_id; });
+  if (it == nodes_.end()) {
+    return Error{"Unknown node '" + node_id + "'."};
+  }
+  nodes_.erase(it);
+  std::erase_if(edges_,
+                [&](const GraphEdge& e) { return e.from_node == node_id || e.to_node == node_id; });
   return ok_status();
 }
 

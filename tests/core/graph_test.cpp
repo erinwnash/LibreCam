@@ -235,3 +235,23 @@ TEST_CASE("graph: from_json rejects bad input", "[graph]") {
 
   CHECK_FALSE(Graph::from_json(reg, json::array()).ok());
 }
+
+TEST_CASE("graph: disconnect and remove_node edit the graph", "[graph]") {
+  const NodeRegistry reg = make_registry();
+  Graph g = chain(reg);
+  CHECK_FALSE(g.disconnect("a2", "nope").ok());
+  REQUIRE(g.disconnect("a2", "in").ok());
+  CHECK(g.edges().size() == 1);
+  CHECK_FALSE(g.evaluate("a2").ok());  // unfed again
+  REQUIRE(
+      g.connect({.from_node = "a1", .from_port = "out", .to_node = "a2", .to_port = "in"}).ok());
+
+  REQUIRE(g.remove_node("a1").ok());
+  CHECK(g.nodes().size() == 2);
+  CHECK(g.edges().empty());  // both edges touched a1
+  CHECK_FALSE(g.remove_node("a1").ok());
+  // The id can be used again and the cycle check forgets the removed node.
+  REQUIRE(g.add_node({.id = "a1", .type = "add", .params = {}}).ok());
+  REQUIRE(
+      g.connect({.from_node = "a2", .from_port = "out", .to_node = "a1", .to_port = "in"}).ok());
+}
