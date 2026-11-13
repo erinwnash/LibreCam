@@ -101,6 +101,7 @@ if(LIBRECAM_BUILD_GUI)
     app/graph_editor_test.cpp
     app/health_panel_test.cpp
     app/tracking_bridge_test.cpp
+    app/wizard_test.cpp
     app/job_system_test.cpp
     app/key_edit_test.cpp
     app/lens_panel_test.cpp
