@@ -2,6 +2,7 @@ find_package(Catch2 3 CONFIG REQUIRED)
 
 add_executable(librecam_tests
   core/cache_test.cpp
+  export/dcc_test.cpp
   export/exporter_test.cpp
   export/json_csv_test.cpp
   export/lens_export_test.cpp

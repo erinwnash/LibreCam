@@ -1,0 +1,70 @@
+#pragma once
+
+// Importer scripts for three 3D packages (chunk 12F): the solved camera, its lens setup where the
+// package supports one, and the solved points. Each exporter writes one script that the user runs
+// inside the package.
+//
+// The scripts are generated from documented scripting interfaces and have NOT been run inside
+// the packages: every report says target_verified = false until someone does. What is tested
+// here is the maths (a point seen through the exported camera lands on the pixel the solve says),
+// and that the Python scripts compile.
+//
+// The camera is baked per frame: position, and rotation as Euler angles in the order the package
+// uses, with angles unwrapped between frames so interpolation never takes the long way round. The
+// world is turned to the package's up axis; the camera is turned to look down -z with +y up
+// (`convention` "cg" of librecam/export/basic.hpp). Focal length in mm needs a sensor width, so
+// the filmback's state is carried into the report: an estimated sensor gives a focal length that
+// is only as good as the guess.
+//
+// A lens distortion model is recorded in the script as data (a comment and, where the package
+// allows, a custom property); none of the three renders it natively, so use the STMaps from the
+// lens exporter to undistort the plate.
+//
+// Settings: "frames": [first, last]; "scale": multiply positions (default 1).
+
+#include <Eigen/Core>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "librecam/export/exporter.hpp"
+
+namespace librecam {
+
+enum class DccApp : std::uint8_t { kBlender, kMaya, kHoudini };
+
+[[nodiscard]] const char* to_string(DccApp app);
+
+struct DccFrame {
+  int frame = 0;
+  Eigen::Vector3d position = Eigen::Vector3d::Zero();
+  Eigen::Vector3d rotation_deg = Eigen::Vector3d::Zero();  ///< In the package's order, see below.
+};
+
+struct DccCamera {
+  DccApp app = DccApp::kBlender;
+  int width = 0;
+  int height = 0;
+  double focal_mm = 0.0;
+  double sensor_width_mm = 0.0;
+  double sensor_height_mm = 0.0;
+  /// Where the optical axis meets the image, as an offset from the centre in pixels (+x right,
+  /// +y down). Blender takes it as lens shift; the other two scripts leave it out and say so.
+  double principal_offset_x_px = 0.0;
+  double principal_offset_y_px = 0.0;
+  std::vector<DccFrame> frames;
+  std::vector<std::pair<int, Eigen::Vector3d>> points;  ///< Track id, position in package axes.
+};
+
+/// The rotation order the package's Euler angles use, as for `euler_degrees`: R = Ra*Rb*Rc.
+[[nodiscard]] const char* dcc_rotation_order(DccApp app);
+/// Maps a world point of the solve to the package's world axes (a proper rotation).
+[[nodiscard]] Eigen::Matrix3d dcc_world_from_native(DccApp app);
+
+[[nodiscard]] Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
+                                                const nlohmann::json& settings);
+
+/// Adds "blender", "maya" and "houdini".
+[[nodiscard]] Status register_dcc_exporters(ExporterRegistry& registry);
+
+}  // namespace librecam

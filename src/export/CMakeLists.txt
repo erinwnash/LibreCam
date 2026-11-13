@@ -1,8 +1,12 @@
 add_library(librecam_export STATIC
+  blender.cpp
   chan.cpp
+  dcc.cpp
   exporter.cpp
+  houdini.cpp
   json_csv.cpp
   lens_export.cpp
+  maya.cpp
 )
 add_library(librecam::exporters ALIAS librecam_export)
 

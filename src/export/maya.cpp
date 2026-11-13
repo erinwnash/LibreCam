@@ -1,0 +1,53 @@
+#include <array>
+
+#include "camera_io.hpp"
+#include "dcc_emit.hpp"
+
+namespace librecam {
+
+namespace {
+
+constexpr double kMmPerInch = 25.4;
+
+}  // namespace
+
+std::string emit_maya(const DccCamera& cam, const std::string& header,
+                      const std::string& lens_note) {
+  using camera_io::num;
+  std::string t;
+  t += "// Camera and tracked points from LibreCam, for Maya. Run it in the Script Editor (MEL).\n";
+  t += "// Positions are in scene units; the world is Y up. Rotations are degrees, rotate order "
+       "xyz.\n";
+  t += "//\n" + header + "//\n";
+  t += "// " + lens_note + "\n\n";
+  t += "{\n";
+  t += "string $cam[] = `camera -name \"LibreCam\" -focalLength " + num(cam.focal_mm) +
+       " -horizontalFilmAperture " + num(cam.sensor_width_mm / kMmPerInch) +
+       " -verticalFilmAperture " + num(cam.sensor_height_mm / kMmPerInch) + "`;\n";
+  t += "string $shape[] = `listRelatives -shapes $cam[0]`;\n";
+  t += "setAttr ($shape[0] + \".filmFit\") 1;\n";
+  t += "setAttr ($cam[0] + \".rotateOrder\") 0;\n";
+  t += "setAttr \"defaultResolution.width\" " + std::to_string(cam.width) + ";\n";
+  t += "setAttr \"defaultResolution.height\" " + std::to_string(cam.height) + ";\n";
+  t += "setAttr \"defaultResolution.deviceAspectRatio\" " +
+       num(static_cast<double>(cam.width) / cam.height) + ";\n";
+  constexpr std::array<const char*, 6> kNames = {"translateX", "translateY", "translateZ",
+                                                 "rotateX",    "rotateY",    "rotateZ"};
+  for (const DccFrame& f : cam.frames) {
+    for (int i = 0; i < 6; ++i) {
+      const double v = i < 3 ? f.position[i] : f.rotation_deg[i - 3];
+      t += "setKeyframe -time " + std::to_string(f.frame) + " -attribute \"" +
+           kNames[static_cast<std::size_t>(i)] + "\" -value " + num(v) + " $cam[0];\n";
+    }
+  }
+  t += "playbackOptions -minTime " + std::to_string(cam.frames.front().frame) + " -maxTime " +
+       std::to_string(cam.frames.back().frame) + ";\n";
+  for (const auto& [id, p] : cam.points) {
+    t += "spaceLocator -name \"track_" + std::to_string(id) + "\" -position " + num(p[0]) + " " +
+         num(p[1]) + " " + num(p[2]) + ";\n";
+  }
+  t += "}\n";
+  return t;
+}
+
+}  // namespace librecam

@@ -1,0 +1,255 @@
+#include "librecam/export/dcc.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <set>
+
+#include "camera_io.hpp"
+#include "dcc_emit.hpp"
+
+namespace librecam {
+
+namespace {
+
+constexpr double kFullTurn = 360.0;
+constexpr double kHalfTurn = 180.0;
+constexpr double kCentreTolerancePx = 1e-6;
+
+const char* target_of(DccApp app) {
+  switch (app) {
+    case DccApp::kBlender:
+      return "Blender Python API";
+    case DccApp::kMaya:
+      return "Maya MEL";
+    case DccApp::kHoudini:
+      return "Houdini Python API";
+  }
+  return "";
+}
+
+const char* file_of(DccApp app) {
+  switch (app) {
+    case DccApp::kBlender:
+      return "import_camera_blender.py";
+    case DccApp::kMaya:
+      return "import_camera_maya.mel";
+    case DccApp::kHoudini:
+      return "import_camera_houdini.py";
+  }
+  return "";
+}
+
+std::string lens_note_of(const ExportInput& input) {
+  if (!input.lens) {
+    return "No lens model: the camera is an ideal pinhole.";
+  }
+  std::string note = "Lens model " + std::string(input.lens->id()) + " version " +
+                     std::to_string(input.lens->version()) + " (";
+  for (int i = 0; i < input.lens->parameter_count(); ++i) {
+    const auto idx = static_cast<std::size_t>(i);
+    note += (i == 0 ? "" : ", ") + std::string(input.lens->parameter_meta(i).name) + "=" +
+            camera_io::num(idx < input.lens_params.size() ? input.lens_params[idx] : 0.0);
+  }
+  note +=
+      "). The package does not render this distortion; undistort the plate with the STMaps "
+      "from the lens exporter.";
+  return note;
+}
+
+class DccExporter final : public Exporter {
+ public:
+  explicit DccExporter(DccApp app) : app_(app) {}
+
+  [[nodiscard]] std::string id() const override {
+    return to_string(app_);
+  }
+  [[nodiscard]] std::string title() const override {
+    return std::string("Import script for ") + to_string(app_);
+  }
+  [[nodiscard]] std::vector<std::string> extensions() const override {
+    return {app_ == DccApp::kMaya ? "mel" : "py"};
+  }
+  [[nodiscard]] Result<ExportResult> run(const ExportInput& input,
+                                         const nlohmann::json& settings) const override {
+    auto cam = bake_dcc_camera(input, app_, settings);
+    if (!cam.ok()) {
+      return Error{cam.error().message};
+    }
+    ExportResult result;
+    result.report.target = target_of(app_);
+    result.report.target_verified = false;
+    result.report.warnings.emplace_back(
+        "This script has not been run inside the application; check the camera against the plate "
+        "before relying on it.");
+    const bool centred = std::abs(cam.value().principal_offset_x_px) < kCentreTolerancePx &&
+                         std::abs(cam.value().principal_offset_y_px) < kCentreTolerancePx;
+    if (!centred && app_ != DccApp::kBlender) {
+      result.report.warnings.emplace_back(
+          "The principal point is off centre, and this script does not apply it: the camera is "
+          "centred, so tracked points drift towards the edges.");
+    }
+
+    ExportReport report = make_report(input, id());
+    report.target = result.report.target;
+    report.target_verified = false;
+    report.warnings.insert(report.warnings.end(), result.report.warnings.begin(),
+                           result.report.warnings.end());
+    const std::string prefix = app_ == DccApp::kMaya ? "// " : "# ";
+    const std::string header = report.as_comment_block(prefix);
+    const std::string note = lens_note_of(input);
+    std::string text;
+    switch (app_) {
+      case DccApp::kBlender:
+        text = emit_blender(cam.value(), header, note);
+        break;
+      case DccApp::kMaya:
+        text = emit_maya(cam.value(), header, note);
+        break;
+      case DccApp::kHoudini:
+        text = emit_houdini(cam.value(), header, note);
+        break;
+    }
+    result.files.push_back(ExportFile{.name = file_of(app_), .bytes = std::move(text)});
+    return result;
+  }
+
+ private:
+  DccApp app_;
+};
+
+}  // namespace
+
+const char* to_string(DccApp app) {
+  switch (app) {
+    case DccApp::kBlender:
+      return "blender";
+    case DccApp::kMaya:
+      return "maya";
+    case DccApp::kHoudini:
+      return "houdini";
+  }
+  return "unknown";
+}
+
+const char* dcc_rotation_order(DccApp app) {
+  // Blender's "XYZ" Euler and the "xyz" rotate order of the other two all apply X first, which as
+  // a product of rotations is Rz * Ry * Rx.
+  (void)app;
+  return "ZYX";
+}
+
+Eigen::Matrix3d dcc_world_from_native(DccApp app) {
+  Eigen::Matrix3d m;
+  if (app == DccApp::kBlender) {  // Z up: (x, y, z) -> (x, z, -y)
+    m << 1, 0, 0, 0, 0, 1, 0, -1, 0;
+  } else {  // Y up, camera space as in GL: (x, y, z) -> (x, -y, -z)
+    m << 1, 0, 0, 0, -1, 0, 0, 0, -1;
+  }
+  return m;
+}
+
+Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
+                                  const nlohmann::json& settings) {
+  const Project& p = *input.project;
+  auto s = camera_io::parse_settings(settings, /*default_cg=*/true);
+  if (!s.ok()) {
+    return Error{s.error().message};
+  }
+  double scale = 1.0;
+  if (settings.is_object() && settings.contains("scale")) {
+    if (!settings["scale"].is_number() || !(settings["scale"].get<double>() > 0.0) ||
+        !std::isfinite(settings["scale"].get<double>())) {
+      return Error{"The scale must be a positive number."};
+    }
+    scale = settings["scale"].get<double>();
+  }
+  if (p.camera.image_width <= 0 || p.camera.image_height <= 0 || !(p.camera.fx > 0.0) ||
+      !(p.camera.fy > 0.0)) {
+    return Error{"The camera has no usable image size and focal length."};
+  }
+  if (!(input.filmback.width_mm() > 0.0)) {
+    return Error{"The sensor width is needed to give the focal length in millimetres."};
+  }
+  auto poses = camera_io::selected_poses(p, s.value());
+  if (!poses.ok()) {
+    return Error{poses.error().message};
+  }
+
+  DccCamera cam;
+  cam.app = app;
+  cam.width = p.camera.image_width;
+  cam.height = p.camera.image_height;
+  cam.sensor_width_mm = input.filmback.width_mm();
+  cam.focal_mm = p.camera.fx * cam.sensor_width_mm / cam.width;
+  // Both focal lengths stay exact for non-square pixels: the sensor height absorbs the ratio.
+  cam.sensor_height_mm = cam.focal_mm * cam.height / p.camera.fy;
+  cam.principal_offset_x_px = p.camera.cx - cam.width / 2.0;
+  cam.principal_offset_y_px = p.camera.cy - cam.height / 2.0;
+
+  const Eigen::Matrix3d world = dcc_world_from_native(app);
+  const std::string order = dcc_rotation_order(app);
+  for (const FramePose& fp : poses.value()) {
+    const Eigen::Vector3d pos = camera_io::position(fp.camera_from_world);
+    const Eigen::Matrix3d r = world * camera_io::orientation(fp.camera_from_world, /*cg=*/true);
+    auto angles = euler_degrees(r, order);
+    if (!angles.ok()) {
+      return Error{angles.error().message};
+    }
+    DccFrame f{
+        .frame = fp.frame, .position = scale * (world * pos), .rotation_deg = angles.value()};
+    if (!cam.frames.empty()) {
+      // Two sets of angles give the same rotation; take the one nearest the previous frame, with
+      // each angle unwrapped so interpolation takes the short way.
+      const Eigen::Vector3d& prev = cam.frames.back().rotation_deg;
+      const Eigen::Vector3d first = angles.value();
+      const Eigen::Vector3d second(first[0] + kHalfTurn,
+                                   (first[1] >= 0.0 ? kHalfTurn : -kHalfTurn) - first[1],
+                                   first[2] + kHalfTurn);
+      const auto unwrapped = [&](Eigen::Vector3d v) {
+        for (int a = 0; a < 3; ++a) {
+          while (v[a] - prev[a] > kHalfTurn) {
+            v[a] -= kFullTurn;
+          }
+          while (v[a] - prev[a] < -kHalfTurn) {
+            v[a] += kFullTurn;
+          }
+        }
+        return v;
+      };
+      const Eigen::Vector3d u1 = unwrapped(first);
+      const Eigen::Vector3d u2 = unwrapped(second);
+      f.rotation_deg = (u1 - prev).norm() <= (u2 - prev).norm() ? u1 : u2;
+    }
+    cam.frames.push_back(f);
+  }
+
+  const std::set<int> wanted(input.tracker_ids.begin(), input.tracker_ids.end());
+  for (const int id : wanted) {
+    if (std::ranges::none_of(p.points, [&](const PointEntry& e) { return e.track_id == id; })) {
+      return Error{"Tracker " + std::to_string(id) + " has no solved 3D point to export."};
+    }
+  }
+  for (const PointEntry& e : p.points) {
+    if (wanted.empty() || wanted.contains(e.track_id)) {
+      cam.points.emplace_back(e.track_id, scale * (world * e.position));
+    }
+  }
+  return cam;
+}
+
+Status register_dcc_exporters(ExporterRegistry& registry) {
+  for (const DccApp app : {DccApp::kBlender, DccApp::kMaya, DccApp::kHoudini}) {
+    if (registry.find(to_string(app)) != nullptr) {
+      return Error{"The script exporters are already registered."};
+    }
+  }
+  for (const DccApp app : {DccApp::kBlender, DccApp::kMaya, DccApp::kHoudini}) {
+    if (const Status s = registry.add(std::make_unique<DccExporter>(app)); !s.ok()) {
+      return s;
+    }
+  }
+  return ok_status();
+}
+
+}  // namespace librecam
