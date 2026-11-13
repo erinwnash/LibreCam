@@ -1,5 +1,7 @@
 add_library(librecam_export STATIC
+  chan.cpp
   exporter.cpp
+  json_csv.cpp
 )
 add_library(librecam::exporters ALIAS librecam_export)
 
