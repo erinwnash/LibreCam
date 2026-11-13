@@ -97,6 +97,7 @@ if(LIBRECAM_BUILD_GUI)
     app/health_panel_test.cpp
     app/job_system_test.cpp
     app/key_edit_test.cpp
+    app/lens_curves_test.cpp
     app/overlay_test.cpp
     app/pane_manager_test.cpp
     app/pattern_viewer_test.cpp
