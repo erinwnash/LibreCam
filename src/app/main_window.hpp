@@ -31,10 +31,16 @@ class PlateView : public QWidget {
   void setImage(const QImage& image);
   void setMarkers(std::vector<librecam::Marker> markers);
 
+ signals:
+  /// A click on the plate, in image pixels.
+  void clicked(double x, double y);
+
  protected:
   void paintEvent(QPaintEvent* event) override;
+  void mousePressEvent(QMouseEvent* event) override;
 
  private:
+  QRectF imageRect() const;
   QImage m_image;
   std::vector<librecam::Marker> m_markers;
 };
@@ -53,6 +59,10 @@ class MainWindow : public QMainWindow {
   void trackAndSolve();
   void trackOnly();
   void solveOnly();
+  void showLastFrame() {
+    m_slider->setValue(m_slider->maximum());
+    showFrame(m_slider->maximum());
+  }
   [[nodiscard]] const librecam::Session& session() const {
     return m_session;
   }

@@ -4,6 +4,7 @@
 #include <QFileDialog>
 #include <QMenuBar>
 #include <QMetaObject>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QStatusBar>
 #include <QThread>
@@ -31,6 +32,27 @@ void PlateView::setMarkers(std::vector<librecam::Marker> markers) {
   update();
 }
 
+QRectF PlateView::imageRect() const {
+  const double scale = std::min(static_cast<double>(width()) / m_image.width(),
+                                static_cast<double>(height()) / m_image.height());
+  const double w = m_image.width() * scale;
+  const double h = m_image.height() * scale;
+  return {(width() - w) / 2.0, (height() - h) / 2.0, w, h};
+}
+
+void PlateView::mousePressEvent(QMouseEvent* event) {
+  if (m_image.isNull() || event->button() != Qt::LeftButton) {
+    return;
+  }
+  const QRectF target = imageRect();
+  const QPointF p = event->position();
+  if (!target.contains(p)) {
+    return;
+  }
+  const double scale = target.width() / m_image.width();
+  emit clicked((p.x() - target.left()) / scale - 0.5, (p.y() - target.top()) / scale - 0.5);
+}
+
 void PlateView::paintEvent(QPaintEvent* /*event*/) {
   QPainter painter(this);
   painter.fillRect(rect(), QColor(24, 24, 28));
@@ -39,11 +61,8 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawText(rect(), Qt::AlignCenter, tr("File > Open Sequence..."));
     return;
   }
-  const double scale = std::min(static_cast<double>(width()) / m_image.width(),
-                                static_cast<double>(height()) / m_image.height());
-  const double w = m_image.width() * scale;
-  const double h = m_image.height() * scale;
-  const QRectF target((width() - w) / 2.0, (height() - h) / 2.0, w, h);
+  const QRectF target = imageRect();
+  const double scale = target.width() / m_image.width();
   painter.drawImage(target, m_image);
   painter.setRenderHint(QPainter::Antialiasing);
   for (const librecam::Marker& m : m_markers) {
@@ -90,6 +109,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     a->setEnabled(false);
   }
 
+  connect(m_view, &PlateView::clicked, this, [this](double x, double y) {
+    if (m_busy || !m_session.has_sequence()) {
+      return;
+    }
+    const auto added = m_session.add_tracker(m_slider->value(), x, y);
+    m_statusLabel->setText(added.ok() ? tr("tracker %1 placed; Track (T) follows it").arg(added.value())
+                                      : QString::fromStdString(added.error().message));
+    showFrame(m_slider->value());
+  });
   connect(m_slider, &QSlider::valueChanged, this, [this](int f) { showFrame(f); });
   connect(this, &MainWindow::progressed, this, [this](const QString& stage, double fraction) {
     m_progress->setValue(static_cast<int>(fraction * 1000.0));

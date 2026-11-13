@@ -140,3 +140,28 @@ TEST_CASE("session: save and reload keeps the tracks", "[session]") {
   REQUIRE(other.load(scratch.path / "p.json").ok());
   CHECK(other.project().tracks.size() == before);
 }
+
+TEST_CASE("session: a manual tracker is followed by the next track", "[session]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  CHECK_FALSE(session.add_tracker(1, 10, 10).ok());  // no sequence yet
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK_FALSE(session.add_tracker(99, 10, 10).ok());
+  CHECK_FALSE(session.add_tracker(1, -1, 10).ok());
+  CHECK_FALSE(session.add_tracker(1, 10, kH).ok());
+  const auto first = session.add_tracker(1, 100, 75);
+  const auto second = session.add_tracker(1, 60, 50);
+  REQUIRE(first.ok());
+  REQUIRE(second.ok());
+  CHECK(first.value() != second.value());
+  CHECK(session.markers_at(1).size() == 2);  // visible before any tracking
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  bool followed = false;
+  for (const auto& t : session.project().tracks) {
+    if (t.id == first.value()) {
+      followed = t.observations.size() >= 4;
+    }
+  }
+  CHECK(followed);
+}

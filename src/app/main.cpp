@@ -7,6 +7,7 @@
 //   librecam_gui <sequence>               open a sequence
 //   librecam_gui <sequence> --auto        open, track and solve, print the outcome, exit
 //                                         (exit 0 on success, 1 otherwise; works offscreen)
+//   --screenshot FILE                     with --auto, save the window to FILE (last frame)
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -22,6 +23,8 @@ int main(int argc, char* argv[]) {
   parser.addPositionalArgument("sequence", "Image sequence to open.");
   QCommandLineOption autoOpt("auto", "Track and solve, print the outcome and exit.");
   parser.addOption(autoOpt);
+  QCommandLineOption shotOpt("screenshot", "Save the window to this PNG after --auto.", "file");
+  parser.addOption(shotOpt);
   parser.process(app);
 
   LibreCam::MainWindow window;
@@ -36,7 +39,11 @@ int main(int argc, char* argv[]) {
   }
   if (parser.isSet(autoOpt)) {
     QObject::connect(&window, &LibreCam::MainWindow::stepFinished, &app,
-                     [&app](bool ok, const QString& message) {
+                     [&app, &window, &parser, shotOpt](bool ok, const QString& message) {
+                       if (ok && parser.isSet(shotOpt)) {
+                         window.showLastFrame();
+                         window.grab().save(parser.value(shotOpt));
+                       }
                        std::cout << (ok ? "ok: " : "failed: ") << message.toStdString() << "\n";
                        app.exit(ok ? 0 : 1);
                      });

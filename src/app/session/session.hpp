@@ -66,6 +66,10 @@ class Session {
   /// Solve camera and points from the tracks alone. Bad tracks are reported, never removed.
   [[nodiscard]] Result<SolveReport> solve(const PipelineOptions& options = {});
 
+  /// A manual tracker starting at (x, y) on `frame`; the next track() follows it through the
+  /// sequence. Returns its id, or an error outside the frame or without a sequence.
+  [[nodiscard]] Result<int> add_tracker(int frame, double x, double y);
+
   /// Where each track sits on `frame`, for the viewer.
   [[nodiscard]] std::vector<Marker> markers_at(int frame) const;
 

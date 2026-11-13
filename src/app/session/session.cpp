@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -159,6 +160,31 @@ Result<SolveReport> Session::solve(const PipelineOptions& options) {
   return report;
 }
 
+Result<int> Session::add_tracker(int frame, double x, double y) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (!source_->has_frame(frame)) {
+    return Error{"frame " + std::to_string(frame) + " is not in the sequence"};
+  }
+  if (x < 0.0 || y < 0.0 || x >= project_.camera.image_width || y >= project_.camera.image_height) {
+    return Error{"the point is outside the image"};
+  }
+  int id = 1;
+  for (const Tracker& t : project_.trackers) {
+    id = std::max(id, t.id + 1);
+  }
+  for (const Track& t : project_.tracks) {
+    id = std::max(id, t.id + 1);
+  }
+  Tracker tracker;
+  tracker.id = id;
+  tracker.name = "manual " + std::to_string(id);
+  tracker.set_start(frame, Vec2(x, y));
+  project_.trackers.push_back(std::move(tracker));
+  return id;
+}
+
 std::vector<Marker> Session::markers_at(int frame) const {
   std::set<int> with_point;
   for (const PointEntry& point : project_.points) {
@@ -171,6 +197,15 @@ std::vector<Marker> Session::markers_at(int frame) const {
         out.push_back(Marker{track.id, o.uv.x(), o.uv.y(), with_point.contains(track.id)});
         break;
       }
+    }
+  }
+  // A tracker placed by hand shows from the moment it exists, before any tracking.
+  for (const Tracker& tracker : project_.trackers) {
+    const bool shown = std::any_of(out.begin(), out.end(),
+                                   [&](const Marker& m) { return m.track_id == tracker.id; });
+    const auto sample = shown ? std::nullopt : tracker.sample(frame);
+    if (sample.has_value()) {
+      out.push_back(Marker{tracker.id, sample->position.x(), sample->position.y(), false});
     }
   }
   return out;
