@@ -14,3 +14,8 @@ find_package(nanobind CONFIG REQUIRED)
 nanobind_add_module(librecam_python module.cpp)
 target_link_libraries(librecam_python PRIVATE librecam::core)
 set_target_properties(librecam_python PROPERTIES OUTPUT_NAME librecam)
+
+# Type stubs travel with the module; tools/api/command_parity.py checks them against module.cpp.
+add_custom_command(TARGET librecam_python POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          ${CMAKE_CURRENT_SOURCE_DIR}/librecam.pyi $<TARGET_FILE_DIR:librecam_python>/librecam.pyi)

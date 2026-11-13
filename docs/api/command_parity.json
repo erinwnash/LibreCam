@@ -1,0 +1,180 @@
+{
+  "schema_version": "0.1",
+  "commands": {
+    "file.new": {
+      "python": null
+    },
+    "file.open": {
+      "python": null
+    },
+    "file.save": {
+      "python": null
+    },
+    "file.save_as": {
+      "python": null
+    },
+    "file.quit": {
+      "python": null
+    },
+    "edit.undo": {
+      "python": null
+    },
+    "edit.redo": {
+      "python": null
+    },
+    "edit.cut": {
+      "python": null
+    },
+    "edit.copy": {
+      "python": null
+    },
+    "edit.paste": {
+      "python": null
+    },
+    "mode.manual_tracking": {
+      "python": null
+    },
+    "mode.lens_distortion_edit": {
+      "python": null
+    },
+    "mode.auto_tracking": {
+      "python": null
+    },
+    "playback.toggle_play": {
+      "python": null
+    },
+    "playback.step_prev_frame": {
+      "python": null
+    },
+    "playback.step_next_frame": {
+      "python": null
+    },
+    "playback.step_back_grid": {
+      "python": null
+    },
+    "playback.step_forward_grid": {
+      "python": null
+    },
+    "playback.first_frame": {
+      "python": null
+    },
+    "playback.last_frame": {
+      "python": null
+    },
+    "track.forward": {
+      "python": null
+    },
+    "track.backward": {
+      "python": null
+    },
+    "track.step_forward": {
+      "python": null
+    },
+    "track.step_backward": {
+      "python": null
+    },
+    "track.select_prev_point": {
+      "python": null
+    },
+    "track.select_next_point": {
+      "python": null
+    },
+    "track.clear_user_keys": {
+      "python": null
+    },
+    "viewer.center_marker": {
+      "python": null
+    },
+    "viewer.mark_obsolete": {
+      "python": null
+    },
+    "viewer.remove_user_key": {
+      "python": null
+    },
+    "viewer.merge_curves": {
+      "python": null
+    },
+    "timeline.prev_key": {
+      "python": null
+    },
+    "timeline.next_key": {
+      "python": null
+    },
+    "timeline.reset_view": {
+      "python": null
+    },
+    "timeline.hide_selected": {
+      "python": null
+    },
+    "timeline.show_all": {
+      "python": null
+    },
+    "timeline.delete_segments": {
+      "python": null
+    },
+    "timeline.clear_keys": {
+      "python": null
+    },
+    "timeline.trim": {
+      "python": null
+    },
+    "timeline.merge": {
+      "python": null
+    },
+    "calc.solve": {
+      "python": "solve",
+      "note": "bundle adjustment; the GUI also runs staged initialisation first"
+    },
+    "calc.refine": {
+      "python": null
+    },
+    "calc.initial_path": {
+      "python": null
+    },
+    "calc.bad_points": {
+      "python": null
+    },
+    "panel.viewer": {
+      "python": null
+    },
+    "panel.timeline": {
+      "python": null
+    },
+    "panel.properties": {
+      "python": null
+    },
+    "panel.tracker_list": {
+      "python": null
+    },
+    "panel.deviation_browser": {
+      "python": null
+    },
+    "panel.point_cloud": {
+      "python": null
+    },
+    "panel.script_console": {
+      "python": null
+    },
+    "view.reset_view": {
+      "python": null
+    },
+    "view.zoom_in": {
+      "python": null
+    },
+    "view.zoom_out": {
+      "python": null
+    },
+    "tool.tracker": {
+      "python": null
+    },
+    "tool.lens_edit": {
+      "python": null
+    },
+    "tool.autotrack": {
+      "python": null
+    },
+    "tool.measure": {
+      "python": null
+    }
+  }
+}
