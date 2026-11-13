@@ -95,7 +95,8 @@ target_link_libraries(librecam_view3d PUBLIC librecam::core librecam::model libr
 librecam_app_library(librecam_graph graph graph/graph_editor.cpp graph/tracking_bridge.cpp)
 
 # 11E: lens calibration UI model: virtual grid with nuisance transforms, centre and main distortion handles, straight lines, grid detection, live residual.
-librecam_app_library(librecam_lens lens lens/lens_panel.cpp lens/grid_tool.cpp)
+# 11F: lens and sensor database browser: search, apply as prior, save own profile, export for submission.
+librecam_app_library(librecam_lens lens lens/lens_panel.cpp lens/grid_tool.cpp lens/db_browser.cpp)
 target_link_libraries(librecam_lens PUBLIC librecam::core librecam::calib)
 
 add_executable(librecam_gui
