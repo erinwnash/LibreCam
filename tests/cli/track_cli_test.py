@@ -169,12 +169,23 @@ def test_run_removes_the_bad_tracks_only_when_asked(plate, tmp_path):
     assert project["provenance"]["clean"]["removed_tracks"] == final["removed_tracks"]
 
 
-def test_run_without_a_camera_path_saves_the_tracks_and_says_why(plate, tmp_path):
-    out = tmp_path / "tracked.json"
+def test_run_without_a_camera_path_initialises_from_the_tracks(plate, tmp_path):
+    out = tmp_path / "solved.json"
     proc = run("run", plate, "-o", out)
-    assert proc.returncode == 3
-    assert any(e["event"] == "error" and "camera path" in e["message"] for e in events(proc))
-    assert len(json.loads(out.read_text())["tracks"]) >= 20
+    assert proc.returncode == 0, proc.stderr[-800:]
+    solved = [e for e in events(proc) if e["event"] == "solved"][-1]
+    assert solved["registered_frames"] == FRAMES
+    assert solved["rms_px"] < 1.5
+    project = json.loads(out.read_text())
+    assert len(project["poses"]) == FRAMES
+    assert project["provenance"]["solve"]["initialised"] is True
+    # Against the known camera: the path is recovered up to a similarity, so compare the shape of
+    # the motion (direction of travel), not absolute scale or origin.
+    cams = np.array([-np.array(p["t"]) for p in sorted(project["poses"], key=lambda p: p["frame"])])
+    travel = cams[-1] - cams[0]
+    truth = centre(FRAMES - 1) - centre(0)
+    cos = abs(travel @ truth) / (np.linalg.norm(travel) * np.linalg.norm(truth))
+    assert cos > 0.95
 
 
 def test_usage_and_input_errors(plate, tmp_path):

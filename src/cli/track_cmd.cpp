@@ -47,6 +47,7 @@
 
 #include "librecam/bad_tracks.hpp"
 #include "librecam/image_source.hpp"
+#include "librecam/pipeline.hpp"
 #include "librecam/problem.hpp"
 #include "librecam/project.hpp"
 #include "librecam/solve_log.hpp"
@@ -428,11 +429,33 @@ int run_track_command(const std::vector<std::string>& argv, bool solve) {
     poses[pose.frame] = &pose;
   }
   if (poses.empty()) {
-    const int saved = save(project);
-    return saved != kExitOk ? saved
-                            : input_error(
-                                  "tracked, but not solved: the project has no initial camera path "
-                                  "(solving a plate from nothing arrives in a later release)");
+    // No camera path to start from: initialise from the tracks alone (two-view start, incremental
+    // or global solve, self-calibration), then refine. Bad tracks stay unless --remove-bad.
+    librecam::PipelineOptions pipeline;
+    pipeline.remove_bad_tracks = args.remove_bad;
+    progress({{"event", "initialising"}, {"tracks", project.tracks.size()}});
+    auto started = librecam::solve_pipeline(project, pipeline);
+    if (!started.ok()) {
+      const int saved = save(project);
+      progress({{"event", "error"}, {"message", started.error().message}});
+      std::cerr << "error: tracked, but not solved: " << started.error().message << "\n";
+      return saved != kExitOk ? saved : kExitSolver;
+    }
+    const librecam::HealthReport& health = started.value().health;
+    progress({{"event", "solved"},
+              {"status", "converged"},
+              {"rms_px", health.rms_px},
+              {"registered_frames", health.registered_frames},
+              {"frames", health.frames},
+              {"points", health.points},
+              {"notes", health.notes}});
+    librecam::Project out = std::move(started.value().project);
+    out.provenance["solve"] = {{"librecam_version", std::string(librecam::version())},
+                               {"initialised", true},
+                               {"rms_px", health.rms_px},
+                               {"registered_frames", health.registered_frames},
+                               {"notes", health.notes}};
+    return save(out);
   }
   // Points for tracks that have none, and no track without a pose on each of its frames.
   std::set<int> have_point;
