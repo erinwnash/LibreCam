@@ -102,6 +102,7 @@ if(LIBRECAM_BUILD_GUI)
     app/tracking_bridge_test.cpp
     app/job_system_test.cpp
     app/key_edit_test.cpp
+    app/lens_panel_test.cpp
     app/lens_curves_test.cpp
     app/overlay_test.cpp
     app/pane_manager_test.cpp
@@ -127,7 +128,7 @@ if(LIBRECAM_BUILD_GUI)
     app/workspaces_test.cpp
   )
   target_link_libraries(librecam_tests PRIVATE
-    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands librecam::project librecam::camera librecam::solve librecam::qa librecam::curves librecam::view3d librecam::graph)
+    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands librecam::project librecam::camera librecam::solve librecam::qa librecam::curves librecam::view3d librecam::graph librecam::lens)
 endif()
 
 include(Catch)

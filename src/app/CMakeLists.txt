@@ -94,6 +94,10 @@ target_link_libraries(librecam_view3d PUBLIC librecam::core librecam::model libr
 # 11D: tracking reads a chosen graph output; graph changes prompt before dropping track results.
 librecam_app_library(librecam_graph graph graph/graph_editor.cpp graph/tracking_bridge.cpp)
 
+# 11E: lens calibration UI model: virtual grid with nuisance transforms, centre and main distortion handles, straight lines, grid detection, live residual.
+librecam_app_library(librecam_lens lens lens/lens_panel.cpp lens/grid_tool.cpp)
+target_link_libraries(librecam_lens PUBLIC librecam::core librecam::calib)
+
 add_executable(librecam_gui
   main.cpp
   main_window.cpp
