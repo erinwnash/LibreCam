@@ -40,7 +40,8 @@ librecam_app_library(librecam_overlays overlays viewer/overlay_registry.cpp)
 librecam_app_library(librecam_model model model/selection.cpp model/undo.cpp)
 
 # 08J: Python panel, overlay and tool host; script editor.
-librecam_app_library(librecam_python_host python_host python/panel_host.cpp)
+# 11I: node plugins register graph nodes with parameter schemas and image ops, errors contained.
+librecam_app_library(librecam_python_host python_host python/panel_host.cpp python/node_plugins.cpp)
 
 # 08K: properties panel framework.
 librecam_app_library(librecam_props props props/properties_panel.cpp)
