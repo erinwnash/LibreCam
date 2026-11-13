@@ -1,25 +1,88 @@
 #pragma once
 
+#include <QImage>
 #include <QLabel>
 #include <QMainWindow>
+#include <QProgressBar>
+#include <QSlider>
+#include <QString>
+#include <atomic>
 #include <librecam/version.hpp>
+#include <memory>
+#include <vector>
+
+#include "session/session.hpp"
+
+class QAction;
 
 // Main window of the LibreCam desktop application (Qt6 Widgets).
 //
-// This window performs no long core work: heavy operations go through job system added in S08C
-// (`docs/plan/S08/08C_job-system.md`), so nothing here blocks the UI thread on a core API call.
-// The only core access is `librecam::version()`, a constant-time string used once at construction.
+// Open an image sequence, scrub it, track it, solve it, and see the tracks drawn on the plate. The
+// work is done by librecam::Session (Qt-free, tested headless); this window only shows it. Track and
+// solve run on a worker thread and never block the UI thread; the session is read only while idle.
 namespace LibreCam {
+
+// The plate with the track markers over it, fitted to the widget.
+class PlateView : public QWidget {
+  Q_OBJECT
+
+ public:
+  explicit PlateView(QWidget* parent = nullptr);
+  void setImage(const QImage& image);
+  void setMarkers(std::vector<librecam::Marker> markers);
+
+ protected:
+  void paintEvent(QPaintEvent* event) override;
+
+ private:
+  QImage m_image;
+  std::vector<librecam::Marker> m_markers;
+};
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
 
  public:
   explicit MainWindow(QWidget* parent = nullptr);
+  ~MainWindow() override;
   [[nodiscard]] QString title() const;
 
+  /// Opens a sequence. False (and the reason in the status bar) on failure.
+  bool openSequence(const QString& spec);
+  /// Tracks, then solves. `finished` carries the outcome when both are done.
+  void trackAndSolve();
+  void trackOnly();
+  void solveOnly();
+  [[nodiscard]] const librecam::Session& session() const {
+    return m_session;
+  }
+  [[nodiscard]] bool busy() const {
+    return m_busy;
+  }
+
+ signals:
+  /// A background step ended; `message` is what the status bar shows.
+  void stepFinished(bool ok, const QString& message);
+  void progressed(const QString& stage, double fraction);
+
  private:
+  void showFrame(int frame);
+  void startStep(bool track, bool solve);
+  void setBusy(bool busy);
+  void openSequenceDialog();
+  void openProjectDialog();
+  void saveProjectDialog();
+
+  librecam::Session m_session;
+  PlateView* m_view = nullptr;
+  QSlider* m_slider = nullptr;
   QLabel* m_statusLabel = nullptr;
+  QProgressBar* m_progress = nullptr;
+  QAction* m_trackAction = nullptr;
+  QAction* m_solveAction = nullptr;
+  QAction* m_runAction = nullptr;
+  bool m_busy = false;
+  class QThread* m_worker = nullptr;
 };
 
 }  // namespace LibreCam

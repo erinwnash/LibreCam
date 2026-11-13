@@ -135,6 +135,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::qa
   librecam::curves
   librecam::view3d
+  librecam::session
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
