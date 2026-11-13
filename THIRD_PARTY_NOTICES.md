@@ -35,3 +35,9 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | Qt 6, PySide6 and the docking library (LGPL) | Approved when the GUI links dynamically with the licence notices recorded above (Qt imported targets plus the shared librecam_core); LibreCam core itself carries no UI dependencies. Ask again for GPL or commercial-dual libraries. |
 | FBX SDK (proprietary) | Not used. FBX export is dropped from 12E; Alembic and USD only. |
 | Data (lens, sensor, plates) | CC0, public domain, CC-BY and ODC-By only, with attribution recorded here. No CC-BY-SA, ODbL, NC or unclear terms. |
+
+## Data sets used for checks
+
+| Data | Licence | Source | Use |
+|---|---|---|---|
+| Camera Calibration Dataset with Two Scenarios: Fixed Camera and Fixed Pattern (Han, Cai, Wu; Zenodo 16728769; only the Sony Alpha 6400 members, the rest flagged junk) | CC-BY 4.0 (as stated on the record) | https://zenodo.org/records/16728769 | Plumbing checks of grid detection and lens calibration; kept local under `data/plates/`, never redistributed. See `docs/data/zenodo-calibration-16728769.md`. |
