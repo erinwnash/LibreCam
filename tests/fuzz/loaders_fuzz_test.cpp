@@ -7,6 +7,7 @@
 #include "librecam/calib_profile.hpp"
 #include "librecam/graph_nodes.hpp"
 #include "librecam/lens_profile.hpp"
+#include "librecam/prior.hpp"
 #include "librecam/project.hpp"
 #include "librecam/proxy.hpp"
 
@@ -82,6 +83,12 @@ std::string valid_calibration_profile() {
 std::string_view valid_proxy() {
   return R"({"input_space":"","working_space":"","saturation":1.0,"mix":"luma",
     "weights":[0.2126,0.7152,0.0722],"filter":"band_pass","low_sigma_px":1.0,"high_sigma_px":4.0})";
+}
+
+std::string_view valid_priors() {
+  return R"({"lens":{"value":[0.1,0.2],"covariance":[[1.0,0.1],[0.1,2.0]],
+    "provenance":"measured","confidence":0.5},
+    "focal":{"value":[1000.0],"covariance":[[100.0]],"provenance":"estimated"}})";
 }
 
 std::string_view valid_graph() {
@@ -231,6 +238,13 @@ TEST_CASE("fuzz: loaders survive damaged documents", "[fuzz]") {
            [](const std::string& t) {
              const json j = json::parse(t, nullptr, false);
              if (!j.is_discarded()) (void)ProxySpec::from_json(j);
+           }},
+      {.name = "priors",
+       .seed = std::string(valid_priors()),
+       .load =
+           [](const std::string& t) {
+             const json j = json::parse(t, nullptr, false);
+             if (!j.is_discarded()) (void)priors_from_json(j);
            }},
       {.name = "graph",
        .seed = std::string(valid_graph()),
