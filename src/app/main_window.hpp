@@ -103,6 +103,7 @@ class MainWindow : public QMainWindow {
   QAction* m_trackAction = nullptr;
   QAction* m_solveAction = nullptr;
   QAction* m_runAction = nullptr;
+  librecam::track::AutotrackSettings m_settings;
   bool m_busy = false;
   QThread* m_worker = nullptr;
 };

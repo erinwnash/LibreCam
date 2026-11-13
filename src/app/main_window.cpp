@@ -5,6 +5,7 @@
 #include <QFileDialog>
 #include <QListWidget>
 #include <QPlainTextEdit>
+#include <QActionGroup>
 #include <QMenuBar>
 #include <QMetaObject>
 #include <QMouseEvent>
@@ -112,6 +113,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_solveAction = calc->addAction(tr("&Solve"), QKeySequence(Qt::Key_S), this, [this] { solveOnly(); });
   m_runAction = calc->addAction(tr("Track and Solve"), QKeySequence(Qt::Key_R), this,
                                 [this] { trackAndSolve(); });
+  auto* detect = calc->addMenu(tr("Feature detection size"));
+  auto* group = new QActionGroup(this);
+  for (const int scale : {1, 2, 4}) {
+    QAction* a = detect->addAction(scale == 1 ? tr("Full size") : tr("1/%1 size (faster)").arg(scale));
+    a->setCheckable(true);
+    a->setChecked(scale == 1);
+    group->addAction(a);
+    connect(a, &QAction::triggered, this, [this, scale] { m_settings.image_scale = scale; });
+  }
   for (QAction* a : {m_trackAction, m_solveAction, m_runAction}) {
     a->setEnabled(false);
   }
@@ -301,7 +311,7 @@ void MainWindow::startStep(bool track, bool solve) {
     QString message;
     bool ok = true;
     if (track) {
-      const auto tracked = m_session.track({}, 0, [this](const std::string& stage, double f) {
+      const auto tracked = m_session.track(m_settings, 0, [this](const std::string& stage, double f) {
         QMetaObject::invokeMethod(
             this, [this, stage, f] { emit progressed(QString::fromStdString(stage), f); },
             Qt::QueuedConnection);
