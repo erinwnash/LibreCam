@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LibreCam
+Comment=Open-source match-move tracker
+Exec=librecam_gui %f
+Icon=librecam
+Categories=Graphics;Video;
+Terminal=false

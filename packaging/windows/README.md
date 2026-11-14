@@ -1,0 +1,30 @@
+# Windows packaging
+
+Two outputs from the same staged tree.
+
+```
+cmake --preset windows-release
+cmake --build --preset windows-release
+cmake --install build/windows-release --config Release --prefix packaging/windows/stage
+```
+
+* **Portable zip:** `cmake -E tar cf LibreCam-portable.zip --format=zip -- packaging/windows/stage`.
+  Unzip anywhere and run `bin\librecam_gui.exe`.
+* **Installer:** `makensis packaging\windows\installer.nsi` (NSIS, zlib licence, installed separately;
+  not bundled).
+
+The stage holds `bin\` (the executables, every DLL vcpkg and windeployqt put beside them, and the Qt
+plugin folders) and `share\doc\librecam\` (`LICENSE`, `THIRD_PARTY_NOTICES.md`).
+
+## Checks
+`python -m pytest tests/packaging/windows_manifest_test.py` checks, without Windows, that the
+manifest and notices agree and that Qt is linked dynamically. With the stage built, run it with
+`LIBRECAM_STAGE=packaging/windows/stage` and it also checks every shipped DLL against
+`packaging/bundled_libraries.json` and that the Qt DLLs and the Windows platform plugin are present. A
+DLL with no entry fails: add its row to the manifest and `THIRD_PARTY_NOTICES.md` (verify the licence
+first) before shipping it.
+
+## Not done
+Code signing, an auto-updater and the Visual C++ runtime redistributable (install it from Microsoft's
+installer; vcpkg's app-local copy puts the needed runtime DLLs in `bin\`).
+Nothing here has been run on Windows yet.

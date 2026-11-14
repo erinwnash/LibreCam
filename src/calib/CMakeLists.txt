@@ -17,3 +17,8 @@ target_compile_features(librecam_calib PUBLIC cxx_std_20)
 find_package(OpenImageIO CONFIG REQUIRED)
 add_executable(librecam-grid-check grid_check.cpp)
 target_link_libraries(librecam-grid-check PRIVATE librecam::calib OpenImageIO::OpenImageIO)
+
+install(TARGETS librecam-grid-check RUNTIME DESTINATION bin)
+if(NOT WIN32)
+  set_target_properties(librecam-grid-check PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+endif()

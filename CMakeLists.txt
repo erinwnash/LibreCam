@@ -14,16 +14,10 @@ option(LIBRECAM_BUILD_PYTHON "Build the nanobind Python module (Release; needs p
 option(LIBRECAM_BUILD_FUZZ "Build the libFuzzer harness for the file loaders (clang)" OFF)
 option(LIBRECAM_BUILD_GUI "Build the Qt6 desktop GUI application (src/app) and its headless smoke test" ON)
 
-# Consumers such as the Qt6 GUI target link librecam_core dynamically, so with the GUI enabled it is
-# built shared while the historical static core stays the default otherwise.
-# Not on Windows: a Windows DLL exports nothing unless told to, and the core is far too large to export
-# wholesale (the 64k symbol limit), so it stays static there. Qt is the only dynamic dependency the
-# licence needs, and it is dynamic on every platform.
-if(LIBRECAM_BUILD_GUI AND NOT WIN32)
-  set(LIBRECAM_CORE_LIBRARY_TYPE SHARED CACHE INTERNAL "Type of the librecam_core library")
-else()
-  set(LIBRECAM_CORE_LIBRARY_TYPE STATIC CACHE INTERNAL "Type of the librecam_core library")
-endif()
+# The core library is static on every platform (src/core/CMakeLists.txt): a Windows DLL exports nothing
+# unless told to and the core is far too large to export wholesale. Qt is the only dynamic dependency
+# the licence needs. LIBRECAM_CORE_LIBRARY_TYPE is kept for scripts that read it but is not used.
+set(LIBRECAM_CORE_LIBRARY_TYPE STATIC CACHE INTERNAL "Type of the librecam_core library (always static)")
 
 if(LIBRECAM_TIDY)
   find_program(LIBRECAM_CLANG_TIDY NAMES clang-tidy)

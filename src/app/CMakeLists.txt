@@ -171,3 +171,17 @@ if(WIN32)
     message(STATUS "windeployqt not found; relying on vcpkg app-local deployment of Qt")
   endif()
 endif()
+
+# Installation: what a package contains. `cmake --install <build> --prefix <stage>` gives the layout
+# packaging/windows/installer.nsi and packaging/linux/appimage.sh turn into an installer or an AppImage.
+include(GNUInstallDirs)
+install(TARGETS librecam_gui RUNTIME DESTINATION bin)
+if(NOT WIN32)
+  set_target_properties(librecam_gui PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+endif()
+if(WIN32)
+  # The DLLs vcpkg and windeployqt put beside the executable, plugin folders included.
+  install(DIRECTORY "$<TARGET_FILE_DIR:librecam_gui>/" DESTINATION bin FILES_MATCHING PATTERN "*.dll")
+endif()
+install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
+        DESTINATION share/doc/librecam)
