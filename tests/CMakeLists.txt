@@ -93,11 +93,12 @@ add_executable(librecam_tests
   gpu/device_test.cpp
   gpu/zncc_parity_test.cpp
   gpu/klt_parity_test.cpp
+  ofx/render_test.cpp
   gpu/warp_parity_test.cpp
   gpu/scheduler_test.cpp
 )
 target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
-target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam::exporters librecam::gpu librecam_validate_lib Catch2::Catch2WithMain)
+target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam::exporters librecam::gpu librecam_ofx_render librecam_validate_lib Catch2::Catch2WithMain)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_directories(librecam_tests PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)
 endif()
