@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "librecam/image_source.hpp"
+#include "librecam/lens_stage.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
@@ -48,7 +49,24 @@ struct SolveReport {
   int points = 0;
   double rms_px = 0.0;
   std::vector<std::string> notes;
-  std::string lens = "none";  ///< "none" or the fitted model's candidate name; an estimate.
+  std::string lens = "none";  ///< "none", the fitted model's candidate name, or "profile".
+  /// With a lens profile: how far the shot moved it from the profile, in allowed sigmas (under 1
+  /// the shot agrees; well over 1 the profile is stale for this shot). Otherwise 0.
+  double lens_profile_deviation = 0.0;
+  double rms_px_profile_as_given = 0.0;  ///< Fit RMS with the profile held fixed; 0 when none.
+};
+
+/// The solved scene for the 3D view, in world coordinates.
+struct SceneData {
+  struct Camera {
+    int frame = 0;
+    Vec3 centre = Vec3::Zero();
+    Vec3 forward = Vec3::UnitZ();  ///< Unit viewing direction.
+    Vec3 up = Vec3::UnitY();
+  };
+  std::vector<Camera> cameras;  ///< In frame order.
+  std::vector<Vec3> points;
+  std::vector<bool> point_bad;  ///< Parallel to `points`.
 };
 
 class Session {
@@ -81,6 +99,33 @@ class Session {
   [[nodiscard]] Result<SolveReport> solve(const PipelineOptions& options = {},
                                           bool fit_lens = true);
 
+  /// A measured lens (from a grid). It is the starting point and soft prior of the next solve, not
+  /// the answer: a lens re-mounted since the grid was shot sits a little differently, so the shot is
+  /// allowed to move it and the report says by how much. Replaces the lens fit.
+  void set_lens_profile(std::optional<ProjectLens> profile);
+  [[nodiscard]] const std::optional<ProjectLens>& lens_profile() const noexcept {
+    return profile_;
+  }
+
+  /// The frame as the camera saw it, or with the project's lens removed. Without a lens the two
+  /// are the same image.
+  [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> frame_view(int frame,
+                                                                     bool undistorted) const;
+  /// Pixel position of a point of the plate in the undistorted image; the input when no lens.
+  [[nodiscard]] Vec2 undistort_point(const Vec2& uv) const;
+
+  /// The same frames and markers through the lens again: for matching a render to the plate.
+  [[nodiscard]] Result<ImageFrame> redistort(const ImageFrame& render) const;
+
+  [[nodiscard]] SceneData scene() const;
+
+  /// Run a registered exporter ("json", "csv", "chan", and the DCC ones) into `directory`. The
+  /// lens goes out with its provenance, so a fitted or profile-derived lens is never presented as
+  /// measured on this shot.
+  [[nodiscard]] Result<std::vector<std::filesystem::path>> export_to(
+      const std::string& exporter_id, const std::filesystem::path& directory) const;
+  [[nodiscard]] static std::vector<std::string> exporter_ids();
+
   /// A manual tracker starting at (x, y) on `frame`; the next track() follows it through the
   /// sequence. Returns its id, or an error outside the frame or without a sequence.
   [[nodiscard]] Result<int> add_tracker(int frame, double x, double y);
@@ -97,16 +142,20 @@ class Session {
   [[nodiscard]] std::vector<TrackRow> track_rows() const;
 
   /// Where each track sits on `frame`, for the viewer.
-  [[nodiscard]] std::vector<Marker> markers_at(int frame) const;
+  /// With `undistorted` the positions are those in the undistorted image.
+  [[nodiscard]] std::vector<Marker> markers_at(int frame, bool undistorted = false) const;
 
   [[nodiscard]] Status save(const std::filesystem::path& path) const;
   /// Loads a project file. The sequence is opened separately.
   [[nodiscard]] Status load(const std::filesystem::path& path);
 
  private:
+  [[nodiscard]] std::vector<Marker> markers_at_distorted(int frame) const;
+
   std::unique_ptr<ImageSource> source_;
   Project project_;
   std::optional<HealthReport> health_;
+  std::optional<ProjectLens> profile_;
 };
 
 }  // namespace librecam

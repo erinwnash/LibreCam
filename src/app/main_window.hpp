@@ -11,6 +11,7 @@
 #include <memory>
 #include <vector>
 
+#include "scene_view.hpp"
 #include "session/session.hpp"
 
 class QAction;
@@ -77,6 +78,14 @@ class MainWindow : public QMainWindow {
   [[nodiscard]] bool busy() const {
     return m_busy;
   }
+  /// Loads a measured lens (calibration or lens profile file) as the starting point of the next
+  /// solve. False, with the reason in the status bar, when it cannot be read.
+  bool loadLensProfile(const QString& path);
+  /// Exports the solved camera with the named exporter into `directory`.
+  bool exportTo(const QString& exporterId, const QString& directory);
+  [[nodiscard]] SceneView* sceneView() const {
+    return m_scene;
+  }
 
  signals:
   /// A background step ended; `message` is what the status bar shows.
@@ -92,6 +101,8 @@ class MainWindow : public QMainWindow {
   void openSequenceDialog();
   void openProjectDialog();
   void saveProjectDialog();
+  void lensProfileDialog();
+  void exportDialog();
 
   librecam::Session m_session;
   PlateView* m_view = nullptr;
@@ -100,6 +111,8 @@ class MainWindow : public QMainWindow {
   QProgressBar* m_progress = nullptr;
   QListWidget* m_trackList = nullptr;
   QPlainTextEdit* m_health = nullptr;
+  SceneView* m_scene = nullptr;
+  QAction* m_undistortAction = nullptr;
   QAction* m_trackAction = nullptr;
   QAction* m_solveAction = nullptr;
   QAction* m_runAction = nullptr;

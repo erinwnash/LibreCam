@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QActionGroup>
@@ -105,6 +106,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   file->addAction(tr("Open &Project..."), this, [this] { openProjectDialog(); });
   file->addAction(tr("&Save Project..."), QKeySequence::Save, this,
                   [this] { saveProjectDialog(); });
+  file->addAction(tr("&Export Camera..."), this, [this] { exportDialog(); });
   file->addSeparator();
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
@@ -122,9 +124,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     group->addAction(a);
     connect(a, &QAction::triggered, this, [this, scale] { m_settings.image_scale = scale; });
   }
+  calc->addAction(tr("Load &Lens Profile..."), this, [this] { lensProfileDialog(); });
   for (QAction* a : {m_trackAction, m_solveAction, m_runAction}) {
     a->setEnabled(false);
   }
+  auto* view = menuBar()->addMenu(tr("&View"));
+  m_undistortAction = view->addAction(tr("&Undistorted"));
+  m_undistortAction->setCheckable(true);
+  m_undistortAction->setEnabled(false);
+  connect(m_undistortAction, &QAction::toggled, this, [this] { showFrame(m_slider->value()); });
 
   m_trackList = new QListWidget(this);
   auto* trackDock = new QDockWidget(tr("Tracks"), this);
@@ -135,6 +143,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   auto* healthDock = new QDockWidget(tr("Solve health"), this);
   healthDock->setWidget(m_health);
   addDockWidget(Qt::RightDockWidgetArea, healthDock);
+  m_scene = new SceneView(this);
+  auto* sceneDock = new QDockWidget(tr("3D"), this);
+  sceneDock->setWidget(m_scene);
+  addDockWidget(Qt::BottomDockWidgetArea, sceneDock);
   connect(m_trackList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
     m_view->setSelected(item != nullptr ? item->data(Qt::UserRole).toInt() : -1);
   });
@@ -198,7 +210,8 @@ void MainWindow::showFrame(int frame) {
   if (!m_session.has_sequence()) {
     return;
   }
-  const auto image = m_session.frame(frame);
+  const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
+  const auto image = m_session.frame_view(frame, undistorted);
   if (!image.ok()) {
     m_statusLabel->setText(QString::fromStdString(image.error().message));
     return;
@@ -217,7 +230,8 @@ void MainWindow::showFrame(int frame) {
                 static_cast<std::size_t>(plate.width) * 4U, out.scanLine(y));
   }
   m_view->setImage(out);
-  m_view->setMarkers(m_session.markers_at(frame));
+  m_view->setMarkers(m_session.markers_at(frame, undistorted));
+  m_scene->setCurrentFrame(frame);
   if (!m_busy) {
     refreshPanels();
   }
@@ -255,6 +269,8 @@ void MainWindow::refreshPanels() {
       m_trackList->setCurrentItem(item);
     }
   }
+  m_undistortAction->setEnabled(m_session.project().lens.has_value());
+  m_scene->setScene(m_session.scene());
   const auto& health = m_session.health();
   if (!health.has_value()) {
     m_health->setPlainText(tr("Not solved yet."));
@@ -275,6 +291,21 @@ void MainWindow::refreshPanels() {
                      .arg(h.depth_uncertainty_p90, 0, 'g', 3);
   for (const std::string& note : h.notes) {
     text += QStringLiteral("- ") + QString::fromStdString(note) + QLatin1Char('\n');
+  }
+  if (const auto& lens = m_session.project().lens) {
+    text += tr("lens: %1, %2").arg(QString::fromStdString(lens->model),
+                                   lens->source == librecam::ParamSource::kKnown
+                                       ? tr("given")
+                                       : (lens->source == librecam::ParamSource::kSolved
+                                              ? tr("solved from a profile and this shot")
+                                              : tr("ESTIMATED from the tracks")));
+    QStringList values;
+    for (const double v : lens->params) {
+      values << QString::number(v, 'g', 4);
+    }
+    text += QStringLiteral(" [") + values.join(QStringLiteral(", ")) + QStringLiteral("]\n");
+  } else {
+    text += tr("lens: none needed to explain the tracks\n");
   }
   text += tr("%1 tracks look bad; none are removed, review them in the list.")
               .arg(h.bad_tracks.size());
@@ -332,6 +363,12 @@ void MainWindow::startStep(bool track, bool solve) {
                        .arg(solved.value().frames)
                        .arg(solved.value().points)
                        .arg(solved.value().rms_px, 0, 'f', 3);
+        if (solved.value().lens == "profile") {
+          message += tr("; lens profile moved %1 sigma%2")
+                         .arg(solved.value().lens_profile_deviation, 0, 'f', 1)
+                         .arg(solved.value().lens_profile_deviation > 1.0 ? tr(" (stale for this shot)")
+                                                                          : QString());
+        }
       } else {
         ok = false;
         message = QString::fromStdString(solved.error().message);
@@ -377,6 +414,50 @@ void MainWindow::saveProjectDialog() {
   const auto saved = m_session.save(path.toStdString());
   m_statusLabel->setText(saved.ok() ? tr("saved %1").arg(path)
                                     : QString::fromStdString(saved.error().message));
+}
+
+bool MainWindow::loadLensProfile(const QString& path) {
+  if (m_busy) {
+    return false;
+  }
+  const auto loaded = librecam::load_lens_profile_file(path.toStdString());
+  if (!loaded.ok()) {
+    m_statusLabel->setText(QString::fromStdString(loaded.error().message));
+    return false;
+  }
+  m_session.set_lens_profile(loaded.value());
+  m_statusLabel->setText(tr("lens profile loaded; Solve (S) uses it as a starting point and may adjust it"));
+  return true;
+}
+
+bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
+  const auto written = m_session.export_to(exporterId.toStdString(), directory.toStdString());
+  m_statusLabel->setText(written.ok() ? tr("exported %1 files to %2").arg(written.value().size()).arg(directory)
+                                      : QString::fromStdString(written.error().message));
+  return written.ok();
+}
+
+void MainWindow::lensProfileDialog() {
+  const QString path = QFileDialog::getOpenFileName(this, tr("Open lens profile"), {}, "*.json");
+  if (!path.isEmpty()) {
+    loadLensProfile(path);
+  }
+}
+
+void MainWindow::exportDialog() {
+  QStringList ids;
+  for (const std::string& id : librecam::Session::exporter_ids()) {
+    ids << QString::fromStdString(id);
+  }
+  bool accepted = false;
+  const QString id = QInputDialog::getItem(this, tr("Export camera"), tr("Format:"), ids, 0, false, &accepted);
+  if (!accepted) {
+    return;
+  }
+  const QString dir = QFileDialog::getExistingDirectory(this, tr("Export to folder"));
+  if (!dir.isEmpty()) {
+    exportTo(id, dir);
+  }
 }
 
 }  // namespace LibreCam

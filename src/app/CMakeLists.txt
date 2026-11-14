@@ -94,7 +94,7 @@ target_link_libraries(librecam_view3d PUBLIC librecam::core librecam::model libr
 
 # Plate session: open a sequence, track, solve from the tracks alone, markers per frame. The window drives this.
 librecam_app_library(librecam_session session session/session.cpp)
-target_link_libraries(librecam_session PUBLIC librecam::track)
+target_link_libraries(librecam_session PUBLIC librecam::track librecam::exporters)
 
 # 11C: node graph editor model: create, connect, select, copy/paste, inspect, previews, undo, layout save.
 # 11H: stabilisation preview and export from the solved path, through the stabilize node.
@@ -111,6 +111,8 @@ add_executable(librecam_gui
   main.cpp
   main_window.cpp
   main_window.hpp
+  scene_view.cpp
+  scene_view.hpp
 )
 
 target_link_directories(librecam_gui PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)

@@ -2,6 +2,8 @@
 // read the markers back per frame. This is the path the desktop window drives.
 #include "session/session.hpp"
 
+#include "librecam/lens_model.hpp"
+
 #include <OpenImageIO/imageio.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -200,4 +202,68 @@ TEST_CASE("session: removing a tracker drops its track and point, and an unknown
   // A new track set makes the old health report stale.
   REQUIRE(session.track({}, 0, nullptr).ok());
   CHECK_FALSE(session.health().has_value());
+}
+
+TEST_CASE("session: a lens profile is a starting point; scene, undistorted view and export follow",
+          "[session][profile]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+
+  auto model = librecam::make_lens_model("brown_conrady");
+  REQUIRE(model.ok());
+  librecam::ProjectLens profile{"brown_conrady", model.value()->version(),
+                                model.value()->default_parameters(), librecam::ParamSource::kKnown};
+  profile.params.at(0) = -0.04;  // k1: a measured lens, a little off for this plate
+  session.set_lens_profile(profile);
+
+  const auto solved = session.solve();
+  REQUIRE(solved.ok());
+  CHECK(solved.value().lens == "profile");
+  CHECK(std::isfinite(solved.value().lens_profile_deviation));
+  CHECK(solved.value().rms_px < 3.0);
+  const auto stored = session.project().lens;
+  REQUIRE(stored.has_value());
+  CHECK(stored.value_or(librecam::ProjectLens{}).source == librecam::ParamSource::kSolved);
+
+  const librecam::SceneData scene = session.scene();
+  CHECK(scene.cameras.size() == static_cast<std::size_t>(kFrames));
+  CHECK(scene.points.size() == scene.point_bad.size());
+  CHECK(scene.points.size() >= 10);
+  for (std::size_t i = 1; i < scene.cameras.size(); ++i) {
+    CHECK(scene.cameras[i - 1].frame < scene.cameras[i].frame);
+  }
+
+  const auto plain = session.frame_view(1, false);
+  const auto flat = session.frame_view(1, true);
+  REQUIRE(plain.ok());
+  REQUIRE(flat.ok());
+  CHECK(flat.value()->width == plain.value()->width);
+  CHECK(flat.value()->height == plain.value()->height);
+  // The undistorted position of a point is a different place when the lens is not the identity,
+  // and the same place at the centre.
+  const librecam::Vec2 edge(5.0, 5.0);
+  CHECK((session.undistort_point(edge) - edge).norm() > 0.0);
+  const librecam::Vec2 mid(0.5 * (kW - 1), 0.5 * (kH - 1));
+  CHECK((session.undistort_point(mid) - mid).norm() < 0.5);
+
+  const fs::path out = scratch.path / "out";
+  const auto written = session.export_to("json", out);
+  REQUIRE(written.ok());
+  CHECK_FALSE(written.value().empty());
+  CHECK(fs::exists(out / "export_report.json"));
+}
+
+TEST_CASE("session: a profile file that is not a profile is an error", "[session][profile]") {
+  Scratch scratch;
+  fs::create_directories(scratch.path);
+  const fs::path file = scratch.path / "x.json";
+  std::FILE* f = std::fopen(file.string().c_str(), "w");
+  REQUIRE(f != nullptr);
+  std::fputs("{\"hello\": 1}", f);
+  std::fclose(f);
+  CHECK_FALSE(librecam::load_lens_profile_file(file).ok());
+  CHECK_FALSE(librecam::load_lens_profile_file(scratch.path / "missing.json").ok());
 }
