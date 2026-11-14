@@ -9,10 +9,11 @@
 #include <utility>
 
 #include "librecam/bad_tracks.hpp"
+#include "librecam/export/alembic.hpp"
 #include "librecam/export/basic.hpp"
 #include "librecam/export/dcc.hpp"
-#include "librecam/export/alembic.hpp"
 #include "librecam/export/exporter.hpp"
+#include "librecam/export/nuke.hpp"
 #include "librecam/export/usd.hpp"
 #include "librecam/filmback.hpp"
 #include "librecam/lens_inverse.hpp"
@@ -1016,6 +1017,7 @@ std::vector<std::string> Session::exporter_ids() {
   (void)register_dcc_exporters(registry);
   (void)register_usd_exporter(registry);
   (void)register_alembic_exporter(registry);
+  (void)register_nuke_exporter(registry);
   return registry.ids();
 }
 
@@ -1032,6 +1034,9 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
     return s.error();
   }
   if (auto s = register_alembic_exporter(registry); !s.ok()) {
+    return s.error();
+  }
+  if (auto s = register_nuke_exporter(registry); !s.ok()) {
     return s.error();
   }
   if (auto s = register_dcc_exporters(registry); !s.ok()) {

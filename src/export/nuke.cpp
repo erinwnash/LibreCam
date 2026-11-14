@@ -1,0 +1,200 @@
+#include "librecam/export/nuke.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+#include "camera_io.hpp"
+#include "librecam/export/basic.hpp"
+#include "librecam/export/dcc.hpp"
+
+namespace librecam {
+
+namespace {
+
+constexpr double kDefaultFps = 24.0;
+constexpr double kFullTurn = 360.0;
+constexpr double kHalfTurn = 180.0;
+constexpr const char* kRotationOrder = "ZXY";
+
+using camera_io::num;
+
+/// One animated value over the frames: "{curve x10 a b c x14 d}". A run is a stretch of consecutive
+/// frames; a gap starts a new run with its own start.
+std::string curve(const std::vector<int>& frames, const std::vector<double>& values) {
+  std::string out = "{curve";
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    if (i == 0 || frames[i] != frames[i - 1] + 1) {
+      out += " x" + std::to_string(frames[i]);
+    }
+    out += " " + num(values[i]);
+  }
+  return out + "}";
+}
+
+std::string triple(const std::vector<int>& frames, const std::vector<std::array<double, 3>>& v) {
+  std::string out = "{";
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    std::vector<double> one;
+    one.reserve(v.size());
+    for (const auto& row : v) {
+      one.push_back(row[axis]);
+    }
+    out += (axis == 0 ? "" : " ") + std::string("{") + curve(frames, one) + "}";
+  }
+  return out + "}";
+}
+
+class NukeExporter final : public Exporter {
+ public:
+  [[nodiscard]] std::string id() const override {
+    return "nuke";
+  }
+  [[nodiscard]] std::string title() const override {
+    return "Nuke script (.nk, unverified)";
+  }
+  [[nodiscard]] std::vector<std::string> extensions() const override {
+    return {"nk"};
+  }
+
+  [[nodiscard]] Result<ExportResult> run(const ExportInput& input,
+                                         const nlohmann::json& settings) const override {
+    const NukeVersion* version = &nuke_versions().front();
+    if (settings.is_object() && settings.contains("nuke_version")) {
+      const nlohmann::json& v = settings["nuke_version"];
+      const auto it =
+          v.is_string() ? std::ranges::find(nuke_versions(), v.get<std::string>(), &NukeVersion::id)
+                        : nuke_versions().end();
+      if (it == nuke_versions().end()) {
+        std::string known;
+        for (const NukeVersion& nv : nuke_versions()) {
+          known += (known.empty() ? "" : ", ") + nv.id;
+        }
+        return Error{"This Nuke version is not supported. Supported: " + known + "."};
+      }
+      version = &*it;
+    }
+    double fps = kDefaultFps;
+    if (settings.is_object() && settings.contains("fps")) {
+      if (!settings["fps"].is_number() || !(settings["fps"].get<double>() > 0.0) ||
+          !std::isfinite(settings["fps"].get<double>())) {
+        return Error{"The frame rate must be a positive number."};
+      }
+      fps = settings["fps"].get<double>();
+    }
+    auto baked = bake_dcc_camera(input, DccApp::kMaya, settings);
+    if (!baked.ok()) {
+      return Error{baked.error().message};
+    }
+    const DccCamera& c = baked.value();
+
+    std::vector<int> frames;
+    std::vector<std::array<double, 3>> position;
+    std::vector<std::array<double, 3>> rotation;
+    for (const DccFrame& f : c.frames) {
+      auto r = rotation_from_euler(f.rotation_deg, dcc_rotation_order(c.app));
+      if (!r.ok()) {
+        return Error{r.error().message};
+      }
+      auto angles = euler_degrees(r.value(), kRotationOrder);
+      if (!angles.ok()) {
+        return Error{angles.error().message};
+      }
+      Eigen::Vector3d a = angles.value();
+      if (!rotation.empty()) {  // keep each angle within half a turn of the last frame
+        for (int axis = 0; axis < 3; ++axis) {
+          const double prev = rotation.back()[static_cast<std::size_t>(axis)];
+          while (a[axis] - prev > kHalfTurn) {
+            a[axis] -= kFullTurn;
+          }
+          while (a[axis] - prev < -kHalfTurn) {
+            a[axis] += kFullTurn;
+          }
+        }
+      }
+      frames.push_back(f.frame);
+      position.push_back({f.position[0], f.position[1], f.position[2]});
+      rotation.push_back({a[0], a[1], a[2]});
+    }
+
+    ExportReport report = make_report(input, id());
+    report.target = "Nuke " + version->id + (version->verified ? "" : " (unverified)");
+    report.target_verified = version->verified;
+    if (!version->verified) {
+      report.warnings.emplace_back(
+          "No scene saved by Nuke " + version->id +
+          " has been compared with this script: open it and check the camera against the plate "
+          "before relying on it.");
+    }
+    report.warnings.emplace_back(
+        "win_translate is written in units of the half image size; that convention is assumed "
+        "(estimated) until a real scene confirms it.");
+    report.warnings.emplace_back(
+        "The scale of a solve is arbitrary unless a survey constraint fixed it (estimated).");
+    report.warnings.emplace_back(
+        "Tracker nodes are not written; use the CSV or CHAN exports for tracker data.");
+
+    std::string t = "#! LibreCam export for Nuke " + version->id + " (unverified syntax)\n";
+    t += "version " + std::to_string(version->major) + " " + std::to_string(version->minor) + " v" +
+         std::to_string(version->release) + "\n";
+    t += report.as_comment_block("# ");
+    t += "Root {\n inputs 0\n";
+    t += " frame " + std::to_string(frames.front()) + "\n";
+    t += " first_frame " + std::to_string(frames.front()) + "\n";
+    t += " last_frame " + std::to_string(frames.back()) + "\n";
+    t += " fps " + num(fps) + "\n";
+    t += " format \"" + std::to_string(c.width) + " " + std::to_string(c.height) + " 0 0 " +
+         std::to_string(c.width) + " " + std::to_string(c.height) + " 1 LibreCam\"\n}\n";
+
+    t += "Camera2 {\n inputs 0\n";
+    t += " rot_order " + std::string(kRotationOrder) + "\n";
+    t += " translate " + triple(frames, position) + "\n";
+    t += " rotate " + triple(frames, rotation) + "\n";
+    t += " focal " + num(c.focal_mm) + "\n";
+    t += " haperture " + num(c.sensor_width_mm) + "\n";
+    t += " vaperture " + num(c.sensor_height_mm) + "\n";
+    // The window moves the frame, so the optical axis meets the image on the other side.
+    t += " win_translate {" + num(-c.principal_offset_x_px / (c.width / 2.0)) + " " +
+         num(c.principal_offset_y_px / (c.height / 2.0)) + "}\n";
+    t += " name LibreCam\n}\n";
+
+    for (const auto& [track_id, p] : c.points) {
+      t += "Axis2 {\n inputs 0\n translate {" + num(p[0]) + " " + num(p[1]) + " " + num(p[2]) +
+           "}\n name track_" + std::to_string(track_id) + "\n}\n";
+    }
+
+    if (input.lens) {
+      for (const char* kind : {"undistort", "redistort"}) {
+        t += "Read {\n inputs 0\n file stmap_" + std::string(kind) +
+             ".exr\n colorspace linear\n name stmap_" + kind + "\n}\n";
+      }
+      report.warnings.emplace_back(
+          "The STMap nodes read stmap_undistort.exr and stmap_redistort.exr from the script's "
+          "folder: "
+          "write them with the lens export.");
+      t += "STMap {\n inputs 2\n uv rgb\n name undistort\n}\n";
+    }
+
+    ExportResult result;
+    result.report = std::move(report);
+    result.files.push_back(ExportFile{.name = "scene.nk", .bytes = std::move(t)});
+    return result;
+  }
+};
+
+}  // namespace
+
+const std::vector<NukeVersion>& nuke_versions() {
+  static const std::vector<NukeVersion> kVersions = {
+      {.id = "15.0", .major = 15, .minor = 0, .release = 1, .verified = false},
+      {.id = "14.0", .major = 14, .minor = 0, .release = 1, .verified = false},
+      {.id = "13.2", .major = 13, .minor = 2, .release = 1, .verified = false},
+  };
+  return kVersions;
+}
+
+Status register_nuke_exporter(ExporterRegistry& registry) {
+  return registry.add(std::make_unique<NukeExporter>());
+}
+
+}  // namespace librecam

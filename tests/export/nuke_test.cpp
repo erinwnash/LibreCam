@@ -1,0 +1,239 @@
+#include "librecam/export/nuke.hpp"
+
+#include "librecam/export/basic.hpp"
+#include "librecam/export/dcc.hpp"
+
+// Catch2 after the Ceres headers: both define CHECK, and the last include wins.
+#include <Eigen/Geometry>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cstdlib>
+#include <map>
+#include <string>
+
+using namespace librecam;  // NOLINT(google-build-using-namespace)
+using Catch::Approx;
+using nlohmann::json;
+
+namespace {
+
+constexpr int kW = 1920;
+constexpr int kH = 1080;
+
+Sophus::SE3d pose(double yaw, double pitch, double roll, const Vec3& position) {
+  const Eigen::Quaterniond q = Eigen::AngleAxisd(yaw, Vec3::UnitY()) *
+                               Eigen::AngleAxisd(pitch, Vec3::UnitX()) *
+                               Eigen::AngleAxisd(roll, Vec3::UnitZ());
+  return Sophus::SE3d(q, position).inverse();
+}
+
+Project make_project(double cx = kW / 2.0, double cy = kH / 2.0) {
+  Project p;
+  p.camera.image_width = kW;
+  p.camera.image_height = kH;
+  p.camera.fx = 1500.0;
+  p.camera.fy = 1500.0;
+  p.camera.cx = cx;
+  p.camera.cy = cy;
+  for (int i = 0; i < 5; ++i) {
+    // Frame 13 is missing: the curve must say where the second run starts.
+    p.poses.push_back(FramePose{.frame = i < 3 ? 10 + i : 11 + i,
+                                .camera_from_world = pose(0.2 + 0.07 * i, -0.1 - 0.02 * i, 0.03,
+                                                          Vec3(1 + 0.2 * i, 0.5, -2))});
+  }
+  p.points.push_back(PointEntry{.track_id = 7, .position = Vec3(0.5, 0.2, 6.0)});
+  p.points.push_back(PointEntry{.track_id = 8, .position = Vec3(-1.0, -0.4, 9.0)});
+  return p;
+}
+
+ExportInput input_for(const Project& p, Filmback fb = Filmback::user(36.0, 20.25)) {
+  ExportInput in;
+  in.project = &p;
+  in.filmback = std::move(fb);
+  return in;
+}
+
+Result<ExportResult> run_nuke(const ExportInput& in, const json& settings = json::object()) {
+  ExporterRegistry reg;
+  REQUIRE(register_nuke_exporter(reg).ok());
+  return reg.find("nuke")->run(in, settings);
+}
+
+std::string text_of(const Result<ExportResult>& r) {
+  REQUIRE(r.ok());
+  return r.value().files.at(0).bytes;
+}
+
+/// The numbers of one knob's three curves: knob name -> per axis, frame -> value.
+using Axis = std::map<int, double>;
+std::array<Axis, 3> read_triple(const std::string& text, const std::string& knob) {
+  std::array<Axis, 3> out;
+  const std::size_t at = text.find("\n " + knob + " {{");
+  REQUIRE(at != std::string::npos);
+  std::size_t pos = at;
+  for (Axis& axis : out) {
+    pos = text.find("{curve", pos);
+    const std::size_t end = text.find('}', pos);
+    std::string body = text.substr(pos + 6, end - pos - 6);
+    int frame = 0;
+    std::size_t i = 0;
+    while (i < body.size()) {
+      while (i < body.size() && body[i] == ' ') {
+        ++i;
+      }
+      if (i >= body.size()) {
+        break;
+      }
+      if (body[i] == 'x') {
+        frame = static_cast<int>(std::strtol(body.c_str() + i + 1, nullptr, 10));
+        while (i < body.size() && body[i] != ' ') {
+          ++i;
+        }
+        continue;
+      }
+      char* stop = nullptr;
+      axis[frame++] = std::strtod(body.c_str() + i, &stop);
+      i = static_cast<std::size_t>(stop - body.c_str());
+    }
+    pos = end;
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("nuke: the exporter is registered once and writes one script", "[nuke]") {
+  ExporterRegistry reg;
+  REQUIRE(register_nuke_exporter(reg).ok());
+  CHECK_FALSE(register_nuke_exporter(reg).ok());
+  CHECK(reg.ids() == std::vector<std::string>{"nuke"});
+  const Project p = make_project();
+  const auto made = run_nuke(input_for(p));
+  REQUIRE(made.ok());
+  REQUIRE(made.value().files.size() == 1);
+  CHECK(made.value().files[0].name == "scene.nk");
+}
+
+TEST_CASE("nuke: every listed version is unverified until a golden file exists", "[nuke]") {
+  REQUIRE_FALSE(nuke_versions().empty());
+  for (const NukeVersion& v : nuke_versions()) {
+    CHECK_FALSE(v.verified);
+    const Project p = make_project();
+    const auto made = run_nuke(input_for(p), json{{"nuke_version", v.id}});
+    REQUIRE(made.ok());
+    CHECK_FALSE(made.value().report.target_verified);
+    CHECK(made.value().report.target.find("unverified") != std::string::npos);
+    const std::string text = made.value().files[0].bytes;
+    CHECK(text.find("version " + std::to_string(v.major) + " " + std::to_string(v.minor) + " v") !=
+          std::string::npos);
+  }
+}
+
+TEST_CASE("nuke: a version that is not in the table is refused, naming the table", "[nuke]") {
+  const Project p = make_project();
+  const auto made = run_nuke(input_for(p), json{{"nuke_version", "9.9"}});
+  REQUIRE_FALSE(made.ok());
+  CHECK(made.error().message.find(nuke_versions().front().id) != std::string::npos);
+  CHECK_FALSE(run_nuke(input_for(p), json{{"nuke_version", 14}}).ok());
+}
+
+TEST_CASE("nuke: the camera curves carry the solved path, with a run per stretch of frames",
+          "[nuke]") {
+  const Project p = make_project();
+  const std::string text = text_of(run_nuke(input_for(p)));
+  // Frames 10-12 then 14-15: a new run starts where the gap is.
+  CHECK(text.find("x10 ") != std::string::npos);
+  CHECK(text.find("x14 ") != std::string::npos);
+  CHECK(text.find("x13 ") == std::string::npos);
+
+  const auto baked = bake_dcc_camera(input_for(p), DccApp::kMaya, json::object());
+  REQUIRE(baked.ok());
+  const auto t = read_triple(text, "translate");
+  const auto r = read_triple(text, "rotate");
+  REQUIRE(baked.value().frames.size() == 5);
+  for (const DccFrame& f : baked.value().frames) {
+    for (int axis = 0; axis < 3; ++axis) {
+      CHECK(t[static_cast<std::size_t>(axis)].at(f.frame) == Approx(f.position[axis]).margin(1e-9));
+    }
+    // The rotation read back (order ZXY, as Nuke's default) is the baked rotation.
+    const Eigen::Vector3d angles(r[0].at(f.frame), r[1].at(f.frame), r[2].at(f.frame));
+    const auto from_file = rotation_from_euler(angles, "ZXY");
+    const auto want = rotation_from_euler(f.rotation_deg, dcc_rotation_order(DccApp::kMaya));
+    REQUIRE(from_file.ok());
+    REQUIRE(want.ok());
+    CHECK((from_file.value() - want.value()).cwiseAbs().maxCoeff() < 1e-9);
+  }
+}
+
+TEST_CASE("nuke: the lens in millimetres and the window follow the principal point", "[nuke]") {
+  const Project p = make_project(kW / 2.0 + 40.0, kH / 2.0 - 25.0);
+  const std::string text = text_of(run_nuke(input_for(p)));
+  CHECK(text.find(" focal 28.125\n") != std::string::npos);
+  CHECK(text.find(" haperture 36\n") != std::string::npos);
+  // win_translate: -40/(1920/2) and -25/(1080/2), in units of the half image.
+  const std::size_t at = text.find(" win_translate {");
+  REQUIRE(at != std::string::npos);
+  const double wx = std::strtod(text.c_str() + at + 16, nullptr);
+  CHECK(wx == Approx(-40.0 / 960.0));
+  CHECK(text.find(std::to_string(-25.0 / 540.0).substr(0, 7)) != std::string::npos);
+}
+
+TEST_CASE("nuke: points become Axis nodes named for their track", "[nuke]") {
+  const Project p = make_project();
+  const std::string text = text_of(run_nuke(input_for(p)));
+  CHECK(text.find("name track_7") != std::string::npos);
+  CHECK(text.find("name track_8") != std::string::npos);
+  const auto only7 = text_of([&] {
+    ExportInput in = input_for(p);
+    in.tracker_ids = {7};
+    return run_nuke(in);
+  }());
+  CHECK(only7.find("name track_7") != std::string::npos);
+  CHECK(only7.find("name track_8") == std::string::npos);
+}
+
+TEST_CASE("nuke: a lens adds the STMap nodes; no lens adds none", "[nuke]") {
+  const Project p = make_project();
+  CHECK(text_of(run_nuke(input_for(p))).find("STMap {") == std::string::npos);
+  ExportInput in = input_for(p);
+  auto lens = make_lens_model("brown_conrady");
+  REQUIRE(lens.ok());
+  in.lens = std::shared_ptr<const LensModel>(std::move(lens.value()));
+  in.lens_params = {-0.1, 0.0, 0.0, 0.0};
+  const std::string text = text_of(run_nuke(in));
+  CHECK(text.find("STMap {") != std::string::npos);
+  CHECK(text.find("stmap_undistort.exr") != std::string::npos);
+}
+
+TEST_CASE("nuke: guesses and gaps are said out loud", "[nuke]") {
+  const Project p = make_project();
+  const auto made = run_nuke(input_for(p, Filmback::estimated(36.0, 20.25, "guess")));
+  REQUIRE(made.ok());
+  bool tracker = false;
+  bool scale = false;
+  bool window = false;
+  bool verify = false;
+  for (const std::string& w : made.value().report.warnings) {
+    tracker = tracker || w.find("Tracker nodes") != std::string::npos;
+    scale = scale || w.find("scale") != std::string::npos;
+    window = window || w.find("win_translate") != std::string::npos;
+    verify = verify || w.find("has been compared") != std::string::npos;
+  }
+  CHECK(tracker);
+  CHECK(scale);
+  CHECK(window);
+  CHECK(verify);
+  CHECK(made.value().files[0].bytes.find("estimated") != std::string::npos);  // the embedded report
+}
+
+TEST_CASE("nuke: settings are checked and the frame range applies", "[nuke]") {
+  const Project p = make_project();
+  const std::string text =
+      text_of(run_nuke(input_for(p), json{{"frames", {11, 12}}, {"fps", 25.0}}));
+  CHECK(text.find(" first_frame 11\n") != std::string::npos);
+  CHECK(text.find(" last_frame 12\n") != std::string::npos);
+  CHECK(text.find(" fps 25\n") != std::string::npos);
+  CHECK_FALSE(run_nuke(input_for(p), json{{"fps", 0.0}}).ok());
+  CHECK_FALSE(run_nuke(input_for(p), json{{"frames", {5, 1}}}).ok());
+  CHECK_FALSE(run_nuke(input_for(p), json{{"scale", -1.0}}).ok());
+}
