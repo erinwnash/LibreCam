@@ -62,3 +62,27 @@ The lens and sensor databases (`data/lenses`, `data/sensors`) are YAML validated
 `docs/schema/lens_db.v0.schema.json` and `sensor.v0.schema.json`. They hold priors, not exact
 descriptions: each distortion sample carries a sigma per parameter. Each record names its licence
 and sources. The validation result written by the gates is `result.v0.schema.json`.
+
+## Using a measured profile in a solve
+
+`librecam run --lens-profile FILE` (and Calc > Load Lens Profile in the window) takes a calibration
+profile or a bare lens profile and uses it as the **starting point and a soft prior** of the solve,
+never as the answer. A lens that has been re-mounted since the grid was shot sits a little
+differently: it is rolled and decentred, so the tangential terms in particular no longer match, and
+a radial-only profile is still good only for its own focus and zoom setting.
+
+- The profile's parameters may move to whatever the shot supports. The prior is deliberately loose
+  (a parameter may move by its own size, or 0.05, before it pushes back). A stiff prior was measured
+  to be worse than no profile at all: k1 and focal length are weakly separated in a plate, so a firm
+  prior picks the answer along that direction.
+- The result is stored in the project as `solved`, never `known`, and exports carry it as an
+  estimate.
+- The solve reports how far the shot moved the profile, in units of "the shot agrees" (10% of the
+  parameter, or 0.002). Over 1 means the profile is stale for this shot; the window says so.
+- A profile with the wrong parameter count for its model is skipped, and the skip is shown in the
+  status bar and the solve notes; the solve then continues without a lens.
+
+Measured on a rendered plate with known truth (k1 = -0.15): a matching profile gives centre error
+0.09 % of path length, rotation 0.04 degrees and focal 0.03 %; a stale one (k1 25 % off and a
+decentring that is not there) gives 0.29 %, 0.14 degrees and 0.37 %. The check is
+`tests/cli/plate_accuracy_test.py`.

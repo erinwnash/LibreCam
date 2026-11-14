@@ -83,6 +83,7 @@ class MainWindow : public QMainWindow {
   bool loadLensProfile(const QString& path);
   /// Exports the solved camera with the named exporter into `directory`.
   bool exportTo(const QString& exporterId, const QString& directory);
+  void setUndistorted(bool on);
   [[nodiscard]] SceneView* sceneView() const {
     return m_scene;
   }

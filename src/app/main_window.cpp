@@ -363,6 +363,11 @@ void MainWindow::startStep(bool track, bool solve) {
                        .arg(solved.value().frames)
                        .arg(solved.value().points)
                        .arg(solved.value().rms_px, 0, 'f', 3);
+        for (const std::string& note : solved.value().notes) {
+          if (note.starts_with("lens profile skipped")) {
+            message += QStringLiteral("; ") + QString::fromStdString(note);
+          }
+        }
         if (solved.value().lens == "profile") {
           message += tr("; lens profile moved %1 sigma%2")
                          .arg(solved.value().lens_profile_deviation, 0, 'f', 1)
@@ -428,6 +433,10 @@ bool MainWindow::loadLensProfile(const QString& path) {
   m_session.set_lens_profile(loaded.value());
   m_statusLabel->setText(tr("lens profile loaded; Solve (S) uses it as a starting point and may adjust it"));
   return true;
+}
+
+void MainWindow::setUndistorted(bool on) {
+  m_undistortAction->setChecked(on);
 }
 
 bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {

@@ -8,6 +8,9 @@
 //   librecam_gui <sequence> --auto        open, track and solve, print the outcome, exit
 //                                         (exit 0 on success, 1 otherwise; works offscreen)
 //   --screenshot FILE                     with --auto, save the window to FILE (last frame)
+//   --lens-profile FILE                   a measured lens to start from (see the solve's lens stage)
+//   --undistorted                         with --auto, the screenshot shows the lens removed
+//   --export DIR                          with --auto, export the solved camera as JSON to DIR
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -25,6 +28,12 @@ int main(int argc, char* argv[]) {
   parser.addOption(autoOpt);
   QCommandLineOption shotOpt("screenshot", "Save the window to this PNG after --auto.", "file");
   parser.addOption(shotOpt);
+  QCommandLineOption lensOpt("lens-profile", "A measured lens profile to start the solve from.", "file");
+  parser.addOption(lensOpt);
+  QCommandLineOption exportOpt("export", "With --auto, export the solved camera to this folder.", "dir");
+  parser.addOption(exportOpt);
+  QCommandLineOption undistortedOpt("undistorted", "Show the plate with the solved lens removed.");
+  parser.addOption(undistortedOpt);
   parser.process(app);
 
   LibreCam::MainWindow window;
@@ -37,9 +46,22 @@ int main(int argc, char* argv[]) {
     std::cerr << "could not open " << args.first().toStdString() << "\n";
     return parser.isSet(autoOpt) ? 1 : app.exec();
   }
+  if (parser.isSet(lensOpt) && !window.loadLensProfile(parser.value(lensOpt))) {
+    std::cerr << "could not read lens profile " << parser.value(lensOpt).toStdString() << "\n";
+    return parser.isSet(autoOpt) ? 1 : app.exec();
+  }
   if (parser.isSet(autoOpt)) {
     QObject::connect(&window, &LibreCam::MainWindow::stepFinished, &app,
-                     [&app, &window, &parser, shotOpt](bool ok, const QString& message) {
+                     [&app, &window, &parser, shotOpt, exportOpt, undistortedOpt](bool ok, const QString& message) {
+                       if (ok && parser.isSet(exportOpt) &&
+                           !window.exportTo(QStringLiteral("json"), parser.value(exportOpt))) {
+                         std::cout << "failed: export\n";
+                         app.exit(1);
+                         return;
+                       }
+                       if (ok && parser.isSet(undistortedOpt)) {
+                         window.setUndistorted(true);
+                       }
                        if (ok && parser.isSet(shotOpt)) {
                          window.showLastFrame();
                          window.grab().save(parser.value(shotOpt));

@@ -200,6 +200,9 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
       report.notes.push_back("no lens distortion needed to explain the tracks");
     }
   }
+  if (health_ && report.lens != "none") {
+    health_->rms_px = report.rms_px;  // the health report states the final fit, lens included
+  }
   return report;
 }
 
