@@ -469,15 +469,17 @@ int run_track_command(const std::vector<std::string>& argv, bool solve) {
     std::string lens_note = "none";
     double final_rms = health.rms_px;
     if (!args.lens_profile_path.empty()) {
-      const auto seeded = librecam::load_lens_profile_file(args.lens_profile_path);
+      const auto seeded = librecam::load_lens_profile_with_sigma(args.lens_profile_path);
       if (!seeded.ok()) {
         progress({{"event", "error"}, {"message", seeded.error().message}});
         std::cerr << "error: lens profile: " << seeded.error().message << "\n";
         save(out);
         return kExitUsage;
       }
-      const librecam::ProjectLens& seed = seeded.value();
-      auto refined = librecam::refine_lens_from_profile(out, seed);
+      const librecam::ProjectLens& seed = seeded.value().lens;
+      librecam::ProfileRefineOptions refine_options;
+      refine_options.profile_sigma = seeded.value().sigma;
+      auto refined = librecam::refine_lens_from_profile(out, seed, refine_options);
       if (!refined.ok()) {
         progress({{"event", "error"}, {"message", refined.error().message}});
         std::cerr << "error: lens profile: " << refined.error().message << "\n";

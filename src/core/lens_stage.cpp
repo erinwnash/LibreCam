@@ -114,6 +114,9 @@ Result<ProfileRefineResult> refine_lens_from_profile(const Project& solved, cons
   SolveProblem adjusting = base;
   for (std::size_t i = 0; i < profile.params.size(); ++i) {
     sigma[i] = std::max(options.relative_sigma * std::abs(profile.params[i]), options.absolute_sigma);
+    if (i < options.profile_sigma.size()) {
+      sigma[i] = std::max(sigma[i], options.profile_sigma[i]);  // never tighter than the calibration knew
+    }
     adjusting.lens.set_prior(static_cast<int>(i), profile.params[i], sigma[i]);
   }
   auto out = solve(adjusting, options.solver);
@@ -127,7 +130,10 @@ Result<ProfileRefineResult> refine_lens_from_profile(const Project& solved, cons
   result.rms_px = out.value().summary.rms_px;
   result.rms_px_as_given = fixed_out.value().summary.rms_px;
   for (std::size_t i = 0; i < refined.size(); ++i) {
-    const double agree = std::max(options.agree_relative * std::abs(profile.params[i]), options.agree_absolute);
+    double agree = std::max(options.agree_relative * std::abs(profile.params[i]), options.agree_absolute);
+    if (i < options.profile_sigma.size()) {
+      agree = std::max(agree, options.agree_sigmas * options.profile_sigma[i]);
+    }
     const double d = std::abs(refined[i] - profile.params[i]) / agree;
     result.deviations.push_back(d);
     result.deviation_sigma = std::max(result.deviation_sigma, d);
@@ -135,7 +141,7 @@ Result<ProfileRefineResult> refine_lens_from_profile(const Project& solved, cons
   return result;
 }
 
-Result<ProjectLens> load_lens_profile_file(const std::filesystem::path& path) {
+Result<LoadedLensProfile> load_lens_profile_with_sigma(const std::filesystem::path& path) {
   LensProfile measured;
   if (auto cal = load_calibration_profile(path); cal.ok()) {
     measured = cal.value().profile;
@@ -145,8 +151,27 @@ Result<ProjectLens> load_lens_profile_file(const std::filesystem::path& path) {
     return Error{"not a lens profile (as calibration profile: " + cal.error().message +
                  "; as lens profile: " + bare.error().message + ")"};
   }
-  return ProjectLens{measured.model_id, measured.model_version, measured.parameters,
-                     ParamSource::kKnown};
+  LoadedLensProfile out;
+  out.lens = ProjectLens{measured.model_id, measured.model_version, measured.parameters, ParamSource::kKnown};
+  const std::size_t n = measured.parameters.size();
+  if (measured.covariance.size() == n) {
+    for (std::size_t i = 0; i < n; ++i) {
+      if (measured.covariance[i].size() != n) {
+        out.sigma.clear();
+        break;
+      }
+      out.sigma.push_back(std::sqrt(std::max(0.0, measured.covariance[i][i])));
+    }
+  }
+  return out;
+}
+
+Result<ProjectLens> load_lens_profile_file(const std::filesystem::path& path) {
+  auto loaded = load_lens_profile_with_sigma(path);
+  if (!loaded.ok()) {
+    return loaded.error();
+  }
+  return loaded.value().lens;
 }
 
 }  // namespace librecam

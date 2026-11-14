@@ -48,6 +48,13 @@ struct ProfileRefineOptions {
   /// prior must let the shot correct a stale profile; this decides whether to say it was stale.
   double agree_relative = 0.1;
   double agree_absolute = 0.002;
+  /// How well the calibration itself pinned each parameter (standard deviations, model order),
+  /// from the profile's covariance; empty when it had none. A parameter the grid could not tell
+  /// (a higher radial term when the board never reached the corners) is allowed to move by this
+  /// much without calling the profile stale: `agree_sigmas` of them count as one unit of
+  /// `deviation_sigma`, and the prior is never tighter than it.
+  std::vector<double> profile_sigma;
+  double agree_sigmas = 2.0;
   double pixel_aspect_sigma = 0.01;
 };
 
@@ -70,5 +77,12 @@ struct ProfileRefineResult {
 /// A measured lens from a file: a calibration profile or a bare lens profile. The result is marked
 /// given; `refine_lens_from_profile` decides how far to trust it for a particular shot.
 [[nodiscard]] Result<ProjectLens> load_lens_profile_file(const std::filesystem::path& path);
+
+/// A measured lens and how well each of its parameters was determined.
+struct LoadedLensProfile {
+  ProjectLens lens;
+  std::vector<double> sigma;  ///< Per parameter, model order; empty when the file has no covariance.
+};
+[[nodiscard]] Result<LoadedLensProfile> load_lens_profile_with_sigma(const std::filesystem::path& path);
 
 }  // namespace librecam

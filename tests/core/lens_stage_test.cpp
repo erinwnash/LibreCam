@@ -243,6 +243,29 @@ TEST_CASE("lens_stage: a profile whose lens was re-mounted rotated is corrected 
   CHECK(r.value().deviation_sigma > 1.0);  // and the stage says the profile did not match
 }
 
+TEST_CASE("lens_stage: a parameter the calibration could not pin is not called stale for moving",
+          "[core][lens_stage][profile]") {
+  // The grid shoot never reached the corners, so k2 came out at 0.12 with a standard deviation of
+  // 0.1; this shot has 0.02. That is inside what the calibration itself knew.
+  const std::vector<std::pair<std::string, double>> shot = {{"k1", -0.1}, {"k2", 0.02}};
+  const Project p = project_through(shot, 8);
+  const ProjectLens profile = profile_with({{"k1", -0.1}, {"k2", 0.12}});
+  ProfileRefineOptions plain;
+  plain.solver = solver();
+  const auto blind = refine_lens_from_profile(p, profile, plain);
+  REQUIRE(blind.ok());
+  ProfileRefineOptions informed = plain;
+  informed.profile_sigma = {0.01, 0.1, 0.005, 0.005};
+  const auto aware = refine_lens_from_profile(p, profile, informed);
+  REQUIRE(aware.ok());
+  const auto k2 = static_cast<std::size_t>(lens_param_index(*brown(), "k2"));
+  REQUIRE(blind.value().deviations.size() > k2);
+  REQUIRE(aware.value().deviations.size() > k2);
+  // The same kind of move counts for far less once the calibration's own uncertainty is known.
+  CHECK(aware.value().deviations[k2] <= 0.2 * blind.value().deviations[k2] + 1e-9);
+  CHECK(aware.value().deviation_sigma < 1.0);
+}
+
 TEST_CASE("lens_stage: a profile with the wrong parameter count is an error",
           "[core][lens_stage][profile]") {
   const Project p = project_through({{"k1", -0.1}}, 7);

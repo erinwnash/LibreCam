@@ -639,12 +639,12 @@ bool MainWindow::loadLensProfile(const QString& path) {
   if (m_busy) {
     return false;
   }
-  const auto loaded = librecam::load_lens_profile_file(path.toStdString());
+  const auto loaded = librecam::load_lens_profile_with_sigma(path.toStdString());
   if (!loaded.ok()) {
     m_statusLabel->setText(QString::fromStdString(loaded.error().message));
     return false;
   }
-  m_session.set_lens_profile(loaded.value());
+  m_session.set_lens_profile(loaded.value().lens, loaded.value().sigma);
   m_statusLabel->setText(tr("lens profile loaded; Solve (S) uses it as a starting point and may adjust it"));
   return true;
 }

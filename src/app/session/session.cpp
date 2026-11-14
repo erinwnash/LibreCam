@@ -239,6 +239,7 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   if (profile_) {
     ProfileRefineOptions refine;
     refine.solver.cancel = options.cancel;
+    refine.profile_sigma = profile_sigma_;
     auto refined = refine_lens_from_profile(working, *profile_, refine);
     if (!refined.ok() && is_cancelled(refined.error())) {
       return refined.error();
@@ -792,8 +793,9 @@ Intrinsics camera_intrinsics(const Project& project) {
 
 }  // namespace
 
-void Session::set_lens_profile(std::optional<ProjectLens> profile) {
+void Session::set_lens_profile(std::optional<ProjectLens> profile, std::vector<double> sigma) {
   profile_ = std::move(profile);
+  profile_sigma_ = profile_ ? std::move(sigma) : std::vector<double>{};
 }
 
 Result<std::shared_ptr<const ImageFrame>> Session::frame_view(int frame_number,

@@ -140,7 +140,9 @@ class Session {
   /// A measured lens (from a grid). It is the starting point and soft prior of the next solve, not
   /// the answer: a lens re-mounted since the grid was shot sits a little differently, so the shot is
   /// allowed to move it and the report says by how much. Replaces the lens fit.
-  void set_lens_profile(std::optional<ProjectLens> profile);
+  /// `sigma` is how well the calibration pinned each parameter (see ProfileRefineOptions); empty
+  /// when unknown.
+  void set_lens_profile(std::optional<ProjectLens> profile, std::vector<double> sigma = {});
   [[nodiscard]] const std::optional<ProjectLens>& lens_profile() const noexcept {
     return profile_;
   }
@@ -249,6 +251,7 @@ class Session {
   Project project_;
   std::optional<HealthReport> health_;
   std::optional<ProjectLens> profile_;
+  std::vector<double> profile_sigma_;
 };
 
 }  // namespace librecam
