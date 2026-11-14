@@ -1,5 +1,7 @@
 #include "librecam/project.hpp"
 
+#include "librecam/json_guard.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -61,6 +63,9 @@ json take_unknown(const json& obj, std::initializer_list<const char*> known) {
 }  // namespace
 
 Result<Project> parse_project(std::string_view json_text) {
+  if (!json_depth_ok(json_text)) {
+    return fail("project file is nested too deeply to be a project");
+  }
   json j = json::parse(json_text.begin(), json_text.end(), nullptr, /*allow_exceptions=*/false);
   if (j.is_discarded() || !j.is_object()) {
     return fail("project file is not valid JSON");

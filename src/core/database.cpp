@@ -5,6 +5,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <stdexcept>
 #include <cctype>
 #include <charconv>
 #include <exception>
@@ -35,18 +36,27 @@ bool parse_number(const std::string& text, T& out) {
 
 // YAML to JSON. Plain scalars become null, booleans or numbers where they read as such; quoted
 // scalars stay strings.
-json to_json(const YAML::Node& node) {
+// A node that is an alias is expanded each time it is reached, so a few hundred bytes of nested
+// aliases can mean billions of nodes; `budget` bounds the work and the depth bounds the recursion.
+constexpr std::size_t kMaxYamlNodes = 2000000;
+constexpr int kMaxYamlDepth = 64;
+
+json to_json(const YAML::Node& node, std::size_t& budget, int depth = 0) {
+  if (budget == 0 || depth > kMaxYamlDepth) {
+    throw std::runtime_error("the file is too large or too deeply nested once aliases are expanded");
+  }
+  --budget;
   if (node.IsMap()) {
     json out = json::object();
     for (const auto& item : node) {
-      out[item.first.as<std::string>()] = to_json(item.second);
+      out[item.first.as<std::string>()] = to_json(item.second, budget, depth + 1);
     }
     return out;
   }
   if (node.IsSequence()) {
     json out = json::array();
     for (const auto& item : node) {
-      out.push_back(to_json(item));
+      out.push_back(to_json(item, budget, depth + 1));
     }
     return out;
   }
@@ -176,7 +186,8 @@ struct Database::Impl {
                                  const std::string& hash, std::string& warning) const {
     json document;
     try {
-      document = to_json(YAML::Load(text));
+      std::size_t budget = kMaxYamlNodes;
+      document = to_json(YAML::Load(text), budget);
     } catch (const std::exception& e) {
       warning = path + ": not valid YAML: " + e.what();
       return ok_status();

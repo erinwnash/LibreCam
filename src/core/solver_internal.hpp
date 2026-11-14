@@ -38,5 +38,8 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
 
 /// Pick the Ceres linear solver for the Schur system (see LinearSolver).
 ceres::LinearSolverType choose_linear_solver(const SolveProblem& problem, LinearSolver requested);
+/// Fraction of camera pairs that share at least one point (0 to 1); 1 for fewer than two cameras'
+/// worth of pairs is never returned, it is 0.
+double camera_coupling_density(const SolveProblem& problem);
 
 }  // namespace librecam::detail

@@ -1,3 +1,4 @@
+#include "librecam/json_guard.hpp"
 #include "librecam/calib_profile.hpp"
 
 #include <array>
@@ -164,6 +165,9 @@ std::string scrub(const std::string& text, const CalibrationProfile& original) {
 }  // namespace
 
 Result<CalibrationProfile> parse_calibration_profile(std::string_view json_text) {
+  if (!json_depth_ok(json_text)) {
+    return fail("not a calibration profile: nested too deeply");
+  }
   const json j = json::parse(json_text.begin(), json_text.end(), nullptr, false);
   if (j.is_discarded() || !j.is_object()) {
     return fail("not a JSON object");

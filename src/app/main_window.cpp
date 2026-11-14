@@ -591,7 +591,15 @@ void MainWindow::startJob(Work work) {
       QMetaObject::invokeMethod(
           this, [this, stage, f] { emit progressed(QString::fromStdString(stage), f); }, Qt::QueuedConnection);
     };
-    const JobResult result = work(progress);
+    JobResult result;
+    try {
+      result = work(progress);
+    } catch (const std::exception& e) {
+      // A library failure (out of memory, a bad file) must not take the window and unsaved work down.
+      result = {false, tr("internal error: %1; the project was not changed by this step if it says cancelled, otherwise save and restart").arg(QString::fromUtf8(e.what()))};
+    } catch (...) {
+      result = {false, tr("internal error (unknown); save and restart")};
+    }
     QMetaObject::invokeMethod(
         this,
         [this, result] {

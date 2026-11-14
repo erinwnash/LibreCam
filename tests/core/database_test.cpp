@@ -1,5 +1,6 @@
 // Database loader with SQLite cache (S04 chunk 04N).
 
+#include <chrono>
 #include "librecam/database.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -207,6 +208,29 @@ TEST_CASE("database: a bad file warns and does not block the rest", "[core][data
       opened.value().sync({dir.path / "sensors", dir.path / "lenses", dir.path / "does_not_exist"});
   REQUIRE(report.ok());
   CHECK(report.value().warnings.size() == 3);
+  CHECK(find(opened.value(), DbQuery{}).size() == 2);
+}
+
+TEST_CASE("database: nested aliases do not expand without limit", "[core][database][security]") {
+  const TempDir dir("alias_bomb");
+  write(dir.path / "sensors" / "a.yaml", kSensors);
+  // Each level lists the one before it ten times: 10^9 nodes once expanded, 600 bytes on disk.
+  std::string bomb = "records: []\nl0: &l0 [x, x, x, x, x, x, x, x, x, x]\n";
+  for (int i = 1; i <= 9; ++i) {
+    bomb += "l" + std::to_string(i) + ": &l" + std::to_string(i) + " [";
+    for (int k = 0; k < 10; ++k) {
+      bomb += std::string(k ? ", " : "") + "*l" + std::to_string(i - 1);
+    }
+    bomb += "]\n";
+  }
+  write(dir.path / "sensors" / "bomb.yaml", bomb);
+  auto opened = Database::open(dir.path / "cache.sqlite");
+  REQUIRE(opened.ok());
+  const auto started = std::chrono::steady_clock::now();
+  const auto report = opened.value().sync({dir.path / "sensors"});
+  REQUIRE(report.ok());
+  CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(30));
+  CHECK(report.value().warnings.size() == 1);  // the bomb is refused, the good file is kept
   CHECK(find(opened.value(), DbQuery{}).size() == 2);
 }
 

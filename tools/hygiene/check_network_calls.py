@@ -57,6 +57,7 @@ DEFAULT_ALLOW = [
     "tools/db/download*",
     "src/*/db_download*",
     "src/*/*/db_download*",
+    "tools/data/fetch_zip_members.py",  # developer tool, run by hand to fetch research data
 ]
 # These name the patterns on purpose.
 EXEMPT = [

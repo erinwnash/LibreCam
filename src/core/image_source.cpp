@@ -49,6 +49,10 @@ bool is_movie(const fs::path& path) {
                        {".mov", ".mp4", ".m4v", ".mkv", ".avi", ".mxf", ".webm", ".mpg", ".mts"});
 }
 
+// Larger frame numbers are not frames of a shot: callers size tables by the last frame number, so a
+// stray file named f.999999999.png must not ask for gigabytes.
+constexpr int kMaxFrameNumber = 1000000;
+
 // A file name as text before a frame number, the number, and text after it.
 struct NumberedName {
   std::string prefix;
@@ -75,7 +79,8 @@ bool split_numbered(const std::string& name, NumberedName& out) {
   out.prefix = name.substr(0, begin);
   out.suffix = name.substr(end);
   out.digits = end - begin;
-  return std::from_chars(name.data() + begin, name.data() + end, out.frame).ec == std::errc();
+  return std::from_chars(name.data() + begin, name.data() + end, out.frame).ec == std::errc() &&
+         out.frame <= kMaxFrameNumber;
 }
 
 // Turn `%04d`, `%d` or a run of `#` into prefix and suffix. False when the name has none.
@@ -122,7 +127,8 @@ std::map<int, fs::path> collect(const fs::path& directory, const std::string& pr
                                       [](unsigned char c) { return std::isdigit(c) != 0; });
       if (digits && number.size() <= 9 &&
           std::from_chars(number.data(), number.data() + number.size(), name.frame).ec ==
-              std::errc()) {
+              std::errc() &&
+          name.frame <= kMaxFrameNumber) {
         files.emplace(name.frame, it->path());
       }
     }

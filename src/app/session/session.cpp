@@ -868,6 +868,13 @@ Result<int> Session::write_undistorted_plate(const std::filesystem::path& direct
   int written = 0;
   const int first = source_->first_frame();
   const int last = source_->last_frame();
+  {
+    // Output is named like the plate's own files, so the plate's folder would be overwritten.
+    std::error_code same;
+    if (std::filesystem::equivalent(source_->path_of(first).parent_path(), directory, same) && !same) {
+      return Error{"the output folder is the plate's own folder; choose another so the plate is not overwritten"};
+    }
+  }
   for (int f = first; f <= last; ++f) {
     if (cancel != nullptr && cancel->load()) {
       return cancelled_error();
@@ -908,6 +915,10 @@ Result<int> Session::write_redistorted(const std::filesystem::path& render_spec,
   const std::filesystem::path first_file = render.value()->path_of(render.value()->first_frame());
   if (std::filesystem::equivalent(first_file.parent_path(), directory, ec) && !ec) {
     return Error{"the output folder is the render's own folder; choose another so nothing is overwritten"};
+  }
+  ec.clear();
+  if (std::filesystem::equivalent(source_->path_of(source_->first_frame()).parent_path(), directory, ec) && !ec) {
+    return Error{"the output folder is the plate's own folder; choose another so the plate is not overwritten"};
   }
   int written = 0;
   const int first = render.value()->first_frame();

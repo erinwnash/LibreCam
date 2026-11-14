@@ -144,9 +144,15 @@ std::optional<ProxyImage> DiskCache::get(const CacheKey& key) {
     in.read(magic, sizeof(magic));
     in.read(reinterpret_cast<char*>(size), sizeof(size));
     ProxyImage image;
-    if (in && std::memcmp(magic, kMagic, sizeof(kMagic)) == 0 && size[0] > 0 && size[1] > 0 &&
-        static_cast<std::uint64_t>(size[0]) * static_cast<std::uint64_t>(size[1]) <
-            (4294967296ULL)) {
+    // A header that claims more than the file holds is not trusted: check before allocating.
+    std::error_code size_error;
+    const std::uintmax_t on_disk = std::filesystem::file_size(path, size_error);
+    const bool header_ok = in && std::memcmp(magic, kMagic, sizeof(kMagic)) == 0 && size[0] > 0 && size[1] > 0;
+    const std::uintmax_t expected =
+        header_ok ? sizeof(kMagic) + sizeof(size) +
+                        static_cast<std::uintmax_t>(size[0]) * static_cast<std::uintmax_t>(size[1]) * sizeof(float)
+                  : 0;
+    if (header_ok && !size_error && on_disk == expected) {
       image.width = size[0];
       image.height = size[1];
       image.pixels.resize(static_cast<std::size_t>(size[0]) * static_cast<std::size_t>(size[1]));

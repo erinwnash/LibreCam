@@ -1,3 +1,6 @@
+#include "librecam/json_guard.hpp"
+#include "librecam/lens_profile.hpp"
+#include "librecam/calib_profile.hpp"
 #include "librecam/project.hpp"
 
 #include <catch2/catch_approx.hpp>
@@ -154,4 +157,15 @@ TEST_CASE("project: a pose quaternion that is huge, zero or not finite is refuse
   CHECK_FALSE(parse_project(with_pose("[0,0,0,0]", "[0,0,0]")).ok());
   CHECK_FALSE(parse_project(with_pose("[1,0,0,0]", "[1e999,0,0]")).ok());
   CHECK(parse_project(with_pose("[2,0,0,0]", "[0,0,0]")).ok());  // not unit: normalised
+}
+
+TEST_CASE("deeply nested JSON is refused by every parser instead of crashing", "[core][project][security]") {
+  const std::string deep(200000, '[');
+  CHECK_FALSE(parse_project(deep).ok());
+  CHECK_FALSE(librecam::parse_lens_profile(deep).ok());
+  CHECK_FALSE(librecam::parse_calibration_profile(deep).ok());
+  // Brackets inside strings are not nesting, and a normal project still parses.
+  CHECK(librecam::json_depth_ok(R"({"a":"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[","b":[1,2]})", 4));
+  CHECK_FALSE(librecam::json_depth_ok("[[[[[1]]]]]", 4));
+  CHECK(parse_project(serialize_project(make_project())).ok());
 }

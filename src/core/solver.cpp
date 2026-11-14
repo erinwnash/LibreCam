@@ -1,6 +1,7 @@
 #include "librecam/solver.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <memory>
 
@@ -89,6 +90,11 @@ void apply_intrinsics_states(ceres::Problem& problem, std::vector<double>& intri
 // The reduced camera system has 6 unknowns per camera. It is small, or nearly dense when most
 // cameras share points; then a sparse Cholesky is far slower than a dense one (measured by the 02D
 // spike: 236 s sparse vs seconds dense on a 300 x 400 dense-coupled problem).
+// Above this fraction of coupled camera pairs the reduced system is treated as dense. Measured on
+// banded and dense-coupled scenes of 300 to 2000 cameras (docs/perf/solver_scale.md): sparse is up to
+// 11 times faster below 0.3, equal between 0.4 and 0.75, and 4 times slower at full coupling.
+constexpr double kDenseCouplingDensity = 0.6;
+
 ceres::LinearSolverType choose_linear_solver(const SolveProblem& p, LinearSolver requested) {
   if (requested == LinearSolver::kDenseSchur ||
       !ceres::IsSparseLinearAlgebraLibraryTypeAvailable(ceres::EIGEN_SPARSE)) {
@@ -101,7 +107,14 @@ ceres::LinearSolverType choose_linear_solver(const SolveProblem& p, LinearSolver
   if (cameras * 6 <= 1500) {
     return ceres::DENSE_SCHUR;
   }
-  // Fraction of camera pairs coupled through a shared point (sampled exactly, cheap enough).
+  return camera_coupling_density(p) > kDenseCouplingDensity ? ceres::DENSE_SCHUR : ceres::SPARSE_SCHUR;
+}
+
+double camera_coupling_density(const SolveProblem& p) {
+  const std::size_t cameras = p.cameras.size();
+  if (cameras < 2) {
+    return 0.0;
+  }
   std::vector<std::vector<int>> cams_of_point(p.points.size());
   for (const ProblemObservation& o : p.observations) {
     cams_of_point[static_cast<std::size_t>(o.point_index)].push_back(o.camera_index);
@@ -121,10 +134,8 @@ ceres::LinearSolverType choose_linear_solver(const SolveProblem& p, LinearSolver
       }
     }
   }
-  const double density =
-      static_cast<double>(coupled_pairs) /
-      (0.5 * static_cast<double>(cameras) * (static_cast<double>(cameras) - 1.0));
-  return density > 0.25 ? ceres::DENSE_SCHUR : ceres::SPARSE_SCHUR;
+  return static_cast<double>(coupled_pairs) /
+         (0.5 * static_cast<double>(cameras) * (static_cast<double>(cameras) - 1.0));
 }
 
 std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
@@ -313,6 +324,11 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
   so.logging_type = options.verbose ? ceres::PER_MINIMIZER_ITERATION : ceres::SILENT;
   so.linear_solver_type = detail::choose_linear_solver(input, options.linear_solver);
   so.sparse_linear_algebra_library_type = ceres::EIGEN_SPARSE;
+  if (options.verbose) {
+    std::fprintf(stderr, "linear solver: %s, camera coupling density %.3f, %zu cameras\n",
+                 so.linear_solver_type == ceres::DENSE_SCHUR ? "dense Schur" : "sparse Schur",
+                 detail::camera_coupling_density(input), input.cameras.size());
+  }
 
   struct CancelCallback : ceres::IterationCallback {
     explicit CancelCallback(const std::atomic<bool>* flag) : flag_(flag) {}

@@ -23,6 +23,8 @@ class RemoteFile:
     """Range reads from a URL."""
 
     def __init__(self, url):
+        if not url.lower().startswith("https://"):
+            raise ValueError("only https URLs are fetched")
         self.url = url
         req = urllib.request.Request(url, method="HEAD")
         with urllib.request.urlopen(req) as r:

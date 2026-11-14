@@ -1,3 +1,4 @@
+#include "librecam/json_guard.hpp"
 #include "librecam/lens_profile.hpp"
 
 #include <charconv>
@@ -103,6 +104,9 @@ LensProfile make_lens_profile(const std::shared_ptr<const LensModel>& model,
 }
 
 Result<LensProfile> parse_lens_profile(std::string_view json_text) {
+  if (!json_depth_ok(json_text)) {
+    return fail("lens profile is nested too deeply to be a profile");
+  }
   nlohmann::json j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr,
                                            /*allow_exceptions=*/false);
   if (j.is_discarded() || !j.is_object()) {

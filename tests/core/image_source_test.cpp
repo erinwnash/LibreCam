@@ -322,3 +322,18 @@ TEST_CASE("image_source: write_image keeps float values and makes the folder", "
   wrong.rgba.pop_back();
   CHECK_FALSE(librecam::write_image(dir.path / "wrong.exr", wrong).ok());
 }
+
+TEST_CASE("image_source: a stray file with a huge frame number is not part of the run", "[core][image_source][security]") {
+  ScratchDir dir("huge_frame");
+  ImageFrame frame;
+  frame.width = 2;
+  frame.height = 2;
+  frame.rgba.assign(std::size_t{16}, 0.5F);
+  REQUIRE(librecam::write_image(dir.path / "f.0001.exr", frame).ok());
+  REQUIRE(librecam::write_image(dir.path / "f.0002.exr", frame).ok());
+  REQUIRE(librecam::write_image(dir.path / "f.999999999.exr", frame).ok());
+  auto source = open_image_source(dir.path / "f.0001.exr");
+  REQUIRE(source.ok());
+  CHECK(source.value()->last_frame() == 2);
+  CHECK(source.value()->frame_count() == 2);
+}

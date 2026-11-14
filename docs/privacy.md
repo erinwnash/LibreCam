@@ -27,6 +27,10 @@ them before you share them.
 |---|---|---|---|
 | **Database downloader** (lens and sensor records) | only when you run it | the request for the files, as any download does (your address is visible to the server) and nothing else: no project data, no identifiers, no usage | the database files |
 
+A developer tool, `tools/data/fetch_zip_members.py`, downloads parts of a research data archive over
+https when a developer runs it by hand to prepare test data. It is not part of the program and is not
+installed or shipped.
+
 That is the whole list. The downloader is separate from the rest of the program, opt-in, and
 off until you use it. If you never run it, LibreCam never connects to anything.
 

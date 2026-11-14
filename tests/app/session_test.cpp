@@ -524,6 +524,8 @@ TEST_CASE("session: a lens profile is a starting point; scene, undistorted view 
   REQUIRE(redistorted.ok());
   CHECK(redistorted.value() == kFrames);
   CHECK_FALSE(session.write_redistorted(flat_dir / "shot.0001.exr", flat_dir).ok());  // never over itself
+  CHECK_FALSE(session.write_undistorted_plate(scratch.path).ok());                     // nor over the plate
+  CHECK_FALSE(session.write_redistorted(flat_dir / "shot.0001.exr", scratch.path).ok());
 
   auto round_trip = librecam::open_image_source(back_dir / "shot.0001.exr");
   REQUIRE(round_trip.ok());
