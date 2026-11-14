@@ -40,7 +40,7 @@ std::string triple(const std::vector<int>& frames, const std::vector<std::array<
     for (const auto& row : v) {
       one.push_back(row[axis]);
     }
-    out += (axis == 0 ? "" : " ") + std::string("{") + curve(frames, one) + "}";
+    out += (axis == 0 ? "" : " ") + curve(frames, one);
   }
   return out + "}";
 }

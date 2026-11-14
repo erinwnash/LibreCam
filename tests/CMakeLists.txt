@@ -10,6 +10,7 @@ add_executable(librecam_tests
   export/json_csv_test.cpp
   export/lens_export_test.cpp
   export/nuke_test.cpp
+  export/s15_dump_test.cpp
   export/usd_test.cpp
   core/graph_test.cpp
   core/nodes_test.cpp
