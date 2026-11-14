@@ -122,3 +122,33 @@ def check_against_truth(project, truth, centre_max, rotation_max, focal_max):
     assert report["centre_rmse_over_path"] < centre_max
     assert report["rotation_max_deg"] < rotation_max
     assert report["focal_error_pct"] < focal_max
+
+
+def write_profile(path, like, **override):
+    """A bare lens profile with the parameter count of `like` (a solved project's lens)."""
+    params = [0.0] * len(like["params"])
+    for index, value in override.items():
+        params[int(index[1:])] = value
+    path.write_text(json.dumps({"schema_version": "0.1", "model": {"id": like["model"], "version": like["version"]},
+                                "parameters": params, "provenance": "measured"}))
+
+
+def test_a_measured_lens_profile_gives_the_same_accuracy(solved_distorted, tmp_path_factory):
+    like = solved_distorted[0]["lens"]
+    profile = tmp_path_factory.mktemp("profile") / "lens.json"
+    write_profile(profile, like, i0=K1)
+    project, truth = make_solved(tmp_path_factory, K1, "--lens-profile", str(profile))
+    assert project["lens"]["source"] == "solved"  # adjusted by this shot, so never "known"
+    assert abs(project["lens"]["params"][0] - K1) < 0.02
+    check_against_truth(project, truth, centre_max=0.02, rotation_max=0.5, focal_max=3.0)
+
+
+def test_a_stale_lens_profile_is_corrected_by_the_shot(solved_distorted, tmp_path_factory):
+    """The lens was re-mounted since the grid was shot: a quarter off in k1 and a decentring that
+    is not there. The profile is a prior, so the shot pulls it back."""
+    like = solved_distorted[0]["lens"]
+    profile = tmp_path_factory.mktemp("profile") / "lens.json"
+    write_profile(profile, like, i0=K1 * 0.75, i2=0.002)
+    project, truth = make_solved(tmp_path_factory, K1, "--lens-profile", str(profile))
+    assert abs(project["lens"]["params"][0] - K1) < 0.02
+    check_against_truth(project, truth, centre_max=0.01, rotation_max=0.5, focal_max=3.0)

@@ -1,6 +1,7 @@
 #include <vector>
 
 #include "librecam/lens_model.hpp"
+#include "librecam/lens_warp.hpp"
 #include "librecam/stmap.hpp"
 #include "nodes/node_util.hpp"
 
@@ -59,36 +60,17 @@ void add_undistort_node(NodeRegistry& registry) {
     }
 
     const ImagePtr in = input_image(inputs);
-    StmapRequest request;
-    request.model = model.value().get();
-    request.params = std::move(lens_params);
-    request.kind = kind == "undistort" ? StmapKind::kUndistort : StmapKind::kRedistort;
-    request.width = in->width;
-    request.height = in->height;
-    request.source_intrinsics = source;
-    request.output_intrinsics = output;
-    request.source_width = in->width;
-    request.source_height = in->height;
-    request.output_width = in->width;
-    request.output_height = in->height;
-    const auto map = build_stmap(request);
-    if (!map.ok()) {
-      return fail("undistort", map.error().message);
+    LensWarp warp;
+    warp.model = model.value().get();
+    warp.params = std::move(lens_params);
+    warp.kind = kind == "undistort" ? StmapKind::kUndistort : StmapKind::kRedistort;
+    warp.source = source;
+    warp.output = output;
+    auto warped = warp_with_lens(*in, warp);
+    if (!warped.ok()) {
+      return fail("undistort", warped.error().message);
     }
-
-    ImageFrame out = blank_like(*in);
-    const StmapGrid& grid = map.value();
-    for (int y = 0; y < out.height; ++y) {
-      for (int x = 0; x < out.width; ++x) {
-        const float* m = &grid.rgba[(static_cast<std::size_t>(y) * grid.width + x) * 4];
-        if (m[3] < 0.5F) {
-          continue;  // no valid sample: transparent black
-        }
-        sample_bilinear(*in, static_cast<double>(m[0]) * in->width,
-                        static_cast<double>(m[1]) * in->height,
-                        out.rgba.data() + 4 * (static_cast<std::size_t>(y) * out.width + x));
-      }
-    }
+    ImageFrame out = std::move(warped.value());
     return single("image", ImagePtr(std::make_shared<const ImageFrame>(std::move(out))));
   };
   registry.add(std::move(type));

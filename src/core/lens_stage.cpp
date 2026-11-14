@@ -1,8 +1,13 @@
 #include "librecam/lens_stage.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <memory>
 #include <set>
+#include <string>
 #include <utility>
 
+#include "librecam/calib_profile.hpp"
 #include "librecam/lens_model.hpp"
 #include "librecam/problem.hpp"
 
@@ -61,6 +66,87 @@ Result<LensStageResult> calibrate_lens(const Project& solved, const LensStageOpt
   result.rms_px = selection.value().output.summary.rms_px;
   result.applied = true;
   return result;
+}
+
+}  // namespace librecam
+
+namespace librecam {
+
+Result<ProfileRefineResult> refine_lens_from_profile(const Project& solved, const ProjectLens& profile,
+                                                     const ProfileRefineOptions& options) {
+  auto made = make_lens_model(profile.model);
+  if (!made.ok()) {
+    return made.error();
+  }
+  const std::shared_ptr<const LensModel> model(std::move(made.value()));
+  if (static_cast<int>(profile.params.size()) != model->parameter_count()) {
+    return Error{"lens profile has " + std::to_string(profile.params.size()) + " parameters, model " +
+                 profile.model + " needs " + std::to_string(model->parameter_count())};
+  }
+  Project working = solved;
+  working.lens.reset();
+  std::set<int> have_point;
+  for (const PointEntry& point : working.points) {
+    have_point.insert(point.track_id);
+  }
+  std::erase_if(working.tracks, [&](const Track& t) { return !have_point.contains(t.id); });
+  auto problem = build_problem(working);
+  if (!problem.ok()) {
+    return problem.error();
+  }
+  SolveProblem base = std::move(problem.value());
+  base.pixel_aspect_sigma = options.pixel_aspect_sigma;
+  base.intrinsics.fix(2);
+  base.intrinsics.fix(3);
+  base.lens = make_lens_block(model);
+  base.lens.parameters.values = profile.params;
+
+  SolveProblem given = base;  // every lens parameter held at the profile
+  for (int i = 0; i < model->parameter_count(); ++i) {
+    given.lens.fix(i);
+  }
+  auto fixed_out = solve(given, options.solver);
+  if (!fixed_out.ok()) {
+    return fixed_out.error();
+  }
+
+  std::vector<double> sigma(profile.params.size());
+  SolveProblem adjusting = base;
+  for (std::size_t i = 0; i < profile.params.size(); ++i) {
+    sigma[i] = std::max(options.relative_sigma * std::abs(profile.params[i]), options.absolute_sigma);
+    adjusting.lens.set_prior(static_cast<int>(i), profile.params[i], sigma[i]);
+  }
+  auto out = solve(adjusting, options.solver);
+  if (!out.ok()) {
+    return out.error();
+  }
+  ProfileRefineResult result;
+  result.project = apply_solution(solved, out.value());
+  const std::vector<double>& refined = out.value().problem.lens.parameters.values;
+  result.project.lens = ProjectLens{profile.model, profile.version, refined, ParamSource::kSolved};
+  result.rms_px = out.value().summary.rms_px;
+  result.rms_px_as_given = fixed_out.value().summary.rms_px;
+  for (std::size_t i = 0; i < refined.size(); ++i) {
+    const double agree = std::max(options.agree_relative * std::abs(profile.params[i]), options.agree_absolute);
+    const double d = std::abs(refined[i] - profile.params[i]) / agree;
+    result.deviations.push_back(d);
+    result.deviation_sigma = std::max(result.deviation_sigma, d);
+  }
+  return result;
+}
+
+Result<ProjectLens> load_lens_profile_file(const std::filesystem::path& path) {
+  LensProfile measured;
+  if (auto cal = load_calibration_profile(path); cal.ok()) {
+    measured = cal.value().profile;
+  } else if (auto bare = load_lens_profile(path); bare.ok()) {
+    measured = bare.value();
+  } else {
+    return Error{"not a lens profile (as calibration profile: " + cal.error().message +
+                 "; as lens profile: " + bare.error().message + ")"};
+  }
+  return ProjectLens{measured.model_id, measured.model_version, measured.parameters,
+                     ParamSource::kKnown};
 }
 
 }  // namespace librecam

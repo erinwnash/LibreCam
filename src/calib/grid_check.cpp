@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -74,7 +75,7 @@ bool load_gray(const fs::path& path, int scale, Loaded& out) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int run(int argc, char** argv) {
   std::vector<std::string> args(argv + 1, argv + argc);
   if (args.empty()) {
     std::cerr << "usage: librecam-grid-check <dir> --scan | --cols N --rows N [--scale S] [--max N]\n";
@@ -208,4 +209,13 @@ int main(int argc, char** argv) {
   }
   std::cout << report.dump(1) << "\n";
   return views.empty() ? 1 : 0;
+}
+
+int main(int argc, char** argv) {
+  try {
+    return run(argc, argv);
+  } catch (const std::exception& e) {
+    std::cerr << "error: " << e.what() << "\n";
+    return 2;
+  }
 }

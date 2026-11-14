@@ -25,6 +25,10 @@
 //   --fix-intrinsics       hold fx, fy, cx, cy at the project values
 //   --no-lens              do not fit lens distortion after the initial solve (default: fitted
 //                          from the tracks and kept only if it earns its place; an estimate)
+//   --lens-profile FILE    a measured lens (calibration or lens profile file). It is the starting
+//                          point and a soft prior, never the answer: the shot may move it, because
+//                          a lens re-mounted since the grid was shot sits a little differently.
+//                          The result reports how far it moved. Replaces the lens fit.
 //   --remove-bad           remove the tracks judged bad and solve again; off by default, because
 //                          which tracks to drop is the user's choice (see the guided review in the
 //                          UI)
@@ -48,7 +52,9 @@
 #include <vector>
 
 #include "librecam/bad_tracks.hpp"
+#include "librecam/calib_profile.hpp"
 #include "librecam/image_source.hpp"
+#include "librecam/lens_profile.hpp"
 #include "librecam/lens_stage.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/problem.hpp"
@@ -88,7 +94,7 @@ int usage(const std::string& message) {
                "         [--search-interval N] [--image-scale N] [--pattern PX] [--search PX]\n"
                "         [--seed N] [--focal-px F]\n"
                "       run only: [--loss none|huber|cauchy|tukey] [--loss-scale PX]\n"
-               "         [--max-iterations N] [--threads N] [--remove-bad] [--fix-intrinsics] [--no-lens]\n";
+               "         [--max-iterations N] [--threads N] [--remove-bad] [--fix-intrinsics] [--no-lens]\n         [--lens-profile FILE]\n";
   return kExitUsage;
 }
 
@@ -109,6 +115,7 @@ struct TrackArgs {
   int threads = 1;
   bool remove_bad = false;
   bool fit_lens = true;
+  std::string lens_profile_path;
   bool fix_intrinsics = false;
 };
 
@@ -192,6 +199,9 @@ bool parse_args(const std::vector<std::string>& argv, bool solve, TrackArgs& a,
       ok = integer(a.threads);
     } else if (solve && arg == "--fix-intrinsics") {
       a.fix_intrinsics = true;
+    } else if (solve && arg == "--lens-profile") {
+      ok = value();
+      a.lens_profile_path = v;
     } else if (solve && arg == "--no-lens") {
       a.fit_lens = false;
     } else if (solve && arg == "--remove-bad") {
@@ -458,7 +468,32 @@ int run_track_command(const std::vector<std::string>& argv, bool solve) {
     librecam::Project out = std::move(started.value().project);
     std::string lens_note = "none";
     double final_rms = health.rms_px;
-    if (args.fit_lens) {
+    if (!args.lens_profile_path.empty()) {
+      const auto seeded = librecam::load_lens_profile_file(args.lens_profile_path);
+      if (!seeded.ok()) {
+        progress({{"event", "error"}, {"message", seeded.error().message}});
+        std::cerr << "error: lens profile: " << seeded.error().message << "\n";
+        save(out);
+        return kExitUsage;
+      }
+      const librecam::ProjectLens& seed = seeded.value();
+      auto refined = librecam::refine_lens_from_profile(out, seed);
+      if (!refined.ok()) {
+        progress({{"event", "error"}, {"message", refined.error().message}});
+        std::cerr << "error: lens profile: " << refined.error().message << "\n";
+        save(out);
+        return kExitSolver;
+      }
+      out = std::move(refined.value().project);
+      lens_note = "profile";
+      final_rms = refined.value().rms_px;
+      progress({{"event", "lens"},
+                {"model", lens_note},
+                {"rms_px", final_rms},
+                {"rms_px_as_given", refined.value().rms_px_as_given},
+                {"deviation_sigma", refined.value().deviation_sigma},
+                {"deviations", refined.value().deviations}});
+    } else if (args.fit_lens) {
       auto fitted = librecam::calibrate_lens(out);
       if (fitted.ok() && fitted.value().applied) {
         out = std::move(fitted.value().project);

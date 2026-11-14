@@ -159,3 +159,94 @@ TEST_CASE("lens_stage: a lens that wins only marginally is not stored", "[core][
   CHECK(r.value().chosen == "pinhole");
   CHECK_FALSE(r.value().project.lens.has_value());
 }
+
+namespace {
+
+// A project seen through a lens with the given brown_conrady parameters by name.
+Project project_through(const std::vector<std::pair<std::string, double>>& named, std::uint64_t seed) {
+  const auto model = brown();
+  std::vector<double> truth = model->default_parameters();
+  for (const auto& [name, value] : named) {
+    truth[static_cast<std::size_t>(lens_param_index(*model, name))] = value;
+  }
+  const SolveProblem sp = make_lens_shot(model, truth, 6, 40, 0.3, seed);
+  REQUIRE_FALSE(sp.observations.empty());
+  Project p;
+  p.camera.image_width = 1920;
+  p.camera.image_height = 1080;
+  const std::vector<double>& k = sp.intrinsics.values;
+  p.camera.fx = k[0];
+  p.camera.fy = k[1];
+  p.camera.cx = k[2];
+  p.camera.cy = k[3];
+  for (std::size_t i = 0; i < sp.frames.size(); ++i) {
+    p.poses.push_back(FramePose{sp.frames[i], sp.cameras[i]});
+  }
+  for (std::size_t i = 0; i < sp.track_ids.size(); ++i) {
+    p.points.push_back(PointEntry{sp.track_ids[i], sp.points[i]});
+    p.tracks.push_back(Track{sp.track_ids[i], {}});
+  }
+  for (const ProblemObservation& o : sp.observations) {
+    p.tracks.at(static_cast<std::size_t>(o.point_index))
+        .observations.push_back(Observation{sp.frames.at(static_cast<std::size_t>(o.camera_index)), o.uv});
+  }
+  return p;
+}
+
+ProjectLens profile_with(const std::vector<std::pair<std::string, double>>& named) {
+  const auto model = brown();
+  std::vector<double> v = model->default_parameters();
+  for (const auto& [name, value] : named) {
+    v[static_cast<std::size_t>(lens_param_index(*model, name))] = value;
+  }
+  return ProjectLens{"brown_conrady", model->version(), v, ParamSource::kKnown};
+}
+
+double param(const ProjectLens& lens, const char* name) {
+  return lens.params.at(static_cast<std::size_t>(lens_param_index(*brown(), name)));
+}
+
+}  // namespace
+
+TEST_CASE("lens_stage: a profile that matches the shot is kept, close to as given",
+          "[core][lens_stage][profile]") {
+  const std::vector<std::pair<std::string, double>> truth = {{"k1", -0.1}, {"k2", 0.02}, {"p1", 0.002}, {"p2", -0.001}};
+  const Project p = project_through(truth, 5);
+  ProfileRefineOptions options;
+  options.solver = solver();
+  const auto r = refine_lens_from_profile(p, profile_with(truth), options);
+  REQUIRE(r.ok());
+  const ProjectLens lens = r.value().project.lens.value_or(ProjectLens{});
+  CHECK_THAT(param(lens, "k1"), Catch::Matchers::WithinAbs(-0.1, 0.005));
+  CHECK_THAT(param(lens, "p1"), Catch::Matchers::WithinAbs(0.002, 0.001));
+  CHECK(lens.source != ParamSource::kKnown);  // the shot was allowed to disagree: not "as given"
+  CHECK(r.value().rms_px < 1.0);
+  CHECK(r.value().deviation_sigma < 1.0);  // and it is not flagged as stale
+}
+
+TEST_CASE("lens_stage: a profile whose lens was re-mounted rotated is corrected by the shot",
+          "[core][lens_stage][profile]") {
+  // Shot day: the decentring (p1, p2) points one way; the lens was then re-mounted and it points
+  // another. The radial terms do not care about roll, the tangential ones do.
+  const std::vector<std::pair<std::string, double>> shot = {{"k1", -0.1}, {"k2", 0.02}, {"p1", 0.002}, {"p2", 0.001}};
+  const std::vector<std::pair<std::string, double>> stale = {{"k1", -0.1}, {"k2", 0.02}, {"p1", -0.001}, {"p2", 0.002}};
+  const Project p = project_through(shot, 6);
+  ProfileRefineOptions options;
+  options.solver = solver();
+  const auto r = refine_lens_from_profile(p, profile_with(stale), options);
+  REQUIRE(r.ok());
+  const ProjectLens lens = r.value().project.lens.value_or(ProjectLens{});
+  CHECK_THAT(param(lens, "p1"), Catch::Matchers::WithinAbs(0.002, 0.0007));
+  CHECK_THAT(param(lens, "p2"), Catch::Matchers::WithinAbs(0.001, 0.0007));
+  // Holding the stale profile fixed fits worse than letting the shot move it.
+  CHECK(r.value().rms_px < r.value().rms_px_as_given);
+  CHECK(r.value().deviation_sigma > 1.0);  // and the stage says the profile did not match
+}
+
+TEST_CASE("lens_stage: a profile with the wrong parameter count is an error",
+          "[core][lens_stage][profile]") {
+  const Project p = project_through({{"k1", -0.1}}, 7);
+  ProjectLens bad = profile_with({{"k1", -0.1}});
+  bad.params.pop_back();
+  CHECK_FALSE(refine_lens_from_profile(p, bad).ok());
+}
