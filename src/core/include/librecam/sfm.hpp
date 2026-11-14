@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -25,6 +27,10 @@ struct SfmOptions {
   bool refine_intrinsics = false;     ///< Free fx = fy and the principal point in the final solve.
   int ba_iterations = 40;
   LossConfig loss{LossKind::kCauchy, 2.0};
+  /// Polled between registrations and inside the bundle adjustment; true stops with a cancelled error.
+  const std::atomic<bool>* cancel = nullptr;
+  /// Residual weight per track id for the bundle adjustment; tracks not listed weigh 1.
+  std::map<int, double> track_weights;
 };
 
 /// One thing that went wrong or was worth saying.

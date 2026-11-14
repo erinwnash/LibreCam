@@ -119,6 +119,12 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   }
 
   StrategyOptions strategy = options.strategy;
+  strategy.sfm.cancel = options.cancel;
+  for (const Track& t : tracks.tracks) {
+    if (t.weight != 1.0) {
+      strategy.sfm.track_weights[t.id] = t.weight;
+    }
+  }
   SolveStrategy used = SolveStrategy::kIncremental;
   // The focal length is held at the value given first. Self-calibration then tries a free focal
   // length and keeps it only when it explains the tracks clearly better (the residual falls by
@@ -129,14 +135,20 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   if (!solved.ok()) {
     return Error{"pipeline: " + solved.error().message};
   }
+  const auto stopped = [&options] { return options.cancel != nullptr && options.cancel->load(); };
   bool calibrated = false;
   if (options.self_calibrate && solved.value().rms_px <= 0.5) {
     health.notes.push_back("the tracks already fit to within half a pixel; focal length held");
   } else if (options.self_calibrate) {
     StrategyOptions free_focal = options.strategy;
     free_focal.sfm.refine_intrinsics = true;
+    free_focal.sfm.cancel = options.cancel;
+    free_focal.sfm.track_weights = strategy.sfm.track_weights;
     SolveStrategy used_free = used;
     auto trial = solve_shot(tracks, free_focal, &used_free);
+    if (!trial.ok() && is_cancelled(trial.error())) {
+      return trial.error();
+    }
     if (trial.ok() && trial.value().rms_px < 0.7 * solved.value().rms_px) {
       health.notes.push_back("a free focal length explained the tracks clearly better (" +
                              std::to_string(trial.value().rms_px) + " px against " +
@@ -193,6 +205,10 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   SolverOptions robust;
   robust.loss = LossConfig{LossKind::kCauchy, 2.0};
   robust.max_iterations = 20;
+  robust.cancel = options.cancel;
+  if (stopped()) {
+    return cancelled_error();
+  }
   // A zoom or a rolling shutter changes the model, so the polish solves that model instead.
   if (options.variable_focal) {
     sp.intrinsics.states[0].state = ParamState::kFree;
@@ -211,6 +227,9 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
                            std::to_string(options.rolling_shutter_readout) + " frame periods");
   }
   const auto polished = solve(sp, robust);
+  if (!polished.ok() && is_cancelled(polished.error())) {
+    return polished.error();
+  }
   if (polished.ok()) {
     sp = polished.value().problem;
     if (options.variable_focal || options.rolling_shutter_readout > 0.0) {
@@ -221,6 +240,7 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
     }
     health.rms_px = polished.value().summary.rms_px;
     for (const TrackVerdict& v : detect_bad_tracks(polished.value(), options.bad_tracks)) {
+      health.track_stats.push_back(v);
       if (v.bad) {
         health.bad_tracks.push_back(v);
       }

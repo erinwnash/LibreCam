@@ -27,7 +27,9 @@ librecam_app_library(librecam_panes panes panes/pane_manager.cpp panes/panel_reg
 librecam_app_library(librecam_theme theme theme/theme.cpp)
 
 # 08F: image viewer panel: pan and zoom, channel readouts, exposure, A/B wipe.
-librecam_app_library(librecam_viewer viewer viewer/viewer_panel.cpp viewer/render.cpp)
+find_package(OpenColorIO CONFIG REQUIRED)
+librecam_app_library(librecam_viewer viewer viewer/viewer_panel.cpp viewer/render.cpp viewer/display_transform.cpp)
+target_link_libraries(librecam_viewer PRIVATE OpenColorIO::OpenColorIO)
 
 # 08H/09E: timeline panel and keyframe/range editing.
 librecam_app_library(librecam_timeline timeline timeline/timeline_panel.cpp timeline/key_edit.cpp)

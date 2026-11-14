@@ -74,7 +74,7 @@ Result<SolveProblem> build_problem(const Project& project) {
         return fail("track " + std::to_string(id) + " observes frame " + std::to_string(o.frame) +
                     " which has no pose");
       }
-      sp.observations.push_back(ProblemObservation{cam->second, point_index.at(id), o.uv, 1.0});
+      sp.observations.push_back(ProblemObservation{cam->second, point_index.at(id), o.uv, track->weight});
     }
     min_len = first ? len : std::min(min_len, len);
     max_len = first ? len : std::max(max_len, len);

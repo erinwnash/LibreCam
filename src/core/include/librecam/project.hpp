@@ -55,6 +55,10 @@ struct Observation {
 struct Track {
   int id = 0;
   std::vector<Observation> observations;
+  /// How hard the fit leans on this track (schema 1.4). It multiplies the track's pixel residuals
+  /// in the bundle adjustment: 1 is a normal track, 0.5 a doubtful one, and 0 keeps it in the
+  /// project but out of the solve altogether.
+  double weight = 1.0;
 };
 
 struct PointEntry {
@@ -83,7 +87,7 @@ struct Project {
 };
 
 inline constexpr int kProjectSchemaMajor = 1;
-inline constexpr int kProjectSchemaMinor = 3;
+inline constexpr int kProjectSchemaMinor = 4;
 /// Oldest major this build still reads (and migrates on load).
 inline constexpr int kProjectSchemaOldestMajor = 0;
 

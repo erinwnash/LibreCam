@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,8 @@ struct SolverOptions {
   double gradient_tolerance = 1e-14;
   double parameter_tolerance = 1e-12;
   bool verbose = false;
+  /// Polled between iterations; when it turns true the solve stops and returns a cancelled error.
+  const std::atomic<bool>* cancel = nullptr;
 };
 
 enum class SolveStatus { kConverged, kNoConvergence, kFailed };

@@ -121,6 +121,10 @@ Result<Project> parse_project(std::string_view json_text) {
     for (const json& jt : j.value("tracks", json::array())) {
       Track tr;
       tr.id = jt.at("id").get<int>();
+      tr.weight = jt.value("weight", 1.0);
+      if (!(tr.weight >= 0.0) || !std::isfinite(tr.weight)) {
+        return fail("track weight must be a finite number, 0 or more");
+      }
       for (const json& o : jt.at("obs")) {
         if (!o.is_array() || o.size() != 3) {
           return fail("track observation must be [frame, u, v]");
@@ -222,7 +226,11 @@ std::string serialize_project(const Project& p) {
     for (const Observation& o : tr.observations) {
       obs.push_back({o.frame, o.uv.x(), o.uv.y()});
     }
-    tracks.push_back({{"id", tr.id}, {"obs", obs}});
+    json jt = {{"id", tr.id}, {"obs", obs}};
+    if (tr.weight != 1.0) {
+      jt["weight"] = tr.weight;
+    }
+    tracks.push_back(std::move(jt));
   }
   j["tracks"] = tracks;
 

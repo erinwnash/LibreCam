@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <span>
@@ -55,6 +56,8 @@ struct AutotrackOptions {
   /// Called on the calling thread before each frame is processed: the frame, the frame count
   /// and the trackers held so far.
   std::function<void(int frame, int frame_count, int trackers)> progress;
+  /// Polled before each frame; true stops with a cancelled error and returns nothing.
+  const std::atomic<bool>* cancel = nullptr;
 };
 
 struct AutotrackReport {

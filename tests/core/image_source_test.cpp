@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
@@ -289,4 +290,35 @@ TEST_CASE("image_source: frames can be read from several threads at once", "[cor
   const ImageCacheStats stats = source.stats();
   CHECK(stats.hits + stats.misses == 160);
   CHECK(stats.held <= 3);
+}
+
+TEST_CASE("image_source: write_image keeps float values and makes the folder", "[core][image_source]") {
+  ScratchDir dir("write");
+  ImageFrame frame;
+  frame.width = 5;
+  frame.height = 3;
+  frame.rgba.assign(std::size_t{60}, 0.0F);
+  for (std::size_t i = 0; i < 15; ++i) {
+    frame.rgba[i * 4 + 0] = 0.25F * static_cast<float>(i);  // goes past 1
+    frame.rgba[i * 4 + 1] = 0.5F;
+    frame.rgba[i * 4 + 2] = static_cast<float>(i) / 15.0F;
+    frame.rgba[i * 4 + 3] = 1.0F;
+  }
+  const fs::path file = dir.path / "deep" / "er" / "out.0007.exr";
+  REQUIRE(librecam::write_image(file, frame).ok());
+  auto source = open_image_source(file);
+  REQUIRE(source.ok());
+  auto back = source.value()->frame(source.value()->first_frame());
+  REQUIRE(back.ok());
+  REQUIRE(back.value()->width == 5);
+  REQUIRE(back.value()->height == 3);
+  for (std::size_t i = 0; i < frame.rgba.size(); ++i) {
+    CHECK(back.value()->rgba[i] == Catch::Approx(frame.rgba[i]).margin(1e-3));
+  }
+
+  ImageFrame empty;
+  CHECK_FALSE(librecam::write_image(dir.path / "none.exr", empty).ok());
+  ImageFrame wrong = frame;
+  wrong.rgba.pop_back();
+  CHECK_FALSE(librecam::write_image(dir.path / "wrong.exr", wrong).ok());
 }

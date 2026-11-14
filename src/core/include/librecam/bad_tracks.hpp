@@ -38,6 +38,12 @@ struct TrackVerdict {
 [[nodiscard]] std::vector<TrackVerdict> detect_bad_tracks(const SolveOutput& solved,
                                                           const BadTrackOptions& options = {});
 
+/// The fit error of every track of a solved project at the values it has now; nothing is moved.
+/// Tracks without a 3D point have no fit and are left out. For reading a project back after a
+/// step that changed the solution (a lens fit, an edit) without solving it again.
+[[nodiscard]] Result<std::vector<TrackVerdict>> measure_tracks(const Project& solved,
+                                                               const BadTrackOptions& options = {});
+
 /// Everything needed to put removed tracks back.
 struct TrackChangeSet {
   struct RemovedTrack {

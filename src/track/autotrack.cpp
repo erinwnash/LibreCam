@@ -305,6 +305,9 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
   int next_id = options.first_id;
 
   for (int frame = 0; frame < frame_count; ++frame) {
+    if (options.cancel != nullptr && options.cancel->load()) {
+      return cancelled_error();
+    }
     if (options.progress) {
       options.progress(frame, frame_count, static_cast<int>(report.trackers.size()));
     }

@@ -117,7 +117,9 @@ bool bundle_adjust(const std::map<int, FrameObs>& observations, Model& model, co
     for (const auto& [track, uv] : obs) {
       const auto pt = point_of.find(track);
       if (pt != point_of.end()) {
-        sp.observations.push_back(ProblemObservation{cam->second, pt->second, uv, 1.0});
+        const auto w = options.track_weights.find(track);
+        sp.observations.push_back(ProblemObservation{
+            cam->second, pt->second, uv, w != options.track_weights.end() ? w->second : 1.0});
       }
     }
   }
@@ -137,6 +139,7 @@ bool bundle_adjust(const std::map<int, FrameObs>& observations, Model& model, co
   SolverOptions so;
   so.loss = options.loss;
   so.max_iterations = options.ba_iterations;
+  so.cancel = options.cancel;
   const auto solved = solve(sp, so);
   if (!solved.ok()) {
     return false;
@@ -269,6 +272,9 @@ Result<SfmResult> solve_from_tracks(const Project& project, const SfmOptions& op
     std::vector<int> tracks;
   } best;
   for (const auto& [ia, ib] : candidates) {
+    if (options.cancel != nullptr && options.cancel->load()) {
+      return cancelled_error();
+    }
     const int fa = frames[static_cast<std::size_t>(ia)];
     const int fb = frames[static_cast<std::size_t>(ib)];
     std::vector<Match> matches;
@@ -334,6 +340,9 @@ Result<SfmResult> solve_from_tracks(const Project& project, const SfmOptions& op
   remaining.erase(best.b);
   int since_ba = 0;
   while (!remaining.empty()) {
+    if (options.cancel != nullptr && options.cancel->load()) {
+      return cancelled_error();
+    }
     int pick = -1;
     int pick_count = 0;
     for (const int f : remaining) {

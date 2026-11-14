@@ -1,11 +1,14 @@
 #include "session/session.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <set>
 #include <utility>
 
+#include "librecam/bad_tracks.hpp"
 #include "librecam/export/basic.hpp"
 #include "librecam/export/dcc.hpp"
 #include "librecam/export/exporter.hpp"
@@ -14,6 +17,7 @@
 #include "librecam/lens_model.hpp"
 #include "librecam/lens_stage.hpp"
 #include "librecam/lens_warp.hpp"
+#include "librecam/track/driver.hpp"
 #include "librecam/tracker.hpp"
 
 namespace librecam {
@@ -64,6 +68,9 @@ Status Session::open_sequence(const std::filesystem::path& spec) {
   source_ = std::move(opened.value());
   project_ = std::move(fresh);
   health_.reset();
+  gray_.clear();
+  undo_.clear();
+  edited_ = false;
   return ok_status();
 }
 
@@ -86,37 +93,67 @@ Result<std::shared_ptr<const ImageFrame>> Session::frame(int frame) const {
   return source_->frame(frame);
 }
 
+Status Session::load_gray(int first, int last, const Progress& progress, double from, double to,
+                          const std::atomic<bool>* cancel) {
+  // About a gigabyte of read frames is kept for the next track or retrack; past that the frames
+  // outside the wanted range are let go first.
+  constexpr std::size_t kBudgetFloats = std::size_t{256} * 1024 * 1024;
+  if (gray_.size() < static_cast<std::size_t>(last) + 1) {
+    gray_.resize(static_cast<std::size_t>(last) + 1);
+  }
+  std::size_t held = 0;
+  for (const track::GrayImage& g : gray_) {
+    held += g.pixels.size();
+  }
+  const std::size_t per_frame = static_cast<std::size_t>(project_.camera.image_width) *
+                                static_cast<std::size_t>(project_.camera.image_height);
+  const std::size_t wanted = per_frame * static_cast<std::size_t>(std::max(last - first + 1, 0));
+  for (int f = 0; held + wanted > kBudgetFloats && f < static_cast<int>(gray_.size()); ++f) {
+    if ((f < first || f > last) && !gray_[static_cast<std::size_t>(f)].pixels.empty()) {
+      held -= gray_[static_cast<std::size_t>(f)].pixels.size();
+      gray_[static_cast<std::size_t>(f)] = track::GrayImage();
+    }
+  }
+  for (int f = first; f <= last; ++f) {
+    if (cancel != nullptr && cancel->load()) {
+      return cancelled_error();
+    }
+    if (source_->has_frame(f) && gray_[static_cast<std::size_t>(f)].pixels.empty()) {
+      auto image = source_->frame(f);
+      if (!image.ok()) {
+        return image.error();
+      }
+      if (image.value()->width != project_.camera.image_width ||
+          image.value()->height != project_.camera.image_height) {
+        return Error{"frame " + std::to_string(f) + " differs in size from the first frame"};
+      }
+      gray_[static_cast<std::size_t>(f)] = to_gray(*image.value());
+    }
+    if (progress) {
+      progress("reading", from + (to - from) * (f - first + 1.0) / (last - first + 1.0));
+    }
+  }
+  return ok_status();
+}
+
 Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, unsigned seed,
-                                    const Progress& progress) {
+                                    const Progress& progress, const std::atomic<bool>* cancel) {
   if (!source_) {
     return no_sequence();
   }
   const int first = source_->first_frame();
   const int last = source_->last_frame();
-  std::vector<track::GrayImage> frames(static_cast<std::size_t>(last) + 1);
-  for (int f = first; f <= last; ++f) {
-    if (!source_->has_frame(f)) {
-      continue;
-    }
-    auto image = source_->frame(f);
-    if (!image.ok()) {
-      return image.error();
-    }
-    if (image.value()->width != project_.camera.image_width ||
-        image.value()->height != project_.camera.image_height) {
-      return Error{"frame " + std::to_string(f) + " differs in size from the first frame"};
-    }
-    frames[static_cast<std::size_t>(f)] = to_gray(*image.value());
-    if (progress) {
-      progress("reading", 0.3 * (f - first + 1.0) / (last - first + 1.0));
-    }
+  if (auto read = load_gray(first, last, progress, 0.0, 0.3, cancel); !read.ok()) {
+    return read.error();
   }
+  const std::vector<track::GrayImage>& frames = gray_;
 
   track::AutotrackOptions options;
   track::AutotrackRegion region;
   region.settings = settings;
   options.regions.push_back(region);
   options.seed = seed;
+  options.cancel = cancel;
   for (const Track& track : project_.tracks) {
     options.first_id = std::max(options.first_id, track.id + 1);
   }
@@ -135,9 +172,16 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   for (const Tracker& tracker : report.trackers) {
     ids.insert(tracker.id);
   }
+  std::map<int, double> weights;  // a tracked-again track keeps the weight the user gave it
+  for (const Track& t : project_.tracks) {
+    weights[t.id] = t.weight;
+  }
   std::erase_if(project_.tracks, [&](const Track& t) { return ids.contains(t.id); });
   for (const Tracker& tracker : report.trackers) {
     Track track = to_track(tracker);
+    if (const auto w = weights.find(track.id); w != weights.end()) {
+      track.weight = w->second;
+    }
     if (track.observations.size() >= 2) {
       project_.tracks.push_back(std::move(track));
     }
@@ -149,6 +193,8 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   project_.poses.clear();
   project_.points.clear();
   health_.reset();
+  edited_ = false;
+  undo_.clear();
   return TrackSummary{static_cast<int>(project_.tracks.size()), report.discarded_short};
 }
 
@@ -159,17 +205,40 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   if (project_.tracks.empty()) {
     return Error{"nothing is tracked yet"};
   }
-  auto solved = solve_pipeline(project_, options);
+  // Tracks the user weighted 0 stay in the project but take no part in the solve.
+  Project input = project_;
+  std::vector<Track> left_out;
+  for (auto it = input.tracks.begin(); it != input.tracks.end();) {
+    if (it->weight <= 0.0) {
+      left_out.push_back(std::move(*it));
+      it = input.tracks.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  if (input.tracks.empty()) {
+    return Error{"every track is switched off (weight 0)"};
+  }
+  auto solved = solve_pipeline(input, options);
   if (!solved.ok()) {
     return solved.error();
   }
+  // Everything is built on copies and committed at the end, so a cancel leaves the session as it was.
   const HealthReport& health = solved.value().health;
   SolveReport report{health.frames, health.registered_frames, health.points, health.rms_px,
                      health.notes};
-  project_ = std::move(solved.value().project);
-  health_ = solved.value().health;
+  Project working = std::move(solved.value().project);
+  HealthReport working_health = solved.value().health;
+  if (!left_out.empty()) {
+    report.notes.push_back(std::to_string(left_out.size()) + " tracks are switched off (weight 0)");
+  }
   if (profile_) {
-    auto refined = refine_lens_from_profile(project_, *profile_);
+    ProfileRefineOptions refine;
+    refine.solver.cancel = options.cancel;
+    auto refined = refine_lens_from_profile(working, *profile_, refine);
+    if (!refined.ok() && is_cancelled(refined.error())) {
+      return refined.error();
+    }
     if (!refined.ok()) {
       report.notes.push_back("lens profile skipped: " + refined.error().message);
     } else {
@@ -178,7 +247,7 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
       report.rms_px_profile_as_given = r.rms_px_as_given;
       report.lens_profile_deviation = r.deviation_sigma;
       report.lens = "profile";
-      project_ = r.project;
+      working = r.project;
       report.notes.push_back(
           r.deviation_sigma > 1.0
               ? "the lens profile does not match this shot (moved " +
@@ -187,12 +256,17 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
               : "the lens profile agrees with this shot");
     }
   } else if (fit_lens) {
-    auto lens = calibrate_lens(project_);
+    LensStageOptions stage;
+    stage.solver.cancel = options.cancel;
+    auto lens = calibrate_lens(working, stage);
+    if (!lens.ok() && is_cancelled(lens.error())) {
+      return lens.error();
+    }
     if (!lens.ok()) {
       report.notes.push_back("lens fit skipped: " + lens.error().message);
     } else if (lens.value().applied) {
       report.rms_px = lens.value().rms_px;
-      project_ = std::move(lens.value().project);
+      working = std::move(lens.value().project);
       report.lens = lens.value().chosen;
       report.notes.push_back("lens distortion estimated (" + lens.value().chosen +
                              "); it is a fit from the tracks, not a measurement");
@@ -200,9 +274,33 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
       report.notes.push_back("no lens distortion needed to explain the tracks");
     }
   }
-  if (health_ && report.lens != "none") {
-    health_->rms_px = report.rms_px;  // the health report states the final fit, lens included
+  if (report.lens != "none") {
+    working_health.rms_px = report.rms_px;  // the health report states the final fit, lens included
   }
+  // Error per track at the final solution, lens included, for the track list.
+  if (const auto measured = measure_tracks(working); measured.ok()) {
+    std::vector<TrackVerdict> bad;
+    for (const TrackVerdict& v : working_health.bad_tracks) {
+      if (v.rms_px < 0.0) {
+        bad.push_back(v);  // no 3D point: no fit to measure
+      }
+    }
+    working_health.track_stats = measured.value();
+    for (const TrackVerdict& v : measured.value()) {
+      if (v.bad) {
+        bad.push_back(v);
+      }
+    }
+    working_health.bad_tracks = std::move(bad);
+  }
+  for (Track& t : left_out) {
+    working.tracks.push_back(std::move(t));
+  }
+  std::sort(working.tracks.begin(), working.tracks.end(),
+            [](const Track& a, const Track& b) { return a.id < b.id; });
+  project_ = std::move(working);
+  health_ = std::move(working_health);
+  edited_ = false;
   return report;
 }
 
@@ -237,10 +335,20 @@ Status Session::remove_tracker(int id) {
   std::erase_if(project_.trackers, has_id);
   std::erase_if(project_.tracks, has_id);
   std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == id; });
+  std::erase_if(undo_, [&](const Undo& u) { return u.id == id; });
   if (project_.trackers.size() + project_.tracks.size() == before) {
     return Error{"no tracker " + std::to_string(id)};
   }
   return ok_status();
+}
+
+const Tracker* Session::tracker(int id) const {
+  for (const Tracker& t : project_.trackers) {
+    if (t.id == id) {
+      return &t;
+    }
+  }
+  return nullptr;
 }
 
 std::vector<TrackRow> Session::track_rows() const {
@@ -248,30 +356,314 @@ std::vector<TrackRow> Session::track_rows() const {
   for (const PointEntry& p : project_.points) {
     solved.insert(p.track_id);
   }
-  std::set<int> manual;
-  for (const Tracker& t : project_.trackers) {
-    if (t.name.rfind("manual", 0) == 0) {
-      manual.insert(t.id);
+  std::map<int, const TrackVerdict*> stats;
+  std::map<int, const TrackVerdict*> verdicts;
+  if (health_) {
+    for (const TrackVerdict& v : health_->track_stats) {
+      stats[v.track_id] = &v;
+    }
+    for (const TrackVerdict& v : health_->bad_tracks) {
+      verdicts[v.track_id] = &v;
     }
   }
-  std::vector<TrackRow> rows;
+  std::set<int> ids;
   for (const Track& t : project_.tracks) {
+    ids.insert(t.id);
+  }
+  for (const Tracker& t : project_.trackers) {
+    ids.insert(t.id);
+  }
+  std::vector<TrackRow> rows;
+  for (const int id : ids) {
+    const auto found = std::find_if(project_.tracks.begin(), project_.tracks.end(),
+                                    [&](const Track& candidate) { return candidate.id == id; });
+    const Track empty{.id = id, .observations = {}, .weight = 1.0};
+    const Track& t = found != project_.tracks.end() ? *found : empty;
     TrackRow row;
     row.id = t.id;
     row.length = static_cast<int>(t.observations.size());
+    row.weight = t.weight;
     row.solved = solved.contains(t.id);
-    row.manual = manual.contains(t.id);
-    if (health_) {
-      for (const TrackVerdict& v : health_->bad_tracks) {
-        if (v.track_id == t.id) {
-          row.bad = v.bad;
-          row.rms_px = v.rms_px;
-        }
+    if (!t.observations.empty()) {
+      row.first_frame = t.observations.front().frame;
+      row.last_frame = t.observations.back().frame;
+    }
+    if (const auto s = stats.find(t.id); s != stats.end()) {
+      row.rms_px = s->second->rms_px;
+      row.max_px = s->second->max_px;
+      row.jump_px = s->second->jump_px;
+    }
+    if (const auto v = verdicts.find(t.id); v != verdicts.end()) {
+      row.bad = v->second->bad;
+      if (v->second->rms_px >= 0.0 && row.rms_px < 0.0) {
+        row.rms_px = v->second->rms_px;
       }
     }
-    rows.push_back(row);
+    if (const Tracker* tr = tracker(t.id)) {
+      row.has_tracker = true;
+      row.name = tr->name;
+      row.manual = tr->name.rfind("manual", 0) == 0;
+      row.mode = tr->mode;
+      row.pattern_half = tr->pattern.half_width;
+      row.search_half = tr->search.half_width;
+      double quality = 0.0;
+      for (const auto& [frame, q] : tr->quality) {
+        quality += q;
+      }
+      row.mean_quality = tr->quality.empty() ? -1.0 : quality / static_cast<double>(tr->quality.size());
+      int run_first = -1;
+      int run_last = -1;
+      for (const auto& [frame, sample] : tr->samples()) {
+        switch (sample.state) {
+          case TrackerState::kStart:
+          case TrackerState::kEnd:
+          case TrackerState::kUserKey:
+            row.key_frames.push_back(frame);
+            break;
+          case TrackerState::kTracked:
+            ++row.tracked;
+            break;
+          case TrackerState::kInterpolated:
+            ++row.interpolated;
+            break;
+          case TrackerState::kInvalid:
+            ++row.invalid;
+            break;
+        }
+        if (!tr->is_enabled(frame)) {
+          ++row.disabled;
+        }
+        if (tr->usable(frame)) {
+          if (run_first >= 0 && frame == run_last + 1) {
+            run_last = frame;
+          } else {
+            if (run_first >= 0) {
+              row.ranges.push_back(FrameRange{run_first, run_last});
+            }
+            run_first = run_last = frame;
+          }
+        }
+      }
+      if (run_first >= 0) {
+        row.ranges.push_back(FrameRange{run_first, run_last});
+      }
+    }
+    rows.push_back(std::move(row));
   }
   return rows;
+}
+
+Tracker* Session::ensure_tracker(int id) {
+  for (Tracker& t : project_.trackers) {
+    if (t.id == id) {
+      return &t;
+    }
+  }
+  const auto track = std::find_if(project_.tracks.begin(), project_.tracks.end(),
+                                  [&](const Track& t) { return t.id == id; });
+  if (track == project_.tracks.end() || track->observations.empty()) {
+    return nullptr;
+  }
+  // A bare track (from a loaded file) becomes a tracker: its first observation is the start and
+  // the others are results the tracker may redo.
+  Tracker made;
+  made.id = id;
+  made.name = "imported " + std::to_string(id);
+  made.set_start(track->observations.front().frame, track->observations.front().uv);
+  for (std::size_t i = 1; i < track->observations.size(); ++i) {
+    made.set_tracked(track->observations[i].frame, track->observations[i].uv);
+  }
+  project_.trackers.push_back(std::move(made));
+  return &project_.trackers.back();
+}
+
+void Session::refresh_track(const Tracker& tracker) {
+  Track fresh = to_track(tracker);
+  for (Track& t : project_.tracks) {
+    if (t.id == tracker.id) {
+      fresh.weight = t.weight;
+      t = std::move(fresh);
+      return;
+    }
+  }
+  if (fresh.observations.size() >= 2) {
+    project_.tracks.push_back(std::move(fresh));
+    std::sort(project_.tracks.begin(), project_.tracks.end(),
+              [](const Track& a, const Track& b) { return a.id < b.id; });
+  }
+}
+
+void Session::remember(int id) {
+  Undo u;
+  u.id = id;
+  if (const Tracker* t = tracker(id)) {
+    u.before = *t;
+  }
+  undo_.push_back(std::move(u));
+  constexpr std::size_t kUndoDepth = 200;
+  if (undo_.size() > kUndoDepth) {
+    undo_.erase(undo_.begin());
+  }
+}
+
+Status Session::set_tracker_position(int id, int frame, const Vec2& position) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (!source_->has_frame(frame)) {
+    return Error{"frame " + std::to_string(frame) + " is not in the sequence"};
+  }
+  if (!(position.x() >= 0.0 && position.y() >= 0.0 && position.x() <= project_.camera.image_width - 1.0 &&
+        position.y() <= project_.camera.image_height - 1.0)) {
+    return Error{"the position is outside the image"};
+  }
+  const bool existed = tracker(id) != nullptr;
+  if (!existed && ensure_tracker(id) == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  Tracker* t = ensure_tracker(id);
+  // Undo returns to the state before: the tracker as it was, or none when it was made for this edit.
+  Undo u;
+  u.id = id;
+  if (existed) {
+    u.before = *t;
+  }
+  if (!t->samples().empty() && frame < t->samples().begin()->first) {
+    t->set_start(frame, position);
+  } else {
+    t->set_key(frame, position);
+  }
+  undo_.push_back(std::move(u));
+  refresh_track(*t);
+  edited_ = true;
+  return ok_status();
+}
+
+Status Session::clear_tracker_key(int id, int frame) {
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  const Tracker before = *t;
+  if (!t->remove_key(frame)) {
+    return Error{"frame " + std::to_string(frame) + " holds no key of tracker " + std::to_string(id)};
+  }
+  Undo u;
+  u.id = id;
+  u.before = before;
+  undo_.push_back(std::move(u));
+  refresh_track(*t);
+  edited_ = true;
+  return ok_status();
+}
+
+bool Session::undo_edit() {
+  if (undo_.empty()) {
+    return false;
+  }
+  Undo u = std::move(undo_.back());
+  undo_.pop_back();
+  if (u.before) {
+    for (Tracker& t : project_.trackers) {
+      if (t.id == u.id) {
+        t = *u.before;
+        refresh_track(t);
+        edited_ = true;
+        return true;
+      }
+    }
+    project_.trackers.push_back(*u.before);
+    refresh_track(project_.trackers.back());
+  } else {
+    std::erase_if(project_.trackers, [&](const Tracker& t) { return t.id == u.id; });
+  }
+  edited_ = true;
+  return true;
+}
+
+Result<int> Session::retrack(int id, const Progress& progress, const std::atomic<bool>* cancel) {
+  if (!source_) {
+    return no_sequence();
+  }
+  Tracker* found = ensure_tracker(id);
+  if (found == nullptr || found->samples().empty()) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  // Work on a copy and commit at the end, so a cancel or a failure leaves the tracker as it was.
+  Tracker work = *found;
+  const int first = work.samples().begin()->first;
+  const int last = work.samples().rbegin()->second.state == TrackerState::kEnd
+                       ? work.samples().rbegin()->first
+                       : source_->last_frame();
+  if (auto read = load_gray(first, last, progress, 0.0, 0.9, cancel); !read.ok()) {
+    return read.error();
+  }
+  if (cancel != nullptr && cancel->load()) {
+    return cancelled_error();
+  }
+  auto run = track::run_tracker(work, gray_);
+  if (!run.ok()) {
+    return run.error();
+  }
+  Undo u;
+  u.id = id;
+  u.before = *found;
+  undo_.push_back(std::move(u));
+  *found = std::move(work);
+  refresh_track(*found);
+  edited_ = true;
+  if (progress) {
+    progress("tracking", 1.0);
+  }
+  return run.value().tracked;
+}
+
+Status Session::set_track_weight(int id, double weight) {
+  if (!(weight >= 0.0) || !std::isfinite(weight)) {
+    return Error{"a weight is 0 or more"};
+  }
+  for (Track& t : project_.tracks) {
+    if (t.id == id) {
+      t.weight = weight;
+      edited_ = true;
+      return ok_status();
+    }
+  }
+  return Error{"no track " + std::to_string(id)};
+}
+
+Status Session::set_tracker_settings(int id, const TrackerSettings& settings) {
+  if (!(settings.pattern_half >= 2.0) || !(settings.search_half > settings.pattern_half)) {
+    return Error{"the search box must be larger than the pattern box, and the pattern at least 2 px"};
+  }
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  remember(id);
+  t->name = settings.name;
+  t->mode = settings.mode;
+  t->pattern = TrackerRegion{settings.pattern_half, settings.pattern_half};
+  t->search = TrackerRegion{settings.search_half, settings.search_half};
+  return ok_status();
+}
+
+Status Session::set_frames_enabled(int id, FrameRange range, bool enabled) {
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  remember(id);
+  if (enabled) {
+    t->enable(range);
+    t->force_enable(range);
+  } else {
+    t->disable(range);
+    t->force_disable(range);
+  }
+  refresh_track(*t);
+  edited_ = true;
+  return ok_status();
 }
 
 std::vector<Marker> Session::markers_at(int frame, bool undistorted) const {
@@ -406,6 +798,107 @@ Result<ImageFrame> Session::redistort(const ImageFrame& render) const {
   warp.source = camera_intrinsics(project_);
   warp.output = warp.source;
   return warp_with_lens(render, warp);
+}
+
+namespace {
+
+std::filesystem::path exr_name_of(const std::filesystem::path& original) {
+  std::filesystem::path name = original.filename();
+  name.replace_extension(".exr");
+  return name;
+}
+
+}  // namespace
+
+Result<int> Session::write_undistorted_plate(const std::filesystem::path& directory,
+                                             const Progress& progress,
+                                             const std::atomic<bool>* cancel) const {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (!active_lens(project_)) {
+    return Error{"there is no lens to remove: solve with a lens, or load a lens profile and solve"};
+  }
+  int written = 0;
+  const int first = source_->first_frame();
+  const int last = source_->last_frame();
+  for (int f = first; f <= last; ++f) {
+    if (cancel != nullptr && cancel->load()) {
+      return cancelled_error();
+    }
+    if (!source_->has_frame(f)) {
+      continue;
+    }
+    auto view = frame_view(f, true);
+    if (!view.ok()) {
+      return view.error();
+    }
+    if (auto status = write_image(directory / exr_name_of(source_->path_of(f)), *view.value()); !status.ok()) {
+      return status.error();
+    }
+    ++written;
+    if (progress) {
+      progress("writing", (f - first + 1.0) / (last - first + 1.0));
+    }
+  }
+  return written;
+}
+
+Result<int> Session::write_redistorted(const std::filesystem::path& render_spec,
+                                       const std::filesystem::path& directory,
+                                       const Progress& progress,
+                                       const std::atomic<bool>* cancel) const {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (!active_lens(project_)) {
+    return Error{"there is no lens to put back: solve with a lens, or load a lens profile and solve"};
+  }
+  auto render = open_image_source(render_spec);
+  if (!render.ok()) {
+    return render.error();
+  }
+  std::error_code ec;
+  const std::filesystem::path first_file = render.value()->path_of(render.value()->first_frame());
+  if (std::filesystem::equivalent(first_file.parent_path(), directory, ec) && !ec) {
+    return Error{"the output folder is the render's own folder; choose another so nothing is overwritten"};
+  }
+  int written = 0;
+  const int first = render.value()->first_frame();
+  const int last = render.value()->last_frame();
+  for (int f = first; f <= last; ++f) {
+    if (cancel != nullptr && cancel->load()) {
+      return cancelled_error();
+    }
+    if (!render.value()->has_frame(f)) {
+      continue;
+    }
+    auto image = render.value()->frame(f);
+    if (!image.ok()) {
+      return image.error();
+    }
+    if (image.value()->width != project_.camera.image_width ||
+        image.value()->height != project_.camera.image_height) {
+      return Error{"frame " + std::to_string(f) + " of the render is " +
+                   std::to_string(image.value()->width) + " x " + std::to_string(image.value()->height) +
+                   " but the plate is " + std::to_string(project_.camera.image_width) + " x " +
+                   std::to_string(project_.camera.image_height) +
+                   "; render at the plate's size so the lens lines up"};
+    }
+    auto warped = redistort(*image.value());
+    if (!warped.ok()) {
+      return warped.error();
+    }
+    if (auto status = write_image(directory / exr_name_of(render.value()->path_of(f)), warped.value());
+        !status.ok()) {
+      return status.error();
+    }
+    ++written;
+    if (progress) {
+      progress("writing", (f - first + 1.0) / (last - first + 1.0));
+    }
+  }
+  return written;
 }
 
 SceneData Session::scene() const {

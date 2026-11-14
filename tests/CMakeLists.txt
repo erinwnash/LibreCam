@@ -106,6 +106,7 @@ if(LIBRECAM_BUILD_GUI)
     app/camera_panel_test.cpp
     app/command_registry_test.cpp
     app/curve_editor_test.cpp
+    app/display_transform_test.cpp
     app/db_browser_test.cpp
     app/deviation_browser_test.cpp
     app/export_action_test.cpp

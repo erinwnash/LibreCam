@@ -94,4 +94,8 @@ class ImageSource {
 [[nodiscard]] Result<std::unique_ptr<ImageSource>> open_image_source(
     const std::filesystem::path& spec, const ImageSourceOptions& options = {});
 
+/// Writes a frame as float RGBA to `path`; the format follows the extension (".exr" keeps the
+/// floats whole, values over 1 included). Creates the folder if it is missing.
+[[nodiscard]] Status write_image(const std::filesystem::path& path, const ImageFrame& frame);
+
 }  // namespace librecam

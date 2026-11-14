@@ -94,7 +94,11 @@ Result<SfmResult> solve_global(const Project& project, const GlobalSfmOptions& o
   // ---- Pairwise relative poses.
   std::vector<Edge> edges;
   std::set<std::pair<int, int>> tried;
+  const auto stopped = [&options] { return options.sfm.cancel != nullptr && options.sfm.cancel->load(); };
   for (const int stride : options.frame_strides) {
+    if (stopped()) {
+      return cancelled_error();
+    }
     for (int i = 0; i + stride < n; ++i) {
       if (!tried.emplace(i, i + stride).second) {
         continue;
@@ -198,6 +202,9 @@ Result<SfmResult> solve_global(const Project& project, const GlobalSfmOptions& o
         Eigen::Quaterniond(v[3], v[0], v[1], v[2]).normalized().toRotationMatrix();
   }
 
+  if (stopped()) {
+    return cancelled_error();
+  }
   // ---- Translation averaging: camera centres whose baselines point along the measured directions.
   std::vector<Eigen::Index> index_of(static_cast<std::size_t>(n), -1);
   Eigen::Index variables = 0;

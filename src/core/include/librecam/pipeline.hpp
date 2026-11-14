@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,8 @@ struct PipelineOptions {
   /// Force a mode instead of classifying the shot.
   bool force_mode = false;
   PipelineMode mode = PipelineMode::kGeneral;
+  /// Polled throughout; true stops the solve with a cancelled error and changes nothing.
+  const std::atomic<bool>* cancel = nullptr;
 };
 
 struct ParallaxDistribution {
@@ -60,6 +63,7 @@ struct HealthReport {
   double depth_uncertainty_p90 = 0.0;
   std::vector<IdentifiabilityWarning> warnings;  ///< From the identifiability analysis.
   std::vector<TrackVerdict> bad_tracks;          ///< Only the tracks judged bad.
+  std::vector<TrackVerdict> track_stats;         ///< Every solved track: its fit error at the solution.
   int tracks_removed = 0;                        ///< Nonzero only with remove_bad_tracks.
   ZoomCurve zoom;                                ///< Focal length per frame when variable_focal.
   std::vector<std::string> notes;                ///< What the pipeline did, in order.

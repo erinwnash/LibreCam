@@ -6,6 +6,9 @@
 
 #include <OpenImageIO/imageio.h>
 
+#include <atomic>
+#include <algorithm>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstdio>
@@ -140,6 +143,224 @@ TEST_CASE("session: track then solve a plate from nothing", "[session]") {
   CHECK(solved_markers >= 10);
 }
 
+TEST_CASE("session: cancelling a track or a solve stops it and leaves the session as it was",
+          "[session][cancel]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+
+  // Cancel part-way through tracking: an error, no tracks kept.
+  std::atomic<bool> stop{false};
+  const auto stopped = session.track({}, 0, [&](const std::string& stage, double f) {
+    if (stage == "tracking" && f > 0.5) {
+      stop = true;
+    }
+  }, &stop);
+  REQUIRE_FALSE(stopped.ok());
+  CHECK(librecam::is_cancelled(stopped.error()));
+  CHECK(session.project().tracks.empty());
+  CHECK(session.project().trackers.empty());
+
+  // The same session tracks fine afterwards, and a solve cancelled before it starts changes nothing.
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const std::size_t tracks = session.project().tracks.size();
+  std::atomic<bool> already{true};
+  librecam::PipelineOptions options;
+  options.cancel = &already;
+  const auto solve_stopped = session.solve(options);
+  REQUIRE_FALSE(solve_stopped.ok());
+  CHECK(librecam::is_cancelled(solve_stopped.error()));
+  CHECK(session.project().poses.empty());
+  CHECK_FALSE(session.health().has_value());
+  CHECK(session.project().tracks.size() == tracks);
+
+  // And a solve that is not cancelled still works on the same session.
+  CHECK(session.solve().ok());
+}
+
+namespace {
+
+// The longest track of a tracked session, so an edit has frames on both sides of it.
+int longest_track(const librecam::Session& session) {
+  int best = -1;
+  int length = 0;
+  for (const auto& r : session.track_rows()) {
+    if (r.length > length) {
+      length = r.length;
+      best = r.id;
+    }
+  }
+  return best;
+}
+
+librecam::Vec2 marker_of(const librecam::Session& session, int frame, int id) {
+  for (const auto& m : session.markers_at(frame)) {
+    if (m.track_id == id) {
+      return {m.x, m.y};
+    }
+  }
+  return {-1.0, -1.0};
+}
+
+}  // namespace
+
+TEST_CASE("session: a tracker moves by whole and fractional pixels, undoes, and tracks again",
+          "[session][edit]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const int id = longest_track(session);
+  REQUIRE(id > 0);
+  const int frame = (session.first_frame() + session.last_frame()) / 2;
+  const librecam::Vec2 original = marker_of(session, frame, id);
+  REQUIRE(original.x() >= 0.0);
+  const std::size_t tracks = session.project().tracks.size();
+  const auto row = [&] {
+    for (const auto& r : session.track_rows()) {
+      if (r.id == id) {
+        return r;
+      }
+    }
+    return librecam::TrackRow{};
+  };
+  const int invalid_before = row().invalid;
+
+  // A whole pixel, then a tenth of one: the position is exactly what was asked for, and it is a key.
+  REQUIRE(session.set_tracker_position(id, frame, original + librecam::Vec2(1.0, 0.0)).ok());
+  CHECK(marker_of(session, frame, id).x() == Catch::Approx(original.x() + 1.0).margin(1e-12));
+  REQUIRE(session.set_tracker_position(id, frame, original + librecam::Vec2(1.1, -0.1)).ok());
+  CHECK(marker_of(session, frame, id).x() == Catch::Approx(original.x() + 1.1).margin(1e-12));
+  CHECK(marker_of(session, frame, id).y() == Catch::Approx(original.y() - 0.1).margin(1e-12));
+  CHECK(session.edited_since_solve());
+  CHECK(session.project().tracks.size() == tracks);
+  const librecam::TrackRow edited = row();
+  CHECK(std::count(edited.key_frames.begin(), edited.key_frames.end(), frame) == 1);
+  CHECK(edited.invalid > invalid_before);  // the frames around the key wait to be tracked again
+
+  // Undo twice returns to the start; the marker is where it was.
+  CHECK(session.undo_edit());
+  CHECK(session.undo_edit());
+  CHECK(marker_of(session, frame, id).x() == Catch::Approx(original.x()).margin(1e-12));
+  CHECK_FALSE(session.undo_edit());
+
+  // Edit again, then track that one tracker: the key is kept exactly and frames come back. A whole
+  // pixel off is the same pattern, so every frame is found again.
+  REQUIRE(session.set_tracker_position(id, frame, original + librecam::Vec2(1.0, 0.0)).ok());
+  const auto tracked = session.retrack(id);
+  REQUIRE(tracked.ok());
+  CHECK(tracked.value() > 0);
+  CHECK(row().invalid <= invalid_before);  // nothing is left waiting that was not already lost
+  CHECK(marker_of(session, frame, id).x() == Catch::Approx(original.x() + 1.0).margin(1e-12));
+
+  // A key a fraction of a pixel off may be refused by the matcher's own forward-backward check on
+  // this repetitive texture; the key itself is still held and the rest is reported, not hidden.
+  REQUIRE(session.set_tracker_position(id, frame, original + librecam::Vec2(0.3, 0.2)).ok());
+  REQUIRE(session.retrack(id).ok());
+  CHECK(marker_of(session, frame, id).x() == Catch::Approx(original.x() + 0.3).margin(1e-12));
+
+  // A key can be taken back; outside the image or an unknown tracker is an error.
+  CHECK(session.clear_tracker_key(id, frame).ok());
+  CHECK_FALSE(session.clear_tracker_key(id, frame).ok());
+  CHECK_FALSE(session.set_tracker_position(id, frame, librecam::Vec2(-3.0, 4.0)).ok());
+  CHECK_FALSE(session.set_tracker_position(9999, frame, librecam::Vec2(10.0, 10.0)).ok());
+  CHECK_FALSE(session.set_tracker_position(id, 999, librecam::Vec2(10.0, 10.0)).ok());
+}
+
+TEST_CASE("session: tracking again cancels cleanly and keeps the tracker as it was", "[session][edit][cancel]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const int id = longest_track(session);
+  const int frame = session.first_frame() + 2;
+  const librecam::Vec2 original = marker_of(session, frame, id);
+  REQUIRE(session.set_tracker_position(id, frame, original + librecam::Vec2(2.0, 0.0)).ok());
+  const auto before = session.project().trackers;
+  std::atomic<bool> stop{true};
+  const auto stopped = session.retrack(id, nullptr, &stop);
+  REQUIRE_FALSE(stopped.ok());
+  CHECK(librecam::is_cancelled(stopped.error()));
+  const auto* after = session.tracker(id);
+  REQUIRE(after != nullptr);
+  CHECK(after->samples().size() == before[0].samples().size());
+}
+
+TEST_CASE("session: a track weight is kept, saved, and 0 leaves the track out of the solve",
+          "[session][weights]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const int id = longest_track(session);
+  CHECK_FALSE(session.set_track_weight(id, -1.0).ok());
+  CHECK_FALSE(session.set_track_weight(424242, 1.0).ok());
+  REQUIRE(session.set_track_weight(id, 0.0).ok());
+  const std::size_t tracks = session.project().tracks.size();
+  const auto solved = session.solve();
+  REQUIRE(solved.ok());
+  CHECK(session.project().tracks.size() == tracks);  // switched off, not deleted
+  bool found = false;
+  for (const auto& r : session.track_rows()) {
+    if (r.id == id) {
+      found = true;
+      CHECK(r.weight == 0.0);
+      CHECK_FALSE(r.solved);
+    }
+  }
+  CHECK(found);
+
+  // The weight survives a save and a load.
+  const fs::path file = scratch.path / "project.json";
+  REQUIRE(session.save(file).ok());
+  librecam::Session again;
+  REQUIRE(again.load(file).ok());
+  for (const auto& r : again.track_rows()) {
+    if (r.id == id) {
+      CHECK(r.weight == 0.0);
+    }
+  }
+
+  // Half a weight still solves, and one track at weight 0 among all of them is not required.
+  REQUIRE(session.set_track_weight(id, 0.5).ok());
+  CHECK(session.solve().ok());
+}
+
+TEST_CASE("session: each track reports its own fit error after a solve", "[session][rows]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  for (const auto& r : session.track_rows()) {
+    CHECK(r.rms_px < 0.0);  // nothing solved: no fit to report
+    CHECK(r.has_tracker);
+    CHECK(r.first_frame >= session.first_frame());
+    CHECK_FALSE(r.ranges.empty());
+    CHECK(r.tracked + static_cast<int>(r.key_frames.size()) + r.interpolated == r.length);
+  }
+  const auto solved = session.solve();
+  REQUIRE(solved.ok());
+  double sum_sq = 0.0;
+  int n = 0;
+  for (const auto& r : session.track_rows()) {
+    if (r.solved) {
+      CHECK(r.rms_px >= 0.0);
+      CHECK(r.max_px >= r.rms_px - 1e-12);
+      sum_sq += r.rms_px * r.rms_px * r.length;
+      n += r.length;
+    }
+  }
+  REQUIRE(n > 0);
+  // A track's error is the distance between where it was seen and where the solve puts it; the
+  // solve's own RMS is per image axis, so the two differ by the square root of two.
+  CHECK(std::sqrt(sum_sq / n / 2.0) == Catch::Approx(solved.value().rms_px).epsilon(0.1).margin(0.02));
+}
+
 TEST_CASE("session: save and reload keeps the tracks", "[session]") {
   Scratch scratch;
   write_plate(scratch.path / "plate");
@@ -254,6 +475,48 @@ TEST_CASE("session: a lens profile is a starting point; scene, undistorted view 
   REQUIRE(written.ok());
   CHECK_FALSE(written.value().empty());
   CHECK(fs::exists(out / "export_report.json"));
+
+  // Take the lens off the whole plate, then put it back: the result lies over the original.
+  const fs::path flat_dir = scratch.path / "flat";
+  const auto undistorted = session.write_undistorted_plate(flat_dir);
+  REQUIRE(undistorted.ok());
+  CHECK(undistorted.value() == kFrames);
+  REQUIRE(fs::exists(flat_dir / "shot.0001.exr"));
+  const fs::path back_dir = scratch.path / "back";
+  const auto redistorted = session.write_redistorted(flat_dir / "shot.0001.exr", back_dir);
+  REQUIRE(redistorted.ok());
+  CHECK(redistorted.value() == kFrames);
+  CHECK_FALSE(session.write_redistorted(flat_dir / "shot.0001.exr", flat_dir).ok());  // never over itself
+
+  auto round_trip = librecam::open_image_source(back_dir / "shot.0001.exr");
+  REQUIRE(round_trip.ok());
+  const auto round = round_trip.value()->frame(round_trip.value()->first_frame());
+  const auto plate = session.frame(1);
+  REQUIRE(round.ok());
+  REQUIRE(plate.ok());
+  double sum = 0.0;
+  int n = 0;
+  for (int y = kH / 5; y < kH - kH / 5; ++y) {
+    for (int x = kW / 5; x < kW - kW / 5; ++x) {
+      sum += std::abs(round.value()->pixel(x, y)[1] - plate.value()->pixel(x, y)[1]);
+      ++n;
+    }
+  }
+  CHECK(sum / n < 0.06);  // two resamplings blur a little; the geometry agrees
+
+  std::atomic<bool> stop{true};
+  CHECK(librecam::is_cancelled(session.write_undistorted_plate(scratch.path / "never", nullptr, &stop).error()));
+}
+
+TEST_CASE("session: undistorting or redistorting needs a lens, and a render of the plate's size",
+          "[session][profile]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  CHECK_FALSE(session.write_undistorted_plate(scratch.path / "a").ok());  // no sequence
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK_FALSE(session.write_undistorted_plate(scratch.path / "a").ok());  // no lens
+  CHECK_FALSE(session.write_redistorted(scratch.path / "shot.0001.png", scratch.path / "b").ok());
 }
 
 TEST_CASE("session: a profile file that is not a profile is an error", "[session][profile]") {

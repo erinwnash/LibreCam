@@ -42,6 +42,15 @@ class Result {
   std::variant<T, Error> data_;
 };
 
+/// A step the user stopped. Carried as an error with a code, so callers up the stack can tell a
+/// cancel from a failure even when they prefix the message.
+inline Error cancelled_error() {
+  return Error{"cancelled [code: cancelled]"};
+}
+inline bool is_cancelled(const Error& error) {
+  return error.message.find("[code: cancelled]") != std::string::npos;
+}
+
 /// Result for operations that return nothing on success.
 using Status = Result<Unit>;
 

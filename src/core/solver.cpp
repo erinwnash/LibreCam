@@ -314,8 +314,23 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
   so.linear_solver_type = detail::choose_linear_solver(input, options.linear_solver);
   so.sparse_linear_algebra_library_type = ceres::EIGEN_SPARSE;
 
+  struct CancelCallback : ceres::IterationCallback {
+    explicit CancelCallback(const std::atomic<bool>* flag) : flag_(flag) {}
+    ceres::CallbackReturnType operator()(const ceres::IterationSummary& /*summary*/) override {
+      return flag_->load() ? ceres::SOLVER_ABORT : ceres::SOLVER_CONTINUE;
+    }
+    const std::atomic<bool>* flag_;
+  };
+  CancelCallback cancel_callback(options.cancel);
+  if (options.cancel != nullptr) {
+    so.callbacks.push_back(&cancel_callback);
+  }
+
   ceres::Solver::Summary summary;
   ceres::Solve(so, &problem, &summary);
+  if (options.cancel != nullptr && options.cancel->load()) {
+    return cancelled_error();
+  }
 
   SolveOutput out;
   out.problem = input;

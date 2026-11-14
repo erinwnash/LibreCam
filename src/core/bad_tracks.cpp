@@ -229,4 +229,28 @@ Result<CleanOutput> remove_worst_and_resolve(const SolveOutput& solved, double p
   return clean;
 }
 
+Result<std::vector<TrackVerdict>> measure_tracks(const Project& solved,
+                                                 const BadTrackOptions& options) {
+  Project measured = solved;
+  std::set<int> has_point;
+  for (const PointEntry& p : solved.points) {
+    has_point.insert(p.track_id);
+  }
+  std::erase_if(measured.tracks, [&](const Track& t) { return !has_point.contains(t.id); });
+  if (measured.tracks.empty() || measured.poses.empty()) {
+    return std::vector<TrackVerdict>{};
+  }
+  auto problem = build_problem(measured);
+  if (!problem.ok()) {
+    return problem.error();
+  }
+  SolverOptions none;
+  none.max_iterations = 0;  // evaluate where it stands
+  const auto at_rest = solve(problem.value(), none);
+  if (!at_rest.ok()) {
+    return at_rest.error();
+  }
+  return detect_bad_tracks(at_rest.value(), options);
+}
+
 }  // namespace librecam

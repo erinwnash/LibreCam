@@ -146,7 +146,7 @@ TEST_CASE("tracker: round trips through the project file at schema v1", "[core][
   p.camera.image_height = 1080;
   p.trackers.push_back(t);
   const std::string text = librecam::serialize_project(p);
-  CHECK_THAT(text, ContainsSubstring("\"schema_version\": \"1.3\""));
+  CHECK_THAT(text, ContainsSubstring("\"schema_version\": \"1.4\""));
 
   const auto back = librecam::parse_project(text);
   REQUIRE(back.ok());
@@ -181,7 +181,7 @@ TEST_CASE("tracker: a v0 project migrates to v1 without trackers", "[core][track
   CHECK(r.value().trackers.empty());
   REQUIRE(r.value().tracks.size() == 1);
   CHECK_THAT(librecam::serialize_project(r.value()),
-             ContainsSubstring("\"schema_version\": \"1.3\""));
+             ContainsSubstring("\"schema_version\": \"1.4\""));
 }
 
 TEST_CASE("tracker: malformed tracker JSON is rejected clearly", "[core][tracker]") {

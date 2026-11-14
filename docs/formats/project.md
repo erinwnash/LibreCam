@@ -50,8 +50,9 @@ Each version is listed with what it changed. Rules for moving between them are i
 | 1.1 | S05 (05I) | Trackers gain `mode` (pattern, marker, corner), `point_group` and `quality`. |
 | 1.2 | S05 (05B) | Adds the project-level `proxy` (colour transform, channel mix, filter). |
 | 1.3 | lens stage | Adds the project-level `lens`. |
+| 1.4 | track editing | Tracks gain `weight`: how hard the fit leans on the track. 1 is normal, 0 leaves it out of the solve. Written only when not 1. |
 
-The schema describes `proxy` (1.2) and `lens` (1.3).
+The schema describes `proxy` (1.2), `lens` (1.3) and the track `weight` (1.4).
 
 ## Reading and writing
 

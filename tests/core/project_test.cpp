@@ -39,6 +39,28 @@ Project make_project() {
 
 }  // namespace
 
+TEST_CASE("a track weight round trips, defaults to 1 and is never written when 1", "[core][project]") {
+  Project a = make_project();
+  Track doubtful;
+  doubtful.id = 8;
+  doubtful.observations = {{0, Vec2(5.0, 6.0)}, {1, Vec2(5.5, 6.0)}};
+  doubtful.weight = 0.25;
+  a.tracks.push_back(doubtful);
+  const std::string text = serialize_project(a);
+  const auto parsed = parse_project(text);
+  REQUIRE(parsed.ok());
+  REQUIRE(parsed.value().tracks.size() == 2);
+  CHECK(parsed.value().tracks[0].weight == 1.0);
+  CHECK(parsed.value().tracks[1].weight == 0.25);
+  // Only the one that is not 1 carries the field, so older files and readers are unaffected.
+  CHECK(nlohmann::json::parse(text)["tracks"][0].contains("weight") == false);
+  CHECK(nlohmann::json::parse(text)["tracks"][1]["weight"] == 0.25);
+
+  nlohmann::json bad = nlohmann::json::parse(text);
+  bad["tracks"][1]["weight"] = -1.0;
+  CHECK_FALSE(parse_project(bad.dump()).ok());
+}
+
 TEST_CASE("project round trips through JSON text", "[core][project]") {
   const Project a = make_project();
   const auto parsed = parse_project(serialize_project(a));

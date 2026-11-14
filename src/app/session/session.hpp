@@ -5,6 +5,7 @@
 // the desktop window and the tests drive the same code. Long calls (track, solve) block the caller:
 // the window runs them through the job system, never on the UI thread.
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -28,14 +29,42 @@ struct Marker {
   bool solved = false;  ///< The track has a solved 3D point.
 };
 
-/// One line of the track list.
+/// One line of the track list: the track as an object, with what is known about it.
 struct TrackRow {
   int id = 0;
-  int length = 0;        ///< Observations.
+  std::string name;
+  int length = 0;        ///< Observations a solve may use.
   bool solved = false;   ///< Has a solved 3D point.
   bool manual = false;   ///< Placed by hand.
   bool bad = false;      ///< Judged bad by the last solve. Reported only; never removed for you.
-  double rms_px = 0.0;   ///< Residual RMS from the last solve; 0 when it was not judged bad.
+  /// Fit error at the last solve: RMS over the track of the distance in pixels between where the
+  /// track was seen and where the solve puts it. -1 when the track has no 3D point (no fit at all)
+  /// or nothing is solved.
+  double rms_px = -1.0;
+  double max_px = -1.0;   ///< Largest single residual; -1 as above.
+  double jump_px = -1.0;  ///< Largest change of residual between successive frames; -1 as above.
+  double weight = 1.0;    ///< How hard the fit leans on it; 0 leaves it out of the solve.
+  int first_frame = -1;   ///< First and last frame with a usable observation; -1 when none.
+  int last_frame = -1;
+  std::vector<FrameRange> ranges;  ///< Unbroken runs of usable frames.
+  std::vector<int> key_frames;     ///< Frames the user decided (keys, start, end).
+  int tracked = 0;                 ///< Frames matched by the tracker.
+  int interpolated = 0;
+  int invalid = 0;                 ///< Frames the tracker lost and nobody has fixed.
+  int disabled = 0;                ///< Frames switched off.
+  double mean_quality = -1.0;      ///< Mean of the scored frames' quality; -1 when none is scored.
+  bool has_tracker = false;        ///< Editable (has anchors); false for a bare imported track.
+  TrackerMode mode = TrackerMode::kPattern;
+  double pattern_half = 0.0;       ///< Half sizes of the pattern and search boxes, pixels.
+  double search_half = 0.0;
+};
+
+/// What a tracker's own settings can be changed to.
+struct TrackerSettings {
+  std::string name;
+  TrackerMode mode = TrackerMode::kPattern;
+  double pattern_half = 8.0;
+  double search_half = 32.0;
 };
 
 struct TrackSummary {
@@ -91,11 +120,15 @@ class Session {
 
   /// Autotrack the whole sequence. Trackers already in the project are kept and tracked again;
   /// new ones are added after them.
+  /// `cancel`, when set to true from another thread, stops it at the next frame: the result is a
+  /// cancelled error (see is_cancelled) and the session is as it was.
   [[nodiscard]] Result<TrackSummary> track(const track::AutotrackSettings& settings, unsigned seed,
-                                           const Progress& progress);
+                                           const Progress& progress,
+                                           const std::atomic<bool>* cancel = nullptr);
   /// Solve camera and points from the tracks alone. Bad tracks are reported, never removed.
   /// With `fit_lens` the distortion is estimated after the initial solve and kept only when it
-  /// earns its place (see lens_stage.hpp); it is stored on the project as an estimate.
+  /// earns its place (see lens_stage.hpp); it is stored on the project as an estimate. Setting
+  /// `options.cancel` stops it with a cancelled error and leaves the session as it was.
   [[nodiscard]] Result<SolveReport> solve(const PipelineOptions& options = {},
                                           bool fit_lens = true);
 
@@ -117,6 +150,20 @@ class Session {
   /// The same frames and markers through the lens again: for matching a render to the plate.
   [[nodiscard]] Result<ImageFrame> redistort(const ImageFrame& render) const;
 
+  /// Writes every frame of the plate with the lens removed as float EXR into `directory`, named
+  /// like the plate's own files. For rendering CG against an ideal camera. Returns the frames
+  /// written. Needs a lens (solved or loaded); stops at `cancel`, leaving what was written.
+  [[nodiscard]] Result<int> write_undistorted_plate(const std::filesystem::path& directory,
+                                                    const Progress& progress = {},
+                                                    const std::atomic<bool>* cancel = nullptr) const;
+  /// Reads a sequence rendered on the undistorted plate (same size as the plate), puts the lens
+  /// back and writes the result into `directory`, so it lays over the original footage. Refuses
+  /// to write into the folder it reads from.
+  [[nodiscard]] Result<int> write_redistorted(const std::filesystem::path& render_spec,
+                                              const std::filesystem::path& directory,
+                                              const Progress& progress = {},
+                                              const std::atomic<bool>* cancel = nullptr) const;
+
   [[nodiscard]] SceneData scene() const;
 
   /// Run a registered exporter ("json", "csv", "chan", and the DCC ones) into `directory`. The
@@ -129,6 +176,33 @@ class Session {
   /// A manual tracker starting at (x, y) on `frame`; the next track() follows it through the
   /// sequence. Returns its id, or an error outside the frame or without a sequence.
   [[nodiscard]] Result<int> add_tracker(int frame, double x, double y);
+
+  /// Moves the tracker to `position` on `frame` and makes that frame a key the tracker will not
+  /// overwrite. The frames between it and the keys on either side are left to be tracked again
+  /// (`retrack`); until then they are not used. A bare imported track gets a tracker made from it.
+  /// Frames before the first one extend the tracker back to there. Not an edit of `frame` outside
+  /// the sequence.
+  [[nodiscard]] Status set_tracker_position(int id, int frame, const Vec2& position);
+  /// Removes a user key (not a start or end): the frame goes back to being tracked.
+  [[nodiscard]] Status clear_tracker_key(int id, int frame);
+  /// Undoes the last edit of a tracker's position, key or settings. False when there is none.
+  bool undo_edit();
+  [[nodiscard]] bool can_undo() const noexcept {
+    return !undo_.empty();
+  }
+  /// Tracks the tracker again between its keys. Returns how many frames got a result. Honours
+  /// `cancel` like `track`.
+  [[nodiscard]] Result<int> retrack(int id, const Progress& progress = {},
+                                    const std::atomic<bool>* cancel = nullptr);
+  [[nodiscard]] Status set_track_weight(int id, double weight);
+  [[nodiscard]] Status set_tracker_settings(int id, const TrackerSettings& settings);
+  /// Switch a stretch of frames of one tracker off or on for the solve, keeping its samples.
+  [[nodiscard]] Status set_frames_enabled(int id, FrameRange range, bool enabled);
+  [[nodiscard]] const Tracker* tracker(int id) const;
+  /// Positions or settings have changed since the last solve, so the solved scene is out of date.
+  [[nodiscard]] bool edited_since_solve() const noexcept {
+    return edited_;
+  }
 
   /// Delete a tracker and everything solved from it. The rest of the solve is left as it was, so
   /// solve again to use the smaller set.
@@ -152,7 +226,21 @@ class Session {
  private:
   [[nodiscard]] std::vector<Marker> markers_at_distorted(int frame) const;
 
+  [[nodiscard]] Tracker* ensure_tracker(int id);
+  void refresh_track(const Tracker& tracker);
+  void remember(int id);
+  /// Gray images of frames `first`..`last` in `gray_`, reading what is not there yet.
+  [[nodiscard]] Status load_gray(int first, int last, const Progress& progress, double from,
+                                 double to, const std::atomic<bool>* cancel);
+
   std::unique_ptr<ImageSource> source_;
+  std::vector<track::GrayImage> gray_;  ///< Indexed by frame; empty where not read.
+  struct Undo {
+    int id = 0;
+    std::optional<Tracker> before;  ///< Unset: the tracker did not exist.
+  };
+  std::vector<Undo> undo_;
+  bool edited_ = false;
   Project project_;
   std::optional<HealthReport> health_;
   std::optional<ProjectLens> profile_;
