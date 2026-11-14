@@ -113,8 +113,14 @@ add_executable(librecam_gui
   main.cpp
   main_window.cpp
   main_window.hpp
+  plate_view.cpp
+  plate_view.hpp
   scene_view.cpp
   scene_view.hpp
+  track_panel.cpp
+  track_panel.hpp
+  track_timeline.cpp
+  track_timeline.hpp
 )
 
 target_link_directories(librecam_gui PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)

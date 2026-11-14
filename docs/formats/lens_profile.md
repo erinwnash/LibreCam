@@ -86,3 +86,15 @@ Measured on a rendered plate with known truth (k1 = -0.15): a matching profile g
 0.09 % of path length, rotation 0.04 degrees and focal 0.03 %; a stale one (k1 25 % off and a
 decentring that is not there) gives 0.29 %, 0.14 degrees and 0.37 %. The check is
 `tests/cli/plate_accuracy_test.py`.
+
+### From a grid shoot to a profile file
+
+`librecam-grid-check <folder of grid images> --scan --profile-out lens.json` detects the board in
+each image, calibrates, and writes the result as a calibration profile that `librecam run
+--lens-profile lens.json` and the window's Calc > Load Lens Profile read. The printed report also
+carries `params_sigma`, the standard deviation of each lens parameter from the covariance. Read it:
+a view set that does not reach the corners of the frame leaves the higher radial terms free, and
+they may sit far from zero with a large sigma; shoot the board into the corners before trusting
+them. The distortion parameters are normalised by the focal length of the grid session, so they
+carry over to a shot at a different focal length of the same lens only as a starting point, which is
+how the solver treats them.

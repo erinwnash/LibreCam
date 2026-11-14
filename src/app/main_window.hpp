@@ -7,52 +7,32 @@
 #include <QSlider>
 #include <QString>
 #include <atomic>
+#include <functional>
 #include <librecam/version.hpp>
 #include <memory>
 #include <vector>
 
+#include "plate_view.hpp"
 #include "scene_view.hpp"
 #include "session/session.hpp"
+#include "track_panel.hpp"
+#include "track_timeline.hpp"
+#include "viewer/display_transform.hpp"
 
 class QAction;
-class QListWidget;
+class QComboBox;
+class QDoubleSpinBox;
 class QPlainTextEdit;
+class QPushButton;
 class QThread;
 
 // Main window of the LibreCam desktop application (Qt6 Widgets).
 //
 // Open an image sequence, scrub it, track it, solve it, and see the tracks drawn on the plate. The
-// work is done by librecam::Session (Qt-free, tested headless); this window only shows it. Track and
-// solve run on a worker thread and never block the UI thread; the session is read only while idle.
+// work is done by librecam::Session (Qt-free, tested headless); this window only shows it. Track,
+// solve and every other long step run on a worker thread, never block the UI thread, and can be
+// cancelled (Esc); the session is read only while idle.
 namespace LibreCam {
-
-// The plate with the track markers over it, fitted to the widget.
-class PlateView : public QWidget {
-  Q_OBJECT
-
- public:
-  explicit PlateView(QWidget* parent = nullptr);
-  void setImage(const QImage& image);
-  void setMarkers(std::vector<librecam::Marker> markers);
-  void setSelected(int trackId) {
-    m_selected = trackId;
-    update();
-  }
-
- signals:
-  /// A click on the plate, in image pixels.
-  void clicked(double x, double y);
-
- protected:
-  void paintEvent(QPaintEvent* event) override;
-  void mousePressEvent(QMouseEvent* event) override;
-
- private:
-  QRectF imageRect() const;
-  QImage m_image;
-  int m_selected = -1;
-  std::vector<librecam::Marker> m_markers;
-};
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
@@ -68,6 +48,10 @@ class MainWindow : public QMainWindow {
   void trackAndSolve();
   void trackOnly();
   void solveOnly();
+  /// Tracks the selected track again between its keys.
+  void retrackSelected();
+  /// Stops the running step at its next check; nothing it was doing is kept.
+  void cancelStep();
   void showLastFrame() {
     m_slider->setValue(m_slider->maximum());
     showFrame(m_slider->maximum());
@@ -84,8 +68,28 @@ class MainWindow : public QMainWindow {
   /// Exports the solved camera with the named exporter into `directory`.
   bool exportTo(const QString& exporterId, const QString& directory);
   void setUndistorted(bool on);
+  /// Writes every frame of the plate with the lens removed into `directory`, as a step that can
+  /// be cancelled. Needs a lens (solved or loaded).
+  void writeUndistortedPlate(const QString& directory);
+  /// Puts the lens back on a sequence rendered on the undistorted plate and writes it into
+  /// `directory`, which must not be the render's own folder.
+  void redistortRender(const QString& renderSpec, const QString& directory);
   [[nodiscard]] SceneView* sceneView() const {
     return m_scene;
+  }
+
+  /// Selects a track (0 picks the longest) and moves it by the nudge on the current frame, as the
+  /// numpad would. For scripted runs and tests.
+  bool selectTrack(int id);
+  bool nudgeSelected(double dx, double dy);
+  [[nodiscard]] int selectedTrackId() const {
+    return m_tracks->selectedId();
+  }
+  [[nodiscard]] QString statusText() const {
+    return m_statusLabel->text();
+  }
+  [[nodiscard]] PlateView* plateView() const {
+    return m_view;
   }
 
  signals:
@@ -94,30 +98,61 @@ class MainWindow : public QMainWindow {
   void progressed(const QString& stage, double fraction);
 
  private:
+  struct JobResult {
+    bool ok = true;
+    QString message;
+  };
+  using Work = std::function<JobResult(const librecam::Session::Progress&)>;
+
   void showFrame(int frame);
   void refreshPanels();
-  void deleteSelectedTracker();
+  void refreshHealth();
+  void updateTimeline();
+  void deleteTracker(int id);
   void startStep(bool track, bool solve);
+  void startJob(Work work);
   void setBusy(bool busy);
   void openSequenceDialog();
   void openProjectDialog();
   void saveProjectDialog();
   void lensProfileDialog();
   void exportDialog();
+  void writePlateDialog();
+  void redistortDialog();
+  void onMarkerMoved(int id, double x, double y);
+  void onTrackSelected(int id);
+  void fillDisplayChoices();
+  void displayChanged();
+  [[nodiscard]] QString cancelledText() const;
 
   librecam::Session m_session;
+  DisplayPipeline m_display;
+  DisplaySettings m_displaySettings;
   PlateView* m_view = nullptr;
   QSlider* m_slider = nullptr;
+  TrackTimeline* m_timeline = nullptr;
   QLabel* m_statusLabel = nullptr;
   QProgressBar* m_progress = nullptr;
-  QListWidget* m_trackList = nullptr;
+  QPushButton* m_cancelButton = nullptr;
+  TrackPanel* m_tracks = nullptr;
   QPlainTextEdit* m_health = nullptr;
   SceneView* m_scene = nullptr;
+  QComboBox* m_inputCombo = nullptr;
+  QComboBox* m_displayCombo = nullptr;
+  QComboBox* m_viewCombo = nullptr;
+  QComboBox* m_channelCombo = nullptr;
+  QDoubleSpinBox* m_exposure = nullptr;
   QAction* m_undistortAction = nullptr;
   QAction* m_trackAction = nullptr;
   QAction* m_solveAction = nullptr;
   QAction* m_runAction = nullptr;
+  QAction* m_cancelAction = nullptr;
+  QAction* m_retrackAction = nullptr;
+  QAction* m_undoAction = nullptr;
+  QAction* m_writePlateAction = nullptr;
+  QAction* m_redistortAction = nullptr;
   librecam::track::AutotrackSettings m_settings;
+  std::atomic<bool> m_cancel{false};
   bool m_busy = false;
   QThread* m_worker = nullptr;
 };

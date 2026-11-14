@@ -1,86 +1,37 @@
 #include "main_window.hpp"
 
 #include <QAction>
+#include <QActionGroup>
+#include <QComboBox>
 #include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QInputDialog>
-#include <QListWidget>
-#include <QPlainTextEdit>
-#include <QActionGroup>
+#include <QLabel>
 #include <QMenuBar>
 #include <QMetaObject>
-#include <QMouseEvent>
-#include <QPainter>
+#include <QPlainTextEdit>
+#include <QPushButton>
 #include <QStatusBar>
 #include <QThread>
+#include <QToolBar>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
 #include <utility>
 
-#include "viewer/viewer_panel.hpp"
-
 namespace LibreCam {
 
-PlateView::PlateView(QWidget* parent) : QWidget(parent) {
-  setMinimumSize(320, 240);
-  setAutoFillBackground(false);
+namespace {
+
+// Display defaults for what a file holds: float images are scene-linear, the rest sRGB encoded.
+bool holds_linear_light(const std::filesystem::path& file) {
+  std::string ext = file.extension().string();
+  std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return ext == ".exr" || ext == ".hdr";
 }
 
-void PlateView::setImage(const QImage& image) {
-  m_image = image;
-  update();
-}
-
-void PlateView::setMarkers(std::vector<librecam::Marker> markers) {
-  m_markers = std::move(markers);
-  update();
-}
-
-QRectF PlateView::imageRect() const {
-  const double scale = std::min(static_cast<double>(width()) / m_image.width(),
-                                static_cast<double>(height()) / m_image.height());
-  const double w = m_image.width() * scale;
-  const double h = m_image.height() * scale;
-  return {(width() - w) / 2.0, (height() - h) / 2.0, w, h};
-}
-
-void PlateView::mousePressEvent(QMouseEvent* event) {
-  if (m_image.isNull() || event->button() != Qt::LeftButton) {
-    return;
-  }
-  const QRectF target = imageRect();
-  const QPointF p = event->position();
-  if (!target.contains(p)) {
-    return;
-  }
-  const double scale = target.width() / m_image.width();
-  emit clicked((p.x() - target.left()) / scale - 0.5, (p.y() - target.top()) / scale - 0.5);
-}
-
-void PlateView::paintEvent(QPaintEvent* /*event*/) {
-  QPainter painter(this);
-  painter.fillRect(rect(), QColor(24, 24, 28));
-  if (m_image.isNull()) {
-    painter.setPen(QColor(150, 150, 160));
-    painter.drawText(rect(), Qt::AlignCenter, tr("File > Open Sequence..."));
-    return;
-  }
-  const QRectF target = imageRect();
-  const double scale = target.width() / m_image.width();
-  painter.drawImage(target, m_image);
-  painter.setRenderHint(QPainter::Antialiasing);
-  for (const librecam::Marker& m : m_markers) {
-    const QPointF c(target.left() + (m.x + 0.5) * scale, target.top() + (m.y + 0.5) * scale);
-    if (m.track_id == m_selected) {
-      painter.setPen(QPen(QColor(255, 80, 80), 2.0));
-      painter.drawEllipse(c, 9.0, 9.0);
-    }
-    painter.setPen(QPen(m.solved ? QColor(80, 220, 120) : QColor(240, 200, 60), 1.5));
-    painter.drawLine(QPointF(c.x() - 5, c.y()), QPointF(c.x() + 5, c.y()));
-    painter.drawLine(QPointF(c.x(), c.y() - 5), QPointF(c.x(), c.y() + 5));
-  }
-}
+}  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   auto* central = new QWidget(this);
@@ -88,8 +39,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_view = new PlateView(central);
   m_slider = new QSlider(Qt::Horizontal, central);
   m_slider->setEnabled(false);
+  m_timeline = new TrackTimeline(central);
   layout->addWidget(m_view, 1);
   layout->addWidget(m_slider);
+  layout->addWidget(m_timeline);
   setCentralWidget(central);
 
   m_statusLabel = new QLabel(QString::fromUtf8(librecam::version().data()), this);
@@ -97,8 +50,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_progress->setRange(0, 1000);
   m_progress->setMaximumWidth(200);
   m_progress->setVisible(false);
+  m_cancelButton = new QPushButton(tr("Cancel (Esc)"), this);
+  m_cancelButton->setVisible(false);
   statusBar()->addWidget(m_statusLabel, 1);
   statusBar()->addPermanentWidget(m_progress);
+  statusBar()->addPermanentWidget(m_cancelButton);
+  connect(m_cancelButton, &QPushButton::clicked, this, [this] { cancelStep(); });
 
   auto* file = menuBar()->addMenu(tr("&File"));
   file->addAction(tr("Open &Sequence..."), QKeySequence::Open, this,
@@ -108,13 +65,36 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                   [this] { saveProjectDialog(); });
   file->addAction(tr("&Export Camera..."), this, [this] { exportDialog(); });
   file->addSeparator();
+  m_writePlateAction = file->addAction(tr("Write &Undistorted Plate..."), this, [this] { writePlateDialog(); });
+  m_redistortAction = file->addAction(tr("&Redistort a Render..."), this, [this] { redistortDialog(); });
+  m_writePlateAction->setEnabled(false);
+  m_redistortAction->setEnabled(false);
+  file->addSeparator();
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
+
+  auto* edit = menuBar()->addMenu(tr("&Edit"));
+  m_undoAction = edit->addAction(tr("&Undo tracker edit"), QKeySequence::Undo, this, [this] {
+    if (m_busy) {
+      return;
+    }
+    m_statusLabel->setText(m_session.undo_edit() ? tr("undone") : tr("nothing to undo"));
+    showFrame(m_slider->value());
+    refreshPanels();
+  });
+  m_undoAction->setEnabled(false);
+  auto* del = edit->addAction(tr("&Delete tracker"), QKeySequence::Delete, this, [this] { deleteTracker(m_tracks->selectedId()); });
+  addAction(del);
 
   auto* calc = menuBar()->addMenu(tr("&Calc"));
   m_trackAction = calc->addAction(tr("&Track"), QKeySequence(Qt::Key_T), this, [this] { trackOnly(); });
   m_solveAction = calc->addAction(tr("&Solve"), QKeySequence(Qt::Key_S), this, [this] { solveOnly(); });
   m_runAction = calc->addAction(tr("Track and Solve"), QKeySequence(Qt::Key_R), this,
                                 [this] { trackAndSolve(); });
+  m_retrackAction = calc->addAction(tr("Track Selected &Again"), QKeySequence(Qt::SHIFT | Qt::Key_T), this,
+                                    [this] { retrackSelected(); });
+  m_cancelAction = calc->addAction(tr("&Cancel"), QKeySequence(Qt::Key_Escape), this, [this] { cancelStep(); });
+  m_cancelAction->setEnabled(false);
+  addAction(m_cancelAction);
   auto* detect = calc->addMenu(tr("Feature detection size"));
   auto* group = new QActionGroup(this);
   for (const int scale : {1, 2, 4}) {
@@ -125,7 +105,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(a, &QAction::triggered, this, [this, scale] { m_settings.image_scale = scale; });
   }
   calc->addAction(tr("Load &Lens Profile..."), this, [this] { lensProfileDialog(); });
-  for (QAction* a : {m_trackAction, m_solveAction, m_runAction}) {
+  for (QAction* a : {m_trackAction, m_solveAction, m_runAction, m_retrackAction}) {
     a->setEnabled(false);
   }
   auto* view = menuBar()->addMenu(tr("&View"));
@@ -133,11 +113,54 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_undistortAction->setCheckable(true);
   m_undistortAction->setEnabled(false);
   connect(m_undistortAction, &QAction::toggled, this, [this] { showFrame(m_slider->value()); });
+  QAction* loupe = view->addAction(tr("&Loupe (magnifier for the selected track)"));
+  loupe->setCheckable(true);
+  loupe->setChecked(true);
+  connect(loupe, &QAction::toggled, this, [this](bool on) { m_view->setLoupeVisible(on); });
 
-  m_trackList = new QListWidget(this);
+  // Colour management: what the pixels are encoded as, the display, the view, exposure, channel.
+  auto* toolbar = addToolBar(tr("Display"));
+  toolbar->setObjectName(QStringLiteral("display"));
+  m_inputCombo = new QComboBox(toolbar);
+  m_displayCombo = new QComboBox(toolbar);
+  m_viewCombo = new QComboBox(toolbar);
+  m_channelCombo = new QComboBox(toolbar);
+  m_exposure = new QDoubleSpinBox(toolbar);
+  m_exposure->setRange(-10.0, 10.0);
+  m_exposure->setSingleStep(0.5);
+  m_exposure->setDecimals(1);
+  m_exposure->setSuffix(tr(" EV"));
+  m_inputCombo->setToolTip(tr("What the plate's pixel values are encoded as"));
+  m_displayCombo->setToolTip(tr("The display the picture is shown on"));
+  m_viewCombo->setToolTip(tr("How the picture is shown on that display (Un-tone-mapped is the plate as it is)"));
+  m_exposure->setToolTip(tr("Exposure in stops, applied in linear light"));
+  m_channelCombo->addItems({tr("Colour"), tr("Luma"), tr("Red"), tr("Green"), tr("Blue")});
+  toolbar->addWidget(new QLabel(tr(" Input "), toolbar));
+  toolbar->addWidget(m_inputCombo);
+  toolbar->addWidget(new QLabel(tr(" Display "), toolbar));
+  toolbar->addWidget(m_displayCombo);
+  toolbar->addWidget(m_viewCombo);
+  toolbar->addWidget(m_exposure);
+  toolbar->addWidget(m_channelCombo);
+  fillDisplayChoices();
+  connect(m_inputCombo, &QComboBox::activated, this, [this] { displayChanged(); });
+  connect(m_displayCombo, &QComboBox::activated, this, [this] {
+    m_viewCombo->clear();
+    for (const std::string& v : m_display.views(m_displayCombo->currentText().toStdString())) {
+      m_viewCombo->addItem(QString::fromStdString(v));
+    }
+    m_viewCombo->setCurrentText(QString::fromStdString(m_display.default_view(m_displayCombo->currentText().toStdString())));
+    displayChanged();
+  });
+  connect(m_viewCombo, &QComboBox::activated, this, [this] { displayChanged(); });
+  connect(m_channelCombo, &QComboBox::activated, this, [this] { displayChanged(); });
+  connect(m_exposure, &QDoubleSpinBox::valueChanged, this, [this] { displayChanged(); });
+
+  m_tracks = new TrackPanel(this);
   auto* trackDock = new QDockWidget(tr("Tracks"), this);
-  trackDock->setWidget(m_trackList);
+  trackDock->setWidget(m_tracks);
   addDockWidget(Qt::RightDockWidgetArea, trackDock);
+  resizeDocks({trackDock}, {440}, Qt::Horizontal);
   m_health = new QPlainTextEdit(this);
   m_health->setReadOnly(true);
   auto* healthDock = new QDockWidget(tr("Solve health"), this);
@@ -147,14 +170,43 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   auto* sceneDock = new QDockWidget(tr("3D"), this);
   sceneDock->setWidget(m_scene);
   addDockWidget(Qt::BottomDockWidgetArea, sceneDock);
-  connect(m_trackList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
-    m_view->setSelected(item != nullptr ? item->data(Qt::UserRole).toInt() : -1);
+
+  connect(m_tracks, &TrackPanel::selected, this, [this](int id) { onTrackSelected(id); });
+  connect(m_tracks, &TrackPanel::frameRequested, this, [this](int f) { m_slider->setValue(f); });
+  connect(m_tracks, &TrackPanel::retrackRequested, this, [this](int) { retrackSelected(); });
+  connect(m_tracks, &TrackPanel::deleteRequested, this, [this](int id) { deleteTracker(id); });
+  connect(m_tracks, &TrackPanel::weightEdited, this, [this](int id, double w) {
+    if (m_busy) {
+      return;
+    }
+    const auto set = m_session.set_track_weight(id, w);
+    m_statusLabel->setText(set.ok() ? tr("track %1 weight %2; solve again (S) to use it").arg(id).arg(w)
+                                    : QString::fromStdString(set.error().message));
+    refreshPanels();
   });
-  auto* del = new QAction(tr("Delete tracker"), this);
-  del->setShortcut(QKeySequence::Delete);
-  connect(del, &QAction::triggered, this, [this] { deleteSelectedTracker(); });
-  addAction(del);
-  calc->addAction(del);
+  connect(m_tracks, &TrackPanel::settingsEdited, this,
+          [this](int id, const QString& name, int mode, double pattern, double search) {
+            if (m_busy) {
+              return;
+            }
+            librecam::TrackerSettings s;
+            s.name = name.toStdString();
+            s.mode = static_cast<librecam::TrackerMode>(mode);
+            s.pattern_half = pattern;
+            s.search_half = search;
+            const auto set = m_session.set_tracker_settings(id, s);
+            m_statusLabel->setText(set.ok() ? tr("track %1 settings changed; Track Again (Shift+T) uses them").arg(id)
+                                            : QString::fromStdString(set.error().message));
+            refreshPanels();
+          });
+
+  connect(m_view, &PlateView::markerPicked, this, [this](int id) { m_tracks->select(id); });
+  connect(m_view, &PlateView::markerMoved, this, [this](int id, double x, double y) { onMarkerMoved(id, x, y); });
+  connect(m_view, &PlateView::nudged, this, [this](double dx, double dy) { nudgeSelected(dx, dy); });
+  connect(m_view, &PlateView::frameStep, this, [this](int delta) {
+    m_slider->setValue(std::clamp(m_slider->value() + delta, m_slider->minimum(), m_slider->maximum()));
+  });
+  connect(m_view, &PlateView::hint, this, [this](const QString& text) { m_statusLabel->setText(text); });
   connect(m_view, &PlateView::clicked, this, [this](double x, double y) {
     if (m_busy || !m_session.has_sequence()) {
       return;
@@ -163,23 +215,63 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_statusLabel->setText(added.ok() ? tr("tracker %1 placed; Track (T) follows it").arg(added.value())
                                       : QString::fromStdString(added.error().message));
     showFrame(m_slider->value());
+    refreshPanels();
+    if (added.ok()) {
+      m_tracks->select(added.value());
+    }
   });
   connect(m_slider, &QSlider::valueChanged, this, [this](int f) { showFrame(f); });
+  connect(m_timeline, &TrackTimeline::frameRequested, this, [this](int f) { m_slider->setValue(f); });
   connect(this, &MainWindow::progressed, this, [this](const QString& stage, double fraction) {
-    m_progress->setValue(static_cast<int>(fraction * 1000.0));
+    if (fraction < 0.0) {
+      m_progress->setRange(0, 0);  // no measure of progress: show activity
+    } else {
+      m_progress->setRange(0, 1000);
+      m_progress->setValue(static_cast<int>(fraction * 1000.0));
+    }
     m_statusLabel->setText(stage);
   });
-  resize(1100, 760);
+  resize(1280, 820);
 }
 
 MainWindow::~MainWindow() {
   if (m_worker != nullptr) {
+    m_cancel = true;
     m_worker->wait();
   }
 }
 
 QString MainWindow::title() const {
   return windowTitle();
+}
+
+void MainWindow::fillDisplayChoices() {
+  for (const std::string& n : m_display.input_spaces()) {
+    m_inputCombo->addItem(QString::fromStdString(n));
+  }
+  for (const std::string& d : m_display.displays()) {
+    m_displayCombo->addItem(QString::fromStdString(d));
+  }
+  m_displayCombo->setCurrentText(QString::fromStdString(m_display.default_display()));
+  for (const std::string& v : m_display.views(m_display.default_display())) {
+    m_viewCombo->addItem(QString::fromStdString(v));
+  }
+  m_viewCombo->setCurrentText(QString::fromStdString(m_display.default_view(m_display.default_display())));
+  m_inputCombo->setCurrentText(QString::fromStdString(m_display.default_input_space()));
+  m_displaySettings.input_space = m_display.default_input_space();
+  m_displaySettings.display = m_display.default_display();
+  m_displaySettings.view = m_display.default_view(m_display.default_display());
+}
+
+void MainWindow::displayChanged() {
+  m_displaySettings.input_space = m_inputCombo->currentText().toStdString();
+  m_displaySettings.display = m_displayCombo->currentText().toStdString();
+  m_displaySettings.view = m_viewCombo->currentText().toStdString();
+  m_displaySettings.exposure_stops = m_exposure->value();
+  static constexpr DisplayChannel kChannels[] = {DisplayChannel::kWeights, DisplayChannel::kLuma, DisplayChannel::kRed,
+                                                 DisplayChannel::kGreen, DisplayChannel::kBlue};
+  m_displaySettings.channel = kChannels[std::clamp(m_channelCombo->currentIndex(), 0, 4)];
+  showFrame(m_slider->value());
 }
 
 bool MainWindow::openSequence(const QString& spec) {
@@ -193,16 +285,25 @@ bool MainWindow::openSequence(const QString& spec) {
   }
   m_slider->setRange(m_session.first_frame(), m_session.last_frame());
   m_slider->setEnabled(true);
+  m_timeline->setRange(m_session.first_frame(), m_session.last_frame());
   for (QAction* a : {m_trackAction, m_runAction}) {
     a->setEnabled(true);
   }
   m_solveAction->setEnabled(false);
+  // Float image files hold linear light; everything else is sRGB encoded.
+  const std::string input = holds_linear_light(m_session.frame_path(m_session.first_frame()))
+                                ? m_display.linear_input_space()
+                                : m_display.default_input_space();
+  m_inputCombo->setCurrentText(QString::fromStdString(input));
+  m_displaySettings.input_space = input;
   m_slider->setValue(m_session.first_frame());
   showFrame(m_session.first_frame());
-  m_statusLabel->setText(tr("%1 frames, %2 x %3")
+  refreshPanels();
+  m_statusLabel->setText(tr("%1 frames, %2 x %3, shown as %4")
                              .arg(m_session.last_frame() - m_session.first_frame() + 1)
                              .arg(m_session.project().camera.image_width)
-                             .arg(m_session.project().camera.image_height));
+                             .arg(m_session.project().camera.image_height)
+                             .arg(QString::fromStdString(m_display.describe(m_displaySettings))));
   return true;
 }
 
@@ -216,79 +317,174 @@ void MainWindow::showFrame(int frame) {
     m_statusLabel->setText(QString::fromStdString(image.error().message));
     return;
   }
-  // The viewer's CPU path turns the float plate into display bytes. Colour management for the
-  // display is not wired yet: values are shown as stored.
-  Plate plate;
-  plate.width = image.value()->width;
-  plate.height = image.value()->height;
-  plate.rgbaLinear = image.value()->rgba;
   std::vector<unsigned char> bytes;
-  compose(plate, View{}, DisplayChannel::kWeights, 0.0, 1.0, bytes);
-  QImage out(plate.width, plate.height, QImage::Format_RGBA8888);
-  for (int y = 0; y < plate.height && !bytes.empty(); ++y) {
-    std::copy_n(bytes.data() + static_cast<std::size_t>(y) * plate.width * 4U,
-                static_cast<std::size_t>(plate.width) * 4U, out.scanLine(y));
-  }
-  m_view->setImage(out);
-  m_view->setMarkers(m_session.markers_at(frame, undistorted));
-  m_scene->setCurrentFrame(frame);
-  if (!m_busy) {
-    refreshPanels();
-  }
-}
-
-void MainWindow::deleteSelectedTracker() {
-  const QListWidgetItem* item = m_trackList->currentItem();
-  if (m_busy || item == nullptr) {
+  if (!m_display.render(image.value()->rgba.data(), image.value()->width, image.value()->height, m_displaySettings, bytes)) {
+    m_statusLabel->setText(tr("cannot show the plate through %1: pick another input or display")
+                               .arg(QString::fromStdString(m_display.describe(m_displaySettings))));
     return;
   }
-  const auto removed = m_session.remove_tracker(item->data(Qt::UserRole).toInt());
+  const QImage shown(bytes.data(), image.value()->width, image.value()->height, image.value()->width * 4,
+                     QImage::Format_RGBA8888);
+  m_view->setImage(shown.copy());
+  m_view->setFrameLabel(frame);
+  m_view->setMarkers(m_session.markers_at(frame, undistorted));
+  m_view->setEditable(!m_busy && !undistorted);
+  m_scene->setCurrentFrame(frame);
+  m_timeline->setCurrent(frame);
+}
+
+void MainWindow::deleteTracker(int id) {
+  if (m_busy || id < 0) {
+    return;
+  }
+  const auto removed = m_session.remove_tracker(id);
   m_statusLabel->setText(removed.ok() ? tr("tracker deleted; solve again to use the rest")
                                       : QString::fromStdString(removed.error().message));
   showFrame(m_slider->value());
+  refreshPanels();
+}
+
+void MainWindow::onTrackSelected(int id) {
+  m_view->setSelected(id);
+  updateTimeline();
+  m_retrackAction->setEnabled(!m_busy && id >= 0);
+}
+
+void MainWindow::updateTimeline() {
+  const int id = m_tracks->selectedId();
+  if (id < 0) {
+    m_timeline->setData(std::nullopt);
+    return;
+  }
+  TimelineData data;
+  data.name = tr("#%1").arg(id);
+  if (const librecam::Tracker* t = m_session.tracker(id)) {
+    data.name = tr("#%1 %2").arg(id).arg(QString::fromStdString(t->name));
+    for (const auto& [frame, sample] : t->samples()) {
+      data.states[frame] = sample.state;
+    }
+    data.disabled = t->disabled();
+  } else {
+    for (const librecam::Track& track : m_session.project().tracks) {
+      if (track.id == id) {
+        for (const librecam::Observation& o : track.observations) {
+          data.states[o.frame] = librecam::TrackerState::kTracked;
+        }
+      }
+    }
+  }
+  m_timeline->setData(std::move(data));
+}
+
+bool MainWindow::selectTrack(int id) {
+  if (id == 0) {
+    int length = -1;
+    for (const librecam::TrackRow& r : m_session.track_rows()) {
+      if (r.length > length) {
+        length = r.length;
+        id = r.id;
+      }
+    }
+  }
+  m_tracks->select(id);
+  return m_tracks->selectedId() == id && id > 0;
+}
+
+bool MainWindow::nudgeSelected(double dx, double dy) {
+  const int id = m_tracks->selectedId();
+  if (m_busy || id < 0) {
+    return false;
+  }
+  for (const librecam::Marker& m : m_session.markers_at(m_slider->value())) {
+    if (m.track_id == id) {
+      onMarkerMoved(id, m.x + dx, m.y + dy);
+      return true;
+    }
+  }
+  m_statusLabel->setText(tr("track %1 has no marker on this frame").arg(id));
+  return false;
+}
+
+void MainWindow::onMarkerMoved(int id, double x, double y) {
+  if (m_busy) {
+    return;
+  }
+  const int frame = m_slider->value();
+  const auto moved = m_session.set_tracker_position(id, frame, librecam::Vec2(x, y));
+  m_statusLabel->setText(moved.ok() ? tr("track %1 key on frame %2 at %3, %4; Track Again (Shift+T) follows it, Ctrl+Z undoes")
+                                          .arg(id)
+                                          .arg(frame)
+                                          .arg(x, 0, 'f', 3)
+                                          .arg(y, 0, 'f', 3)
+                                    : QString::fromStdString(moved.error().message));
+  showFrame(frame);
+  refreshPanels();
+}
+
+void MainWindow::retrackSelected() {
+  const int id = m_tracks->selectedId();
+  if (id < 0) {
+    m_statusLabel->setText(tr("select a track first"));
+    return;
+  }
+  startJob([this, id](const librecam::Session::Progress& progress) -> JobResult {
+    const auto tracked = m_session.retrack(id, progress, &m_cancel);
+    if (!tracked.ok()) {
+      return {false, librecam::is_cancelled(tracked.error()) ? cancelledText()
+                                                              : QString::fromStdString(tracked.error().message)};
+    }
+    return {true, tr("track %1 followed through %2 frames").arg(id).arg(tracked.value())};
+  });
+}
+
+void MainWindow::cancelStep() {
+  if (!m_busy) {
+    return;
+  }
+  m_cancel = true;
+  m_cancelAction->setEnabled(false);
+  m_cancelButton->setEnabled(false);
+  m_statusLabel->setText(tr("cancelling..."));
+}
+
+QString MainWindow::cancelledText() const {
+  return tr("cancelled; nothing was changed");
 }
 
 void MainWindow::refreshPanels() {
-  const int keep = m_trackList->currentItem() != nullptr
-                       ? m_trackList->currentItem()->data(Qt::UserRole).toInt()
-                       : -1;
-  m_trackList->clear();
-  for (const librecam::TrackRow& r : m_session.track_rows()) {
-    auto* item = new QListWidgetItem(
-        tr("#%1  %2 frames%3%4%5")
-            .arg(r.id)
-            .arg(r.length)
-            .arg(r.solved ? tr("  solved") : QString())
-            .arg(r.manual ? tr("  manual") : QString())
-            .arg(!r.bad ? QString()
-                        : (r.rms_px < 0.0 ? tr("  BAD (no 3D point)")
-                                          : tr("  BAD (%1 px)").arg(r.rms_px, 0, 'f', 2))));
-    item->setData(Qt::UserRole, r.id);
-    m_trackList->addItem(item);
-    if (r.id == keep) {
-      m_trackList->setCurrentItem(item);
-    }
-  }
+  m_tracks->setRows(m_session.track_rows());
+  updateTimeline();
+  m_undoAction->setEnabled(!m_busy && m_session.can_undo());
   m_undistortAction->setEnabled(m_session.project().lens.has_value());
+  m_writePlateAction->setEnabled(!m_busy && m_session.project().lens.has_value());
+  m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_scene->setScene(m_session.scene());
+  refreshHealth();
+}
+
+void MainWindow::refreshHealth() {
   const auto& health = m_session.health();
   if (!health.has_value()) {
     m_health->setPlainText(tr("Not solved yet."));
     return;
   }
   const librecam::HealthReport& h = health.value_or(librecam::HealthReport{});
-  QString text = tr("RMS %1 px over %2 points\nframes registered %3 of %4\n"
-                    "parallax (deg): min %5, median %6, 90th %7\n"
-                    "depth uncertainty: median %8, 90th %9\n")
-                     .arg(h.rms_px, 0, 'f', 3)
-                     .arg(h.points)
-                     .arg(h.registered_frames)
-                     .arg(h.frames)
-                     .arg(h.parallax.minimum, 0, 'f', 2)
-                     .arg(h.parallax.median, 0, 'f', 2)
-                     .arg(h.parallax.p90, 0, 'f', 2)
-                     .arg(h.depth_uncertainty_median, 0, 'g', 3)
-                     .arg(h.depth_uncertainty_p90, 0, 'g', 3);
+  QString text;
+  if (m_session.edited_since_solve()) {
+    text += tr("Tracks or weights changed since this solve. Solve again (S).\n\n");
+  }
+  text += tr("RMS %1 px over %2 points\nframes registered %3 of %4\n"
+             "parallax (deg): min %5, median %6, 90th %7\n"
+             "depth uncertainty: median %8, 90th %9\n")
+              .arg(h.rms_px, 0, 'f', 3)
+              .arg(h.points)
+              .arg(h.registered_frames)
+              .arg(h.frames)
+              .arg(h.parallax.minimum, 0, 'f', 2)
+              .arg(h.parallax.median, 0, 'f', 2)
+              .arg(h.parallax.p90, 0, 'f', 2)
+              .arg(h.depth_uncertainty_median, 0, 'g', 3)
+              .arg(h.depth_uncertainty_p90, 0, 'g', 3);
   for (const std::string& note : h.notes) {
     text += QStringLiteral("- ") + QString::fromStdString(note) + QLatin1Char('\n');
   }
@@ -315,10 +511,19 @@ void MainWindow::refreshPanels() {
 void MainWindow::setBusy(bool busy) {
   m_busy = busy;
   m_progress->setVisible(busy);
+  m_cancelButton->setVisible(busy);
+  m_cancelButton->setEnabled(busy);
+  m_cancelAction->setEnabled(busy);
+  if (!busy) {
+    m_progress->setRange(0, 1000);
+  }
   const bool open = m_session.has_sequence();
   m_trackAction->setEnabled(open && !busy);
   m_runAction->setEnabled(open && !busy);
   m_solveAction->setEnabled(open && !busy && !m_session.project().tracks.empty());
+  m_retrackAction->setEnabled(open && !busy && m_tracks->selectedId() >= 0);
+  m_view->setEditable(!busy);
+  m_undoAction->setEnabled(!busy && m_session.can_undo());
 }
 
 void MainWindow::trackOnly() {
@@ -332,60 +537,68 @@ void MainWindow::trackAndSolve() {
 }
 
 void MainWindow::startStep(bool track, bool solve) {
+  startJob([this, track, solve](const librecam::Session::Progress& progress) -> JobResult {
+    QString message;
+    if (track) {
+      const auto tracked = m_session.track(m_settings, 0, progress, &m_cancel);
+      if (!tracked.ok()) {
+        return {false, librecam::is_cancelled(tracked.error()) ? cancelledText()
+                                                                : QString::fromStdString(tracked.error().message)};
+      }
+      message = tr("%1 tracks").arg(tracked.value().tracks);
+    }
+    if (solve) {
+      progress("solving", -1.0);
+      librecam::PipelineOptions options;
+      options.cancel = &m_cancel;
+      const auto solved = m_session.solve(options);
+      if (!solved.ok()) {
+        return {false, librecam::is_cancelled(solved.error()) ? cancelledText()
+                                                               : QString::fromStdString(solved.error().message)};
+      }
+      message += tr("%1solved %2/%3 frames, %4 points, RMS %5 px")
+                     .arg(message.isEmpty() ? QString() : QStringLiteral("; "))
+                     .arg(solved.value().registered_frames)
+                     .arg(solved.value().frames)
+                     .arg(solved.value().points)
+                     .arg(solved.value().rms_px, 0, 'f', 3);
+      for (const std::string& note : solved.value().notes) {
+        if (note.starts_with("lens profile skipped")) {
+          message += QStringLiteral("; ") + QString::fromStdString(note);
+        }
+      }
+      if (solved.value().lens == "profile") {
+        message += tr("; lens profile moved %1 sigma%2")
+                       .arg(solved.value().lens_profile_deviation, 0, 'f', 1)
+                       .arg(solved.value().lens_profile_deviation > 1.0 ? tr(" (stale for this shot)") : QString());
+      }
+    }
+    return {true, message};
+  });
+}
+
+void MainWindow::startJob(Work work) {
   if (m_busy || !m_session.has_sequence()) {
     emit stepFinished(false, tr("busy or no sequence open"));
     return;
   }
+  m_cancel = false;
   setBusy(true);
   // The worker owns the session while it runs; the UI reads it again once it has finished.
-  m_worker = QThread::create([this, track, solve] {
-    QString message;
-    bool ok = true;
-    if (track) {
-      const auto tracked = m_session.track(m_settings, 0, [this](const std::string& stage, double f) {
-        QMetaObject::invokeMethod(
-            this, [this, stage, f] { emit progressed(QString::fromStdString(stage), f); },
-            Qt::QueuedConnection);
-      });
-      if (tracked.ok()) {
-        message = tr("%1 tracks").arg(tracked.value().tracks);
-      } else {
-        ok = false;
-        message = QString::fromStdString(tracked.error().message);
-      }
-    }
-    if (ok && solve) {
-      const auto solved = m_session.solve();
-      if (solved.ok()) {
-        message += tr("%1solved %2/%3 frames, %4 points, RMS %5 px")
-                       .arg(message.isEmpty() ? QString() : QStringLiteral("; "))
-                       .arg(solved.value().registered_frames)
-                       .arg(solved.value().frames)
-                       .arg(solved.value().points)
-                       .arg(solved.value().rms_px, 0, 'f', 3);
-        for (const std::string& note : solved.value().notes) {
-          if (note.starts_with("lens profile skipped")) {
-            message += QStringLiteral("; ") + QString::fromStdString(note);
-          }
-        }
-        if (solved.value().lens == "profile") {
-          message += tr("; lens profile moved %1 sigma%2")
-                         .arg(solved.value().lens_profile_deviation, 0, 'f', 1)
-                         .arg(solved.value().lens_profile_deviation > 1.0 ? tr(" (stale for this shot)")
-                                                                          : QString());
-        }
-      } else {
-        ok = false;
-        message = QString::fromStdString(solved.error().message);
-      }
-    }
+  m_worker = QThread::create([this, work = std::move(work)] {
+    const librecam::Session::Progress progress = [this](const std::string& stage, double f) {
+      QMetaObject::invokeMethod(
+          this, [this, stage, f] { emit progressed(QString::fromStdString(stage), f); }, Qt::QueuedConnection);
+    };
+    const JobResult result = work(progress);
     QMetaObject::invokeMethod(
         this,
-        [this, ok, message] {
+        [this, result] {
           setBusy(false);
-          m_statusLabel->setText(message);
+          m_statusLabel->setText(result.message);
           showFrame(m_slider->value());
-          emit stepFinished(ok, message);
+          refreshPanels();
+          emit stepFinished(result.ok, result.message);
         },
         Qt::QueuedConnection);
   });
@@ -409,6 +622,7 @@ void MainWindow::openProjectDialog() {
   const auto loaded = m_session.load(path.toStdString());
   m_statusLabel->setText(loaded.ok() ? tr("project loaded; open its sequence to see the tracks")
                                      : QString::fromStdString(loaded.error().message));
+  refreshPanels();
 }
 
 void MainWindow::saveProjectDialog() {
@@ -466,6 +680,50 @@ void MainWindow::exportDialog() {
   const QString dir = QFileDialog::getExistingDirectory(this, tr("Export to folder"));
   if (!dir.isEmpty()) {
     exportTo(id, dir);
+  }
+}
+
+void MainWindow::writeUndistortedPlate(const QString& directory) {
+  startJob([this, directory](const librecam::Session::Progress& progress) -> JobResult {
+    const auto written = m_session.write_undistorted_plate(directory.toStdString(), progress, &m_cancel);
+    if (!written.ok()) {
+      return {false, librecam::is_cancelled(written.error())
+                         ? tr("cancelled; the frames already written are in %1").arg(directory)
+                         : QString::fromStdString(written.error().message)};
+    }
+    return {true, tr("%1 undistorted frames written to %2").arg(written.value()).arg(directory)};
+  });
+}
+
+void MainWindow::redistortRender(const QString& renderSpec, const QString& directory) {
+  startJob([this, renderSpec, directory](const librecam::Session::Progress& progress) -> JobResult {
+    const auto written =
+        m_session.write_redistorted(renderSpec.toStdString(), directory.toStdString(), progress, &m_cancel);
+    if (!written.ok()) {
+      return {false, librecam::is_cancelled(written.error())
+                         ? tr("cancelled; the frames already written are in %1").arg(directory)
+                         : QString::fromStdString(written.error().message)};
+    }
+    return {true, tr("%1 redistorted frames written to %2").arg(written.value()).arg(directory)};
+  });
+}
+
+void MainWindow::writePlateDialog() {
+  const QString dir = QFileDialog::getExistingDirectory(this, tr("Write the undistorted plate to folder"));
+  if (!dir.isEmpty()) {
+    writeUndistortedPlate(dir);
+  }
+}
+
+void MainWindow::redistortDialog() {
+  const QString render = QFileDialog::getOpenFileName(
+      this, tr("A render made on the undistorted plate (any frame of the sequence)"));
+  if (render.isEmpty()) {
+    return;
+  }
+  const QString dir = QFileDialog::getExistingDirectory(this, tr("Write the redistorted render to folder"));
+  if (!dir.isEmpty()) {
+    redistortRender(render, dir);
   }
 }
 

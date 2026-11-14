@@ -27,6 +27,9 @@ struct Marker {
   double x = 0.0;
   double y = 0.0;
   bool solved = false;  ///< The track has a solved 3D point.
+  /// The tracker has lost the feature here (an edit left the frame to be tracked again); the
+  /// position is only where it was last expected. Can still be picked and given a key.
+  bool lost = false;
 };
 
 /// One line of the track list: the track as an object, with what is known about it.
@@ -112,6 +115,8 @@ class Session {
   [[nodiscard]] bool has_sequence() const noexcept;
   [[nodiscard]] int first_frame() const;
   [[nodiscard]] int last_frame() const;
+  /// The file a frame was read from; empty without a sequence or for a frame it lacks.
+  [[nodiscard]] std::filesystem::path frame_path(int frame) const;
   [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> frame(int frame) const;
 
   [[nodiscard]] const Project& project() const noexcept {

@@ -82,6 +82,10 @@ int Session::first_frame() const {
   return source_ ? source_->first_frame() : 0;
 }
 
+std::filesystem::path Session::frame_path(int frame) const {
+  return source_ ? source_->path_of(frame) : std::filesystem::path();
+}
+
 int Session::last_frame() const {
   return source_ ? source_->last_frame() : 0;
 }
@@ -531,7 +535,40 @@ Status Session::set_tracker_position(int id, int frame, const Vec2& position) {
   if (!t->samples().empty() && frame < t->samples().begin()->first) {
     t->set_start(frame, position);
   } else {
+    // The frames between the keys on either side were found from the old position. They are
+    // shifted by the move, fading out towards those keys, and kept as "filled in" so the track
+    // stays whole and usable until it is tracked again; they are not trusted as matches.
+    const auto is_anchor = [](TrackerState s) {
+      return s == TrackerState::kStart || s == TrackerState::kUserKey || s == TrackerState::kEnd;
+    };
+    std::optional<int> before_key;
+    std::optional<int> after_key;
+    for (const auto& [f, smp] : t->samples()) {
+      if (is_anchor(smp.state) && f < frame) {
+        before_key = f;
+      }
+      if (is_anchor(smp.state) && f > frame && !after_key) {
+        after_key = f;
+      }
+    }
+    std::vector<std::pair<int, Vec2>> carried;
+    Vec2 moved = Vec2::Zero();
+    const auto here = t->sample(frame);
+    if (here && here->state != TrackerState::kInvalid) {
+      moved = position - here->position;
+      for (const auto& [f, smp] : t->samples()) {
+        if (f != frame && smp.state != TrackerState::kInvalid && !is_anchor(smp.state) &&
+            (!before_key || f > *before_key) && (!after_key || f < *after_key)) {
+          carried.emplace_back(f, smp.position);
+        }
+      }
+    }
     t->set_key(frame, position);
+    for (const auto& [f, old_position] : carried) {
+      const double w = f < frame ? (before_key ? static_cast<double>(f - *before_key) / (frame - *before_key) : 1.0)
+                                 : (after_key ? static_cast<double>(*after_key - f) / (*after_key - frame) : 1.0);
+      t->set_interpolated(f, old_position + moved * w);
+    }
   }
   undo_.push_back(std::move(u));
   refresh_track(*t);
@@ -640,6 +677,12 @@ Status Session::set_tracker_settings(int id, const TrackerSettings& settings) {
   if (t == nullptr) {
     return Error{"no tracker " + std::to_string(id)};
   }
+  const TrackerRegion pattern{settings.pattern_half, settings.pattern_half};
+  const TrackerRegion search{settings.search_half, settings.search_half};
+  if (t->name == settings.name && t->mode == settings.mode && t->pattern.half_width == pattern.half_width &&
+      t->search.half_width == search.half_width) {
+    return ok_status();  // nothing changed: no undo step
+  }
   remember(id);
   t->name = settings.name;
   t->mode = settings.mode;
@@ -698,7 +741,8 @@ std::vector<Marker> Session::markers_at_distorted(int frame) const {
                                    [&](const Marker& m) { return m.track_id == tracker.id; });
     const auto sample = shown ? std::nullopt : tracker.sample(frame);
     if (sample.has_value()) {
-      out.push_back(Marker{tracker.id, sample->position.x(), sample->position.y(), false});
+      out.push_back(Marker{tracker.id, sample->position.x(), sample->position.y(), false,
+                           sample->state == TrackerState::kInvalid});
     }
   }
   return out;

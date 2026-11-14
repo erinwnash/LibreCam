@@ -13,6 +13,8 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <chrono>
+#include <string>
 #include <vector>
 
 namespace {
@@ -67,9 +69,15 @@ void write_plate(const fs::path& dir) {
   }
 }
 
+// A folder of its own per test case, so cases may run side by side (ctest -j).
 struct Scratch {
-  fs::path path = fs::temp_directory_path() / "librecam_session_test";
+  fs::path path;
   Scratch() {
+    static std::atomic<int> counter{0};
+    path = fs::temp_directory_path() /
+           ("librecam_session_test_" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" +
+            std::to_string(counter++));
     fs::remove_all(path);
   }
   ~Scratch() {
@@ -227,6 +235,8 @@ TEST_CASE("session: a tracker moves by whole and fractional pixels, undoes, and 
     return librecam::TrackRow{};
   };
   const int invalid_before = row().invalid;
+  const int length_before = row().length;
+  const librecam::Vec2 next_old = marker_of(session, frame + 1, id);
 
   // A whole pixel, then a tenth of one: the position is exactly what was asked for, and it is a key.
   REQUIRE(session.set_tracker_position(id, frame, original + librecam::Vec2(1.0, 0.0)).ok());
@@ -238,7 +248,17 @@ TEST_CASE("session: a tracker moves by whole and fractional pixels, undoes, and 
   CHECK(session.project().tracks.size() == tracks);
   const librecam::TrackRow edited = row();
   CHECK(std::count(edited.key_frames.begin(), edited.key_frames.end(), frame) == 1);
-  CHECK(edited.invalid > invalid_before);  // the frames around the key wait to be tracked again
+  // Nothing vanishes: the frames around the key are shifted with it and kept as filled in, until
+  // they are tracked again.
+  CHECK(edited.invalid == invalid_before);
+  CHECK(edited.interpolated > 0);
+  CHECK(edited.length == length_before);
+  const int next_frame = frame + 1;
+  const librecam::Vec2 next_before_edit = next_old;
+  const librecam::Vec2 next_after_edit = marker_of(session, next_frame, id);
+  const double shifted = (next_after_edit - next_before_edit).norm();
+  CHECK(shifted > 0.0);  // it moved with the key
+  CHECK(shifted < 1.1 * (librecam::Vec2(1.1, -0.1)).norm());  // by no more than the key did
 
   // Undo twice returns to the start; the marker is where it was.
   CHECK(session.undo_edit());
@@ -256,10 +276,27 @@ TEST_CASE("session: a tracker moves by whole and fractional pixels, undoes, and 
   CHECK(marker_of(session, frame, id).x() == Catch::Approx(original.x() + 1.0).margin(1e-12));
 
   // A key a fraction of a pixel off may be refused by the matcher's own forward-backward check on
-  // this repetitive texture; the key itself is still held and the rest is reported, not hidden.
+  // this repetitive texture; the key itself is still held and what it refused is shown as lost,
+  // where it was last expected, not hidden and not guessed.
   REQUIRE(session.set_tracker_position(id, frame, original + librecam::Vec2(0.3, 0.2)).ok());
   REQUIRE(session.retrack(id).ok());
   CHECK(marker_of(session, frame, id).x() == Catch::Approx(original.x() + 0.3).margin(1e-12));
+  int lost_frame = -1;
+  for (const auto& [f, smp] : session.tracker(id)->samples()) {
+    if (smp.state == librecam::TrackerState::kInvalid) {
+      lost_frame = f;
+    }
+  }
+  if (lost_frame >= 0) {
+    bool lost_shown = false;
+    for (const auto& m : session.markers_at(lost_frame)) {
+      lost_shown = lost_shown || (m.track_id == id && m.lost);
+    }
+    CHECK(lost_shown);
+  }
+  for (const auto& m : session.markers_at(frame)) {
+    CHECK_FALSE((m.track_id == id && m.lost));  // the key itself is never lost
+  }
 
   // A key can be taken back; outside the image or an unknown tracker is an error.
   CHECK(session.clear_tracker_key(id, frame).ok());
