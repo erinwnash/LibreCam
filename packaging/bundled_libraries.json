@@ -9,6 +9,7 @@
     {"pattern": "Iex*", "notice": "OpenEXR"},
     {"pattern": "IlmThread*", "notice": "OpenEXR"},
     {"pattern": "Imath*", "notice": "Imath"},
+    {"pattern": "Alembic*", "notice": "Alembic"},
     {"pattern": "openjph*", "notice": "OpenJPH"},
     {"pattern": "libdeflate*", "notice": "libdeflate"},
     {"pattern": "deflate*", "notice": "libdeflate"},

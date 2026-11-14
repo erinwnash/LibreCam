@@ -24,6 +24,7 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | Vulkan-Headers | 1.4.368 (Khronos; vulkan.h, vulkan_core.h, vk_platform.h vendored in third_party/vulkan-headers) | Apache-2.0 OR MIT | https://github.com/KhronosGroup/Vulkan-Headers | Vulkan compute API declarations for the GPU backend; the loader is opened at run time, nothing links against it |
 | OpenColorIO | 2.6.0 (vcpkg) | BSD-3-Clause (verified in installed copyright file); its dependencies Imath BSD-3-Clause, pystring BSD-3-Clause, expat MIT, yaml-cpp MIT (verified in installed copyright files) | https://github.com/AcademySoftwareFoundation/OpenColorIO | Colour transforms to the tracking working space, and the viewer's display transform (both from the built-in config; nothing is read from disk) |
 | OpenEXR | vcpkg (transitive) | BSD-3-Clause (verified in installed copyright file) | https://github.com/AcademySoftwareFoundation/openexr | Float image files |
+| Alembic | 1.8.12 (vcpkg, Ogawa only; the HDF5 feature is not built) | BSD-3-Clause (verified in installed copyright file; copyright holders Lucasfilm and Sony Pictures Imageworks) | https://github.com/alembic/alembic | Alembic camera and points exporter (`src/export/alembic.cpp`); uses Imath (above) |
 | Imath | vcpkg (transitive) | BSD-3-Clause (verified in installed copyright file) | https://github.com/AcademySoftwareFoundation/Imath | Vector and half types |
 | OpenJPH | vcpkg (transitive) | BSD-2-Clause (verified in installed copyright file) | https://github.com/aous72/OpenJPH | High-throughput JPEG 2000 inside OpenEXR |
 | libdeflate | vcpkg (transitive) | MIT (verified in installed copyright file) | https://github.com/ebiggers/libdeflate | Compression |
@@ -51,7 +52,7 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | Eigen (MPL-2.0) | Approved: header-only, unmodified. |
 | SQLite (public domain) | Approved. |
 | Qt 6, PySide6 and the docking library (LGPL) | Approved when the GUI links dynamically with the licence notices recorded above (Qt imported targets plus the shared librecam_core); LibreCam core itself carries no UI dependencies. Ask again for GPL or commercial-dual libraries. |
-| FBX SDK (proprietary) | Not used. FBX export is dropped from 12E; Alembic and USD only. |
+| FBX SDK (proprietary) | Not used. FBX export is dropped from 12E; Alembic and USD only. FBX is reached through `docs/export/fbx-recipe.md` (the user's own Blender converts the Alembic); LibreCam writes no FBX. |
 | USD (OpenUSD) | Not linked or bundled: `.usda` is written by our own code (`src/export/usd.cpp`). The `usd-core` Python wheel (OpenUSD, a modified Apache-2.0 with a trademark clause) is used only as an optional, unbundled checker by `tools/gate/usd_reader_check.py`. Linking the library later needs the owner's sign-off. |
 | Data (lens, sensor, plates) | CC0, public domain, CC-BY and ODC-By only, with attribution recorded here. No CC-BY-SA, ODbL, NC or unclear terms. |
 

@@ -1,4 +1,5 @@
 add_library(librecam_export STATIC
+  alembic.cpp
   blender.cpp
   chan.cpp
   dcc.cpp
@@ -16,3 +17,6 @@ target_include_directories(librecam_export PUBLIC
 )
 target_link_libraries(librecam_export PUBLIC librecam::core)
 target_compile_features(librecam_export PUBLIC cxx_std_20)
+
+find_package(Alembic CONFIG REQUIRED)
+target_link_libraries(librecam_export PUBLIC Alembic::Alembic)

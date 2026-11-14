@@ -17,6 +17,7 @@
     },
     "openimageio",
     "opencolorio",
+    "alembic",
     "sqlite3",
     "yaml-cpp",
     {
