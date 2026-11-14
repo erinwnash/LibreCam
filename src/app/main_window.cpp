@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
+#include <cctype>
 #include <utility>
 
 namespace LibreCam {

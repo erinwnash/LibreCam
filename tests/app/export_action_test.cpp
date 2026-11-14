@@ -514,7 +514,10 @@ TEST_CASE("export_action: negative and error handling", "[export_action]") {
   SECTION("Directory write rejection for invalid characters or directory traversal") {
     TrackerExportOptions opts;
     opts.explicit_ids = {1};
-    opts.output_directory = "/dev/null/not_a_valid_dir/path";
+    // A folder cannot be made inside a file, on any platform.
+    const std::filesystem::path blocker = std::filesystem::temp_directory_path() / "librecam_export_blocker.txt";
+    { std::ofstream(blocker) << "a file, not a folder"; }
+    opts.output_directory = (blocker / "not_a_valid_dir" / "path").string();
     auto r = action.execute(opts);
     REQUIRE_FALSE(r.ok());
   }

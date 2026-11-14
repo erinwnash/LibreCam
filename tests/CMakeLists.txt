@@ -94,7 +94,9 @@ add_executable(librecam_tests
 )
 target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam::exporters librecam::gpu librecam_validate_lib Catch2::Catch2WithMain)
-target_link_directories(librecam_tests PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_directories(librecam_tests PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)
+endif()
 
 target_compile_definitions(librecam_tests PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 

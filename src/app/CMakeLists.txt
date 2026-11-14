@@ -123,7 +123,9 @@ add_executable(librecam_gui
   track_timeline.hpp
 )
 
-target_link_directories(librecam_gui PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_directories(librecam_gui PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)
+endif()
 
 target_link_libraries(librecam_gui PRIVATE
   librecam::core
@@ -153,3 +155,19 @@ target_link_libraries(librecam_gui PRIVATE
 
 # Qt adds GCC-only compile flags that clang-tidy rejects; the Qt-free libraries above stay checked.
 set_target_properties(librecam_gui PROPERTIES CXX_CLANG_TIDY "" AUTOMOC ON)
+
+# Windows: put the Qt DLLs and platform plugin next to the executable when Qt comes from an installer
+# or from vcpkg (vcpkg's own app-local step covers the second; running this too is harmless).
+if(WIN32)
+  find_program(LIBRECAM_WINDEPLOYQT NAMES windeployqt windeployqt6
+    HINTS "${Qt6_DIR}/../../../bin" "${Qt6_DIR}/../../../tools/Qt6/bin" "${Qt6_DIR}/../../tools/Qt6/bin"
+          "${Qt6_DIR}/../../../debug/tools/Qt6/bin")
+  if(LIBRECAM_WINDEPLOYQT)
+    add_custom_command(TARGET librecam_gui POST_BUILD
+      COMMAND "${LIBRECAM_WINDEPLOYQT}" --no-translations --no-system-d3d-compiler --no-opengl-sw
+              "$<TARGET_FILE:librecam_gui>"
+      COMMENT "Deploying Qt next to librecam_gui")
+  else()
+    message(STATUS "windeployqt not found; relying on vcpkg app-local deployment of Qt")
+  endif()
+endif()

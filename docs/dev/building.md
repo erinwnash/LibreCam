@@ -10,7 +10,7 @@ ctest --preset windows-debug
 ```
 
 Windows presets use the Visual Studio generator, so no developer prompt is needed. Linux presets
-use Ninja.
+use Ninja. For a full Windows build and test with the window, see `docs/dev/windows.md`.
 
 ## Linux (the verified platform for now)
 Arch/Omarchy: `sudo pacman -S --needed base-devel cmake ninja git curl zip unzip tar pkgconf python`, then

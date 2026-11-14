@@ -28,5 +28,13 @@
         "thread"
       ]
     }
-  ]
+  ],
+  "features": {
+    "gui": {
+      "description": "Qt 6 for the desktop application (dynamic, LGPL). Windows builds use this; on Linux use the system Qt.",
+      "dependencies": [
+        "qtbase"
+      ]
+    }
+  }
 }

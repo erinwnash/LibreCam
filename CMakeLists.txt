@@ -16,7 +16,10 @@ option(LIBRECAM_BUILD_GUI "Build the Qt6 desktop GUI application (src/app) and i
 
 # Consumers such as the Qt6 GUI target link librecam_core dynamically, so with the GUI enabled it is
 # built shared while the historical static core stays the default otherwise.
-if(LIBRECAM_BUILD_GUI)
+# Not on Windows: a Windows DLL exports nothing unless told to, and the core is far too large to export
+# wholesale (the 64k symbol limit), so it stays static there. Qt is the only dynamic dependency the
+# licence needs, and it is dynamic on every platform.
+if(LIBRECAM_BUILD_GUI AND NOT WIN32)
   set(LIBRECAM_CORE_LIBRARY_TYPE SHARED CACHE INTERNAL "Type of the librecam_core library")
 else()
   set(LIBRECAM_CORE_LIBRARY_TYPE STATIC CACHE INTERNAL "Type of the librecam_core library")

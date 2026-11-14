@@ -1,13 +1,19 @@
 {
   "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "base",
       "hidden": true,
       "binaryDir": "${sourceDir}/build/${presetName}",
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-      "cacheVariables": { "LIBRECAM_BUILD_TESTS": "ON" }
+      "cacheVariables": {
+        "LIBRECAM_BUILD_TESTS": "ON"
+      }
     },
     {
       "name": "windows-base",
@@ -15,83 +21,217 @@
       "inherits": "base",
       "generator": "Visual Studio 18 2026",
       "architecture": "x64",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
-      "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-windows" }
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "VCPKG_MANIFEST_FEATURES": "gui"
+      }
     },
     {
       "name": "linux-base",
       "hidden": true,
       "inherits": "base",
       "generator": "Ninja",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
     },
-    { "name": "windows-debug", "inherits": "windows-base" },
-    { "name": "windows-release", "inherits": "windows-base" },
+    {
+      "name": "windows-debug",
+      "inherits": "windows-base"
+    },
+    {
+      "name": "windows-release",
+      "inherits": "windows-base"
+    },
+    {
+      "name": "windows-vs2022-base",
+      "hidden": true,
+      "inherits": "windows-base",
+      "generator": "Visual Studio 17 2022"
+    },
+    {
+      "name": "windows-vs2022-debug",
+      "inherits": "windows-vs2022-base"
+    },
+    {
+      "name": "windows-vs2022-release",
+      "inherits": "windows-vs2022-base"
+    },
     {
       "name": "linux-debug",
       "inherits": "linux-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "LIBRECAM_TIDY": "ON" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LIBRECAM_TIDY": "ON"
+      }
     },
     {
       "name": "linux-release",
       "inherits": "linux-base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "windows-debug", "configurePreset": "windows-debug", "configuration": "Debug" },
-    { "name": "windows-release", "configurePreset": "windows-release", "configuration": "Release" },
-    { "name": "linux-debug", "configurePreset": "linux-debug" },
-    { "name": "linux-release", "configurePreset": "linux-release" }
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug",
+      "configuration": "Debug"
+    },
+    {
+      "name": "windows-release",
+      "configurePreset": "windows-release",
+      "configuration": "Release"
+    },
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug"
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release"
+    },
+    {
+      "name": "windows-vs2022-debug",
+      "configurePreset": "windows-vs2022-debug",
+      "configuration": "Debug"
+    },
+    {
+      "name": "windows-vs2022-release",
+      "configurePreset": "windows-vs2022-release",
+      "configuration": "Release"
+    }
   ],
   "testPresets": [
     {
       "name": "windows-debug",
       "configurePreset": "windows-debug",
       "configuration": "Debug",
-      "output": { "outputOnFailure": true },
-      "filter": { "exclude": { "label": "slow" } }
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "slow"
+        }
+      }
     },
     {
       "name": "windows-release",
       "configurePreset": "windows-release",
       "configuration": "Release",
-      "output": { "outputOnFailure": true },
-      "filter": { "exclude": { "label": "slow" } }
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "slow"
+        }
+      }
     },
     {
       "name": "linux-debug",
       "configurePreset": "linux-debug",
-      "output": { "outputOnFailure": true },
-      "filter": { "exclude": { "label": "slow" } }
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "slow"
+        }
+      }
     },
     {
       "name": "linux-release",
       "configurePreset": "linux-release",
-      "output": { "outputOnFailure": true },
-      "filter": { "exclude": { "label": "slow" } }
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "slow"
+        }
+      }
     },
     {
       "name": "linux-debug-slow",
       "configurePreset": "linux-debug",
-      "output": { "outputOnFailure": true },
-      "filter": { "include": { "label": "slow" } },
-      "execution": { "timeout": 3600 }
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "slow"
+        }
+      },
+      "execution": {
+        "timeout": 3600
+      }
     },
     {
       "name": "linux-slow",
       "configurePreset": "linux-release",
-      "output": { "outputOnFailure": true },
-      "filter": { "include": { "label": "slow" } },
-      "execution": { "timeout": 3600 }
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "slow"
+        }
+      },
+      "execution": {
+        "timeout": 3600
+      }
     },
     {
       "name": "windows-slow",
       "configurePreset": "windows-release",
       "configuration": "Release",
-      "output": { "outputOnFailure": true },
-      "filter": { "include": { "label": "slow" } },
-      "execution": { "timeout": 3600 }
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "slow"
+        }
+      },
+      "execution": {
+        "timeout": 3600
+      }
+    },
+    {
+      "name": "windows-vs2022-debug",
+      "configurePreset": "windows-vs2022-debug",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "slow"
+        }
+      }
+    },
+    {
+      "name": "windows-vs2022-release",
+      "configurePreset": "windows-vs2022-release",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "slow"
+        }
+      }
     }
   ]
 }
