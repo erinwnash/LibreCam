@@ -23,7 +23,7 @@ def test_every_vcpkg_dependency_in_the_manifest_is_covered():
     # Header-only or test-only packages ship no library file.
     for name in names - {"catch2", "eigen3", "sophus", "nlohmann-json", "picosha2"}:
         probe = {"ceres": "ceres.dll", "openimageio": "OpenImageIO.dll", "opencolorio": "OpenColorIO.dll",
-                 "sqlite3": "sqlite3.dll", "yaml-cpp": "yaml-cpp.dll", "opencv4": "opencv_core4.dll"}[name]
+                 "sqlite3": "sqlite3.dll", "yaml-cpp": "yaml-cpp.dll", "opencv4": "opencv_core4.dll", "alembic": "Alembic.dll"}[name]
         assert mc.match(probe) is not None, f"{name}: {probe} has no manifest entry"
 
 
