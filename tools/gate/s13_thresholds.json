@@ -1,0 +1,52 @@
+{
+  "metrics": {
+    "rig solving": {
+      "threshold_min_tests": 8,
+      "last_pass_tests": 8,
+      "last_pass_date": "2026-11-14",
+      "last_pass_commit": "f934340"
+    },
+    "rig UI": {
+      "threshold_min_tests": 13,
+      "last_pass_tests": 13,
+      "last_pass_date": "2026-11-14",
+      "last_pass_commit": "f934340"
+    },
+    "photometric refinement": {
+      "threshold_min_tests": 6,
+      "last_pass_tests": 6,
+      "last_pass_date": "2026-11-14",
+      "last_pass_commit": "f934340"
+    },
+    "non-rigid points": {
+      "threshold_min_tests": 9,
+      "last_pass_tests": 9,
+      "last_pass_date": "2026-11-14",
+      "last_pass_commit": "f934340"
+    },
+    "focus breathing": {
+      "threshold_min_tests": 11,
+      "last_pass_tests": 11,
+      "last_pass_date": "2026-11-14",
+      "last_pass_commit": "f934340"
+    },
+    "fuzz harness": {
+      "threshold_min_tests": 3,
+      "last_pass_tests": 3,
+      "last_pass_date": "2026-11-14",
+      "last_pass_commit": "f934340"
+    },
+    "failure to regression replay": {
+      "threshold_min_tests": 1,
+      "last_pass_tests": 1,
+      "last_pass_date": "2026-11-14",
+      "last_pass_commit": "f934340"
+    },
+    "solver performance": {
+      "threshold_min_tests": 1,
+      "last_pass_tests": 3,
+      "last_pass_date": "2026-11-14",
+      "last_pass_commit": "f934340"
+    }
+  }
+}
