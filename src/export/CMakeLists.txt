@@ -7,6 +7,7 @@ add_library(librecam_export STATIC
   json_csv.cpp
   lens_export.cpp
   maya.cpp
+  usd.cpp
 )
 add_library(librecam::exporters ALIAS librecam_export)
 

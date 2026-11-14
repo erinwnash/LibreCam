@@ -52,6 +52,7 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | SQLite (public domain) | Approved. |
 | Qt 6, PySide6 and the docking library (LGPL) | Approved when the GUI links dynamically with the licence notices recorded above (Qt imported targets plus the shared librecam_core); LibreCam core itself carries no UI dependencies. Ask again for GPL or commercial-dual libraries. |
 | FBX SDK (proprietary) | Not used. FBX export is dropped from 12E; Alembic and USD only. |
+| USD (OpenUSD) | Not linked or bundled: `.usda` is written by our own code (`src/export/usd.cpp`). The `usd-core` Python wheel (OpenUSD, a modified Apache-2.0 with a trademark clause) is used only as an optional, unbundled checker by `tools/gate/usd_reader_check.py`. Linking the library later needs the owner's sign-off. |
 | Data (lens, sensor, plates) | CC0, public domain, CC-BY and ODC-By only, with attribution recorded here. No CC-BY-SA, ODbL, NC or unclear terms. |
 
 ## Data sets used for checks

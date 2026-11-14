@@ -12,6 +12,7 @@
 #include "librecam/export/basic.hpp"
 #include "librecam/export/dcc.hpp"
 #include "librecam/export/exporter.hpp"
+#include "librecam/export/usd.hpp"
 #include "librecam/filmback.hpp"
 #include "librecam/lens_inverse.hpp"
 #include "librecam/lens_model.hpp"
@@ -227,7 +228,8 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   if (!solved.ok()) {
     return solved.error();
   }
-  // Everything is built on copies and committed at the end, so a cancel leaves the session as it was.
+  // Everything is built on copies and committed at the end, so a cancel leaves the session as it
+  // was.
   const HealthReport& health = solved.value().health;
   SolveReport report{health.frames, health.registered_frames, health.points, health.rms_px,
                      health.notes};
@@ -415,7 +417,8 @@ std::vector<TrackRow> Session::track_rows() const {
       for (const auto& [frame, q] : tr->quality) {
         quality += q;
       }
-      row.mean_quality = tr->quality.empty() ? -1.0 : quality / static_cast<double>(tr->quality.size());
+      row.mean_quality =
+          tr->quality.empty() ? -1.0 : quality / static_cast<double>(tr->quality.size());
       int run_first = -1;
       int run_last = -1;
       for (const auto& [frame, sample] : tr->samples()) {
@@ -518,7 +521,8 @@ Status Session::set_tracker_position(int id, int frame, const Vec2& position) {
   if (!source_->has_frame(frame)) {
     return Error{"frame " + std::to_string(frame) + " is not in the sequence"};
   }
-  if (!(position.x() >= 0.0 && position.y() >= 0.0 && position.x() <= project_.camera.image_width - 1.0 &&
+  if (!(position.x() >= 0.0 && position.y() >= 0.0 &&
+        position.x() <= project_.camera.image_width - 1.0 &&
         position.y() <= project_.camera.image_height - 1.0)) {
     return Error{"the position is outside the image"};
   }
@@ -527,7 +531,8 @@ Status Session::set_tracker_position(int id, int frame, const Vec2& position) {
     return Error{"no tracker " + std::to_string(id)};
   }
   Tracker* t = ensure_tracker(id);
-  // Undo returns to the state before: the tracker as it was, or none when it was made for this edit.
+  // Undo returns to the state before: the tracker as it was, or none when it was made for this
+  // edit.
   Undo u;
   u.id = id;
   if (existed) {
@@ -566,8 +571,10 @@ Status Session::set_tracker_position(int id, int frame, const Vec2& position) {
     }
     t->set_key(frame, position);
     for (const auto& [f, old_position] : carried) {
-      const double w = f < frame ? (before_key ? static_cast<double>(f - *before_key) / (frame - *before_key) : 1.0)
-                                 : (after_key ? static_cast<double>(*after_key - f) / (*after_key - frame) : 1.0);
+      const double w =
+          f < frame
+              ? (before_key ? static_cast<double>(f - *before_key) / (frame - *before_key) : 1.0)
+              : (after_key ? static_cast<double>(*after_key - f) / (*after_key - frame) : 1.0);
       t->set_interpolated(f, old_position + moved * w);
     }
   }
@@ -584,7 +591,8 @@ Status Session::clear_tracker_key(int id, int frame) {
   }
   const Tracker before = *t;
   if (!t->remove_key(frame)) {
-    return Error{"frame " + std::to_string(frame) + " holds no key of tracker " + std::to_string(id)};
+    return Error{"frame " + std::to_string(frame) + " holds no key of tracker " +
+                 std::to_string(id)};
   }
   Undo u;
   u.id = id;
@@ -672,7 +680,8 @@ Status Session::set_track_weight(int id, double weight) {
 
 Status Session::set_tracker_settings(int id, const TrackerSettings& settings) {
   if (!(settings.pattern_half >= 2.0) || !(settings.search_half > settings.pattern_half)) {
-    return Error{"the search box must be larger than the pattern box, and the pattern at least 2 px"};
+    return Error{
+        "the search box must be larger than the pattern box, and the pattern at least 2 px"};
   }
   Tracker* t = ensure_tracker(id);
   if (t == nullptr) {
@@ -680,8 +689,8 @@ Status Session::set_tracker_settings(int id, const TrackerSettings& settings) {
   }
   const TrackerRegion pattern{settings.pattern_half, settings.pattern_half};
   const TrackerRegion search{settings.search_half, settings.search_half};
-  if (t->name == settings.name && t->mode == settings.mode && t->pattern.half_width == pattern.half_width &&
-      t->search.half_width == search.half_width) {
+  if (t->name == settings.name && t->mode == settings.mode &&
+      t->pattern.half_width == pattern.half_width && t->search.half_width == search.half_width) {
     return ok_status();  // nothing changed: no undo step
   }
   remember(id);
@@ -779,7 +788,8 @@ std::optional<ActiveLens> active_lens(const Project& project) {
       static_cast<int>(project.lens->params.size()) != made.value()->parameter_count()) {
     return std::nullopt;
   }
-  return ActiveLens{std::shared_ptr<const LensModel>(std::move(made.value())), project.lens->params};
+  return ActiveLens{std::shared_ptr<const LensModel>(std::move(made.value())),
+                    project.lens->params};
 }
 
 Intrinsics camera_intrinsics(const Project& project) {
@@ -815,7 +825,8 @@ Result<std::shared_ptr<const ImageFrame>> Session::frame_view(int frame_number,
   if (!warped.ok()) {
     return warped.error();
   }
-  return std::shared_ptr<const ImageFrame>(std::make_shared<const ImageFrame>(std::move(warped.value())));
+  return std::shared_ptr<const ImageFrame>(
+      std::make_shared<const ImageFrame>(std::move(warped.value())));
 }
 
 Vec2 Session::undistort_point(const Vec2& uv) const {
@@ -871,8 +882,11 @@ Result<int> Session::write_undistorted_plate(const std::filesystem::path& direct
   {
     // Output is named like the plate's own files, so the plate's folder would be overwritten.
     std::error_code same;
-    if (std::filesystem::equivalent(source_->path_of(first).parent_path(), directory, same) && !same) {
-      return Error{"the output folder is the plate's own folder; choose another so the plate is not overwritten"};
+    if (std::filesystem::equivalent(source_->path_of(first).parent_path(), directory, same) &&
+        !same) {
+      return Error{
+          "the output folder is the plate's own folder; choose another so the plate is not "
+          "overwritten"};
     }
   }
   for (int f = first; f <= last; ++f) {
@@ -886,7 +900,8 @@ Result<int> Session::write_undistorted_plate(const std::filesystem::path& direct
     if (!view.ok()) {
       return view.error();
     }
-    if (auto status = write_image(directory / exr_name_of(source_->path_of(f)), *view.value()); !status.ok()) {
+    if (auto status = write_image(directory / exr_name_of(source_->path_of(f)), *view.value());
+        !status.ok()) {
       return status.error();
     }
     ++written;
@@ -905,7 +920,8 @@ Result<int> Session::write_redistorted(const std::filesystem::path& render_spec,
     return no_sequence();
   }
   if (!active_lens(project_)) {
-    return Error{"there is no lens to put back: solve with a lens, or load a lens profile and solve"};
+    return Error{
+        "there is no lens to put back: solve with a lens, or load a lens profile and solve"};
   }
   auto render = open_image_source(render_spec);
   if (!render.ok()) {
@@ -914,11 +930,16 @@ Result<int> Session::write_redistorted(const std::filesystem::path& render_spec,
   std::error_code ec;
   const std::filesystem::path first_file = render.value()->path_of(render.value()->first_frame());
   if (std::filesystem::equivalent(first_file.parent_path(), directory, ec) && !ec) {
-    return Error{"the output folder is the render's own folder; choose another so nothing is overwritten"};
+    return Error{
+        "the output folder is the render's own folder; choose another so nothing is overwritten"};
   }
   ec.clear();
-  if (std::filesystem::equivalent(source_->path_of(source_->first_frame()).parent_path(), directory, ec) && !ec) {
-    return Error{"the output folder is the plate's own folder; choose another so the plate is not overwritten"};
+  if (std::filesystem::equivalent(source_->path_of(source_->first_frame()).parent_path(), directory,
+                                  ec) &&
+      !ec) {
+    return Error{
+        "the output folder is the plate's own folder; choose another so the plate is not "
+        "overwritten"};
   }
   int written = 0;
   const int first = render.value()->first_frame();
@@ -937,8 +958,9 @@ Result<int> Session::write_redistorted(const std::filesystem::path& render_spec,
     if (image.value()->width != project_.camera.image_width ||
         image.value()->height != project_.camera.image_height) {
       return Error{"frame " + std::to_string(f) + " of the render is " +
-                   std::to_string(image.value()->width) + " x " + std::to_string(image.value()->height) +
-                   " but the plate is " + std::to_string(project_.camera.image_width) + " x " +
+                   std::to_string(image.value()->width) + " x " +
+                   std::to_string(image.value()->height) + " but the plate is " +
+                   std::to_string(project_.camera.image_width) + " x " +
                    std::to_string(project_.camera.image_height) +
                    "; render at the plate's size so the lens lines up"};
     }
@@ -946,7 +968,8 @@ Result<int> Session::write_redistorted(const std::filesystem::path& render_spec,
     if (!warped.ok()) {
       return warped.error();
     }
-    if (auto status = write_image(directory / exr_name_of(render.value()->path_of(f)), warped.value());
+    if (auto status =
+            write_image(directory / exr_name_of(render.value()->path_of(f)), warped.value());
         !status.ok()) {
       return status.error();
     }
@@ -990,6 +1013,7 @@ std::vector<std::string> Session::exporter_ids() {
   ExporterRegistry registry;
   (void)register_basic_exporters(registry);
   (void)register_dcc_exporters(registry);
+  (void)register_usd_exporter(registry);
   return registry.ids();
 }
 
@@ -1000,6 +1024,9 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   }
   ExporterRegistry registry;
   if (auto s = register_basic_exporters(registry); !s.ok()) {
+    return s.error();
+  }
+  if (auto s = register_usd_exporter(registry); !s.ok()) {
     return s.error();
   }
   if (auto s = register_dcc_exporters(registry); !s.ok()) {

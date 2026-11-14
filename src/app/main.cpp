@@ -45,6 +45,8 @@ int main(int argc, char* argv[]) {
   parser.addOption(lensOpt);
   QCommandLineOption exportOpt("export", "With --auto, export the solved camera to this folder.", "dir");
   parser.addOption(exportOpt);
+  QCommandLineOption exporterOpt("exporter", "With --export, the exporter id (default json; see File > Export).", "id", "json");
+  parser.addOption(exporterOpt);
   QCommandLineOption undistortedOpt("undistorted", "Show the plate with the solved lens removed.");
   parser.addOption(undistortedOpt);
   QCommandLineOption selectOpt("select", "With --auto, select this track after the solve (0: the longest).", "id");
@@ -84,7 +86,7 @@ int main(int argc, char* argv[]) {
     auto first = std::make_shared<bool>(true);
     QObject::connect(
         &window, &LibreCam::MainWindow::stepFinished, &app,
-        [&app, &window, &parser, shotOpt, exportOpt, undistortedOpt, selectOpt, nudgeOpt, dragOpt, numpadOpt, plateOpt,
+        [&app, &window, &parser, shotOpt, exportOpt, exporterOpt, undistortedOpt, selectOpt, nudgeOpt, dragOpt, numpadOpt, plateOpt,
          renderOpt, renderOutOpt, later, first](bool ok, const QString& message) {
           std::cout << (ok ? "ok: " : "failed: ") << message.toStdString() << "\n";
           if (!ok) {
@@ -93,7 +95,7 @@ int main(int argc, char* argv[]) {
           }
           if (*first) {
             *first = false;
-            if (parser.isSet(exportOpt) && !window.exportTo(QStringLiteral("json"), parser.value(exportOpt))) {
+            if (parser.isSet(exportOpt) && !window.exportTo(parser.value(exporterOpt), parser.value(exportOpt))) {
               std::cout << "failed: export\n";
               app.exit(1);
               return;
