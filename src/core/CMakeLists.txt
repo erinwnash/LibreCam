@@ -16,12 +16,37 @@ find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(yaml-cpp CONFIG REQUIRED)
 find_package(OpenColorIO CONFIG REQUIRED)
 
+# The lens models, the STMap grid and the lens warp: everything the OFX plugin needs and nothing it
+# does not (no OpenImageIO, Ceres, OpenColorIO, SQLite or OpenCV). librecam_core links it in.
+add_library(librecam_lens_min STATIC
+  geometry.cpp
+  lens/brown_conrady.cpp
+  lens/anamorphic.cpp
+  lens/division.cpp
+  lens/fisheye.cpp
+  lens/rational.cpp
+  lens/smooth_warp.cpp
+  lens/tilt_shift.cpp
+  lens_model.cpp
+  lens_warp.cpp
+  stmap.cpp
+  provenance.cpp
+  camera_model.cpp
+)
+set_target_properties(librecam_lens_min PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(librecam_lens_min PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>
+)
+target_include_directories(librecam_lens_min PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(librecam_lens_min PUBLIC Eigen3::Eigen Sophus::Sophus nlohmann_json::nlohmann_json)
+target_compile_features(librecam_lens_min PUBLIC cxx_std_20)
+
 add_library(librecam_core STATIC
   alignment.cpp
   bad_tracks.cpp
   cache.cpp
   calib_profile.cpp
-  camera_model.cpp
   constraints.cpp
   covariance.cpp
   database.cpp
@@ -37,25 +62,15 @@ add_library(librecam_core STATIC
   nodes/write.cpp
   gravity.cpp
   gauge.cpp
-  geometry.cpp
   identifiability.cpp
   image_source.cpp
   lens_block.cpp
   lens_residual.cpp
   lens_stage.cpp
-  lens_warp.cpp
   line_constraint.cpp
-  lens/brown_conrady.cpp
-  lens/anamorphic.cpp
-  lens/division.cpp
   lens/focus_breathing.cpp
-  lens/fisheye.cpp
-  lens/rational.cpp
-  lens/smooth_warp.cpp
-  lens/tilt_shift.cpp
   lens_inverse.cpp
   lens_profile.cpp
-  lens_model.cpp
   loss.cpp
   metadata.cpp
   metrics.cpp
@@ -64,7 +79,6 @@ add_library(librecam_core STATIC
   prior.cpp
   prior_resolve.cpp
   problem.cpp
-  provenance.cpp
   proxy.cpp
   project.cpp
   solve_log.cpp
@@ -88,15 +102,17 @@ add_library(librecam_core STATIC
   two_view.cpp
   version.cpp
   zoom.cpp
-  stmap.cpp
+  stmap_io.cpp
 )
 add_library(librecam::core ALIAS librecam_core)
+# The OFX plugin is a shared module and links the core in, so the core is position independent.
+set_target_properties(librecam_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_include_directories(librecam_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>
 )
-target_link_libraries(librecam_core PUBLIC Eigen3::Eigen Sophus::Sophus nlohmann_json::nlohmann_json Ceres::ceres OpenImageIO::OpenImageIO)
+target_link_libraries(librecam_core PUBLIC librecam_lens_min Eigen3::Eigen Sophus::Sophus nlohmann_json::nlohmann_json Ceres::ceres OpenImageIO::OpenImageIO)
 target_link_libraries(librecam_core PRIVATE unofficial::sqlite3::sqlite3 yaml-cpp::yaml-cpp OpenColorIO::OpenColorIO opencv_core opencv_calib3d)
 target_include_directories(librecam_core PRIVATE ${PICOSHA2_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(librecam_core PUBLIC cxx_std_20)
