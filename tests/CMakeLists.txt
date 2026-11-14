@@ -13,6 +13,7 @@ add_executable(librecam_tests
   core/camera_model_test.cpp
   core/constraints_test.cpp
   core/covariance_test.cpp
+  core/solver_perf_test.cpp
   core/filmback_test.cpp
   core/degenerate_test.cpp
   core/focal_init_test.cpp
@@ -54,6 +55,7 @@ add_executable(librecam_tests
   core/object_group_test.cpp
   core/path_edit_test.cpp
   core/photometric_test.cpp
+  core/photometric_eval_test.cpp
   core/path_filter_test.cpp
   core/path_prior_test.cpp
   core/reference_stills_test.cpp

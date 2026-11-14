@@ -1,3 +1,5 @@
+#include "solver_internal.hpp"  // Ceres and glog first: Catch2 must define CHECK after them
+
 #include "librecam/covariance.hpp"
 
 #include <Eigen/Eigenvalues>
@@ -99,4 +101,42 @@ TEST_CASE("reported intrinsics variance matches Monte Carlo over noise draws",
   // 80 draws give about +-16% relative error on a variance estimate; allow two sigma plus slack.
   CHECK(emp_fx / reported_fx == Approx(1.0).margin(0.4));
   CHECK(emp_fy / reported_fy == Approx(1.0).margin(0.4));
+}
+
+TEST_CASE("the marginalised covariance equals the general one", "[core][covariance][marginal]") {
+  for (const bool fix_corner : {false, true}) {
+    const auto scene = make_scene(10, 50, 0.5, 0.02, 0.05, 11);
+    auto sp = build_problem(scene.project);
+    REQUIRE(sp.ok());
+    if (fix_corner) {
+      sp.value().intrinsics.fix(2);
+      sp.value().intrinsics.fix(3);
+    }
+    const auto solved = solve(sp.value(), SolverOptions{});
+    REQUIRE(solved.ok());
+    const auto fast = detail::try_marginal_covariance(solved.value(), SolverOptions{}, -1.0);
+    REQUIRE(fast.has_value());  // the fast path really ran, it did not fall back
+    const auto general = detail::compute_covariance_ceres(solved.value(), SolverOptions{}, -1.0);
+    REQUIRE(general.ok());
+    const CovarianceResult& a = fast.value_or(CovarianceResult{});
+    const CovarianceResult& b = general.value();
+    CHECK(a.noise_sigma_px == Approx(b.noise_sigma_px));
+    CHECK((a.intrinsics - b.intrinsics).norm() <= 1e-6 * (1.0 + b.intrinsics.norm()));
+    REQUIRE(a.points.size() == b.points.size());
+    double worst = 0.0;
+    for (std::size_t i = 0; i < a.points.size(); ++i) {
+      worst = std::max(worst, (a.points[i] - b.points[i]).norm() / (b.points[i].norm() + 1e-30));
+    }
+    CHECK(worst < 1e-6);
+    // Threads change how the points are split, not the answer.
+    SolverOptions threaded;
+    threaded.num_threads = 4;
+    const auto many = detail::try_marginal_covariance(solved.value(), threaded, -1.0);
+    REQUIRE(many.has_value());
+    const CovarianceResult& c = many.value_or(CovarianceResult{});
+    REQUIRE(c.points.size() == a.points.size());
+    for (std::size_t i = 0; i < a.points.size(); ++i) {
+      CHECK((a.points[i] - c.points[i]).norm() <= 1e-12 * (1.0 + a.points[i].norm()));
+    }
+  }
 }

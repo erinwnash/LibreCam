@@ -33,6 +33,14 @@ S01 Ceres-based solver on lateral-dolly scenes up to 1000 frames x 1000 tracks (
 3. Covariance for long shots is computed by Schur-marginalising the camera block, implemented in
    `covariance.cpp` when the 100-frame Ceres path becomes the limit (chunk 13F).
 
+### Outcome (13F, measured; details in docs/perf/solver_scale.md)
+* Step 2c was not needed: Ceres' sparse Schur solves a banded 2,000-frame shot in 25 s once it is
+  chosen. The choice rule was wrong (dense above 0.25 coupling, which sent a banded 1,000-frame shot
+  to the dense solver, 11 times slower); it is now dense above 0.6, measured.
+* Covariance by Schur marginalisation of the points replaces the dense SVD: 526 s to 4.8 s at 300
+  frames, 77 s at 2,000 frames on 8 threads, equal to the Ceres result to 1e-6.
+* Steps 2a (BLAS) and 2b (analytic Jacobians) were not done; the budget is met without them.
+
 ### Triggers to reopen
 * A required feature cannot be expressed as a Ceres cost function or manifold.
 * Step 2c is reached and the banded backend would need most of the optimiser around it anyway.

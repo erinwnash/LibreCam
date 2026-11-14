@@ -6,6 +6,7 @@
 #include <ceres/ceres.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,4 +43,16 @@ ceres::LinearSolverType choose_linear_solver(const SolveProblem& problem, Linear
 /// worth of pairs is never returned, it is 0.
 double camera_coupling_density(const SolveProblem& problem);
 
+}  // namespace librecam::detail
+
+#include "librecam/covariance.hpp"
+
+namespace librecam::detail {
+/// The general covariance path (Ceres, dense SVD of the whole Jacobian), kept as the fallback of
+/// `compute_covariance` and as the reference its marginalised path is compared with in tests.
+Result<CovarianceResult> compute_covariance_ceres(const SolveOutput& solved, const SolverOptions& options,
+                                                  double noise_sigma_px);
+/// The marginalised path alone: a result, or nullopt when its assumptions do not hold.
+std::optional<CovarianceResult> try_marginal_covariance(const SolveOutput& solved, const SolverOptions& options,
+                                                        double noise_sigma_px);
 }  // namespace librecam::detail
