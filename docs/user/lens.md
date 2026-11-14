@@ -1,0 +1,40 @@
+# Lens distortion
+
+A real lens bends straight lines. LibreCam can fit that bend from the tracks, or start from a lens
+you measured.
+
+## Without a measurement
+Track and Solve fits a lens only when it clearly explains the tracks better than none; the panel says
+`ESTIMATED from the tracks` and exports carry that flag. A lens fitted from tracks alone is a guess
+from the shot, not a measurement.
+
+## With a measured lens
+Shoot a flat checkerboard through the lens at several angles, reaching the corners of the frame, then:
+
+```
+librecam-grid-check <folder of grid images> --scan --profile-out lens.json
+```
+
+It finds the board, calibrates, and writes a profile. The printed report has `params_sigma`: how well
+each parameter was pinned. A board that never reached the corners leaves the higher radial terms free,
+with a large sigma; shoot again before trusting them.
+
+Load it with **Calc > Load Lens Profile** before solving.
+
+![A solve that started from a measured lens: the panel says solved from a profile and this shot](img/lens-profile.png)
+
+The profile is a **starting point and a soft prior, never the answer**. A lens attaches a little
+differently each time and can sit slightly rotated or decentred compared with grid day, so the shot is
+allowed to correct it. The status line says how far it moved, in units of how well the calibration knew
+each parameter: under 1 the shot agrees; well over 1 the profile is stale for this shot (a re-mounted
+lens, or another zoom or focus setting). The stored lens is marked solved, never given.
+
+## Seeing and using the straight picture
+**View > Undistorted** shows the plate and its markers with the lens removed.
+
+![The same shot with the lens removed](img/undistorted.png)
+
+For CG work, **File > Write Undistorted Plate** writes float EXR frames with the lens removed; render
+against them at the same size, then **File > Redistort a Render** puts the lens back so the result lies
+over the original footage. It refuses to write into the render's own folder, and to redistort a render of
+a different size than the plate.
