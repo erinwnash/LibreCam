@@ -1,16 +1,19 @@
 // librecam-grid-check: run grid detection and calibration over a folder of real checkerboard images.
 //
 //   librecam-grid-check <dir> --scan | --cols N --rows N [--scale S] [--max N] [--spacing X]
+//                       [--profile-out FILE]
 //
 // <dir> holds the images (any format OpenImageIO reads, searched recursively). Detection runs on
 // the frame reduced by --scale (default 4) for speed and the corners are mapped back to full size.
 // --scan tries board sizes (inner corners) on the first few images and uses the one found most.
 // Prints one JSON object: per-image detection, then the calibration (RMS, focal, k1, k2) of the
-// views found. A plumbing check, not an accuracy gate: the data has no true lens parameters.
+// views found. With --profile-out the calibration is also written as a calibration profile file
+// that `librecam run --lens-profile` and the desktop window load. A plumbing check, not an accuracy gate: the data has no true lens parameters.
 
 #include <OpenImageIO/imageio.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -20,6 +23,7 @@
 #include <vector>
 
 #include "calib/grid_calib.hpp"
+#include "librecam/calib_profile.hpp"
 
 namespace fs = std::filesystem;
 using nlohmann::json;
@@ -88,6 +92,7 @@ int run(int argc, char** argv) {
   std::size_t max_images = 0;
   double spacing = 1.0;
   bool scan = false;
+  std::string profile_out;
   for (std::size_t i = 1; i < args.size(); ++i) {
     const auto next = [&](auto& v) {
       if (i + 1 < args.size()) {
@@ -106,6 +111,8 @@ int run(int argc, char** argv) {
       next(max_images);
     } else if (args[i] == "--spacing") {
       next(spacing);
+    } else if (args[i] == "--profile-out" && i + 1 < args.size()) {
+      profile_out = args[++i];
     }
   }
   std::vector<fs::path> files;
@@ -203,6 +210,30 @@ int run(int argc, char** argv) {
                                {"cy", c.intrinsics.cy},
                                {"model", c.profile.model_id},
                                {"params", c.profile.parameters}};
+      std::vector<double> sigma;  // how well each lens parameter is pinned by these views
+      for (std::size_t i = 0; i < c.profile.covariance.size(); ++i) {
+        sigma.push_back(std::sqrt(std::max(0.0, c.profile.covariance[i][i])));
+      }
+      report["calibration"]["params_sigma"] = sigma;
+      if (!profile_out.empty()) {
+        librecam::CalibrationProfile file;
+        file.profile = c.profile;
+        file.software = "librecam-grid-check";
+        file.notes = "Distortion parameters from " + std::to_string(c.views_used) +
+                     " views of a flat target. Normalised by the focal length of the grid shots; "
+                     "the principal point and focal length of the grid session are not part of "
+                     "the profile. A lens re-mounted since is allowed to move away from it.";
+        for (const fs::path& f : files) {
+          file.source_files.push_back(f.filename().string());
+        }
+        file.created = "";
+        const auto saved = librecam::save_calibration_profile(profile_out, file);
+        if (!saved.ok()) {
+          std::cerr << "could not write " << profile_out << ": " << saved.error().message << "\n";
+          return 2;
+        }
+        report["profile_out"] = profile_out;
+      }
     } else {
       report["calibration_error"] = cal.error().message;
     }
