@@ -28,7 +28,7 @@ librecam_app_library(librecam_theme theme theme/theme.cpp)
 
 # 08F: image viewer panel: pan and zoom, channel readouts, exposure, A/B wipe.
 find_package(OpenColorIO CONFIG REQUIRED)
-librecam_app_library(librecam_viewer viewer viewer/viewer_panel.cpp viewer/render.cpp viewer/display_transform.cpp)
+librecam_app_library(librecam_viewer viewer viewer/viewer_panel.cpp viewer/render.cpp viewer/display_transform.cpp viewer/view_transform.cpp)
 target_link_libraries(librecam_viewer PRIVATE OpenColorIO::OpenColorIO)
 
 # 08H/09E: timeline panel and keyframe/range editing.
@@ -54,7 +54,7 @@ set_source_files_properties(tracking/proxy_panel.cpp PROPERTIES COMPILE_OPTIONS 
 target_link_libraries(librecam_tracking PUBLIC librecam::track librecam::jobs librecam::model librecam::overlays librecam::panes librecam::viewer)
 
 # 09I: real-time playback and frame cache UI.
-librecam_app_library(librecam_playback playback playback/playback.cpp)
+librecam_app_library(librecam_playback playback playback/playback.cpp playback/frame_store.cpp)
 target_link_libraries(librecam_playback PUBLIC librecam::model librecam::theme)
 
 # 09J: command registry, shortcut bindings, and palette.
@@ -111,6 +111,10 @@ target_link_libraries(librecam_lens PUBLIC librecam::core librecam::calib)
 
 add_executable(librecam_gui
   main.cpp
+  crash_report.cpp
+  crash_report.hpp
+  frame_prefetcher.cpp
+  frame_prefetcher.hpp
   main_window.cpp
   main_window.hpp
   plate_view.cpp
@@ -122,6 +126,10 @@ add_executable(librecam_gui
   track_timeline.cpp
   track_timeline.hpp
 )
+
+if(WIN32)
+  target_link_libraries(librecam_gui PRIVATE dbghelp)  # crash_report.cpp: symbolised crash stacks
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_directories(librecam_gui PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)

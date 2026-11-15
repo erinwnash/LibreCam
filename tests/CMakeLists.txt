@@ -118,6 +118,7 @@ if(LIBRECAM_BUILD_GUI)
     app/command_registry_test.cpp
     app/curve_editor_test.cpp
     app/display_transform_test.cpp
+    app/view_transform_test.cpp
     app/db_browser_test.cpp
     app/deviation_browser_test.cpp
     app/export_action_test.cpp
@@ -139,6 +140,7 @@ if(LIBRECAM_BUILD_GUI)
     app/path_tools_test.cpp
     app/pattern_viewer_test.cpp
     app/playback_test.cpp
+    app/frame_store_test.cpp
     app/project_actions_test.cpp
     app/properties_test.cpp
     app/proxy_panel_test.cpp

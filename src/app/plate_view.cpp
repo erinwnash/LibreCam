@@ -3,6 +3,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
 
@@ -82,25 +83,28 @@ PlateView::PlateView(QWidget* parent) : QWidget(parent) {
   setMinimumSize(320, 240);
   setAutoFillBackground(false);
   setFocusPolicy(Qt::StrongFocus);
-  setMouseTracking(false);
+  setMouseTracking(true);  // the cursor shows a resize arrow over a tracker box's handles
   m_loupe = new Loupe(this);
   m_loupe->hide();
 }
 
 void PlateView::setImage(const QImage& image) {
   m_image = image;
+  syncTransform();
   update();
   refreshLoupe();
 }
 
 void PlateView::setMarkers(std::vector<librecam::Marker> markers) {
   m_markers = std::move(markers);
+  followIfNeeded();
   update();
   refreshLoupe();
 }
 
 void PlateView::setSelected(int trackId) {
   m_selected = trackId;
+  followIfNeeded();
   update();
   refreshLoupe();
 }
@@ -124,6 +128,7 @@ void PlateView::setFrameLabel(int frame) {
 }
 
 void PlateView::resizeEvent(QResizeEvent* /*event*/) {
+  syncTransform();
   // Keep it in the top right until the user has moved it, and inside the view always.
   if (m_loupe == nullptr) {
     return;
@@ -136,12 +141,126 @@ void PlateView::resizeEvent(QResizeEvent* /*event*/) {
   }
 }
 
+void PlateView::syncTransform() {
+  if (!m_image.isNull()) {
+    m_xf.set_sizes(width(), height(), m_image.width(), m_image.height());
+  }
+}
+
 QRectF PlateView::imageRect() const {
-  const double scale = std::min(static_cast<double>(width()) / m_image.width(),
-                                static_cast<double>(height()) / m_image.height());
-  const double w = m_image.width() * scale;
-  const double h = m_image.height() * scale;
-  return {(width() - w) / 2.0, (height() - h) / 2.0, w, h};
+  const Rect2 r = m_xf.image_rect();
+  return {r.left, r.top, r.width, r.height};
+}
+
+void PlateView::followIfNeeded() {
+  if (!m_follow || !m_xf.zoomed_in() || m_dragging || m_boxDragging || m_image.isNull()) {
+    return;
+  }
+  for (const librecam::Marker& m : m_markers) {
+    if (m.track_id == m_selected) {
+      m_xf.centre_on({m.x + 0.5, m.y + 0.5});
+      return;
+    }
+  }
+}
+
+void PlateView::zoomFit() {
+  m_xf.fit();
+  update();
+  emit zoomChanged(m_xf.zoom());
+}
+
+void PlateView::zoomActual() {
+  m_xf.actual_size();
+  followIfNeeded();
+  update();
+  emit zoomChanged(m_xf.zoom());
+}
+
+void PlateView::zoomBy(double factor) {
+  m_xf.zoom_about({width() / 2.0, height() / 2.0}, factor);
+  followIfNeeded();
+  update();
+  emit zoomChanged(m_xf.zoom());
+}
+
+void PlateView::setFollowSelected(bool follow) {
+  m_follow = follow;
+  followIfNeeded();
+  update();
+}
+
+void PlateView::setSelectedRegions(int trackId, double patternHalfW, double patternHalfH,
+                                   double searchHalfW, double searchHalfH) {
+  m_regions.valid = true;
+  m_regions.track = trackId;
+  m_regions.pattern = {patternHalfW, patternHalfH};
+  m_regions.search = {searchHalfW, searchHalfH};
+  update();
+}
+
+void PlateView::clearRegions() {
+  m_regions.valid = false;
+  m_boxDragging = false;
+  update();
+}
+
+std::optional<Rect2> PlateView::boxRect(bool search) const {
+  const auto at = selectedPosition();
+  if (!m_regions.valid || !at.has_value() || m_image.isNull()) {
+    return std::nullopt;
+  }
+  const QRectF target = imageRect();
+  const double scale = target.width() / m_image.width();
+  const HalfSize half = search ? m_regions.search : m_regions.pattern;
+  const double cx = target.left() + (at->x() + 0.5) * scale;
+  const double cy = target.top() + (at->y() + 0.5) * scale;
+  return Rect2{cx - half.width * scale, cy - half.height * scale, 2.0 * half.width * scale,
+               2.0 * half.height * scale};
+}
+
+BoxHandle PlateView::handleAt(const QPointF& widgetPoint, bool* onSearch) const {
+  const Point2 p{widgetPoint.x(), widgetPoint.y()};
+  for (const bool search : {false, true}) {  // the inner box wins where the two are close
+    if (const auto box = boxRect(search)) {
+      const BoxHandle handle = hit_box_handle(*box, p, 6.0);
+      if (handle != BoxHandle::kNone) {
+        if (onSearch != nullptr) {
+          *onSearch = search;
+        }
+        return handle;
+      }
+    }
+  }
+  return BoxHandle::kNone;
+}
+
+void PlateView::wheelEvent(QWheelEvent* event) {
+  if (m_image.isNull()) {
+    return;
+  }
+  const double factor = std::pow(1.2, event->angleDelta().y() / 120.0);
+  // Following a track, the zoom is about the track (kept at the centre); otherwise about the cursor.
+  const bool following = m_follow && m_xf.zoomed_in() && selectedPosition().has_value();
+  const QPointF at = following ? QPointF(width() / 2.0, height() / 2.0) : event->position();
+  m_xf.zoom_about({at.x(), at.y()}, factor);
+  followIfNeeded();
+  update();
+  refreshLoupe();
+  emit zoomChanged(m_xf.zoom());
+  event->accept();
+}
+
+void PlateView::keyReleaseEvent(QKeyEvent* event) {
+  if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
+    m_spaceDown = false;
+    if (!m_panning) {
+      unsetCursor();
+    }
+    event->accept();
+    return;
+  }
+  QWidget::keyReleaseEvent(event);
 }
 
 std::optional<QPointF> PlateView::widgetPositionOf(int trackId) const {
@@ -213,11 +332,31 @@ void PlateView::refreshLoupe() {
 
 void PlateView::mousePressEvent(QMouseEvent* event) {
   setFocus();
-  if (m_image.isNull() || event->button() != Qt::LeftButton) {
+  if (m_image.isNull()) {
+    return;
+  }
+  // The middle button, or Space and the left button, drags the plate around.
+  if (event->button() == Qt::MiddleButton || (event->button() == Qt::LeftButton && m_spaceDown)) {
+    m_panning = true;
+    m_panLast = event->position();
+    setCursor(Qt::ClosedHandCursor);
+    return;
+  }
+  if (event->button() != Qt::LeftButton) {
     return;
   }
   const QRectF target = imageRect();
   const QPointF p = event->position();
+  if (m_regions.valid && m_editable && (event->modifiers() & Qt::AltModifier) == 0) {
+    bool onSearch = false;
+    const BoxHandle handle = handleAt(p, &onSearch);
+    if (handle != BoxHandle::kNone) {
+      m_boxDragging = true;
+      m_boxIsSearch = onSearch;
+      m_boxHandle = handle;
+      return;
+    }
+  }
   if (!target.contains(p)) {
     return;
   }
@@ -251,7 +390,65 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
 }
 
 void PlateView::mouseMoveEvent(QMouseEvent* event) {
+  if (m_panning) {
+    const QPointF d = event->position() - m_panLast;
+    m_panLast = event->position();
+    m_xf.pan_by(d.x(), d.y());
+    update();
+    refreshLoupe();
+    return;
+  }
+  if (m_boxDragging) {
+    const auto centre = selectedPosition();
+    if (!centre.has_value()) {
+      m_boxDragging = false;
+      return;
+    }
+    const QPointF q = toImage(event->position());
+    HalfSize& half = m_boxIsSearch ? m_regions.search : m_regions.pattern;
+    half = resized_half(m_boxHandle, {centre->x(), centre->y()}, {q.x(), q.y()}, half, 2.0);
+    // The pattern stays inside the search box: dragging one pushes against the other's size.
+    if (m_boxIsSearch) {
+      half.width = std::max(half.width, m_regions.pattern.width + 1.0);
+      half.height = std::max(half.height, m_regions.pattern.height + 1.0);
+    } else {
+      half.width = std::min(half.width, m_regions.search.width - 1.0);
+      half.height = std::min(half.height, m_regions.search.height - 1.0);
+    }
+    update();
+    return;
+  }
   if (!m_dragging) {
+    // Hovering: a resize arrow over a handle of the selected tracker's boxes.
+    BoxHandle handle = BoxHandle::kNone;
+    if (m_regions.valid && m_editable && !m_spaceDown) {
+      handle = handleAt(event->position(), nullptr);
+    }
+    switch (handle) {
+      case BoxHandle::kLeft:
+      case BoxHandle::kRight:
+        setCursor(Qt::SizeHorCursor);
+        break;
+      case BoxHandle::kTop:
+      case BoxHandle::kBottom:
+        setCursor(Qt::SizeVerCursor);
+        break;
+      case BoxHandle::kTopLeft:
+      case BoxHandle::kBottomRight:
+        setCursor(Qt::SizeFDiagCursor);
+        break;
+      case BoxHandle::kTopRight:
+      case BoxHandle::kBottomLeft:
+        setCursor(Qt::SizeBDiagCursor);
+        break;
+      case BoxHandle::kNone:
+        if (m_spaceDown) {
+          setCursor(Qt::OpenHandCursor);
+        } else {
+          unsetCursor();
+        }
+        break;
+    }
     return;
   }
   const QRectF target = imageRect();
@@ -280,6 +477,22 @@ void PlateView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void PlateView::mouseReleaseEvent(QMouseEvent* event) {
+  if (m_panning && (event->button() == Qt::MiddleButton || event->button() == Qt::LeftButton)) {
+    m_panning = false;
+    if (m_spaceDown) {
+      setCursor(Qt::OpenHandCursor);
+    } else {
+      unsetCursor();
+    }
+    return;
+  }
+  if (m_boxDragging && event->button() == Qt::LeftButton) {
+    m_boxDragging = false;
+    emit regionsChanged(m_regions.track, m_regions.pattern.width, m_regions.pattern.height,
+                        m_regions.search.width, m_regions.search.height);
+    update();
+    return;
+  }
   if (!m_dragging || event->button() != Qt::LeftButton) {
     return;
   }
@@ -291,6 +504,37 @@ void PlateView::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void PlateView::keyPressEvent(QKeyEvent* event) {
+  if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
+    m_spaceDown = true;  // Space and the left button pan
+    setCursor(Qt::OpenHandCursor);
+    event->accept();
+    return;
+  }
+  if ((event->modifiers() & Qt::ControlModifier) != 0 && (event->modifiers() & Qt::KeypadModifier) == 0) {
+    bool handled = true;
+    switch (event->key()) {
+      case Qt::Key_0:
+        zoomFit();
+        break;
+      case Qt::Key_1:
+        zoomActual();
+        break;
+      case Qt::Key_Plus:
+      case Qt::Key_Equal:
+        zoomBy(1.25);
+        break;
+      case Qt::Key_Minus:
+        zoomBy(0.8);
+        break;
+      default:
+        handled = false;
+        break;
+    }
+    if (handled) {
+      event->accept();
+      return;
+    }
+  }
   // The numpad, with NumLock on (digits) or off (cursor keys); both carry the keypad modifier.
   double dx = 0.0;
   double dy = 0.0;
@@ -378,7 +622,13 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
   }
   const QRectF target = imageRect();
   const double scale = target.width() / m_image.width();
-  painter.drawImage(target, m_image);
+  // Only the visible part is drawn: zoomed in, the whole plate's rectangle can be enormous.
+  const QRectF visible = target.intersected(QRectF(rect()));
+  if (!visible.isEmpty()) {
+    const QRectF source((visible.left() - target.left()) / scale, (visible.top() - target.top()) / scale,
+                        visible.width() / scale, visible.height() / scale);
+    painter.drawImage(visible, m_image, source);
+  }
   painter.setRenderHint(QPainter::Antialiasing);
   for (const librecam::Marker& m : m_markers) {
     QPointF at(m.x, m.y);
@@ -400,6 +650,33 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     painter.setPen(QPen(m.solved ? QColor(80, 220, 120) : QColor(240, 200, 60), 1.5));
     painter.drawLine(QPointF(c.x() - 5, c.y()), QPointF(c.x() + 5, c.y()));
     painter.drawLine(QPointF(c.x(), c.y() - 5), QPointF(c.x(), c.y() + 5));
+  }
+
+  // The selected tracker's windows: the pattern it matches and the search area it looks in, each
+  // with a square handle on every corner and edge to drag.
+  for (const bool search : {true, false}) {
+    const auto box = boxRect(search);
+    if (!box.has_value()) {
+      continue;
+    }
+    const QRectF r(box->left, box->top, box->width, box->height);
+    const QColor colour = search ? QColor(90, 170, 255) : QColor(80, 235, 235);
+    painter.setPen(QPen(colour, 1.5, search ? Qt::DashLine : Qt::SolidLine));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRect(r);
+    painter.setPen(QPen(colour, 1.0));
+    painter.setBrush(QColor(0, 0, 0, 160));
+    const QPointF handles[] = {r.topLeft(),
+                               r.topRight(),
+                               r.bottomLeft(),
+                               r.bottomRight(),
+                               QPointF(r.center().x(), r.top()),
+                               QPointF(r.center().x(), r.bottom()),
+                               QPointF(r.left(), r.center().y()),
+                               QPointF(r.right(), r.center().y())};
+    for (const QPointF& h : handles) {
+      painter.drawRect(QRectF(h.x() - 3.0, h.y() - 3.0, 6.0, 6.0));
+    }
   }
 }
 

@@ -12,7 +12,9 @@
 #include <memory>
 #include <vector>
 
+#include "frame_prefetcher.hpp"
 #include "plate_view.hpp"
+#include "playback/frame_store.hpp"
 #include "scene_view.hpp"
 #include "session/session.hpp"
 #include "track_panel.hpp"
@@ -105,6 +107,18 @@ class MainWindow : public QMainWindow {
   using Work = std::function<JobResult(const librecam::Session::Progress&)>;
 
   void showFrame(int frame);
+  /// (Re)starts the background cache for the current colour settings; off while the undistorted
+  /// picture is shown, which is not cached.
+  void startPrefetch();
+  void updateCacheLabel();
+  /// Shows the selected tracker's pattern and search boxes on the plate, or none.
+  void refreshRegions();
+  /// Changes how the selected tracker finds its feature, while it is being worked with.
+  void setSelectedMode(librecam::TrackerMode mode);
+  /// Re-locks the selected tracker onto its feature on the current frame and keys it there.
+  void grabSelected();
+  /// Ticks the mode menu to the selected tracker's mode.
+  void syncModeActions();
   void refreshPanels();
   void refreshHealth();
   void updateTimeline();
@@ -128,6 +142,10 @@ class MainWindow : public QMainWindow {
   librecam::Session m_session;
   DisplayPipeline m_display;
   DisplaySettings m_displaySettings;
+  // Declared after the session and the display pipeline the worker uses, so it is destroyed first.
+  FrameStore m_store{default_frame_budget()};
+  std::unique_ptr<FramePrefetcher> m_prefetch;
+  QLabel* m_cacheLabel = nullptr;
   PlateView* m_view = nullptr;
   QSlider* m_slider = nullptr;
   TrackTimeline* m_timeline = nullptr;
@@ -142,6 +160,8 @@ class MainWindow : public QMainWindow {
   QComboBox* m_viewCombo = nullptr;
   QComboBox* m_channelCombo = nullptr;
   QDoubleSpinBox* m_exposure = nullptr;
+  QAction* m_modeActions[3] = {nullptr, nullptr, nullptr};  // pattern, blob, corner
+  QAction* m_grabAction = nullptr;
   QAction* m_undistortAction = nullptr;
   QAction* m_trackAction = nullptr;
   QAction* m_solveAction = nullptr;

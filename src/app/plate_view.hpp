@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "session/session.hpp"
+#include "viewer/view_transform.hpp"
 
 namespace LibreCam {
 
@@ -66,6 +67,29 @@ class PlateView : public QWidget {
     return m_loupeOn;
   }
   void setFrameLabel(int frame);
+
+  // Zoom and pan. The mouse wheel zooms about the cursor; the middle button, or Space and the left
+  // button, pans; Ctrl+0 fits the plate, Ctrl+1 shows it at one screen pixel per plate pixel and
+  // Ctrl+plus / Ctrl+minus step the zoom.
+  void zoomFit();
+  void zoomActual();
+  void zoomBy(double factor);
+  [[nodiscard]] double zoom() const noexcept {
+    return m_xf.zoom();
+  }
+  /// While zoomed in, keep the selected track at the centre of the view as the frame changes.
+  void setFollowSelected(bool follow);
+  [[nodiscard]] bool followSelected() const noexcept {
+    return m_follow;
+  }
+
+  /// The pattern and search boxes of the selected tracker (half sizes in plate pixels), drawn around
+  /// its marker with a handle on every edge and corner. Dragging a handle resizes the box about the
+  /// marker; `regionsChanged` is emitted when the drag ends.
+  void setSelectedRegions(int trackId, double patternHalfW, double patternHalfH, double searchHalfW,
+                          double searchHalfH);
+  void clearRegions();
+
   /// Where a track's marker is drawn, in widget coordinates; empty when it has none on this frame.
   /// For scripted runs that send real mouse events.
   [[nodiscard]] std::optional<QPointF> widgetPositionOf(int trackId) const;
@@ -87,9 +111,16 @@ class PlateView : public QWidget {
   void frameStep(int delta);
   /// A message about what editing needs (e.g. why nothing happened).
   void hint(const QString& text);
+  /// The user finished resizing a tracker's boxes (half sizes, plate pixels).
+  void regionsChanged(int trackId, double patternHalfW, double patternHalfH, double searchHalfW,
+                      double searchHalfH);
+  /// The zoom changed (1 is the plate fitted to the view).
+  void zoomChanged(double zoom);
 
  protected:
   void paintEvent(QPaintEvent* event) override;
+  void wheelEvent(QWheelEvent* event) override;
+  void keyReleaseEvent(QKeyEvent* event) override;
   void mousePressEvent(QMouseEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;
@@ -102,6 +133,28 @@ class PlateView : public QWidget {
   [[nodiscard]] QPointF toImage(const QPointF& widgetPoint) const;
   [[nodiscard]] int nearestMarker(const QPointF& widgetPoint) const;
   void refreshLoupe();
+  void syncTransform();
+  void followIfNeeded();
+  /// The box a handle belongs to, drawn around the selected marker, in widget coordinates.
+  [[nodiscard]] std::optional<Rect2> boxRect(bool search) const;
+  [[nodiscard]] BoxHandle handleAt(const QPointF& widgetPoint, bool* onSearch) const;
+
+  ViewTransform m_xf;
+  bool m_follow = true;
+  bool m_panning = false;
+  bool m_spaceDown = false;
+  QPointF m_panLast;
+
+  // The selected tracker's boxes (half sizes) and a resize in progress.
+  struct Regions {
+    bool valid = false;
+    int track = -1;
+    HalfSize pattern;
+    HalfSize search;
+  } m_regions;
+  bool m_boxDragging = false;
+  bool m_boxIsSearch = false;
+  BoxHandle m_boxHandle = BoxHandle::kNone;
 
   QImage m_image;
   int m_selected = -1;

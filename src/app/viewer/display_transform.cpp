@@ -5,8 +5,11 @@
 #include <OpenColorIO/OpenColorIO.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <mutex>
+#include <thread>
 
 namespace OCIO = OCIO_NAMESPACE;
 
@@ -71,6 +74,11 @@ void pick_channel(std::vector<float>& rgba, DisplayChannel channel) {
 
 struct DisplayPipeline::Impl {
   OCIO::ConstConfigRcPtr config;
+  // Building a processor from the large configuration takes far longer than applying it, so the
+  // last one is kept; it is rebuilt only when the colour settings change.
+  std::mutex processor_mutex;
+  std::string processor_key;
+  OCIO::ConstCPUProcessorRcPtr processor;
 };
 
 DisplayPipeline::DisplayPipeline() : impl_(std::make_unique<Impl>()) {
@@ -195,60 +203,105 @@ bool DisplayPipeline::render(const float* rgba, int width, int height, const Dis
   if (rgba == nullptr || width <= 0 || height <= 0) {
     return false;
   }
-  const std::size_t count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-  std::vector<float> work(rgba, rgba + count * 4U);
+  const auto row_floats = static_cast<std::size_t>(width) * 4U;
   const std::string input = settings.input_space.empty() ? default_input_space() : settings.input_space;
   const double gain = std::pow(2.0, settings.exposure_stops);
 
-  if (!managed_) {
-    // Linear light is encoded for sRGB; a plate already stored as sRGB only gets the exposure,
-    // applied in linear light by decoding first.
-    const bool stored_srgb = input == kSrgbStored;
-    for (std::size_t i = 0; i < count; ++i) {
-      for (int c = 0; c < 3; ++c) {
-        double v = work[i * 4U + static_cast<std::size_t>(c)];
-        if (stored_srgb) {
-          v = v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
-        }
-        work[i * 4U + static_cast<std::size_t>(c)] = static_cast<float>(srgb_encode(v * gain));
-      }
-    }
-  } else {
+  OCIO::ConstCPUProcessorRcPtr cpu;
+  if (managed_) {
     try {
       const std::string display = settings.display.empty() ? default_display() : settings.display;
       const std::string view = settings.view.empty() ? default_view(display) : settings.view;
-      const char* scene_linear = "scene_linear";
-      auto group = OCIO::GroupTransform::Create();
-      auto in = OCIO::ColorSpaceTransform::Create();
-      in->setSrc(input.c_str());
-      in->setDst(scene_linear);
-      group->appendTransform(in);
-      if (settings.exposure_stops != 0.0) {
-        auto exposure = OCIO::ExposureContrastTransform::Create();
-        exposure->setStyle(OCIO::EXPOSURE_CONTRAST_LINEAR);
-        exposure->setExposure(settings.exposure_stops);
-        group->appendTransform(exposure);
+      const std::string key =
+          input + '|' + display + '|' + view + '|' + std::to_string(settings.exposure_stops);
+      const std::lock_guard<std::mutex> lock(impl_->processor_mutex);
+      if (impl_->processor == nullptr || impl_->processor_key != key) {
+        const char* scene_linear = "scene_linear";
+        auto group = OCIO::GroupTransform::Create();
+        auto in = OCIO::ColorSpaceTransform::Create();
+        in->setSrc(input.c_str());
+        in->setDst(scene_linear);
+        group->appendTransform(in);
+        if (settings.exposure_stops != 0.0) {
+          auto exposure = OCIO::ExposureContrastTransform::Create();
+          exposure->setStyle(OCIO::EXPOSURE_CONTRAST_LINEAR);
+          exposure->setExposure(settings.exposure_stops);
+          group->appendTransform(exposure);
+        }
+        auto show = OCIO::DisplayViewTransform::Create();
+        show->setSrc(scene_linear);
+        show->setDisplay(display.c_str());
+        show->setView(view.c_str());
+        group->appendTransform(show);
+        impl_->processor = impl_->config->getProcessor(group)->getDefaultCPUProcessor();
+        impl_->processor_key = key;
       }
-      auto show = OCIO::DisplayViewTransform::Create();
-      show->setSrc(scene_linear);
-      show->setDisplay(display.c_str());
-      show->setView(view.c_str());
-      group->appendTransform(show);
-      const OCIO::ConstCPUProcessorRcPtr cpu = impl_->config->getProcessor(group)->getDefaultCPUProcessor();
-      OCIO::PackedImageDesc image(work.data(), width, height, 4);
-      cpu->apply(image);
+      cpu = impl_->processor;
     } catch (const OCIO::Exception&) {
       return false;
     }
   }
 
-  pick_channel(work, settings.channel);
-  out.resize(count * 4U);
-  for (std::size_t i = 0; i < count; ++i) {
-    out[i * 4U + 0] = to_byte(work[i * 4U + 0]);
-    out[i * 4U + 1] = to_byte(work[i * 4U + 1]);
-    out[i * 4U + 2] = to_byte(work[i * 4U + 2]);
-    out[i * 4U + 3] = 255;
+  out.resize(row_floats * static_cast<std::size_t>(height));
+  std::atomic<bool> failed{false};
+  // Rows [y0, y1) on their own: copied, converted, channel picked and written as bytes. Bands are
+  // independent, so they run side by side and no full-frame float copy is ever made.
+  const auto band = [&](int y0, int y1) {
+    const std::size_t first = static_cast<std::size_t>(y0) * row_floats;
+    const std::size_t last = static_cast<std::size_t>(y1) * row_floats;
+    std::vector<float> work(rgba + first, rgba + last);
+    if (cpu == nullptr) {
+      // Linear light is encoded for sRGB; a plate already stored as sRGB only gets the exposure,
+      // applied in linear light by decoding first.
+      const bool stored_srgb = input == kSrgbStored;
+      for (std::size_t i = 0; i + 3 < work.size(); i += 4) {
+        for (std::size_t c = 0; c < 3; ++c) {
+          double v = work[i + c];
+          if (stored_srgb) {
+            v = v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+          }
+          work[i + c] = static_cast<float>(srgb_encode(v * gain));
+        }
+      }
+    } else {
+      try {
+        OCIO::PackedImageDesc image(work.data(), width, y1 - y0, 4);
+        cpu->apply(image);
+      } catch (const OCIO::Exception&) {
+        failed = true;
+        return;
+      }
+    }
+    pick_channel(work, settings.channel);
+    unsigned char* o = out.data() + first;
+    for (std::size_t i = 0; i + 3 < work.size(); i += 4) {
+      o[i + 0] = to_byte(work[i + 0]);
+      o[i + 1] = to_byte(work[i + 1]);
+      o[i + 2] = to_byte(work[i + 2]);
+      o[i + 3] = 255;
+    }
+  };
+
+  constexpr int kMinRowsPerThread = 32;
+  const int hardware = static_cast<int>(std::max(1U, std::thread::hardware_concurrency()));
+  const int threads = std::clamp(height / kMinRowsPerThread, 1, std::min(hardware, 32));
+  if (threads == 1) {
+    band(0, height);
+  } else {
+    std::vector<std::thread> pool;
+    pool.reserve(static_cast<std::size_t>(threads));
+    for (int t = 0; t < threads; ++t) {
+      const int y0 = static_cast<int>(static_cast<long long>(height) * t / threads);
+      const int y1 = static_cast<int>(static_cast<long long>(height) * (t + 1) / threads);
+      pool.emplace_back(band, y0, y1);
+    }
+    for (std::thread& t : pool) {
+      t.join();
+    }
+  }
+  if (failed) {
+    out.clear();
+    return false;
   }
   return true;
 }

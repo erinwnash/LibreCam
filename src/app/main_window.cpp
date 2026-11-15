@@ -12,6 +12,8 @@
 #include <QMetaObject>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSettings>
+#include <QSignalBlocker>
 #include <QStatusBar>
 #include <QThread>
 #include <QToolBar>
@@ -54,6 +56,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_cancelButton = new QPushButton(tr("Cancel (Esc)"), this);
   m_cancelButton->setVisible(false);
   statusBar()->addWidget(m_statusLabel, 1);
+  m_cacheLabel = new QLabel(this);
+  m_cacheLabel->setToolTip(tr("Frames held in memory, ready to scrub and play"));
+  statusBar()->addPermanentWidget(m_cacheLabel);
+  m_prefetch = std::make_unique<FramePrefetcher>(m_store, this);
+  connect(m_prefetch.get(), &FramePrefetcher::frameReady, this, [this](int) { updateCacheLabel(); });
+  // The user's cache size, when they have set one; otherwise half of this machine's memory.
+  if (const double gb = QSettings().value("cache/budgetGB", 0.0).toDouble(); gb > 0.0) {
+    m_store.set_budget(static_cast<std::uint64_t>(gb * 1024.0 * 1024.0 * 1024.0), 0);
+  }
   statusBar()->addPermanentWidget(m_progress);
   statusBar()->addPermanentWidget(m_cancelButton);
   connect(m_cancelButton, &QPushButton::clicked, this, [this] { cancelStep(); });
@@ -109,15 +120,79 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   for (QAction* a : {m_trackAction, m_solveAction, m_runAction, m_retrackAction}) {
     a->setEnabled(false);
   }
+  // The tracker's type can be changed at any moment while working with it; Grab re-locks it onto the
+  // feature as it is on the current frame. Letters are free: T, S and R belong to Calc, and digits
+  // would collide with the numpad nudges.
+  auto* trackerMenu = menuBar()->addMenu(tr("Trac&ker"));
+  auto* modeGroup = new QActionGroup(this);
+  struct ModeItem {
+    const char* text;
+    Qt::Key key;
+    librecam::TrackerMode mode;
+  };
+  const ModeItem modeItems[] = {{"&Pattern  (P)", Qt::Key_P, librecam::TrackerMode::kPattern},
+                                {"&Blob / marker  (B)", Qt::Key_B, librecam::TrackerMode::kMarker},
+                                {"&Corner  (C)", Qt::Key_C, librecam::TrackerMode::kCorner}};
+  for (int i = 0; i < 3; ++i) {
+    QAction* a = trackerMenu->addAction(tr(modeItems[i].text));
+    a->setShortcut(QKeySequence(modeItems[i].key));
+    a->setCheckable(true);
+    modeGroup->addAction(a);
+    m_modeActions[i] = a;
+    connect(a, &QAction::triggered, this, [this, mode = modeItems[i].mode] { setSelectedMode(mode); });
+  }
+  m_modeActions[0]->setChecked(true);
+  trackerMenu->addSeparator();
+  m_grabAction = trackerMenu->addAction(tr("&Grab: re-lock on the feature here  (G)"));
+  m_grabAction->setShortcut(QKeySequence(Qt::Key_G));
+  connect(m_grabAction, &QAction::triggered, this, [this] { grabSelected(); });
+
   auto* view = menuBar()->addMenu(tr("&View"));
   m_undistortAction = view->addAction(tr("&Undistorted"));
   m_undistortAction->setCheckable(true);
   m_undistortAction->setEnabled(false);
-  connect(m_undistortAction, &QAction::toggled, this, [this] { showFrame(m_slider->value()); });
+  connect(m_undistortAction, &QAction::toggled, this, [this] {
+    startPrefetch();
+    showFrame(m_slider->value());
+  });
+  QAction* cacheSize = view->addAction(tr("&Cache size..."));
+  cacheSize->setToolTip(tr("How much memory the frame cache may use"));
+  connect(cacheSize, &QAction::triggered, this, [this] {
+    constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+    const double total = static_cast<double>(physical_memory_bytes()) / kGiB;
+    bool accepted = false;
+    const double gb = QInputDialog::getDouble(
+        this, tr("Frame cache size"),
+        tr("Memory the frame cache may use, in GB (this machine has %1 GB). Frames are kept ready "
+           "so scrubbing and playback are instant; a bigger cache holds more of the shot.")
+            .arg(total, 0, 'f', 0),
+        static_cast<double>(m_store.budget()) / kGiB, 0.5, std::max(1.0, total * 0.9), 1, &accepted);
+    if (!accepted) {
+      return;
+    }
+    QSettings().setValue("cache/budgetGB", gb);
+    m_store.set_budget(static_cast<std::uint64_t>(gb * kGiB), m_slider->value());
+    if (m_prefetch) {
+      m_prefetch->setCurrent(m_slider->value());  // wake the worker: there may be room to fill now
+    }
+    updateCacheLabel();
+  });
   QAction* loupe = view->addAction(tr("&Loupe (magnifier for the selected track)"));
   loupe->setCheckable(true);
   loupe->setChecked(true);
   connect(loupe, &QAction::toggled, this, [this](bool on) { m_view->setLoupeVisible(on); });
+  view->addSeparator();
+  // The same actions are on the keyboard (Ctrl+0, Ctrl+1, Ctrl +/-) and the mouse wheel when the
+  // plate has the focus; the menu says so and does not bind them a second time.
+  connect(view->addAction(tr("Zoom &in  (wheel, Ctrl +)")), &QAction::triggered, this, [this] { m_view->zoomBy(1.25); });
+  connect(view->addAction(tr("Zoom &out  (wheel, Ctrl -)")), &QAction::triggered, this, [this] { m_view->zoomBy(0.8); });
+  connect(view->addAction(tr("&Fit plate  (Ctrl 0)")), &QAction::triggered, this, [this] { m_view->zoomFit(); });
+  connect(view->addAction(tr("&100%  (Ctrl 1)")), &QAction::triggered, this, [this] { m_view->zoomActual(); });
+  QAction* follow = view->addAction(tr("Follow selected &track when zoomed"));
+  follow->setCheckable(true);
+  follow->setChecked(true);
+  connect(follow, &QAction::toggled, this, [this](bool on) { m_view->setFollowSelected(on); });
+  view->addSeparator();
 
   // Colour management: what the pixels are encoded as, the display, the view, exposure, channel.
   auto* toolbar = addToolBar(tr("Display"));
@@ -222,6 +297,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     }
   });
   connect(m_slider, &QSlider::valueChanged, this, [this](int f) { showFrame(f); });
+  connect(m_view, &PlateView::regionsChanged, this,
+          [this](int id, double patternW, double patternH, double searchW, double searchH) {
+            const auto done = m_session.set_tracker_regions(id, {patternW, patternH}, {searchW, searchH});
+            m_statusLabel->setText(done.ok() ? tr("tracker %1: pattern %2 x %3, search %4 x %5 (Retrack to use them)")
+                                                   .arg(id)
+                                                   .arg(2.0 * patternW, 0, 'f', 0)
+                                                   .arg(2.0 * patternH, 0, 'f', 0)
+                                                   .arg(2.0 * searchW, 0, 'f', 0)
+                                                   .arg(2.0 * searchH, 0, 'f', 0)
+                                             : QString::fromStdString(done.error().message));
+            refreshRegions();
+            refreshPanels();
+          });
   connect(m_timeline, &TrackTimeline::frameRequested, this, [this](int f) { m_slider->setValue(f); });
   connect(this, &MainWindow::progressed, this, [this](const QString& stage, double fraction) {
     if (fraction < 0.0) {
@@ -272,6 +360,7 @@ void MainWindow::displayChanged() {
   static constexpr DisplayChannel kChannels[] = {DisplayChannel::kWeights, DisplayChannel::kLuma, DisplayChannel::kRed,
                                                  DisplayChannel::kGreen, DisplayChannel::kBlue};
   m_displaySettings.channel = kChannels[std::clamp(m_channelCombo->currentIndex(), 0, 4)];
+  startPrefetch();
   showFrame(m_slider->value());
 }
 
@@ -279,6 +368,7 @@ bool MainWindow::openSequence(const QString& spec) {
   if (m_busy) {
     return false;
   }
+  m_prefetch->stop();  // the worker reads the session; settle it before the session changes
   const auto opened = m_session.open_sequence(spec.toStdString());
   if (!opened.ok()) {
     m_statusLabel->setText(QString::fromStdString(opened.error().message));
@@ -297,6 +387,7 @@ bool MainWindow::openSequence(const QString& spec) {
                                 : m_display.default_input_space();
   m_inputCombo->setCurrentText(QString::fromStdString(input));
   m_displaySettings.input_space = input;
+  startPrefetch();  // caching begins at once, on ingest, ahead of the playhead
   m_slider->setValue(m_session.first_frame());
   showFrame(m_session.first_frame());
   refreshPanels();
@@ -308,26 +399,95 @@ bool MainWindow::openSequence(const QString& spec) {
   return true;
 }
 
+namespace {
+
+// A QImage over a cached frame's pixels without copying them; the image keeps the frame alive.
+QImage image_of(const std::shared_ptr<const DisplayFrame>& frame) {
+  auto* keep = new std::shared_ptr<const DisplayFrame>(frame);
+  return QImage(
+      frame->rgba.data(), frame->width, frame->height, frame->width * 4, QImage::Format_RGBA8888,
+      [](void* p) { delete static_cast<std::shared_ptr<const DisplayFrame>*>(p); }, keep);
+}
+
+}  // namespace
+
+void MainWindow::startPrefetch() {
+  if (!m_session.has_sequence()) {
+    return;
+  }
+  const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
+  FramePrefetcher::Renderer renderer;
+  if (!undistorted) {
+    const DisplaySettings settings = m_displaySettings;
+    renderer = [this, settings](int f) -> std::shared_ptr<const DisplayFrame> {
+      const auto image = m_session.frame(f);
+      if (!image.ok()) {
+        return nullptr;
+      }
+      auto out = std::make_shared<DisplayFrame>();
+      out->width = image.value()->width;
+      out->height = image.value()->height;
+      if (!m_display.render(image.value()->rgba.data(), out->width, out->height, settings, out->rgba)) {
+        return nullptr;
+      }
+      return out;
+    };
+  }
+  m_prefetch->configure(m_session.first_frame(), m_session.last_frame(), std::move(renderer),
+                        m_slider->value());
+  updateCacheLabel();
+}
+
+void MainWindow::updateCacheLabel() {
+  if (!m_session.has_sequence()) {
+    m_cacheLabel->clear();
+    return;
+  }
+  const std::size_t total = static_cast<std::size_t>(m_session.last_frame() - m_session.first_frame() + 1);
+  constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+  m_cacheLabel->setText(tr("cached %1 / %2 frames (%3 of %4 GB)")
+                            .arg(m_store.held())
+                            .arg(total)
+                            .arg(static_cast<double>(m_store.bytes()) / kGiB, 0, 'f', 1)
+                            .arg(static_cast<double>(m_store.budget()) / kGiB, 0, 'f', 0));
+}
+
 void MainWindow::showFrame(int frame) {
   if (!m_session.has_sequence()) {
     return;
   }
   const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
-  const auto image = m_session.frame_view(frame, undistorted);
-  if (!image.ok()) {
-    m_statusLabel->setText(QString::fromStdString(image.error().message));
-    return;
+  QImage shown;
+  if (!undistorted) {
+    if (const auto cached = m_store.get(frame)) {
+      shown = image_of(cached);  // already decoded and colour managed
+    }
   }
-  std::vector<unsigned char> bytes;
-  if (!m_display.render(image.value()->rgba.data(), image.value()->width, image.value()->height, m_displaySettings, bytes)) {
-    m_statusLabel->setText(tr("cannot show the plate through %1: pick another input or display")
-                               .arg(QString::fromStdString(m_display.describe(m_displaySettings))));
-    return;
+  if (shown.isNull()) {
+    const auto image = m_session.frame_view(frame, undistorted);
+    if (!image.ok()) {
+      m_statusLabel->setText(QString::fromStdString(image.error().message));
+      return;
+    }
+    auto made = std::make_shared<DisplayFrame>();
+    made->width = image.value()->width;
+    made->height = image.value()->height;
+    if (!m_display.render(image.value()->rgba.data(), made->width, made->height, m_displaySettings, made->rgba)) {
+      m_statusLabel->setText(tr("cannot show the plate through %1: pick another input or display")
+                                 .arg(QString::fromStdString(m_display.describe(m_displaySettings))));
+      return;
+    }
+    if (!undistorted) {
+      m_store.put(frame, m_store.generation(), made, frame);  // the next visit to this frame is free
+    }
+    shown = image_of(made);
   }
-  const QImage shown(bytes.data(), image.value()->width, image.value()->height, image.value()->width * 4,
-                     QImage::Format_RGBA8888);
-  m_view->setImage(shown.copy());
+  m_view->setImage(shown);
   m_view->setFrameLabel(frame);
+  refreshRegions();
+  if (m_prefetch) {
+    m_prefetch->setCurrent(frame);
+  }
   m_view->setMarkers(m_session.markers_at(frame, undistorted));
   m_view->setEditable(!m_busy && !undistorted);
   m_scene->setCurrentFrame(frame);
@@ -345,8 +505,87 @@ void MainWindow::deleteTracker(int id) {
   refreshPanels();
 }
 
+void MainWindow::refreshRegions() {
+  const int id = m_tracks->selectedId();
+  const librecam::Tracker* t = id >= 0 ? m_session.tracker(id) : nullptr;
+  syncModeActions();
+  if (t == nullptr) {
+    m_view->clearRegions();
+    return;
+  }
+  m_view->setSelectedRegions(id, t->pattern.half_width, t->pattern.half_height, t->search.half_width,
+                             t->search.half_height);
+}
+
+void MainWindow::syncModeActions() {
+  const int id = m_tracks->selectedId();
+  const librecam::Tracker* t = id >= 0 ? m_session.tracker(id) : nullptr;
+  const librecam::TrackerMode modes[3] = {librecam::TrackerMode::kPattern, librecam::TrackerMode::kMarker,
+                                          librecam::TrackerMode::kCorner};
+  for (int i = 0; i < 3; ++i) {
+    const QSignalBlocker block(m_modeActions[i]);
+    m_modeActions[i]->setChecked(t != nullptr && t->mode == modes[i]);
+  }
+}
+
+void MainWindow::setSelectedMode(librecam::TrackerMode mode) {
+  const int id = m_tracks->selectedId();
+  if (id < 0 || m_busy || m_session.tracker(id) == nullptr) {
+    m_statusLabel->setText(tr("Select a tracker first (click its marker or its row)"));
+    syncModeActions();
+    return;
+  }
+  const auto done = m_session.set_tracker_mode(id, mode);
+  const QString name = mode == librecam::TrackerMode::kPattern ? tr("pattern")
+                       : mode == librecam::TrackerMode::kMarker ? tr("blob (marker)")
+                                                                : tr("corner");
+  m_statusLabel->setText(done.ok() ? tr("tracker %1 is now a %2 tracker: Grab (G) to re-lock here, then Track Selected Again "
+                                        "(Shift+T) to follow on with it")
+                                         .arg(id)
+                                         .arg(name)
+                                   : QString::fromStdString(done.error().message));
+  syncModeActions();
+  refreshPanels();
+}
+
+void MainWindow::grabSelected() {
+  const int id = m_tracks->selectedId();
+  if (id < 0 || m_busy || m_session.tracker(id) == nullptr) {
+    m_statusLabel->setText(tr("Select a tracker first (click its marker or its row)"));
+    return;
+  }
+  const int frame = m_slider->value();
+  const auto grabbed = m_session.grab(id, frame);
+  if (!grabbed.ok()) {
+    m_statusLabel->setText(QString::fromStdString(grabbed.error().message));
+    return;
+  }
+  const librecam::GrabReport& g = grabbed.value();
+  const double moved = (g.position - g.moved_from).norm();
+  if (g.snapped) {
+    m_statusLabel->setText(tr("tracker %1 re-locked on the %2 (moved %3 px) and keyed on frame %4")
+                               .arg(id)
+                               .arg(g.mode == librecam::TrackerMode::kMarker ? tr("blob") : tr("corner"))
+                               .arg(moved, 0, 'f', 2)
+                               .arg(frame));
+  } else if (g.mode == librecam::TrackerMode::kPattern) {
+    m_statusLabel->setText(tr("tracker %1 re-grabbed here: frame %2 is a key and the pattern is taken from it")
+                               .arg(id)
+                               .arg(frame));
+  } else {
+    m_statusLabel->setText(tr("tracker %1: no %2 found inside its search box, so its position is kept as a key on frame %3")
+                               .arg(id)
+                               .arg(g.mode == librecam::TrackerMode::kMarker ? tr("blob") : tr("corner"))
+                               .arg(frame));
+  }
+  showFrame(frame);
+  refreshPanels();
+  updateTimeline();
+}
+
 void MainWindow::onTrackSelected(int id) {
   m_view->setSelected(id);
+  refreshRegions();
   updateTimeline();
   m_retrackAction->setEnabled(!m_busy && id >= 0);
 }

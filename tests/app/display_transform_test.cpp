@@ -3,6 +3,8 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -103,4 +105,34 @@ TEST_CASE("display: unknown names are refused, not shown wrong", "[display]") {
   }
   CHECK_FALSE(p.render(nullptr, 1, 1, plain(p, false), out));
   CHECK_FALSE(p.render(px, 0, 1, plain(p, false), out));
+}
+
+TEST_CASE("display: a tall picture rendered in parallel bands equals its rows rendered alone",
+          "[display]") {
+  const DisplayPipeline p;
+  constexpr int kWidth = 7;
+  constexpr int kHeight = 301;  // not a multiple of any band count, so band edges fall unevenly
+  std::vector<float> image(static_cast<std::size_t>(kWidth) * kHeight * 4U);
+  for (std::size_t i = 0; i < image.size(); i += 4) {
+    const auto n = static_cast<float>(i / 4U);
+    image[i + 0] = std::fmod(n * 0.0137F, 1.0F);
+    image[i + 1] = std::fmod(n * 0.0291F, 1.0F);
+    image[i + 2] = std::fmod(n * 0.0073F, 1.0F);
+    image[i + 3] = 1.0F;
+  }
+  for (const DisplayChannel channel : {DisplayChannel::kWeights, DisplayChannel::kLuma}) {
+    DisplaySettings s = plain(p, false);
+    s.channel = channel;
+    s.exposure_stops = 0.5;
+    std::vector<unsigned char> whole;
+    REQUIRE(p.render(image.data(), kWidth, kHeight, s, whole));
+    REQUIRE(whole.size() == static_cast<std::size_t>(kWidth) * kHeight * 4U);
+    for (int y = 0; y < kHeight; ++y) {
+      std::vector<unsigned char> row;
+      REQUIRE(p.render(&image[static_cast<std::size_t>(y) * kWidth * 4U], kWidth, 1, s, row));
+      const bool same = std::equal(row.begin(), row.end(),
+                                   whole.begin() + static_cast<std::ptrdiff_t>(y) * kWidth * 4);
+      CHECK(same);
+    }
+  }
 }

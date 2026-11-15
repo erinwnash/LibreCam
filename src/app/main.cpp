@@ -30,11 +30,15 @@
 #include <memory>
 #include <vector>
 
+#include "crash_report.hpp"
 #include "main_window.hpp"
 
 // NOLINTNEXTLINE(readability-identifier-naming): Qt expects argc/argv in main()
 int main(int argc, char* argv[]) {
+  LibreCam::install_crash_report();
   QApplication app(argc, argv);
+  QCoreApplication::setOrganizationName("LibreCam");  // where the user's settings are kept
+  QCoreApplication::setApplicationName("LibreCam");
   QCommandLineParser parser;
   parser.addPositionalArgument("sequence", "Image sequence to open.");
   QCommandLineOption autoOpt("auto", "Track and solve, print the outcome and exit.");
