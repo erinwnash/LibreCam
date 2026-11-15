@@ -16,6 +16,7 @@
 #include "librecam/image_source.hpp"
 #include "librecam/lens_stage.hpp"
 #include "librecam/pipeline.hpp"
+#include "librecam/proxy.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
 #include "librecam/track/autotrack.hpp"
@@ -139,6 +140,14 @@ class Session {
   /// new ones are added after them.
   /// `cancel`, when set to true from another thread, stops it at the next frame: the result is a
   /// cancelled error (see is_cancelled) and the session is as it was.
+  /// The picture the tracker looks at: a colour mix (luma, one channel, chroma...), a saturation, a
+  /// band-pass or edge filter, even a colour space conversion. The default is plain Rec. 709 luma.
+  /// It applies to everything read from now on (track, retrack, grab, the auto-track preview); the
+  /// frames already read are dropped. A spec the maker refuses is an error and changes nothing.
+  [[nodiscard]] Status set_tracking_image(const ProxySpec& spec);
+  [[nodiscard]] const ProxySpec& tracking_image() const noexcept {
+    return proxy_spec_;
+  }
   /// Limits the next auto-track to the inside of `outline` (plate pixels, at least three points: a
   /// marquee or lasso); it holds on every frame. An empty outline, or fewer than three points,
   /// clears it. Trackers already placed are followed wherever they are.
@@ -279,6 +288,8 @@ class Session {
   std::unique_ptr<ImageSource> source_;
   std::vector<track::GrayImage> gray_;  ///< Indexed by frame; empty where not read.
   std::vector<Vec2> region_outline_;    ///< Auto-track is limited to inside this (plate pixels).
+  ProxySpec proxy_spec_;                ///< What the tracker sees; the default is plain luma.
+  std::optional<ProxyMaker> proxy_maker_;  ///< Set only when proxy_spec_ is not the default.
   struct Undo {
     int id = 0;
     std::optional<Tracker> before;  ///< Unset: the tracker did not exist.

@@ -578,6 +578,55 @@ TEST_CASE("session: the auto-track preview shows the features a run would start 
   CHECK(again.value().front().x() == large.value().front().x());
 }
 
+TEST_CASE("session: the image the tracker sees can be switched, and switched back", "[session]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const librecam::track::AutotrackSettings settings = librecam::track::autotrack_settings_for(kW, kH, 20);
+
+  const auto normal = session.preview_features(1, settings);
+  REQUIRE(normal.ok());
+  REQUIRE(!normal.value().empty());
+
+  // A band-pass of the picture shows different features than the picture does.
+  librecam::ProxySpec band;
+  band.filter = librecam::FilterKind::kBandPass;
+  band.low_sigma_px = 1.0;
+  band.high_sigma_px = 3.0;
+  REQUIRE(session.set_tracking_image(band).ok());
+  const auto filtered = session.preview_features(1, settings);
+  REQUIRE(filtered.ok());
+  bool same = filtered.value().size() == normal.value().size();
+  for (std::size_t i = 0; same && i < normal.value().size(); ++i) {
+    same = (filtered.value()[i] - normal.value()[i]).norm() < 1e-9;
+  }
+  CHECK_FALSE(same);
+
+  // One colour channel is another picture again.
+  librecam::ProxySpec red;
+  red.mix = librecam::MixKind::kRed;
+  REQUIRE(session.set_tracking_image(red).ok());
+  CHECK(session.tracking_image().mix == librecam::MixKind::kRed);
+
+  // A spec the maker refuses is an error and leaves the one in use alone.
+  librecam::ProxySpec bad;
+  bad.filter = librecam::FilterKind::kBandPass;
+  bad.low_sigma_px = 4.0;
+  bad.high_sigma_px = 1.0;  // not above the low one
+  CHECK_FALSE(session.set_tracking_image(bad).ok());
+  CHECK(session.tracking_image().mix == librecam::MixKind::kRed);
+
+  // Back to the plain picture: exactly what it showed at the start.
+  REQUIRE(session.set_tracking_image(librecam::ProxySpec{}).ok());
+  const auto back = session.preview_features(1, settings);
+  REQUIRE(back.ok());
+  REQUIRE(back.value().size() == normal.value().size());
+  for (std::size_t i = 0; i < normal.value().size(); ++i) {
+    CHECK((back.value()[i] - normal.value()[i]).norm() < 1e-9);
+  }
+}
+
 TEST_CASE("session: auto-track can be limited to a drawn region", "[session]") {
   Scratch scratch;
   write_plate(scratch.path);

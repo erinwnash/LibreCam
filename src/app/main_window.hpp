@@ -127,6 +127,9 @@ class MainWindow : public QMainWindow {
   void grabSelected();
   /// Ticks the mode menu to the selected tracker's mode.
   void syncModeActions();
+  /// What the tracker looks at: the normal picture, or the alternative picked in Tracker > Tracking
+  /// image (a channel, a band-pass, edges), flipped on and off with F.
+  void applyTrackingImage();
   /// A marquee or lasso was drawn: select the markers inside it, or limit auto-track to it.
   void onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outline, bool additive);
   /// Removes every selected tracker (a marquee or lasso selection), or the picked one.
@@ -179,6 +182,9 @@ class MainWindow : public QMainWindow {
   QComboBox* m_viewCombo = nullptr;
   QComboBox* m_channelCombo = nullptr;
   QDoubleSpinBox* m_exposure = nullptr;
+  int m_altImage = 4;           // which alternative F switches to (see applyTrackingImage)
+  bool m_altActive = false;     // the alternative is what the tracker sees now
+  QAction* m_altToggle = nullptr;
   std::set<int> m_selectedSet;  // a marquee or lasso selection (the picked track is separate)
   QAction* m_isolateAction = nullptr;
   QAction* m_modeActions[3] = {nullptr, nullptr, nullptr};  // pattern, blob, corner

@@ -138,12 +138,33 @@ Status Session::load_gray(int first, int last, const Progress& progress, double 
           image.value()->height != project_.camera.image_height) {
         return Error{"frame " + std::to_string(f) + " differs in size from the first frame"};
       }
-      gray_[static_cast<std::size_t>(f)] = to_gray(*image.value());
+      if (proxy_maker_.has_value()) {
+        track::GrayImage seen(image.value()->width, image.value()->height);
+        seen.pixels = proxy_maker_->make(*image.value()).pixels;
+        gray_[static_cast<std::size_t>(f)] = std::move(seen);
+      } else {
+        gray_[static_cast<std::size_t>(f)] = to_gray(*image.value());
+      }
     }
     if (progress) {
       progress("reading", from + (to - from) * (f - first + 1.0) / (last - first + 1.0));
     }
   }
+  return ok_status();
+}
+
+Status Session::set_tracking_image(const ProxySpec& spec) {
+  std::optional<ProxyMaker> maker;
+  if (spec.cache_key() != ProxySpec{}.cache_key()) {
+    auto made = ProxyMaker::create(spec);
+    if (!made.ok()) {
+      return made.error();
+    }
+    maker = std::move(made.value());
+  }
+  proxy_spec_ = spec;
+  proxy_maker_ = std::move(maker);
+  gray_.clear();  // what was read looked different; it is read again as needed
   return ok_status();
 }
 

@@ -165,6 +165,42 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_grabAction->setShortcut(QKeySequence(Qt::Key_G));
   connect(m_grabAction, &QAction::triggered, this, [this] { grabSelected(); });
 
+  // What the tracker looks at. F flips between the normal picture and the alternative chosen here,
+  // at any moment; Track Selected Again (Shift+T) then follows the one tracker with it.
+  trackerMenu->addSeparator();
+  auto* imageMenu = trackerMenu->addMenu(tr("Tracking &image"));
+  auto* imageGroup = new QActionGroup(this);
+  struct ImageItem {
+    const char* text;
+    int kind;
+  };
+  const ImageItem imageItems[] = {{"&Red channel only", 1},      {"&Green channel only", 2},
+                                  {"&Blue channel only", 3},     {"&Band-pass (detail without shading)", 4},
+                                  {"&Edges (gradient)", 5}};
+  for (const ImageItem& item : imageItems) {
+    QAction* a = imageMenu->addAction(tr(item.text));
+    a->setCheckable(true);
+    a->setChecked(item.kind == m_altImage);
+    imageGroup->addAction(a);
+    connect(a, &QAction::triggered, this, [this, kind = item.kind] {
+      m_altImage = kind;
+      m_altActive = true;  // choosing one switches to it
+      if (m_altToggle != nullptr) {
+        const QSignalBlocker block(m_altToggle);
+        m_altToggle->setChecked(true);
+      }
+      applyTrackingImage();
+    });
+  }
+  m_altToggle = trackerMenu->addAction(tr("Track on the alternative image  (F)"));
+  m_altToggle->setShortcut(QKeySequence(Qt::Key_F));
+  m_altToggle->setCheckable(true);
+  m_altToggle->setToolTip(tr("Flip between the normal picture and the one chosen under Tracking image."));
+  connect(m_altToggle, &QAction::toggled, this, [this](bool on) {
+    m_altActive = on;
+    applyTrackingImage();
+  });
+
   auto* view = menuBar()->addMenu(tr("&View"));
   m_undistortAction = view->addAction(tr("&Undistorted"));
   m_undistortAction->setCheckable(true);
@@ -708,6 +744,55 @@ void MainWindow::autotrackDialog() {
   m_autoDialog->show();  // not modal: scrub the plate with it open and the preview follows
   m_autoDialog->raise();
   updateAutotrackPreview();
+}
+
+void MainWindow::applyTrackingImage() {
+  if (!m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Open a sequence first"));
+    return;
+  }
+  // Sizes that are right for HD scale with the width, as the auto-track sizes do.
+  const double scale = std::max(1.0, m_session.project().camera.image_width / 1920.0);
+  librecam::ProxySpec spec;
+  QString name = tr("the normal picture (luma)");
+  if (m_altActive) {
+    switch (m_altImage) {
+      case 1:
+        spec.mix = librecam::MixKind::kRed;
+        name = tr("the red channel");
+        break;
+      case 2:
+        spec.mix = librecam::MixKind::kGreen;
+        name = tr("the green channel");
+        break;
+      case 3:
+        spec.mix = librecam::MixKind::kBlue;
+        name = tr("the blue channel");
+        break;
+      case 4:
+        spec.filter = librecam::FilterKind::kBandPass;
+        spec.low_sigma_px = 1.0 * scale;
+        spec.high_sigma_px = 4.0 * scale;
+        name = tr("a band-pass");
+        break;
+      default:
+        spec.filter = librecam::FilterKind::kEdge;
+        spec.low_sigma_px = 1.5 * scale;
+        name = tr("edges");
+        break;
+    }
+  }
+  const auto done = m_session.set_tracking_image(spec);
+  if (!done.ok()) {
+    m_statusLabel->setText(QString::fromStdString(done.error().message));
+    return;
+  }
+  m_statusLabel->setText(tr("tracking on %1: Track Selected Again (Shift+T) follows the picked tracker with it, "
+                            "Track (T) all of them")
+                             .arg(name));
+  if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
+    m_previewTimer->start();  // the preview shows what the tracker would pick on this picture
+  }
 }
 
 void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outline, bool additive) {
