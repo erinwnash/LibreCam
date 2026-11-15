@@ -6,6 +6,7 @@
 #include <QString>
 #include <QWidget>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include "session/session.hpp"
@@ -52,11 +53,31 @@ class Loupe : public QFrame {
 // tracker, click a marker to select it. With a marker selected, Alt+drag moves it in whole pixels,
 // Ctrl+Alt+drag in tenths of a pixel (finer than the mouse moves), and the numpad nudges it by a
 // pixel, or by a tenth with Ctrl. The edit is only committed on release.
+// What a click or drag on the plate does. Nothing adds a tracker except the Add tool.
+enum class PlateTool {
+  kSelect,         ///< Click a marker to pick it; clicking empty plate does nothing.
+  kAdd,            ///< Click empty plate to place a tracker.
+  kMarqueeSelect,  ///< Drag a rectangle: the markers inside are selected (Shift adds).
+  kLassoSelect,    ///< Draw an outline: the markers inside are selected (Shift adds).
+  kMarqueeRegion,  ///< Drag a rectangle: auto-track works inside it.
+  kLassoRegion,    ///< Draw an outline: auto-track works inside it.
+};
+
 class PlateView : public QWidget {
   Q_OBJECT
 
  public:
   explicit PlateView(QWidget* parent = nullptr);
+  void setTool(PlateTool tool);
+  [[nodiscard]] PlateTool tool() const noexcept {
+    return m_tool;
+  }
+  /// More markers than the picked one drawn as selected (a marquee or lasso selection).
+  void setSelectedSet(std::set<int> ids);
+  /// Show only the selected markers.
+  void setIsolate(bool isolate);
+  /// The region auto-track is limited to (plate pixels); empty clears it. Drawn as a dashed outline.
+  void setRegionOutline(std::vector<QPointF> outline);
   void setImage(const QImage& image);
   void setMarkers(std::vector<librecam::Marker> markers);
   void setSelected(int trackId);
@@ -120,6 +141,11 @@ class PlateView : public QWidget {
                       double searchHalfH);
   /// The zoom changed (1 is the plate fitted to the view).
   void zoomChanged(double zoom);
+  /// A marquee or lasso was drawn with `tool`: its outline in plate pixels, and whether Shift was
+  /// held (add to the selection).
+  void shapeDrawn(LibreCam::PlateTool tool, std::vector<QPointF> outline, bool additive);
+  /// Empty plate was clicked with the Select tool: clear the selection.
+  void selectionCleared();
 
  protected:
   void paintEvent(QPaintEvent* event) override;
@@ -144,6 +170,12 @@ class PlateView : public QWidget {
   [[nodiscard]] BoxHandle handleAt(const QPointF& widgetPoint, bool* onSearch) const;
 
   ViewTransform m_xf;
+  PlateTool m_tool = PlateTool::kSelect;
+  std::set<int> m_selectedSet;
+  bool m_isolate = false;
+  std::vector<QPointF> m_regionOutline;  // plate pixels
+  bool m_shaping = false;                // a marquee or lasso is being drawn
+  std::vector<QPointF> m_shape;          // widget pixels
   std::vector<QPointF> m_preview;
   bool m_follow = true;
   bool m_panning = false;

@@ -578,6 +578,51 @@ TEST_CASE("session: the auto-track preview shows the features a run would start 
   CHECK(again.value().front().x() == large.value().front().x());
 }
 
+TEST_CASE("session: auto-track can be limited to a drawn region", "[session]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::track::AutotrackSettings settings = librecam::track::autotrack_settings_for(kW, kH, 30);
+  settings.min_track_length = 3;
+  // Where every tracker the run made starts, across a fresh session each time (a second run on the
+  // same session would follow the first run's trackers as well).
+  const auto starts = [&](const std::vector<librecam::Vec2>& region) {
+    librecam::Session session;
+    REQUIRE(session.open_sequence(scratch.path).ok());
+    session.set_autotrack_region(region);
+    REQUIRE(session.track(settings, 0, nullptr).ok());
+    std::vector<double> xs;
+    for (const librecam::Tracker& t : session.project().trackers) {
+      if (!t.samples().empty()) {
+        xs.push_back(t.samples().begin()->second.position.x());
+      }
+    }
+    return xs;
+  };
+
+  const std::vector<double> everywhere = starts({});
+  REQUIRE(!everywhere.empty());
+  CHECK(std::any_of(everywhere.begin(), everywhere.end(), [](double x) { return x > 120.0; }));
+
+  // The left half of the plate, as a lasso would draw it: many points along the outline.
+  std::vector<librecam::Vec2> left_half;
+  for (double x = 0.0; x <= 100.0; x += 10.0) left_half.emplace_back(x, 0.0);
+  for (double y = 10.0; y <= 150.0; y += 10.0) left_half.emplace_back(100.0, y);
+  for (double x = 90.0; x >= 0.0; x -= 10.0) left_half.emplace_back(x, 150.0);
+  for (double y = 140.0; y >= 10.0; y -= 10.0) left_half.emplace_back(0.0, y);
+  const std::vector<double> limited = starts(left_half);
+  REQUIRE(!limited.empty());
+  for (const double x : limited) {
+    CHECK(x <= 108.0);  // inside the outline (the smoothed outline may bow a few pixels past an edge)
+  }
+
+  // Fewer than three points is no region: it clears it.
+  librecam::Session session;
+  session.set_autotrack_region(left_half);
+  CHECK(session.autotrack_region().size() == left_half.size());
+  session.set_autotrack_region({{0.0, 0.0}, {10.0, 10.0}});
+  CHECK(session.autotrack_region().empty());
+}
+
 TEST_CASE("session: removing a tracker drops its track and point, and an unknown id is an error",
           "[session]") {
   Scratch scratch;

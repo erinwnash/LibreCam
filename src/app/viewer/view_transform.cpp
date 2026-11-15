@@ -84,6 +84,27 @@ Point2 ViewTransform::to_widget(Point2 image) const noexcept {
   return {(image.x - centre_.x) * s + widget_w_ / 2.0, (image.y - centre_.y) * s + widget_h_ / 2.0};
 }
 
+bool point_in_polygon(const std::vector<Point2>& polygon, Point2 p) {
+  if (polygon.size() < 3) {
+    return false;
+  }
+  bool inside = false;
+  for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+    const Point2& a = polygon[i];
+    const Point2& b = polygon[j];
+    // A ray to the right of p crosses this edge when the edge straddles p's height and the crossing
+    // lies to the right of p.
+    if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+Rect2 rect_from_corners(Point2 a, Point2 b) {
+  return {std::min(a.x, b.x), std::min(a.y, b.y), std::abs(a.x - b.x), std::abs(a.y - b.y)};
+}
+
 BoxHandle hit_box_handle(const Rect2& box, Point2 p, double tolerance) {
   const bool in_x = p.x >= box.left - tolerance && p.x <= box.right() + tolerance;
   const bool in_y = p.y >= box.top - tolerance && p.y <= box.bottom() + tolerance;

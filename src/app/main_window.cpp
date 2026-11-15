@@ -111,7 +111,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     refreshPanels();
   });
   m_undoAction->setEnabled(false);
-  auto* del = edit->addAction(tr("&Delete tracker"), QKeySequence::Delete, this, [this] { deleteTracker(m_tracks->selectedId()); });
+  auto* del = edit->addAction(tr("&Delete tracker"), QKeySequence::Delete, this, [this] { deleteSelected(); });
   addAction(del);
 
   auto* calc = menuBar()->addMenu(tr("&Calc"));
@@ -319,6 +319,60 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
       m_previewTimer->start();  // the preview follows the playhead, a moment after it stops
     }
+  });
+  // The tools. Nothing adds a tracker but the Add tool; Select only picks.
+  {
+    auto* tools = addToolBar(tr("Tools"));
+    auto* group = new QActionGroup(this);
+    struct ToolItem {
+      const char* text;
+      QKeySequence key;
+      PlateTool tool;
+      const char* tip;
+    };
+    const ToolItem items[] = {
+        {"Select (V)", QKeySequence(Qt::Key_V), PlateTool::kSelect,
+         "Click a marker to pick it. Clicking empty plate only deselects."},
+        {"Add tracker (A)", QKeySequence(Qt::Key_A), PlateTool::kAdd, "Click the plate to place a tracker."},
+        {"Marquee select (M)", QKeySequence(Qt::Key_M), PlateTool::kMarqueeSelect,
+         "Drag a rectangle: the markers inside are selected. Shift adds to the selection."},
+        {"Lasso select (L)", QKeySequence(Qt::Key_L), PlateTool::kLassoSelect,
+         "Draw an outline: the markers inside are selected. Shift adds to the selection."},
+        {"Marquee region (Shift+M)", QKeySequence(Qt::SHIFT | Qt::Key_M), PlateTool::kMarqueeRegion,
+         "Drag a rectangle: auto-track places features only inside it."},
+        {"Lasso region (Shift+L)", QKeySequence(Qt::SHIFT | Qt::Key_L), PlateTool::kLassoRegion,
+         "Draw an outline: auto-track places features only inside it."}};
+    for (const ToolItem& item : items) {
+      QAction* a = tools->addAction(tr(item.text));
+      a->setShortcut(item.key);
+      a->setToolTip(tr(item.tip));
+      a->setCheckable(true);
+      a->setChecked(item.tool == PlateTool::kSelect);
+      group->addAction(a);
+      connect(a, &QAction::triggered, this, [this, tool = item.tool, tip = QString(tr(item.tip))] {
+        m_view->setTool(tool);
+        m_statusLabel->setText(tip);
+      });
+    }
+    tools->addSeparator();
+    m_isolateAction = tools->addAction(tr("Isolate (I)"));
+    m_isolateAction->setShortcut(QKeySequence(Qt::Key_I));
+    m_isolateAction->setToolTip(tr("Show only the selected trackers."));
+    m_isolateAction->setCheckable(true);
+    connect(m_isolateAction, &QAction::toggled, this, [this](bool on) { m_view->setIsolate(on); });
+    QAction* clearRegion = tools->addAction(tr("Clear region"));
+    clearRegion->setToolTip(tr("Let auto-track place features over the whole plate again."));
+    connect(clearRegion, &QAction::triggered, this, [this] {
+      m_session.set_autotrack_region({});
+      m_view->setRegionOutline({});
+      m_statusLabel->setText(tr("auto-track works over the whole plate"));
+    });
+  }
+  connect(m_view, &PlateView::shapeDrawn, this,
+          [this](PlateTool tool, std::vector<QPointF> outline, bool additive) { onShapeDrawn(tool, outline, additive); });
+  connect(m_view, &PlateView::selectionCleared, this, [this] {
+    m_selectedSet.clear();
+    m_view->setSelectedSet({});
   });
   connect(m_view, &PlateView::regionsChanged, this,
           [this](int id, double patternW, double patternH, double searchW, double searchH) {
@@ -654,6 +708,54 @@ void MainWindow::autotrackDialog() {
   m_autoDialog->show();  // not modal: scrub the plate with it open and the preview follows
   m_autoDialog->raise();
   updateAutotrackPreview();
+}
+
+void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outline, bool additive) {
+  if (!m_session.has_sequence() || outline.size() < 3) {
+    return;
+  }
+  if (tool == PlateTool::kMarqueeRegion || tool == PlateTool::kLassoRegion) {
+    std::vector<librecam::Vec2> region;
+    region.reserve(outline.size());
+    for (const QPointF& p : outline) {
+      region.emplace_back(p.x(), p.y());
+    }
+    m_session.set_autotrack_region(std::move(region));
+    m_view->setRegionOutline(outline);
+    m_statusLabel->setText(tr("auto-track will place features only inside this region (Clear region to undo)"));
+    return;
+  }
+  std::vector<Point2> polygon;
+  polygon.reserve(outline.size());
+  for (const QPointF& p : outline) {
+    polygon.push_back({p.x(), p.y()});
+  }
+  const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
+  std::set<int> ids = additive ? m_selectedSet : std::set<int>();
+  for (const librecam::Marker& m : m_session.markers_at(m_slider->value(), undistorted)) {
+    if (point_in_polygon(polygon, {m.x, m.y})) {
+      ids.insert(m.track_id);
+    }
+  }
+  m_selectedSet = ids;
+  m_view->setSelectedSet(ids);
+  if (ids.size() == 1) {
+    m_tracks->select(*ids.begin());
+  }
+  m_statusLabel->setText(tr("%1 trackers selected (Delete removes them, I shows only them)").arg(ids.size()));
+}
+
+void MainWindow::deleteSelected() {
+  if (m_selectedSet.empty()) {
+    deleteTracker(m_tracks->selectedId());
+    return;
+  }
+  const std::set<int> ids = m_selectedSet;
+  m_selectedSet.clear();
+  m_view->setSelectedSet({});
+  for (const int id : ids) {
+    deleteTracker(id);
+  }
 }
 
 void MainWindow::setSelectedMode(librecam::TrackerMode mode) {

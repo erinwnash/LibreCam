@@ -7,6 +7,8 @@
 // Coordinates: "image" points are continuous plate coordinates (0..width, 0..height; the centre of
 // pixel (x, y) is (x + 0.5, y + 0.5)); "widget" points are pixels of the view.
 
+#include <vector>
+
 namespace LibreCam {
 
 struct Point2 {
@@ -79,6 +81,13 @@ class ViewTransform {
   double zoom_ = 1.0;
   Point2 centre_{0.5, 0.5};
 };
+
+/// Whether `p` is inside the closed outline `polygon` (even-odd rule: a lasso that crosses itself
+/// leaves its loops out). Fewer than three points is no outline and contains nothing.
+[[nodiscard]] bool point_in_polygon(const std::vector<Point2>& polygon, Point2 p);
+
+/// The rectangle with these two opposite corners, in either order (a marquee drag).
+[[nodiscard]] Rect2 rect_from_corners(Point2 a, Point2 b);
 
 /// Which part of a box a point is on.
 enum class BoxHandle {

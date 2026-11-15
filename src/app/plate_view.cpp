@@ -3,6 +3,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPolygonF>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -199,6 +200,35 @@ void PlateView::setSelectedRegions(int trackId, double patternHalfW, double patt
   update();
 }
 
+void PlateView::setTool(PlateTool tool) {
+  m_tool = tool;
+  m_shaping = false;
+  m_shape.clear();
+  if (tool == PlateTool::kAdd) {
+    setCursor(Qt::CrossCursor);
+  } else if (tool == PlateTool::kSelect) {
+    unsetCursor();
+  } else {
+    setCursor(Qt::CrossCursor);
+  }
+  update();
+}
+
+void PlateView::setSelectedSet(std::set<int> ids) {
+  m_selectedSet = std::move(ids);
+  update();
+}
+
+void PlateView::setIsolate(bool isolate) {
+  m_isolate = isolate;
+  update();
+}
+
+void PlateView::setRegionOutline(std::vector<QPointF> outline) {
+  m_regionOutline = std::move(outline);
+  update();
+}
+
 void PlateView::setPreviewPoints(std::vector<QPointF> points) {
   m_preview = std::move(points);
   update();
@@ -306,6 +336,9 @@ int PlateView::nearestMarker(const QPointF& p) const {
   int best = -1;
   double best_distance = 12.0;  // widget pixels
   for (const librecam::Marker& m : m_markers) {
+    if (m_isolate && m.track_id != m_selected && m_selectedSet.count(m.track_id) == 0) {
+      continue;  // hidden by Isolate: it cannot be picked either
+    }
     const QPointF c(target.left() + (m.x + 0.5) * scale, target.top() + (m.y + 0.5) * scale);
     const double d = std::hypot(c.x() - p.x(), c.y() - p.y());
     if (d < best_distance) {
@@ -366,6 +399,14 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
     return;
   }
   const bool alt = (event->modifiers() & Qt::AltModifier) != 0;
+  const bool shapeTool = m_tool == PlateTool::kMarqueeSelect || m_tool == PlateTool::kLassoSelect ||
+                         m_tool == PlateTool::kMarqueeRegion || m_tool == PlateTool::kLassoRegion;
+  if (shapeTool && !alt) {
+    m_shaping = true;
+    m_shape = {p};
+    update();
+    return;
+  }
   if (alt) {
     // Alt starts an edit of the selected marker; it never creates or selects anything.
     const auto at = selectedPosition();
@@ -390,11 +431,25 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
     emit markerPicked(hit);
     return;
   }
-  const QPointF at = toImage(p);
-  emit clicked(at.x(), at.y());
+  if (m_tool == PlateTool::kAdd) {
+    const QPointF at = toImage(p);
+    emit clicked(at.x(), at.y());  // only the Add tool places a tracker
+  } else {
+    emit selectionCleared();  // a click on empty plate with Select just deselects
+  }
 }
 
 void PlateView::mouseMoveEvent(QMouseEvent* event) {
+  if (m_shaping) {
+    const QPointF q = event->position();
+    if (m_tool == PlateTool::kMarqueeSelect || m_tool == PlateTool::kMarqueeRegion) {
+      m_shape = {m_shape.front(), q};
+    } else if (m_shape.empty() || std::hypot(q.x() - m_shape.back().x(), q.y() - m_shape.back().y()) >= 3.0) {
+      m_shape.push_back(q);
+    }
+    update();
+    return;
+  }
   if (m_panning) {
     const QPointF d = event->position() - m_panLast;
     m_panLast = event->position();
@@ -482,6 +537,34 @@ void PlateView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void PlateView::mouseReleaseEvent(QMouseEvent* event) {
+  if (m_shaping && event->button() == Qt::LeftButton) {
+    m_shaping = false;
+    const bool marquee = m_tool == PlateTool::kMarqueeSelect || m_tool == PlateTool::kMarqueeRegion;
+    std::vector<QPointF> outline;
+    if (marquee && m_shape.size() == 2) {
+      const Rect2 box = rect_from_corners({m_shape[0].x(), m_shape[0].y()}, {m_shape[1].x(), m_shape[1].y()});
+      if (box.width >= 3.0 && box.height >= 3.0) {
+        for (const QPointF& corner : {QPointF(box.left, box.top), QPointF(box.right(), box.top),
+                                      QPointF(box.right(), box.bottom()), QPointF(box.left, box.bottom())}) {
+          outline.push_back(toImage(corner));
+        }
+      }
+    } else if (!marquee) {
+      for (const QPointF& p : m_shape) {
+        outline.push_back(toImage(p));
+      }
+    }
+    const bool additive = (event->modifiers() & Qt::ShiftModifier) != 0;
+    const PlateTool tool = m_tool;
+    m_shape.clear();
+    update();
+    if (outline.size() >= 3) {
+      emit shapeDrawn(tool, outline, additive);
+    } else if (tool == PlateTool::kMarqueeSelect || tool == PlateTool::kLassoSelect) {
+      emit selectionCleared();  // a click, not a drag
+    }
+    return;
+  }
   if (m_panning && (event->button() == Qt::MiddleButton || event->button() == Qt::LeftButton)) {
     m_panning = false;
     if (m_spaceDown) {
@@ -648,11 +731,18 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawLine(QPointF(c.x(), c.y() - 2.5), QPointF(c.x(), c.y() + 2.5));
   }
   for (const librecam::Marker& m : m_markers) {
+    if (m_isolate && m.track_id != m_selected && m_selectedSet.count(m.track_id) == 0) {
+      continue;  // Isolate shows only the selected markers
+    }
     QPointF at(m.x, m.y);
     if (m_dragging && m.track_id == m_selected) {
       at = m_dragNow;
     }
     const QPointF c(target.left() + (at.x() + 0.5) * scale, target.top() + (at.y() + 0.5) * scale);
+    if (m_selectedSet.count(m.track_id) != 0 && m.track_id != m_selected) {
+      painter.setPen(QPen(QColor(255, 200, 60), 2.0));  // part of a marquee or lasso selection
+      painter.drawEllipse(c, 9.0, 9.0);
+    }
     if (m.track_id == m_selected) {
       painter.setPen(QPen(QColor(255, 80, 80), 2.0));
       painter.drawEllipse(c, 9.0, 9.0);
@@ -693,6 +783,31 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
                                QPointF(r.right(), r.center().y())};
     for (const QPointF& h : handles) {
       painter.drawRect(QRectF(h.x() - 3.0, h.y() - 3.0, 6.0, 6.0));
+    }
+  }
+
+  // The region auto-track is limited to: a dashed outline in plate coordinates.
+  if (m_regionOutline.size() >= 3) {
+    QPolygonF outline;
+    for (const QPointF& p : m_regionOutline) {
+      outline << QPointF(target.left() + (p.x() + 0.5) * scale, target.top() + (p.y() + 0.5) * scale);
+    }
+    painter.setPen(QPen(QColor(255, 150, 40), 1.5, Qt::DashLine));
+    painter.setBrush(QColor(255, 150, 40, 30));
+    painter.drawPolygon(outline);
+  }
+  // A marquee or lasso being drawn.
+  if (m_shaping && m_shape.size() >= 2) {
+    painter.setPen(QPen(QColor(255, 255, 255, 230), 1.0, Qt::DashLine));
+    painter.setBrush(QColor(255, 255, 255, 25));
+    if (m_tool == PlateTool::kMarqueeSelect || m_tool == PlateTool::kMarqueeRegion) {
+      painter.drawRect(QRectF(m_shape[0], m_shape[1]).normalized());
+    } else {
+      QPolygonF shape;
+      for (const QPointF& p : m_shape) {
+        shape << p;
+      }
+      painter.drawPolygon(shape);
     }
   }
 }

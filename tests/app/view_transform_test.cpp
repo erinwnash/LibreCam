@@ -3,6 +3,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <vector>
 
 using Catch::Approx;
 using LibreCam::BoxHandle;
@@ -106,6 +107,29 @@ TEST_CASE("view: a new plate size starts fitted", "[view]") {
   t.set_sizes(1000, 500, 1920, 1080);
   CHECK_FALSE(t.zoomed_in());
   CHECK(t.centre().x == Approx(960.0));
+}
+
+TEST_CASE("view: a lasso selects what is inside its outline", "[view]") {
+  // An L shape, so a point can be inside the bounding box and outside the outline.
+  const std::vector<Point2> lasso = {{0, 0}, {100, 0}, {100, 40}, {40, 40}, {40, 100}, {0, 100}};
+  CHECK(LibreCam::point_in_polygon(lasso, {20, 20}));
+  CHECK(LibreCam::point_in_polygon(lasso, {80, 20}));
+  CHECK(LibreCam::point_in_polygon(lasso, {20, 80}));
+  CHECK_FALSE(LibreCam::point_in_polygon(lasso, {80, 80}));   // in the notch of the L
+  CHECK_FALSE(LibreCam::point_in_polygon(lasso, {-5, 20}));
+  CHECK_FALSE(LibreCam::point_in_polygon(lasso, {120, 20}));
+  CHECK_FALSE(LibreCam::point_in_polygon(lasso, {50, 150}));
+  // Fewer than three points is not an outline: nothing is inside it.
+  CHECK_FALSE(LibreCam::point_in_polygon({}, {1, 1}));
+  CHECK_FALSE(LibreCam::point_in_polygon({{0, 0}, {10, 10}}, {5, 5}));
+  // A rectangle given by two corners in either order.
+  const Rect2 box = LibreCam::rect_from_corners({50, 10}, {20, 60});
+  CHECK(box.left == Approx(20.0));
+  CHECK(box.top == Approx(10.0));
+  CHECK(box.width == Approx(30.0));
+  CHECK(box.height == Approx(50.0));
+  CHECK(box.contains({30, 30}));
+  CHECK_FALSE(box.contains({60, 30}));
 }
 
 TEST_CASE("view: the handles of a box are its corners and edges, not its inside", "[view]") {

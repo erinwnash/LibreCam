@@ -147,6 +147,10 @@ Status Session::load_gray(int first, int last, const Progress& progress, double 
   return ok_status();
 }
 
+void Session::set_autotrack_region(std::vector<Vec2> outline) {
+  region_outline_ = outline.size() >= 3 ? std::move(outline) : std::vector<Vec2>();
+}
+
 Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, unsigned seed,
                                     const Progress& progress, const std::atomic<bool>* cancel) {
   if (!source_) {
@@ -162,6 +166,11 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   track::AutotrackOptions options;
   track::AutotrackRegion region;
   region.settings = settings;
+  if (region_outline_.size() >= 3) {
+    // The outline holds on every frame: one key, held outside it.
+    region.kind = track::RegionKind::kSplineMatte;
+    region.spline_keys[first] = region_outline_;
+  }
   options.regions.push_back(region);
   options.seed = seed;
   options.cancel = cancel;

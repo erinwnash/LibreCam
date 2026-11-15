@@ -139,6 +139,13 @@ class Session {
   /// new ones are added after them.
   /// `cancel`, when set to true from another thread, stops it at the next frame: the result is a
   /// cancelled error (see is_cancelled) and the session is as it was.
+  /// Limits the next auto-track to the inside of `outline` (plate pixels, at least three points: a
+  /// marquee or lasso); it holds on every frame. An empty outline, or fewer than three points,
+  /// clears it. Trackers already placed are followed wherever they are.
+  void set_autotrack_region(std::vector<Vec2> outline);
+  [[nodiscard]] const std::vector<Vec2>& autotrack_region() const noexcept {
+    return region_outline_;
+  }
   [[nodiscard]] Result<TrackSummary> track(const track::AutotrackSettings& settings, unsigned seed,
                                            const Progress& progress,
                                            const std::atomic<bool>* cancel = nullptr);
@@ -271,6 +278,7 @@ class Session {
 
   std::unique_ptr<ImageSource> source_;
   std::vector<track::GrayImage> gray_;  ///< Indexed by frame; empty where not read.
+  std::vector<Vec2> region_outline_;    ///< Auto-track is limited to inside this (plate pixels).
   struct Undo {
     int id = 0;
     std::optional<Tracker> before;  ///< Unset: the tracker did not exist.

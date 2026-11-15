@@ -11,6 +11,7 @@
 #include <librecam/version.hpp>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -126,6 +127,10 @@ class MainWindow : public QMainWindow {
   void grabSelected();
   /// Ticks the mode menu to the selected tracker's mode.
   void syncModeActions();
+  /// A marquee or lasso was drawn: select the markers inside it, or limit auto-track to it.
+  void onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outline, bool additive);
+  /// Removes every selected tracker (a marquee or lasso selection), or the picked one.
+  void deleteSelected();
   /// The auto-track settings from the target point count, spacing and sensitivity, for the size of
   /// the open sequence.
   void applyAutotrackSettings();
@@ -174,6 +179,8 @@ class MainWindow : public QMainWindow {
   QComboBox* m_viewCombo = nullptr;
   QComboBox* m_channelCombo = nullptr;
   QDoubleSpinBox* m_exposure = nullptr;
+  std::set<int> m_selectedSet;  // a marquee or lasso selection (the picked track is separate)
+  QAction* m_isolateAction = nullptr;
   QAction* m_modeActions[3] = {nullptr, nullptr, nullptr};  // pattern, blob, corner
   QAction* m_grabAction = nullptr;
   QAction* m_undistortAction = nullptr;
