@@ -578,6 +578,63 @@ TEST_CASE("session: the auto-track preview shows the features a run would start 
   CHECK(again.value().front().x() == large.value().front().x());
 }
 
+TEST_CASE("session: tracking can be limited to a frame range", "[session]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::track::AutotrackSettings settings = librecam::track::autotrack_settings_for(kW, kH, 20);
+  settings.min_track_length = 2;
+  const auto extent = [&](std::optional<librecam::FrameRange> range) {
+    librecam::Session session;
+    REQUIRE(session.open_sequence(scratch.path).ok());
+    session.set_track_range(range);
+    REQUIRE(session.track(settings, 0, nullptr).ok());
+    int lo = 1 << 30;
+    int hi = -(1 << 30);
+    for (const librecam::Tracker& t : session.project().trackers) {
+      if (!t.samples().empty()) {
+        lo = std::min(lo, t.samples().begin()->first);
+        hi = std::max(hi, t.samples().rbegin()->first);
+      }
+    }
+    return std::make_pair(lo, hi);
+  };
+  const auto whole = extent(std::nullopt);
+  CHECK(whole.first <= 2);
+  CHECK(whole.second >= 7);
+  const auto part = extent(librecam::FrameRange{3, 6});
+  CHECK(part.first >= 3);   // nothing starts before the range ...
+  CHECK(part.second <= 6);  // ... and nothing runs past it
+
+  librecam::Session session;
+  CHECK_FALSE(session.track_range().has_value());
+  session.set_track_range(librecam::FrameRange{5, 2});  // backwards is no range
+  CHECK_FALSE(session.track_range().has_value());
+}
+
+TEST_CASE("session: a tracker's key on a frame can be deleted, and undone", "[session][edit]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const auto added = session.add_tracker(1, 100, 75);
+  REQUIRE(added.ok());
+  const int id = added.value();
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  // Key it on frame 4 (a move there makes a key), then take the key away again.
+  REQUIRE(session.set_tracker_position(id, 4, librecam::Vec2(105.0, 76.0)).ok());
+  REQUIRE(session.tracker(id)->sample(4).has_value());
+  CHECK(session.tracker(id)->sample(4)->state == librecam::TrackerState::kUserKey);
+  REQUIRE(session.remove_tracker_key(id, 4).ok());
+  const auto after = session.tracker(id)->sample(4);
+  CHECK((!after.has_value() || after->state != librecam::TrackerState::kUserKey));
+  CHECK(session.undo_edit());
+  CHECK(session.tracker(id)->sample(4)->state == librecam::TrackerState::kUserKey);
+  // The first frame is where the tracker starts, not a key; a frame with no key says so.
+  CHECK_FALSE(session.remove_tracker_key(id, 1).ok());
+  CHECK_FALSE(session.remove_tracker_key(id, 6).ok());
+  CHECK_FALSE(session.remove_tracker_key(999, 4).ok());
+}
+
 TEST_CASE("session: the image the tracker sees can be switched, and switched back", "[session]") {
   Scratch scratch;
   write_plate(scratch.path);

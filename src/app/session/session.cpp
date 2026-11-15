@@ -77,6 +77,8 @@ Status Session::open_sequence(const std::filesystem::path& spec,
   health_.reset();
   gray_.clear();
   undo_.clear();
+  track_range_.reset();  // a work range and a region belonged to the sequence that was open
+  region_outline_.clear();
   edited_ = false;
   return ok_status();
 }
@@ -153,6 +155,26 @@ Status Session::load_gray(int first, int last, const Progress& progress, double 
   return ok_status();
 }
 
+void Session::set_track_range(std::optional<FrameRange> range) {
+  track_range_ = range.has_value() && range->first <= range->last ? range : std::nullopt;
+}
+
+Status Session::remove_tracker_key(int id, int frame) {
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  const auto here = t->sample(frame);
+  if (!here.has_value() || here->state != TrackerState::kUserKey) {
+    return Error{"frame " + std::to_string(frame) +
+                 " has no key to delete (the first and last frames are where the tracker starts "
+                 "and ends)"};
+  }
+  remember(id);
+  t->remove_key(frame);
+  return ok_status();
+}
+
 Status Session::set_tracking_image(const ProxySpec& spec) {
   std::optional<ProxyMaker> maker;
   if (spec.cache_key() != ProxySpec{}.cache_key()) {
@@ -177,16 +199,29 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   if (!source_) {
     return no_sequence();
   }
-  const int first = source_->first_frame();
-  const int last = source_->last_frame();
+  int first = source_->first_frame();
+  int last = source_->last_frame();
+  if (track_range_.has_value()) {
+    first = std::max(first, track_range_->first);
+    last = std::min(last, track_range_->last);
+    if (last < first) {
+      return Error{"the work range does not overlap the sequence"};
+    }
+  }
   if (auto read = load_gray(first, last, progress, 0.0, 0.3, cancel); !read.ok()) {
     return read.error();
   }
-  const std::vector<track::GrayImage>& frames = gray_;
+  // Only up to the end of the work range, even when later frames were read for something else.
+  const std::span<const track::GrayImage> frames =
+      std::span<const track::GrayImage>(gray_).first(static_cast<std::size_t>(last) + 1);
 
   track::AutotrackOptions options;
   track::AutotrackRegion region;
   region.settings = settings;
+  if (first > source_->first_frame()) {
+    // Frames before the work range were not read: nothing is detected there and tracks start after.
+    region.disabled.push_back(FrameRange{0, first - 1});
+  }
   if (region_outline_.size() >= 3) {
     // The outline holds on every frame: one key, held outside it.
     region.kind = track::RegionKind::kSplineMatte;

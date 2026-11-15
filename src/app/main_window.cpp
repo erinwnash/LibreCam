@@ -410,6 +410,64 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_selectedSet.clear();
     m_view->setSelectedSet({});
   });
+  // The transport: play head moves, play, and the work range tracking is limited to.
+  {
+    auto* transport = addToolBar(tr("Transport"));
+    const auto step = [this](int target) {
+      if (m_session.has_sequence()) {
+        m_slider->setValue(std::clamp(target, m_session.first_frame(), m_session.last_frame()));
+      }
+    };
+    connect(transport->addAction(tr("|<  First")), &QAction::triggered, this, [this, step] { step(m_session.first_frame()); });
+    connect(transport->addAction(tr("<  Prev")), &QAction::triggered, this, [this, step] { step(m_slider->value() - 1); });
+    m_playAction = transport->addAction(tr("Play  (Enter)"));
+    m_playAction->setCheckable(true);
+    m_playAction->setShortcuts({QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)});
+    connect(m_playAction, &QAction::triggered, this, [this] { togglePlay(); });
+    connect(transport->addAction(tr("Next  >")), &QAction::triggered, this, [this, step] { step(m_slider->value() + 1); });
+    connect(transport->addAction(tr("Last  >|")), &QAction::triggered, this, [this, step] { step(m_session.last_frame()); });
+    transport->addSeparator();
+    QAction* in = transport->addAction(tr("Set in  ["));
+    in->setShortcut(QKeySequence(Qt::Key_BracketLeft));
+    in->setToolTip(tr("Start of the work range: tracking works only between in and out."));
+    connect(in, &QAction::triggered, this, [this] {
+      m_in = m_slider->value();
+      applyWorkRange();
+    });
+    QAction* out = transport->addAction(tr("Set out  ]"));
+    out->setShortcut(QKeySequence(Qt::Key_BracketRight));
+    out->setToolTip(tr("End of the work range."));
+    connect(out, &QAction::triggered, this, [this] {
+      m_out = m_slider->value();
+      applyWorkRange();
+    });
+    connect(transport->addAction(tr("Clear range")), &QAction::triggered, this, [this] {
+      m_in = m_out = -1;
+      applyWorkRange();
+    });
+    transport->addSeparator();
+    QAction* deleteKey = transport->addAction(tr("Delete key  (Backspace)"));
+    deleteKey->setShortcut(QKeySequence(Qt::Key_Backspace));
+    deleteKey->setToolTip(tr("Remove the selected tracker's key on this frame."));
+    connect(deleteKey, &QAction::triggered, this, [this] {
+      const int id = m_tracks->selectedId();
+      if (id < 0 || m_busy || !m_session.has_sequence()) {
+        m_statusLabel->setText(tr("Select a tracker first"));
+        return;
+      }
+      const auto done = m_session.remove_tracker_key(id, m_slider->value());
+      m_statusLabel->setText(done.ok() ? tr("key removed from tracker %1 on frame %2 (Retrack to fill the gap)")
+                                             .arg(id)
+                                             .arg(m_slider->value())
+                                       : QString::fromStdString(done.error().message));
+      showFrame(m_slider->value());
+      refreshPanels();
+      updateTimeline();
+    });
+    m_playTimer = new QTimer(this);
+    m_playTimer->setInterval(1000 / 24);
+    connect(m_playTimer, &QTimer::timeout, this, [this] { playTick(); });
+  }
   connect(m_view, &PlateView::regionsChanged, this,
           [this](int id, double patternW, double patternH, double searchW, double searchH) {
             const auto done = m_session.set_tracker_regions(id, {patternW, patternH}, {searchW, searchH});
@@ -495,6 +553,14 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
   }
   m_solveAction->setEnabled(false);
   applyAutotrackSettings();  // sizes follow the image: a 4K plate is not tracked with HD windows
+  if (m_playTimer->isActive()) {
+    togglePlay();
+  }
+  m_in = m_out = -1;  // the range, region and selection belonged to the sequence that was open
+  m_timeline->setWorkRange(std::nullopt);
+  m_view->setRegionOutline({});
+  m_selectedSet.clear();
+  m_view->setSelectedSet({});
   // Float image files hold linear light; everything else is sRGB encoded.
   const std::string input = holds_linear_light(m_session.frame_path(m_session.first_frame()))
                                 ? m_display.linear_input_space()
@@ -564,6 +630,7 @@ void MainWindow::updateCacheLabel() {
                             .arg(total)
                             .arg(static_cast<double>(m_store.bytes()) / kGiB, 0, 'f', 1)
                             .arg(static_cast<double>(m_store.budget()) / kGiB, 0, 'f', 0));
+  m_timeline->setCachedFrames(m_store.held_frames());
 }
 
 void MainWindow::showFrame(int frame) {
@@ -744,6 +811,63 @@ void MainWindow::autotrackDialog() {
   m_autoDialog->show();  // not modal: scrub the plate with it open and the preview follows
   m_autoDialog->raise();
   updateAutotrackPreview();
+}
+
+void MainWindow::togglePlay() {
+  if (!m_session.has_sequence()) {
+    m_playAction->setChecked(false);
+    return;
+  }
+  if (m_playTimer->isActive()) {
+    m_playTimer->stop();
+    m_playAction->setChecked(false);
+    return;
+  }
+  m_playWait = 0;
+  m_playTimer->start();
+  m_playAction->setChecked(true);
+}
+
+void MainWindow::playTick() {
+  if (!m_session.has_sequence()) {
+    m_playTimer->stop();
+    m_playAction->setChecked(false);
+    return;
+  }
+  const int lo = m_in >= 0 ? m_in : m_session.first_frame();
+  const int hi = m_out >= 0 ? m_out : m_session.last_frame();
+  const int now = m_slider->value();
+  const int next = now + 1 > hi || now + 1 < lo ? lo : now + 1;  // loops over the work range
+  const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
+  // The cache is filling ahead of the playhead; give it a moment to deliver the next frame rather
+  // than stalling the picture on a slow synchronous decode, but not forever.
+  if (!undistorted && !m_store.has(next) && m_playWait < 48) {
+    ++m_playWait;
+    return;
+  }
+  m_playWait = 0;
+  m_slider->setValue(next);
+}
+
+void MainWindow::applyWorkRange() {
+  if (!m_session.has_sequence()) {
+    return;
+  }
+  if (m_in < 0 && m_out < 0) {
+    m_session.set_track_range(std::nullopt);
+    m_timeline->setWorkRange(std::nullopt);
+    m_statusLabel->setText(tr("work range cleared: tracking covers the whole sequence"));
+    return;
+  }
+  const int lo = m_in >= 0 ? m_in : m_session.first_frame();
+  const int hi = m_out >= 0 ? m_out : m_session.last_frame();
+  if (hi < lo) {
+    m_statusLabel->setText(tr("out is before in: move one of them"));
+    return;
+  }
+  m_session.set_track_range(librecam::FrameRange{lo, hi});
+  m_timeline->setWorkRange(std::make_pair(lo, hi));
+  m_statusLabel->setText(tr("work range %1 to %2: Track (T) works only on these frames").arg(lo).arg(hi));
 }
 
 void MainWindow::applyTrackingImage() {

@@ -4,6 +4,7 @@
 #include <QWidget>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "librecam/tracker.hpp"
@@ -28,6 +29,10 @@ class TrackTimeline : public QWidget {
   void setRange(int first, int last);
   void setCurrent(int frame);
   void setData(std::optional<TimelineData> data);
+  /// The work range (in and out frames, inclusive): drawn with the frames outside it dimmed.
+  void setWorkRange(std::optional<std::pair<int, int>> range);
+  /// Frames held in the cache, drawn as a thin band under the axis so caching is visible.
+  void setCachedFrames(std::vector<int> frames);
   [[nodiscard]] QSize sizeHint() const override;
   /// The frame under an x position of the widget (clamped to the range); for tests and clicks.
   [[nodiscard]] int frameAt(double x) const;
@@ -46,6 +51,8 @@ class TrackTimeline : public QWidget {
   int m_last = 0;
   int m_current = 0;
   std::optional<TimelineData> m_data;
+  std::optional<std::pair<int, int>> m_work;
+  std::vector<int> m_cached;
 };
 
 }  // namespace LibreCam

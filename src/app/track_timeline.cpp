@@ -58,6 +58,16 @@ void TrackTimeline::mouseMoveEvent(QMouseEvent* event) {
   }
 }
 
+void TrackTimeline::setWorkRange(std::optional<std::pair<int, int>> range) {
+  m_work = range;
+  update();
+}
+
+void TrackTimeline::setCachedFrames(std::vector<int> frames) {
+  m_cached = std::move(frames);
+  update();
+}
+
 void TrackTimeline::paintEvent(QPaintEvent* /*event*/) {
   QPainter p(this);
   p.fillRect(rect(), palette().window());
@@ -132,6 +142,29 @@ void TrackTimeline::paintEvent(QPaintEvent* /*event*/) {
     p.fillRect(QRectF(x, y + 2, 9, 9), QBrush(QColor(20, 20, 20), Qt::BDiagPattern));
     p.drawText(QRectF(x + 12, y, 60, 13), Qt::AlignVCenter | Qt::AlignLeft, tr("off"));
     p.drawText(QRect(kMargin, y, width() - 2 * kMargin, 13), Qt::AlignRight | Qt::AlignVCenter, m_data->name);
+  }
+
+  // Frames held in the cache: a thin band just above the strip.
+  p.setPen(Qt::NoPen);
+  for (const int f : m_cached) {
+    if (f >= m_first && f <= m_last) {
+      p.fillRect(QRectF(kMargin + (f - m_first) * cw, top - 3, std::max(1.0, cw), 3), QColor(80, 200, 255));
+    }
+  }
+  // The work range: what is outside it is dimmed, and its ends are bracketed.
+  if (m_work.has_value()) {
+    const int lo = std::clamp(m_work->first, m_first, m_last);
+    const int hi = std::clamp(m_work->second, m_first, m_last);
+    const double left = kMargin + (lo - m_first) * cw;
+    const double right = kMargin + (hi - m_first + 1) * cw;
+    const double strip = kMargin + (m_last - m_first + 1) * cw;
+    p.fillRect(QRectF(kMargin, top, left - kMargin, bar), QColor(0, 0, 0, 120));
+    p.fillRect(QRectF(right, top, strip - right, bar), QColor(0, 0, 0, 120));
+    p.setPen(QPen(QColor(255, 255, 255, 220), 2));
+    p.drawLine(QPointF(left, top - 2), QPointF(left, top + bar));
+    p.drawLine(QPointF(left, top - 2), QPointF(left + 6, top - 2));
+    p.drawLine(QPointF(right, top - 2), QPointF(right, top + bar));
+    p.drawLine(QPointF(right, top - 2), QPointF(right - 6, top - 2));
   }
 
   // Current frame.

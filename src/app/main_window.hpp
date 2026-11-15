@@ -127,6 +127,12 @@ class MainWindow : public QMainWindow {
   void grabSelected();
   /// Ticks the mode menu to the selected tracker's mode.
   void syncModeActions();
+  /// Play or pause. Playback waits for a frame the cache has not got ready yet, up to a moment, so
+  /// what is cached plays at full speed and the rest as fast as it can be made.
+  void togglePlay();
+  void playTick();
+  /// Sets or clears the work range (in and out frames) that tracking is limited to.
+  void applyWorkRange();
   /// What the tracker looks at: the normal picture, or the alternative picked in Tracker > Tracking
   /// image (a channel, a band-pass, edges), flipped on and off with F.
   void applyTrackingImage();
@@ -182,6 +188,11 @@ class MainWindow : public QMainWindow {
   QComboBox* m_viewCombo = nullptr;
   QComboBox* m_channelCombo = nullptr;
   QDoubleSpinBox* m_exposure = nullptr;
+  QTimer* m_playTimer = nullptr;
+  QAction* m_playAction = nullptr;
+  int m_playWait = 0;  // ticks spent waiting for the cache to deliver the next frame
+  int m_in = -1;       // work range ends; -1 is the end of the sequence
+  int m_out = -1;
   int m_altImage = 4;           // which alternative F switches to (see applyTrackingImage)
   bool m_altActive = false;     // the alternative is what the tracker sees now
   QAction* m_altToggle = nullptr;

@@ -148,6 +148,15 @@ class Session {
   [[nodiscard]] const ProxySpec& tracking_image() const noexcept {
     return proxy_spec_;
   }
+  /// Tracking works only on frames first..last (a work range); nothing, or a backwards range, means
+  /// the whole sequence. Nothing starts before it and nothing runs past it.
+  void set_track_range(std::optional<FrameRange> range);
+  [[nodiscard]] std::optional<FrameRange> track_range() const noexcept {
+    return track_range_;
+  }
+  /// Deletes the key a tracker has on `frame`. The start and end frames are not keys and a frame
+  /// without a key is an error. Undoable.
+  [[nodiscard]] Status remove_tracker_key(int id, int frame);
   /// Limits the next auto-track to the inside of `outline` (plate pixels, at least three points: a
   /// marquee or lasso); it holds on every frame. An empty outline, or fewer than three points,
   /// clears it. Trackers already placed are followed wherever they are.
@@ -288,6 +297,7 @@ class Session {
   std::unique_ptr<ImageSource> source_;
   std::vector<track::GrayImage> gray_;  ///< Indexed by frame; empty where not read.
   std::vector<Vec2> region_outline_;    ///< Auto-track is limited to inside this (plate pixels).
+  std::optional<FrameRange> track_range_;  ///< The work range for tracking.
   ProxySpec proxy_spec_;                ///< What the tracker sees; the default is plain luma.
   std::optional<ProxyMaker> proxy_maker_;  ///< Set only when proxy_spec_ is not the default.
   struct Undo {
