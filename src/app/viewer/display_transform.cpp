@@ -1,5 +1,7 @@
 #include "display_transform.hpp"
 
+#include "librecam/colour_config.hpp"
+
 #include <OpenColorIO/OpenColorIO.h>
 
 #include <algorithm>
@@ -73,7 +75,7 @@ struct DisplayPipeline::Impl {
 
 DisplayPipeline::DisplayPipeline() : impl_(std::make_unique<Impl>()) {
   try {
-    impl_->config = OCIO::Config::CreateFromBuiltinConfig("ocio://default");
+    impl_->config = librecam::colour_config();
   } catch (const OCIO::Exception&) {
     impl_->config = nullptr;
   }

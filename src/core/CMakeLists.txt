@@ -77,6 +77,7 @@ add_library(librecam_core STATIC
   metrics.cpp
   model_select.cpp
   pipeline.cpp
+  colour_config.cpp
   prior.cpp
   prior_resolve.cpp
   problem.cpp
@@ -114,7 +115,9 @@ target_include_directories(librecam_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>
 )
 target_link_libraries(librecam_core PUBLIC librecam_lens_min Eigen3::Eigen Sophus::Sophus nlohmann_json::nlohmann_json Ceres::ceres OpenImageIO::OpenImageIO)
-target_link_libraries(librecam_core PRIVATE unofficial::sqlite3::sqlite3 yaml-cpp::yaml-cpp OpenColorIO::OpenColorIO opencv_core opencv_calib3d)
+target_link_libraries(librecam_core PRIVATE unofficial::sqlite3::sqlite3 yaml-cpp::yaml-cpp opencv_core opencv_calib3d)
+# colour_config.hpp exposes OpenColorIO types, so consumers need its headers too.
+target_link_libraries(librecam_core PUBLIC OpenColorIO::OpenColorIO)
 target_include_directories(librecam_core PRIVATE ${PICOSHA2_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(librecam_core PUBLIC cxx_std_20)
 target_compile_definitions(librecam_core PRIVATE LIBRECAM_VERSION="${PROJECT_VERSION}")

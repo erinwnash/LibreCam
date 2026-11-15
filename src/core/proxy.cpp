@@ -1,5 +1,7 @@
 #include "librecam/proxy.hpp"
 
+#include "librecam/colour_config.hpp"
+
 #include <OpenColorIO/OpenColorIO.h>
 
 #include <algorithm>
@@ -275,7 +277,7 @@ Result<ProxyMaker> ProxyMaker::create(const ProxySpec& spec) {
   maker.spec_ = spec;
   if (!spec.input_space.empty()) {
     try {
-      const OCIO::ConstConfigRcPtr config = OCIO::Config::CreateFromBuiltinConfig("ocio://default");
+      const OCIO::ConstConfigRcPtr config = colour_config();
       const OCIO::ConstProcessorRcPtr processor =
           config->getProcessor(spec.input_space.c_str(), spec.working_space.c_str());
       auto transform = std::make_shared<Transform>();

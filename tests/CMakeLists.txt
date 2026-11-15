@@ -46,6 +46,7 @@ add_executable(librecam_tests
   core/model_select_test.cpp
   core/param_state_test.cpp
   core/pipeline_test.cpp
+  core/colour_config_test.cpp
   core/prior_test.cpp
   core/proxy_test.cpp
   core/rig_test.cpp
