@@ -395,7 +395,8 @@ Result<Tracker> Tracker::from_json(const json& j) {
       return fail("samples must be [frame, u, v, state]");
     }
     const std::string text = s[3].get<std::string>();
-    const auto* const state =
+    // An iterator, not a pointer: std::array's iterators are class types on MSVC.
+    const auto state =
         std::find_if(kStates.begin(), kStates.end(),
                      [&](TrackerState candidate) { return text == to_string(candidate); });
     if (state == kStates.end()) {
