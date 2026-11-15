@@ -52,31 +52,7 @@ class GaussianPriorCost final : public ceres::CostFunction {
 
 }  // namespace
 
-Status validate_prior(const Prior& prior) {
-  const Eigen::Index n = prior.value.size();
-  if (n == 0) {
-    return fail("prior needs at least one value");
-  }
-  if (prior.covariance.rows() != n || prior.covariance.cols() != n) {
-    return fail("prior covariance must be " + std::to_string(n) + " x " + std::to_string(n) +
-                " to match its value");
-  }
-  if (!prior.value.allFinite() || !prior.covariance.allFinite()) {
-    return fail("prior value and covariance must be finite");
-  }
-  if (!std::isfinite(prior.confidence) || prior.confidence <= 0.0) {
-    return fail("prior confidence must be a finite number > 0");
-  }
-  const double scale = std::max(1.0, prior.covariance.cwiseAbs().maxCoeff());
-  if ((prior.covariance - prior.covariance.transpose()).cwiseAbs().maxCoeff() > 1e-9 * scale) {
-    return fail("prior covariance must be symmetric");
-  }
-  const Eigen::LLT<Matrix> llt(0.5 * (prior.covariance + prior.covariance.transpose()));
-  if (llt.info() != Eigen::Success) {
-    return fail("prior covariance must be positive definite");
-  }
-  return ok_status();
-}
+// validate_prior is in prior_validate.cpp (librecam_lens_min).
 
 Result<Prior> combine_priors(const Prior& first, const Prior& second) {
   if (const Status status = validate_prior(first); !status.ok()) {

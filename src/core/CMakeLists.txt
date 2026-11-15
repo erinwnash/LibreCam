@@ -31,6 +31,7 @@ add_library(librecam_lens_min STATIC
   lens_warp.cpp
   stmap.cpp
   provenance.cpp
+  prior_validate.cpp
   camera_model.cpp
 )
 set_target_properties(librecam_lens_min PROPERTIES POSITION_INDEPENDENT_CODE ON)
