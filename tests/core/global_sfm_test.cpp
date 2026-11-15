@@ -2,9 +2,13 @@
 
 #include "librecam/global_sfm.hpp"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cstdio>
+#include <limits>
+#include <set>
+#include <vector>
 
 #include "support/synth_scene.hpp"
 
@@ -73,6 +77,54 @@ TEST_CASE("global_sfm: unusable input is an error", "[global_sfm][slow]") {
   empty.camera.fx = empty.camera.fy = 1000.0;
   CHECK_FALSE(solve_global(empty, GlobalSfmOptions{}).ok());
   CHECK_FALSE(solve_shot(empty, StrategyOptions{}).ok());
+}
+
+TEST_CASE("global_sfm: a first frame that connects to nothing is left out, not a crash",
+          "[global_sfm][slow]") {
+  // A slate, or a locked-off start: the first frame with observations shares no track with any
+  // other frame. The chain of frame relations used to start from it alone, found nothing to
+  // average and ran an SVD on an empty matrix.
+  Scene scene = long_shot(24);
+  int first = std::numeric_limits<int>::max();
+  for (const Track& t : scene.project.tracks) {
+    for (const Observation& o : t.observations) {
+      first = std::min(first, o.frame);
+    }
+  }
+  for (Track& t : scene.project.tracks) {
+    std::erase_if(t.observations, [&](const Observation& o) { return o.frame == first; });
+  }
+  std::erase_if(scene.project.tracks, [](const Track& t) { return t.observations.size() < 2; });
+  std::set<int> real_frames;
+  for (const Track& t : scene.project.tracks) {
+    for (const Observation& o : t.observations) {
+      real_frames.insert(o.frame);
+    }
+  }
+  for (int i = 0; i < 30; ++i) {
+    Track lone;
+    lone.id = 100000 + i;
+    lone.observations.push_back(Observation{first, Vec2(60.0 + 11.0 * (i % 10), 80.0 + 17.0 * (i / 10))});
+    scene.project.tracks.push_back(lone);
+  }
+
+  const auto solved = solve_global(scene.project, GlobalSfmOptions{});
+  if (!solved.ok()) {
+    FAIL(solved.error().message);
+  }
+  CHECK(solved.value().unregistered == std::vector<int>{first});
+  CHECK(solved.value().registered.size() == real_frames.size());
+  CHECK(solved.value().rms_px < 1.5);
+}
+
+TEST_CASE("global_sfm: nothing to average is a clear error, not a crash", "[global_sfm][slow]") {
+  // Every frame has observations but no track spans two frames: there is no pair to relate.
+  Scene scene = long_shot(12);
+  for (Track& t : scene.project.tracks) {
+    t.observations.resize(1);
+  }
+  const auto solved = solve_global(scene.project, GlobalSfmOptions{});
+  CHECK_FALSE(solved.ok());
 }
 
 // Not a pass/fail test: prints the timing and accuracy of both strategies for docs/perf. Run with

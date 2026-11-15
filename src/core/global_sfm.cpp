@@ -146,9 +146,21 @@ Result<SfmResult> solve_global(const Project& project, const GlobalSfmOptions& o
   }
   std::vector<Eigen::Matrix3d> rotation(static_cast<std::size_t>(n), Eigen::Matrix3d::Identity());
   std::vector<bool> placed(static_cast<std::size_t>(n), false);
+  // The chain of frame relations starts at the first frame, as it always has, when that frame is
+  // connected to any other. A slate, a held first frame or a start with no parallax is not: then it
+  // starts from the best connected frame instead, and the isolated frames are reported unregistered
+  // below. Starting from a frame with no neighbours would place nothing and leave nothing to average.
+  int root = 0;
+  if (adjacency[0].empty()) {
+    for (int i = 1; i < n; ++i) {
+      if (adjacency[static_cast<std::size_t>(i)].size() > adjacency[static_cast<std::size_t>(root)].size()) {
+        root = i;
+      }
+    }
+  }
   std::queue<int> queue;
-  placed[0] = true;
-  queue.push(0);
+  placed[static_cast<std::size_t>(root)] = true;
+  queue.push(root);
   while (!queue.empty()) {
     const int i = queue.front();
     queue.pop();
@@ -189,7 +201,7 @@ Result<SfmResult> solve_global(const Project& project, const GlobalSfmOptions& o
           q[static_cast<std::size_t>(e.b)].data());
     }
   }
-  problem.SetParameterBlockConstant(q[0].data());
+  problem.SetParameterBlockConstant(q[static_cast<std::size_t>(root)].data());
   ceres::Solver::Options so;
   so.linear_solver_type = ceres::DENSE_QR;
   so.logging_type = ceres::SILENT;
@@ -208,8 +220,8 @@ Result<SfmResult> solve_global(const Project& project, const GlobalSfmOptions& o
   // ---- Translation averaging: camera centres whose baselines point along the measured directions.
   std::vector<Eigen::Index> index_of(static_cast<std::size_t>(n), -1);
   Eigen::Index variables = 0;
-  for (int i = 1; i < n; ++i) {  // Frame 0 is the origin.
-    if (placed[static_cast<std::size_t>(i)]) {
+  for (int i = 0; i < n; ++i) {  // The root frame is the origin.
+    if (i != root && placed[static_cast<std::size_t>(i)]) {
       index_of[static_cast<std::size_t>(i)] = variables++;
     }
   }
@@ -218,6 +230,12 @@ Result<SfmResult> solve_global(const Project& project, const GlobalSfmOptions& o
     if (placed[static_cast<std::size_t>(e.a)] && placed[static_cast<std::size_t>(e.b)]) {
       usable.push_back(e);
     }
+  }
+  if (variables == 0 || usable.empty()) {
+    // An SVD of an empty matrix is undefined (it reads out of bounds in a release build).
+    return Error{
+        "global sfm: no frame is connected to another by enough shared tracks and parallax to "
+        "average a camera path [code: no_connected_frames]"};
   }
   Eigen::MatrixXd a =
       Eigen::MatrixXd::Zero(3 * static_cast<Eigen::Index>(usable.size()), 3 * variables);
