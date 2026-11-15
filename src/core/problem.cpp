@@ -67,14 +67,16 @@ Result<SolveProblem> build_problem(const Project& project) {
   long total = 0;
   bool first = true;
   for (const auto& [id, track] : tracks) {
-    const int len = static_cast<int>(track->observations.size());
+    int len = 0;
     for (const Observation& o : track->observations) {
       const auto cam = frame_index.find(o.frame);
       if (cam == frame_index.end()) {
-        return fail("track " + std::to_string(id) + " observes frame " + std::to_string(o.frame) +
-                    " which has no pose");
+        // A frame the solve could not place (a slate, a held or weak start) has no camera to
+        // project through: its observations take no part rather than stopping the whole problem.
+        continue;
       }
       sp.observations.push_back(ProblemObservation{cam->second, point_index.at(id), o.uv, track->weight});
+      ++len;
     }
     min_len = first ? len : std::min(min_len, len);
     max_len = first ? len : std::max(max_len, len);

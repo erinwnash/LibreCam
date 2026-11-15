@@ -2,7 +2,11 @@
 
 #include "librecam/pipeline.hpp"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <limits>
+#include <set>
 
 #include "support/synth_scene.hpp"
 
@@ -118,6 +122,41 @@ TEST_CASE("pipeline: a wrong focal guess is corrected on a shot that constrains 
   const auto solved = solve_pipeline(scene.project);
   REQUIRE(solved.ok());
   CHECK(std::abs(solved.value().project.camera.fx - spec.focal_px) / spec.focal_px < 0.03);
+}
+
+TEST_CASE("pipeline: a first frame that connects to nothing does not stop the rest being solved",
+          "[pipeline][slow]") {
+  // A slate cut or a held first frame: the tracks run through it, but what they show there does not
+  // agree with the rest of the shot (here: scattered), so no strategy can give it a pose. The frames
+  // after it must still solve, and the later stages must leave the pose-less frame out and not fail
+  // on a track that observes it.
+  Scene scene = make_scene(base_spec());
+  int first = std::numeric_limits<int>::max();
+  std::set<int> frames;
+  for (const Track& t : scene.project.tracks) {
+    for (const Observation& o : t.observations) {
+      first = std::min(first, o.frame);
+      frames.insert(o.frame);
+    }
+  }
+  for (Track& t : scene.project.tracks) {
+    for (Observation& o : t.observations) {
+      if (o.frame == first) {
+        o.uv = Vec2(60.0 + std::fmod(397.0 * t.id + 13.0, 1500.0), 50.0 + std::fmod(263.0 * t.id + 7.0, 800.0));
+      }
+    }
+  }
+  for (const SolveStrategy strategy : {SolveStrategy::kGlobal, SolveStrategy::kIncremental}) {
+    CAPTURE(to_string(strategy));
+    PipelineOptions options;
+    options.strategy.strategy = strategy;
+    const auto solved = solve_pipeline(scene.project, options);
+    if (!solved.ok()) {
+      FAIL(solved.error().message);
+    }
+    CHECK(solved.value().health.registered_frames == static_cast<int>(frames.size()) - 1);
+    CHECK(solved.value().health.rms_px < 1.5);
+  }
 }
 
 TEST_CASE("pipeline: unusable input is an error", "[pipeline][slow]") {
