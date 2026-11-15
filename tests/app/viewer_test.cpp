@@ -3,7 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <numeric>
 
-#include "/mnt/storage/proj/LibreCam/src/app/viewer/viewer_panel.hpp"
+#include "viewer/viewer_panel.hpp"
 
 using namespace LibreCam;
 
