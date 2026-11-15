@@ -581,7 +581,7 @@ std::optional<RecoveryInfo> ProjectActions::check_recovery(
   } else {
     const auto ftime = std::filesystem::last_write_time(candidate, ec);
     if (!ec) {
-      info.autosave_time = std::chrono::file_clock::to_sys(ftime);
+      info.autosave_time = std::chrono::clock_cast<std::chrono::system_clock>(ftime);
     }
     info.is_crashed = true;
   }
@@ -589,7 +589,7 @@ std::optional<RecoveryInfo> ProjectActions::check_recovery(
   if (std::filesystem::exists(path, ec)) {
     const auto proj_ftime = std::filesystem::last_write_time(path, ec);
     if (!ec) {
-      info.project_mtime = std::chrono::file_clock::to_sys(proj_ftime);
+      info.project_mtime = std::chrono::clock_cast<std::chrono::system_clock>(proj_ftime);
     }
     if (info.autosave_time <= info.project_mtime && !info.is_crashed) {
       return std::nullopt;
@@ -645,7 +645,7 @@ std::vector<RecoveryInfo> ProjectActions::find_all_recoveries() const {
     if (!info.project_path.empty() && std::filesystem::exists(info.project_path, ec)) {
       const auto proj_ftime = std::filesystem::last_write_time(info.project_path, ec);
       if (!ec) {
-        info.project_mtime = std::chrono::file_clock::to_sys(proj_ftime);
+        info.project_mtime = std::chrono::clock_cast<std::chrono::system_clock>(proj_ftime);
       }
     }
     results.push_back(std::move(info));
