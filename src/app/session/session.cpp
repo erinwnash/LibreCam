@@ -697,6 +697,34 @@ Status Session::set_tracker_mode(int id, TrackerMode mode) {
   return ok_status();
 }
 
+Result<std::vector<Vec2>> Session::preview_features(int frame,
+                                                    const track::AutotrackSettings& settings) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (!source_->has_frame(frame)) {
+    return Error{"frame " + std::to_string(frame) + " is not in the sequence"};
+  }
+  if (const Status read = load_gray(frame, frame, {}, 0.0, 1.0, nullptr); !read.ok()) {
+    return read.error();
+  }
+  const track::GrayImage& image = gray_[static_cast<std::size_t>(frame)];
+  const double margin = settings.pattern_half + 1.0;
+  std::vector<Vec2> out;
+  for (const track::Feature& f : track::detect_features(image, settings, 0)) {
+    if (static_cast<int>(out.size()) >= settings.max_active) {
+      break;
+    }
+    const Vec2& p = f.position;
+    if (p.x() < margin || p.y() < margin || p.x() > image.width - 1.0 - margin ||
+        p.y() > image.height - 1.0 - margin) {
+      continue;
+    }
+    out.push_back(p);
+  }
+  return out;
+}
+
 Result<GrabReport> Session::grab(int id, int frame) {
   if (!source_) {
     return no_sequence();

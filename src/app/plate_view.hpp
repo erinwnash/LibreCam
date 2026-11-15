@@ -90,6 +90,10 @@ class PlateView : public QWidget {
                           double searchHalfH);
   void clearRegions();
 
+  /// Where auto-track would start features on this frame (plate pixels), drawn as small orange
+  /// marks that are not trackers. Empty clears them.
+  void setPreviewPoints(std::vector<QPointF> points);
+
   /// Where a track's marker is drawn, in widget coordinates; empty when it has none on this frame.
   /// For scripted runs that send real mouse events.
   [[nodiscard]] std::optional<QPointF> widgetPositionOf(int trackId) const;
@@ -140,6 +144,7 @@ class PlateView : public QWidget {
   [[nodiscard]] BoxHandle handleAt(const QPointF& widgetPoint, bool* onSearch) const;
 
   ViewTransform m_xf;
+  std::vector<QPointF> m_preview;
   bool m_follow = true;
   bool m_panning = false;
   bool m_spaceDown = false;

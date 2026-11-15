@@ -211,6 +211,22 @@ bool region_contains(const AutotrackRegion& region, int frame, const Vec2& posit
   return false;
 }
 
+AutotrackSettings autotrack_settings_for(int image_width, int image_height, int target_points) {
+  static_cast<void>(image_height);  // the width sets the scale; the height is for callers that want it
+  AutotrackSettings s;
+  const int target = std::max(1, target_points);
+  s.max_active = target;
+  // 85 % of the target, in integers so there is no rounding to argue about; always below the target
+  // so a top-up is possible, and 0 for a target of one.
+  s.min_active = target >= 2 ? std::clamp((target * 85 + 99) / 100, 1, target - 1) : 0;
+  const double width = static_cast<double>(std::max(image_width, 1));
+  s.min_distance_px = std::max(12.0, 12.0 * width / 1920.0);
+  s.pattern_half = std::max(8.0, std::round(8.0 * width / 1920.0));
+  s.search_half = std::max(12.0, std::round(12.0 * width / 1920.0));
+  s.min_track_length = 8;
+  return s;
+}
+
 std::vector<Feature> detect_features(const GrayImage& image, const AutotrackSettings& settings,
                                      unsigned seed) {
   const int factor = std::max(1, settings.image_scale);

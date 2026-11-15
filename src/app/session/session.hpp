@@ -227,6 +227,11 @@ class Session {
   /// nearest spot or corner inside its search box, a pattern tracker keeps its position, and either
   /// way the frame becomes a key, so tracking from here starts afresh on what is there now.
   [[nodiscard]] Result<GrabReport> grab(int id, int frame);
+  /// Where auto-track would place features on `frame` with these settings: the strongest corners,
+  /// no two closer than the spacing, inside the margin tracking needs, at most `max_active` of
+  /// them. Nothing is changed; it is the preview before a run.
+  [[nodiscard]] Result<std::vector<Vec2>> preview_features(int frame,
+                                                           const track::AutotrackSettings& settings);
   /// Switch a stretch of frames of one tracker off or on for the solve, keeping its samples.
   [[nodiscard]] Status set_frames_enabled(int id, FrameRange range, bool enabled);
   [[nodiscard]] const Tracker* tracker(int id) const;

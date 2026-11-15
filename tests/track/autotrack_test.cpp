@@ -82,6 +82,47 @@ std::string dump(const AutotrackReport& report) {
 
 }  // namespace
 
+TEST_CASE("autotrack: a target point count sets the stocking and the sizes scale with the image",
+          "[track][autotrack]") {
+  using librecam::track::autotrack_settings_for;
+  using librecam::track::AutotrackSettings;
+
+  // The target is what is kept alive: topped up as soon as it falls a little short.
+  const AutotrackSettings hd = autotrack_settings_for(1920, 1080, 100);
+  CHECK(hd.max_active == 100);
+  CHECK(hd.min_active == 85);
+  CHECK(hd.min_active < hd.max_active);
+  // At 1920 wide the sizes are the ones the defaults were chosen for.
+  CHECK(hd.min_distance_px == 12.0);
+  CHECK(hd.pattern_half == 8.0);
+  CHECK(hd.search_half == 12.0);
+  CHECK(hd.image_scale == 1);
+  CHECK(hd.min_track_length == 8);
+
+  // The same shot at 4096 wide: everything measured in pixels grows with the image.
+  const AutotrackSettings k4 = autotrack_settings_for(4096, 3112, 100);
+  CHECK(k4.max_active == 100);
+  CHECK(k4.min_distance_px > hd.min_distance_px * 2.0);
+  CHECK(k4.pattern_half > hd.pattern_half * 2.0);
+  CHECK(k4.search_half > hd.search_half * 2.0);
+  CHECK(k4.min_distance_px == 12.0 * 4096.0 / 1920.0);
+
+  // A small image does not shrink the sizes below what a tracker can work with.
+  const AutotrackSettings tiny = autotrack_settings_for(320, 240, 20);
+  CHECK(tiny.min_distance_px == 12.0);
+  CHECK(tiny.pattern_half == 8.0);
+
+  // Nonsense is clamped to something usable, and a small target still leaves room to top up.
+  const AutotrackSettings few = autotrack_settings_for(1920, 1080, 3);
+  CHECK(few.max_active == 3);
+  CHECK(few.min_active >= 1);
+  CHECK(few.min_active < few.max_active);
+  const AutotrackSettings zero = autotrack_settings_for(1920, 1080, 0);
+  CHECK(zero.max_active >= 1);
+  CHECK(zero.min_active >= 0);
+  CHECK(zero.min_active <= zero.max_active);
+}
+
 TEST_CASE("autotrack: detection is thinned, ordered and deterministic", "[track][autotrack]") {
   const std::vector<GrayImage> frames = render(1);
   AutotrackRegion region = whole_frame(4, 8);

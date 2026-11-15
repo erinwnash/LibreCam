@@ -199,6 +199,11 @@ void PlateView::setSelectedRegions(int trackId, double patternHalfW, double patt
   update();
 }
 
+void PlateView::setPreviewPoints(std::vector<QPointF> points) {
+  m_preview = std::move(points);
+  update();
+}
+
 void PlateView::clearRegions() {
   m_regions.valid = false;
   m_boxDragging = false;
@@ -630,6 +635,18 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawImage(visible, m_image, source);
   }
   painter.setRenderHint(QPainter::Antialiasing);
+  // Where auto-track would start features: drawn under the real markers, in a colour they never use.
+  painter.setPen(QPen(QColor(255, 150, 40), 1.5));
+  painter.setBrush(Qt::NoBrush);
+  for (const QPointF& p : m_preview) {
+    const QPointF c(target.left() + (p.x() + 0.5) * scale, target.top() + (p.y() + 0.5) * scale);
+    if (!rect().adjusted(-8, -8, 8, 8).contains(c.toPoint())) {
+      continue;
+    }
+    painter.drawEllipse(c, 4.0, 4.0);
+    painter.drawLine(QPointF(c.x() - 2.5, c.y()), QPointF(c.x() + 2.5, c.y()));
+    painter.drawLine(QPointF(c.x(), c.y() - 2.5), QPointF(c.x(), c.y() + 2.5));
+  }
   for (const librecam::Marker& m : m_markers) {
     QPointF at(m.x, m.y);
     if (m_dragging && m.track_id == m_selected) {

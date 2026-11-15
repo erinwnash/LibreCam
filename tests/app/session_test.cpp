@@ -540,6 +540,44 @@ TEST_CASE("session: a tracker switches mode keeping its boxes, and grab re-locks
   CHECK_FALSE(session.grab(999, 1).ok());
 }
 
+TEST_CASE("session: the auto-track preview shows the features a run would start from", "[session]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  CHECK_FALSE(session.preview_features(1, {}).ok());  // no sequence yet
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK_FALSE(session.preview_features(99, {}).ok());
+
+  const librecam::track::AutotrackSettings few =
+      librecam::track::autotrack_settings_for(kW, kH, 12);
+  const auto small = session.preview_features(1, few);
+  REQUIRE(small.ok());
+  CHECK(!small.value().empty());
+  CHECK(small.value().size() <= 12);
+  const librecam::track::AutotrackSettings many =
+      librecam::track::autotrack_settings_for(kW, kH, 40);
+  const auto large = session.preview_features(1, many);
+  REQUIRE(large.ok());
+  CHECK(large.value().size() >= small.value().size());  // a bigger target never shows fewer
+  CHECK(large.value().size() <= 40);
+  for (const auto& p : large.value()) {
+    CHECK(p.x() >= many.pattern_half);
+    CHECK(p.y() >= many.pattern_half);
+    CHECK(p.x() <= kW - 1 - many.pattern_half);
+    CHECK(p.y() <= kH - 1 - many.pattern_half);
+  }
+  // No two are closer than the spacing, and asking again gives the same picture.
+  for (std::size_t i = 0; i < large.value().size(); ++i) {
+    for (std::size_t j = i + 1; j < large.value().size(); ++j) {
+      CHECK((large.value()[i] - large.value()[j]).norm() >= many.min_distance_px - 1e-9);
+    }
+  }
+  const auto again = session.preview_features(1, many);
+  REQUIRE(again.ok());
+  REQUIRE(again.value().size() == large.value().size());
+  CHECK(again.value().front().x() == large.value().front().x());
+}
+
 TEST_CASE("session: removing a tracker drops its track and point, and an unknown id is an error",
           "[session]") {
   Scratch scratch;

@@ -2,9 +2,16 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QSpinBox>
+#include <QTimer>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
@@ -61,6 +68,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   statusBar()->addPermanentWidget(m_cacheLabel);
   m_prefetch = std::make_unique<FramePrefetcher>(m_store, this);
   connect(m_prefetch.get(), &FramePrefetcher::frameReady, this, [this](int) { updateCacheLabel(); });
+  {
+    QSettings saved;
+    m_target = std::clamp(saved.value("autotrack/target", 100).toInt(), 5, 3000);
+    m_spacing = std::max(0.0, saved.value("autotrack/spacing", 0.0).toDouble());
+    m_sensitivity = std::clamp(saved.value("autotrack/sensitivity", 0.5).toDouble(), 0.0, 1.0);
+  }
+  m_previewTimer = new QTimer(this);
+  m_previewTimer->setSingleShot(true);
+  m_previewTimer->setInterval(250);
+  connect(m_previewTimer, &QTimer::timeout, this, [this] { updateAutotrackPreview(); });
   // The user's cache size, when they have set one; otherwise half of this machine's memory.
   if (const double gb = QSettings().value("cache/budgetGB", 0.0).toDouble(); gb > 0.0) {
     m_store.set_budget(static_cast<std::uint64_t>(gb * 1024.0 * 1024.0 * 1024.0), 0);
@@ -116,6 +133,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     group->addAction(a);
     connect(a, &QAction::triggered, this, [this, scale] { m_settings.image_scale = scale; });
   }
+  calc->addAction(tr("Auto-track &Settings..."), this, [this] { autotrackDialog(); });
   calc->addAction(tr("Load &Lens Profile..."), this, [this] { lensProfileDialog(); });
   for (QAction* a : {m_trackAction, m_solveAction, m_runAction, m_retrackAction}) {
     a->setEnabled(false);
@@ -296,7 +314,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       m_tracks->select(added.value());
     }
   });
-  connect(m_slider, &QSlider::valueChanged, this, [this](int f) { showFrame(f); });
+  connect(m_slider, &QSlider::valueChanged, this, [this](int f) {
+    showFrame(f);
+    if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
+      m_previewTimer->start();  // the preview follows the playhead, a moment after it stops
+    }
+  });
   connect(m_view, &PlateView::regionsChanged, this,
           [this](int id, double patternW, double patternH, double searchW, double searchH) {
             const auto done = m_session.set_tracker_regions(id, {patternW, patternH}, {searchW, searchH});
@@ -381,6 +404,7 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
     a->setEnabled(true);
   }
   m_solveAction->setEnabled(false);
+  applyAutotrackSettings();  // sizes follow the image: a 4K plate is not tracked with HD windows
   // Float image files hold linear light; everything else is sRGB encoded.
   const std::string input = holds_linear_light(m_session.frame_path(m_session.first_frame()))
                                 ? m_display.linear_input_space()
@@ -526,6 +550,110 @@ void MainWindow::syncModeActions() {
     const QSignalBlocker block(m_modeActions[i]);
     m_modeActions[i]->setChecked(t != nullptr && t->mode == modes[i]);
   }
+}
+
+void MainWindow::applyAutotrackSettings() {
+  if (!m_session.has_sequence()) {
+    return;
+  }
+  const librecam::CameraDef& camera = m_session.project().camera;
+  const int scale = m_settings.image_scale;  // the detection size menu keeps its choice
+  m_settings = librecam::track::autotrack_settings_for(camera.image_width, camera.image_height, m_target);
+  m_settings.image_scale = scale;
+  m_settings.sensitivity = m_sensitivity;
+  if (m_spacing > 0.0) {
+    m_settings.min_distance_px = m_spacing;
+  }
+}
+
+void MainWindow::updateAutotrackPreview() {
+  if (m_autoDialog == nullptr || !m_autoDialog->isVisible() || !m_previewCheck->isChecked() ||
+      !m_session.has_sequence()) {
+    m_view->setPreviewPoints({});
+    if (m_previewLabel != nullptr) {
+      m_previewLabel->clear();
+    }
+    return;
+  }
+  const int frame = m_slider->value();
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  const auto found = m_session.preview_features(frame, m_settings);
+  QApplication::restoreOverrideCursor();
+  if (!found.ok()) {
+    m_view->setPreviewPoints({});
+    m_previewLabel->setText(QString::fromStdString(found.error().message));
+    return;
+  }
+  std::vector<QPointF> points;
+  points.reserve(found.value().size());
+  for (const librecam::Vec2& p : found.value()) {
+    points.emplace_back(p.x(), p.y());
+  }
+  m_view->setPreviewPoints(std::move(points));
+  m_previewLabel->setText(tr("%1 features would start on frame %2 (target %3, at least %4 px apart)")
+                              .arg(found.value().size())
+                              .arg(frame)
+                              .arg(m_target)
+                              .arg(m_settings.min_distance_px, 0, 'f', 0));
+}
+
+void MainWindow::autotrackDialog() {
+  if (!m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Open a sequence first"));
+    return;
+  }
+  if (m_autoDialog == nullptr) {
+    m_autoDialog = new QDialog(this);
+    m_autoDialog->setWindowTitle(tr("Auto-track settings"));
+    auto* form = new QFormLayout(m_autoDialog);
+    auto* target = new QSpinBox(m_autoDialog);
+    target->setRange(5, 3000);
+    target->setValue(m_target);
+    target->setToolTip(tr("How many features the auto-tracker keeps alive. It adds new ones as soon as "
+                          "the count falls 15 % short."));
+    form->addRow(tr("Target points"), target);
+    auto* spacing = new QDoubleSpinBox(m_autoDialog);
+    spacing->setRange(0.0, 800.0);
+    spacing->setDecimals(0);
+    spacing->setSpecialValueText(tr("Auto (from the image size)"));
+    spacing->setSuffix(tr(" px"));
+    spacing->setValue(m_spacing);
+    spacing->setToolTip(tr("Closest two features may be: the density. Smaller packs them tighter."));
+    form->addRow(tr("Minimum spacing"), spacing);
+    auto* sensitivity = new QSlider(Qt::Horizontal, m_autoDialog);
+    sensitivity->setRange(0, 100);
+    sensitivity->setValue(static_cast<int>(m_sensitivity * 100.0));
+    sensitivity->setToolTip(tr("Low takes only the strongest corners; high takes nearly anything with texture."));
+    form->addRow(tr("Sensitivity"), sensitivity);
+    m_previewCheck = new QCheckBox(tr("Show where features will start on this frame"), m_autoDialog);
+    m_previewCheck->setChecked(true);
+    form->addRow(m_previewCheck);
+    m_previewLabel = new QLabel(m_autoDialog);
+    m_previewLabel->setWordWrap(true);
+    form->addRow(m_previewLabel);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, m_autoDialog);
+    connect(buttons, &QDialogButtonBox::rejected, m_autoDialog, &QDialog::close);
+    form->addRow(buttons);
+    const auto changed = [this, target, spacing, sensitivity] {
+      m_target = target->value();
+      m_spacing = spacing->value();
+      m_sensitivity = sensitivity->value() / 100.0;
+      QSettings saved;
+      saved.setValue("autotrack/target", m_target);
+      saved.setValue("autotrack/spacing", m_spacing);
+      saved.setValue("autotrack/sensitivity", m_sensitivity);
+      applyAutotrackSettings();
+      m_previewTimer->start();
+    };
+    connect(target, &QSpinBox::valueChanged, this, changed);
+    connect(spacing, &QDoubleSpinBox::valueChanged, this, changed);
+    connect(sensitivity, &QSlider::valueChanged, this, changed);
+    connect(m_previewCheck, &QCheckBox::toggled, this, [this] { updateAutotrackPreview(); });
+    connect(m_autoDialog, &QDialog::finished, this, [this] { m_view->setPreviewPoints({}); });
+  }
+  m_autoDialog->show();  // not modal: scrub the plate with it open and the preview follows
+  m_autoDialog->raise();
+  updateAutotrackPreview();
 }
 
 void MainWindow::setSelectedMode(librecam::TrackerMode mode) {

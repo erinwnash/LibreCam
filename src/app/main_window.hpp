@@ -24,8 +24,12 @@
 #include "viewer/display_transform.hpp"
 
 class QAction;
+class QCheckBox;
 class QComboBox;
+class QDialog;
 class QDoubleSpinBox;
+class QSpinBox;
+class QTimer;
 class QPlainTextEdit;
 class QPushButton;
 class QThread;
@@ -122,6 +126,13 @@ class MainWindow : public QMainWindow {
   void grabSelected();
   /// Ticks the mode menu to the selected tracker's mode.
   void syncModeActions();
+  /// The auto-track settings from the target point count, spacing and sensitivity, for the size of
+  /// the open sequence.
+  void applyAutotrackSettings();
+  /// The dialog for the target number of points, their spacing and sensitivity, with a live preview
+  /// of where features would be placed on the current frame.
+  void autotrackDialog();
+  void updateAutotrackPreview();
   void refreshPanels();
   void refreshHealth();
   void updateTimeline();
@@ -175,6 +186,13 @@ class MainWindow : public QMainWindow {
   QAction* m_writePlateAction = nullptr;
   QAction* m_redistortAction = nullptr;
   librecam::track::AutotrackSettings m_settings;
+  int m_target = 100;          // points to keep alive (saved)
+  double m_spacing = 0.0;      // minimum spacing in plate pixels; 0 is "from the image size" (saved)
+  double m_sensitivity = 0.5;  // 0..1 (saved)
+  QDialog* m_autoDialog = nullptr;
+  QCheckBox* m_previewCheck = nullptr;
+  QLabel* m_previewLabel = nullptr;
+  QTimer* m_previewTimer = nullptr;
   std::atomic<bool> m_cancel{false};
   bool m_busy = false;
   QThread* m_worker = nullptr;

@@ -28,6 +28,14 @@ struct AutotrackSettings {
   double search_half = 8.0;   ///< Search half size given to new trackers.
 };
 
+/// The settings for keeping about `target_points` features alive on an image of this size: the
+/// target is the most held, and features are added as soon as it falls 15 % short. Everything
+/// measured in pixels (spacing, pattern, search) is the value chosen for a 1920 wide image scaled to
+/// the image's width, so 4K plates are not tracked with HD-sized windows; it never shrinks below
+/// that HD value. The rest are the defaults.
+[[nodiscard]] AutotrackSettings autotrack_settings_for(int image_width, int image_height,
+                                                       int target_points);
+
 enum class RegionKind {
   kWholeFrame,
   kMatteSequence,  ///< Inside where the matte image of the frame is over one half.
