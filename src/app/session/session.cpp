@@ -21,6 +21,7 @@
 #include "librecam/lens_stage.hpp"
 #include "librecam/lens_warp.hpp"
 #include "librecam/track/driver.hpp"
+#include "librecam/track/modes.hpp"
 #include "librecam/tracker.hpp"
 
 namespace librecam {
@@ -678,6 +679,74 @@ Status Session::set_track_weight(int id, double weight) {
     }
   }
   return Error{"no track " + std::to_string(id)};
+}
+
+Status Session::set_tracker_mode(int id, TrackerMode mode) {
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  if (t->mode == mode) {
+    return ok_status();  // nothing changed: no undo step
+  }
+  remember(id);
+  t->mode = mode;
+  return ok_status();
+}
+
+Result<GrabReport> Session::grab(int id, int frame) {
+  if (!source_) {
+    return no_sequence();
+  }
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  const auto here = t->sample(frame);
+  if (!here.has_value()) {
+    return Error{"the tracker has no position on frame " + std::to_string(frame) +
+                 "; move to a frame it covers, or place it first"};
+  }
+  GrabReport report;
+  report.mode = t->mode;
+  report.moved_from = here->position;
+  report.position = here->position;
+  if (t->mode != TrackerMode::kPattern) {
+    if (const Status read = load_gray(frame, frame, {}, 0.0, 1.0, nullptr); !read.ok()) {
+      return read.error();
+    }
+    const track::FeatureLocation found =
+        track::locate_feature(*t, gray_[static_cast<std::size_t>(frame)], here->position);
+    if (found.found) {
+      report.position = found.position;
+      report.snapped = true;
+      report.score = found.score;
+    }
+  }
+  if (const Status placed = set_tracker_position(id, frame, report.position); !placed.ok()) {
+    return placed.error();
+  }
+  return report;
+}
+
+Status Session::set_tracker_regions(int id, const TrackerRegion& pattern, const TrackerRegion& search) {
+  if (!(pattern.half_width >= 2.0) || !(pattern.half_height >= 2.0) ||
+      !(search.half_width > pattern.half_width) || !(search.half_height > pattern.half_height)) {
+    return Error{
+        "the search box must be larger than the pattern box, and the pattern at least 2 px each way"};
+  }
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  if (t->pattern.half_width == pattern.half_width && t->pattern.half_height == pattern.half_height &&
+      t->search.half_width == search.half_width && t->search.half_height == search.half_height) {
+    return ok_status();  // nothing changed: no undo step
+  }
+  remember(id);
+  t->pattern = pattern;
+  t->search = search;
+  return ok_status();
 }
 
 Status Session::set_tracker_settings(int id, const TrackerSettings& settings) {

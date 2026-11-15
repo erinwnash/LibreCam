@@ -62,6 +62,15 @@ struct TrackRow {
   double search_half = 0.0;
 };
 
+/// What `Session::grab` did.
+struct GrabReport {
+  Vec2 position = Vec2::Zero();  ///< Where the key was placed.
+  Vec2 moved_from = Vec2::Zero();
+  bool snapped = false;  ///< A spot or corner was found and the position moved onto it.
+  double score = 0.0;    ///< How well the feature fits its mode (0 to 1), when snapped.
+  TrackerMode mode = TrackerMode::kPattern;
+};
+
 /// What a tracker's own settings can be changed to.
 struct TrackerSettings {
   std::string name;
@@ -203,6 +212,18 @@ class Session {
                                     const std::atomic<bool>* cancel = nullptr);
   [[nodiscard]] Status set_track_weight(int id, double weight);
   [[nodiscard]] Status set_tracker_settings(int id, const TrackerSettings& settings);
+  /// Sets the pattern and search boxes of a tracker to any rectangles (half sizes, pixels): the
+  /// pattern at least 2 px each way and strictly inside the search box. Undoable.
+  [[nodiscard]] Status set_tracker_regions(int id, const TrackerRegion& pattern,
+                                           const TrackerRegion& search);
+  /// Changes only how the tracker finds its feature (pattern, marker/blob, corner); its boxes, keys
+  /// and results are left as they are, so it can be switched while working and tracked on from
+  /// here. Undoable.
+  [[nodiscard]] Status set_tracker_mode(int id, TrackerMode mode);
+  /// Re-locks a tracker onto its feature on `frame`: a marker or corner tracker snaps to the
+  /// nearest spot or corner inside its search box, a pattern tracker keeps its position, and either
+  /// way the frame becomes a key, so tracking from here starts afresh on what is there now.
+  [[nodiscard]] Result<GrabReport> grab(int id, int frame);
   /// Switch a stretch of frames of one tracker off or on for the solve, keeping its samples.
   [[nodiscard]] Status set_frames_enabled(int id, FrameRange range, bool enabled);
   [[nodiscard]] const Tracker* tracker(int id) const;

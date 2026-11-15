@@ -436,6 +436,110 @@ TEST_CASE("session: a manual tracker is followed by the next track", "[session]"
   CHECK(followed);
 }
 
+TEST_CASE("session: a tracker's pattern and search boxes take any rectangle and undo", "[session][edit]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const auto added = session.add_tracker(1, 100, 75);
+  REQUIRE(added.ok());
+  const int id = added.value();
+  const librecam::TrackerRegion before_pattern = session.tracker(id)->pattern;
+  const librecam::TrackerRegion before_search = session.tracker(id)->search;
+
+  REQUIRE(session.set_tracker_regions(id, {6.0, 10.0}, {20.0, 30.0}).ok());
+  CHECK(session.tracker(id)->pattern.half_width == 6.0);
+  CHECK(session.tracker(id)->pattern.half_height == 10.0);
+  CHECK(session.tracker(id)->search.half_width == 20.0);
+  CHECK(session.tracker(id)->search.half_height == 30.0);
+
+  // A pattern that does not fit inside the search box, or is tiny, is refused and changes nothing.
+  CHECK_FALSE(session.set_tracker_regions(id, {25.0, 10.0}, {20.0, 30.0}).ok());
+  CHECK_FALSE(session.set_tracker_regions(id, {6.0, 31.0}, {20.0, 30.0}).ok());
+  CHECK_FALSE(session.set_tracker_regions(id, {1.0, 10.0}, {20.0, 30.0}).ok());
+  CHECK_FALSE(session.set_tracker_regions(999, {6.0, 10.0}, {20.0, 30.0}).ok());
+  CHECK(session.tracker(id)->pattern.half_width == 6.0);
+
+  CHECK(session.undo_edit());
+  CHECK(session.tracker(id)->pattern.half_width == before_pattern.half_width);
+  CHECK(session.tracker(id)->pattern.half_height == before_pattern.half_height);
+  CHECK(session.tracker(id)->search.half_width == before_search.half_width);
+  CHECK(session.tracker(id)->search.half_height == before_search.half_height);
+}
+
+// A few frames of one soft bright spot at a known centre on a flat grey plate.
+static void write_blob_plate(const std::filesystem::path& dir, double bx, double by) {
+  std::filesystem::create_directories(dir);
+  for (int f = 0; f < 3; ++f) {
+    std::vector<unsigned short> px(static_cast<std::size_t>(kW) * kH * 3);
+    for (int v = 0; v < kH; ++v) {
+      for (int u = 0; u < kW; ++u) {
+        const double r2 = (u - bx) * (u - bx) + (v - by) * (v - by);
+        const double g = 0.15 + 0.7 * std::exp(-r2 / (2.0 * 4.0 * 4.0));
+        const auto s = static_cast<unsigned short>(std::lround(std::clamp(g, 0.0, 1.0) * 65535.0));
+        for (int c = 0; c < 3; ++c) {
+          px[(static_cast<std::size_t>(v) * kW + u) * 3 + c] = s;
+        }
+      }
+    }
+    char name[64];
+    std::snprintf(name, sizeof(name), "blob.%04d.png", f + 1);
+    auto out = OIIO::ImageOutput::create((dir / name).string());
+    OIIO::ImageSpec spec(kW, kH, 3, OIIO::TypeDesc::UINT16);
+    REQUIRE(out->open((dir / name).string(), spec));
+    REQUIRE(out->write_image(OIIO::TypeDesc::UINT16, px.data()));
+    out->close();
+  }
+}
+
+TEST_CASE("session: a tracker switches mode keeping its boxes, and grab re-locks it onto the spot",
+          "[session][edit]") {
+  Scratch scratch;
+  constexpr double kBx = 100.3;
+  constexpr double kBy = 70.6;
+  write_blob_plate(scratch.path, kBx, kBy);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const auto added = session.add_tracker(1, 103.0, 68.0);  // a few pixels off the spot
+  REQUIRE(added.ok());
+  const int id = added.value();
+  REQUIRE(session.set_tracker_regions(id, {12.0, 10.0}, {22.0, 24.0}).ok());
+  CHECK(session.tracker(id)->mode == librecam::TrackerMode::kPattern);
+
+  // Switching mode changes the mode only, and undoes.
+  REQUIRE(session.set_tracker_mode(id, librecam::TrackerMode::kMarker).ok());
+  CHECK(session.tracker(id)->mode == librecam::TrackerMode::kMarker);
+  CHECK(session.tracker(id)->pattern.half_width == 12.0);
+  CHECK(session.tracker(id)->pattern.half_height == 10.0);
+  CHECK(session.tracker(id)->search.half_width == 22.0);
+  CHECK(session.tracker(id)->search.half_height == 24.0);
+  CHECK_FALSE(session.set_tracker_mode(999, librecam::TrackerMode::kCorner).ok());
+  CHECK(session.undo_edit());
+  CHECK(session.tracker(id)->mode == librecam::TrackerMode::kPattern);
+  REQUIRE(session.set_tracker_mode(id, librecam::TrackerMode::kMarker).ok());
+
+  // Grab: a marker tracker snaps onto the spot and the frame becomes a key there.
+  const auto grabbed = session.grab(id, 1);
+  REQUIRE(grabbed.ok());
+  CHECK(grabbed.value().snapped);
+  CHECK(grabbed.value().position.x() == Catch::Approx(kBx).margin(0.3));
+  CHECK(grabbed.value().position.y() == Catch::Approx(kBy).margin(0.3));
+  const auto key = session.tracker(id)->sample(1);
+  REQUIRE(key.has_value());
+  // Frame 1 is where the tracker starts, so the anchor keeps its start role; elsewhere it is a key.
+  CHECK((key->state == librecam::TrackerState::kStart || key->state == librecam::TrackerState::kUserKey));
+  CHECK(key->position.x() == Catch::Approx(kBx).margin(0.3));
+
+  // A pattern tracker has no per-frame detector: grab keeps the position and still places the key.
+  REQUIRE(session.set_tracker_mode(id, librecam::TrackerMode::kPattern).ok());
+  const auto kept = session.grab(id, 1);
+  REQUIRE(kept.ok());
+  CHECK_FALSE(kept.value().snapped);
+  CHECK(kept.value().position.x() == Catch::Approx(grabbed.value().position.x()).margin(1e-9));
+
+  CHECK_FALSE(session.grab(999, 1).ok());
+}
+
 TEST_CASE("session: removing a tracker drops its track and point, and an unknown id is an error",
           "[session]") {
   Scratch scratch;
