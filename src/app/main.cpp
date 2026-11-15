@@ -27,7 +27,10 @@
 #include <QTimer>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "crash_report.hpp"
@@ -43,6 +46,10 @@ int main(int argc, char* argv[]) {
   parser.addPositionalArgument("sequence", "Image sequence to open.");
   QCommandLineOption autoOpt("auto", "Track and solve, print the outcome and exit.");
   parser.addOption(autoOpt);
+  QCommandLineOption firstOpt("first", "Open only frames from this frame number on (leave a slate out).", "frame");
+  parser.addOption(firstOpt);
+  QCommandLineOption lastOpt("last", "Open only frames up to this frame number.", "frame");
+  parser.addOption(lastOpt);
   QCommandLineOption shotOpt("screenshot", "Save the window to this PNG after --auto.", "file");
   parser.addOption(shotOpt);
   QCommandLineOption lensOpt("lens-profile", "A measured lens profile to start the solve from.", "file");
@@ -75,7 +82,12 @@ int main(int argc, char* argv[]) {
   window.show();
 
   const QStringList args = parser.positionalArguments();
-  if (!args.isEmpty() && !window.openSequence(args.first())) {
+  std::optional<std::pair<int, int>> frameRange;
+  if (parser.isSet(firstOpt) || parser.isSet(lastOpt)) {
+    frameRange = std::make_pair(parser.isSet(firstOpt) ? parser.value(firstOpt).toInt() : std::numeric_limits<int>::min(),
+                                parser.isSet(lastOpt) ? parser.value(lastOpt).toInt() : std::numeric_limits<int>::max());
+  }
+  if (!args.isEmpty() && !window.openSequence(args.first(), frameRange)) {
     std::cerr << "could not open " << args.first().toStdString() << "\n";
     return parser.isSet(autoOpt) ? 1 : app.exec();
   }

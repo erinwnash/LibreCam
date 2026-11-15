@@ -305,6 +305,28 @@ ImageCacheStats ImageSource::stats() const {
   return out;
 }
 
+namespace {
+
+// The run found on disk, narrowed to the requested frame range.
+Result<std::unique_ptr<ImageSource>> finish(std::map<int, fs::path> files,
+                                            const ImageSourceOptions& options) {
+  if (options.frame_range.has_value()) {
+    const auto [first, last] = *options.frame_range;
+    if (last < first) {
+      return fail("the frame range " + std::to_string(first) + " to " + std::to_string(last) +
+                  " runs backwards");
+    }
+    std::erase_if(files, [&](const auto& entry) { return entry.first < first || entry.first > last; });
+    if (files.empty()) {
+      return fail("no frames of the sequence fall in the range " + std::to_string(first) + " to " +
+                  std::to_string(last));
+    }
+  }
+  return std::make_unique<ImageSource>(std::move(files), options);
+}
+
+}  // namespace
+
 Result<std::unique_ptr<ImageSource>> open_image_source(const fs::path& spec,
                                                        const ImageSourceOptions& options) {
   const std::string shown = utf8(spec);
@@ -340,7 +362,7 @@ Result<std::unique_ptr<ImageSource>> open_image_source(const fs::path& spec,
     if (files.empty()) {
       return fail("directory " + shown + " holds no image files");
     }
-    return std::make_unique<ImageSource>(std::move(files), options);
+    return finish(std::move(files), options);
   }
 
   const fs::path directory = spec.has_parent_path() ? spec.parent_path() : fs::path(".");
@@ -352,7 +374,7 @@ Result<std::unique_ptr<ImageSource>> open_image_source(const fs::path& spec,
     if (files.empty()) {
       return fail("no files match the sequence pattern " + shown);
     }
-    return std::make_unique<ImageSource>(std::move(files), options);
+    return finish(std::move(files), options);
   }
   if (!fs::is_regular_file(spec, ec)) {
     return fail("cannot open " + shown + ": no such file or directory");
@@ -364,7 +386,7 @@ Result<std::unique_ptr<ImageSource>> open_image_source(const fs::path& spec,
   if (files.empty()) {
     files.emplace(0, spec);
   }
-  return std::make_unique<ImageSource>(std::move(files), options);
+  return finish(std::move(files), options);
 }
 
 Status write_image(const std::filesystem::path& path, const ImageFrame& frame) {

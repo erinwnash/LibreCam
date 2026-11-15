@@ -10,6 +10,8 @@
 #include <functional>
 #include <librecam/version.hpp>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "frame_prefetcher.hpp"
@@ -45,7 +47,8 @@ class MainWindow : public QMainWindow {
   [[nodiscard]] QString title() const;
 
   /// Opens a sequence. False (and the reason in the status bar) on failure.
-  bool openSequence(const QString& spec);
+  /// `frameRange` keeps only frames first..last of the run (a slate or handles left out).
+  bool openSequence(const QString& spec, std::optional<std::pair<int, int>> frameRange = std::nullopt);
   /// Tracks, then solves. `finished` carries the outcome when both are done.
   void trackAndSolve();
   void trackOnly();

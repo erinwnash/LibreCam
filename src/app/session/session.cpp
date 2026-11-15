@@ -51,8 +51,11 @@ Error no_sequence() {
 Session::Session() = default;
 Session::~Session() = default;
 
-Status Session::open_sequence(const std::filesystem::path& spec) {
-  auto opened = open_image_source(spec);
+Status Session::open_sequence(const std::filesystem::path& spec,
+                              std::optional<std::pair<int, int>> frame_range) {
+  ImageSourceOptions options;
+  options.frame_range = frame_range;
+  auto opened = open_image_source(spec, options);
   if (!opened.ok()) {
     return opened.error();
   }

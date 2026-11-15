@@ -364,12 +364,12 @@ void MainWindow::displayChanged() {
   showFrame(m_slider->value());
 }
 
-bool MainWindow::openSequence(const QString& spec) {
+bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, int>> frameRange) {
   if (m_busy) {
     return false;
   }
   m_prefetch->stop();  // the worker reads the session; settle it before the session changes
-  const auto opened = m_session.open_sequence(spec.toStdString());
+  const auto opened = m_session.open_sequence(spec.toStdString(), frameRange);
   if (!opened.ok()) {
     m_statusLabel->setText(QString::fromStdString(opened.error().message));
     return false;

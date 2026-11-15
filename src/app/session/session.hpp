@@ -120,7 +120,10 @@ class Session {
   Session& operator=(const Session&) = delete;
 
   /// A directory, a pattern or one file of a sequence. A fresh project replaces the current one.
-  [[nodiscard]] Status open_sequence(const std::filesystem::path& spec);
+  /// `frame_range` keeps only frames first..last of the run (a slate or handles left out); nothing
+  /// keeps the whole run.
+  [[nodiscard]] Status open_sequence(const std::filesystem::path& spec,
+                                     std::optional<std::pair<int, int>> frame_range = std::nullopt);
   [[nodiscard]] bool has_sequence() const noexcept;
   [[nodiscard]] int first_frame() const;
   [[nodiscard]] int last_frame() const;

@@ -8,6 +8,7 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,10 @@ struct ImageFrame {
 
 struct ImageSourceOptions {
   std::size_t cache_frames = 16;  ///< Decoded frames kept; 0 keeps none.
+  /// Keep only the frames numbered first..last (inclusive) of the run: a slate or a handle left
+  /// out at the door. A range past the ends keeps what exists; one that keeps nothing, or runs
+  /// backwards, is an error from `open_image_source`.
+  std::optional<std::pair<int, int>> frame_range;
 };
 
 struct ImageCacheStats {

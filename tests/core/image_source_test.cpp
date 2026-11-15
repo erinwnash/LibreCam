@@ -196,6 +196,39 @@ TEST_CASE("image_source: sequences open from a pattern, a directory or a lone fi
   CHECK_FALSE(broken.value()->frame(1).ok());
 }
 
+TEST_CASE("image_source: a frame range keeps only those frames of the run", "[core][image_source]") {
+  const ScratchDir dir("range");
+  for (int frame = 1024; frame <= 1030; ++frame) {
+    write_frame(dir.path / numbered("plate.", frame, ".png"), frame, 3, OIIO::TypeDesc::UINT8);
+  }
+  ImageSourceOptions options;
+  options.frame_range = std::make_pair(1025, 1028);  // the first frame is a slate
+  for (const auto& spec : {dir.path / "plate.%04d.png", dir.path / "plate.1026.png", dir.path}) {
+    CAPTURE(spec.string());
+    const auto source = open_image_source(spec, options);
+    REQUIRE(source.ok());
+    CHECK(source.value()->first_frame() == 1025);
+    CHECK(source.value()->last_frame() == 1028);
+    CHECK(source.value()->frame_count() == 4);
+    CHECK_FALSE(source.value()->has_frame(1024));
+    CHECK_FALSE(source.value()->has_frame(1029));
+    CHECK(source.value()->has_frame(1027));
+  }
+  // A range may reach past the run: only what exists is kept.
+  options.frame_range = std::make_pair(1029, 5000);
+  const auto tail = open_image_source(dir.path / "plate.%04d.png", options);
+  REQUIRE(tail.ok());
+  CHECK(tail.value()->first_frame() == 1029);
+  CHECK(tail.value()->last_frame() == 1030);
+  // A range with nothing in it, or backwards, is an error that says so.
+  options.frame_range = std::make_pair(2000, 2010);
+  const auto none = open_image_source(dir.path / "plate.%04d.png", options);
+  REQUIRE_FALSE(none.ok());
+  CHECK_THAT(none.error().message, ContainsSubstring("2000"));
+  options.frame_range = std::make_pair(1030, 1025);
+  CHECK_FALSE(open_image_source(dir.path / "plate.%04d.png", options).ok());
+}
+
 TEST_CASE("image_source: frames carry their metadata", "[core][image_source]") {
   const ScratchDir dir("metadata");
   write_frame(dir.path / "meta.0001.exr", 1, 3, OIIO::TypeDesc::HALF, true);
