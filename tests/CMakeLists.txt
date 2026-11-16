@@ -56,6 +56,8 @@ add_executable(librecam_tests
   core/residuals_test.cpp
   core/rolling_shutter_test.cpp
   core/solve_log_test.cpp
+  batch/job_file_test.cpp
+  core/moving_tracks_test.cpp
   core/nodal_test.cpp
   core/object_group_test.cpp
   core/path_edit_test.cpp
@@ -102,7 +104,7 @@ add_executable(librecam_tests
   gpu/scheduler_test.cpp
 )
 target_include_directories(librecam_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/core)
-target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam::exporters librecam::gpu librecam_ofx_layer librecam_validate_lib Catch2::Catch2WithMain)
+target_link_libraries(librecam_tests PRIVATE librecam::core librecam::calib librecam::track librecam::batch librecam::exporters librecam::gpu librecam_ofx_layer librecam_validate_lib Catch2::Catch2WithMain)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_directories(librecam_tests PRIVATE ${CMAKE_BINARY_DIR}/vcpkg_installed/x64-linux/debug/lib)
 endif()

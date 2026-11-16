@@ -20,6 +20,18 @@
 //   --search PX            search half size (default 12)
 //   --seed N               (default 0)
 //   --focal-px F           focal length in pixels for a new project (otherwise estimated)
+//   --focal-mm F --sensor-mm W   the same from the lens (millimetres) and the sensor width (millimetres)
+//   --target N             sizes and spacing for about N points on this image size (like the desktop
+//                          app); anything typed explicitly wins over it
+//   --robust               the four switches below, each unless given explicitly
+//   --reacquire            pick a feature up again after something crosses it (no interpolation)
+//   --back-pass            follow features that began along the way back to the first frame
+//   --vet PX|auto          check each new feature against itself; switch off (weight 0) the ones whose
+//                          forward and backward results differ by more than PX (auto: 1.5 px at HD)
+//   --moving               switch off tracks that move by themselves (before a solve)
+//   --no-reacquire, --no-back-pass, --no-moving   turn one off under --robust
+//   --matte SPEC           an occluding matte sequence (white = occluder, the plate's frame numbers):
+//                          nothing starts under it and a feature behind it has no result there
 // Options of run only:
 //   --loss, --loss-scale, --max-iterations, --threads   as for solve (loss defaults to cauchy)
 //   --fix-intrinsics       hold fx, fy, cx, cy at the project values
@@ -47,6 +59,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -56,6 +69,7 @@
 #include "librecam/image_source.hpp"
 #include "librecam/lens_profile.hpp"
 #include "librecam/lens_stage.hpp"
+#include "librecam/moving_tracks.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/problem.hpp"
 #include "librecam/project.hpp"
@@ -109,6 +123,8 @@ struct TrackArgs {
   librecam::track::AutotrackSettings settings;
   unsigned seed = 0;
   double focal_px = 0.0;
+  double focal_mm = 0.0;   // known focal length in millimetres, with the sensor width below
+  double sensor_mm = 0.0;  // sensor (film back) width in millimetres
   std::string loss = "cauchy";
   double loss_scale = 2.0;
   int max_iterations = 100;
@@ -117,6 +133,19 @@ struct TrackArgs {
   bool fit_lens = true;
   std::string lens_profile_path;
   bool fix_intrinsics = false;
+  // The robust set: pick features up again after something crosses them, follow features that began
+  // late back to the start, check each new feature against itself, switch off tracks that move by
+  // themselves. --robust turns on whichever of these was not given explicitly.
+  bool robust = false;
+  std::optional<bool> reacquire;
+  std::optional<bool> back_pass;
+  std::optional<bool> moving;
+  bool vet_given = false;
+  bool vet_auto = false;  // --vet auto: 1.5 px at HD, scaled with the image width
+  double vet_px = 0.0;    // above 0: the disagreement, in pixels, that switches a feature off
+  int target = 0;         // --target N: the sizes and spacing for about N points on this image size
+  std::string matte;      // an occluding matte sequence
+  std::set<std::string> given;  // the options that were typed, to tell them from defaults
 };
 
 bool parse_args(const std::vector<std::string>& argv, bool solve, TrackArgs& a,
@@ -128,6 +157,9 @@ bool parse_args(const std::vector<std::string>& argv, bool solve, TrackArgs& a,
   a.settings.search_half = 12.0;
   for (std::size_t i = 0; i < argv.size(); ++i) {
     const std::string& arg = argv[i];
+    if (!arg.empty() && arg[0] == '-') {
+      a.given.insert(arg);
+    }
     std::string v;
     const auto value = [&]() {
       if (i + 1 >= argv.size()) {
@@ -186,8 +218,36 @@ bool parse_args(const std::vector<std::string>& argv, bool solve, TrackArgs& a,
       int seed = 0;
       ok = integer(seed);
       a.seed = static_cast<unsigned>(std::max(0, seed));
+    } else if (arg == "--robust") {
+      a.robust = true;
+    } else if (arg == "--reacquire") {
+      a.reacquire = true;
+    } else if (arg == "--no-reacquire") {
+      a.reacquire = false;
+    } else if (arg == "--back-pass") {
+      a.back_pass = true;
+    } else if (arg == "--no-back-pass") {
+      a.back_pass = false;
+    } else if (arg == "--vet") {
+      ok = value();
+      a.vet_given = true;
+      a.vet_auto = ok && v == "auto";
+      a.vet_px = ok && !a.vet_auto ? std::strtod(v.c_str(), nullptr) : 0.0;
+    } else if (arg == "--moving") {
+      a.moving = true;
+    } else if (arg == "--no-moving") {
+      a.moving = false;
+    } else if (arg == "--target") {
+      ok = integer(a.target);
+    } else if (arg == "--matte") {
+      ok = value();
+      a.matte = v;
     } else if (arg == "--focal-px") {
       ok = real(a.focal_px);
+    } else if (arg == "--focal-mm") {
+      ok = real(a.focal_mm);
+    } else if (arg == "--sensor-mm") {
+      ok = real(a.sensor_mm);
     } else if (solve && arg == "--loss") {
       ok = value();
       a.loss = v;
@@ -368,21 +428,69 @@ int run_track_command(const std::vector<std::string>& argv, bool solve) {
   } else {
     project.camera.image_width = width;
     project.camera.image_height = height;
-    // Without a focal length a moderate lens is assumed, and carried as an estimate.
-    project.camera.fx = args.focal_px > 0.0 ? args.focal_px : std::max(width, height);
+    // A known focal length (pixels, or millimetres with the sensor width) is carried as known;
+    // without one a moderate lens is assumed, and carried as an estimate.
+    double focal_px = args.focal_px;
+    if (args.focal_mm > 0.0) {
+      if (!(args.sensor_mm > 0.0)) {
+        return input_error("--focal-mm needs --sensor-mm (the sensor width in millimetres)");
+      }
+      focal_px = args.focal_mm * width / args.sensor_mm;
+      progress({{"event", "camera"}, {"focal_mm", args.focal_mm}, {"sensor_mm", args.sensor_mm}, {"focal_px", focal_px}});
+    }
+    project.camera.fx = focal_px > 0.0 ? focal_px : std::max(width, height);
     project.camera.fy = project.camera.fx;
     project.camera.cx = 0.5 * (width - 1.0);
     project.camera.cy = 0.5 * (height - 1.0);
-    project.camera.source =
-        args.focal_px > 0.0 ? librecam::ParamSource::kKnown : librecam::ParamSource::kEstimated;
+    project.camera.source = focal_px > 0.0 ? librecam::ParamSource::kKnown : librecam::ParamSource::kEstimated;
   }
 
   // --- Track. ---
+  // --target: the sizes and spacing for about N points on this image size (as the desktop app sets
+  // them); anything typed explicitly wins over it.
+  if (args.target > 0) {
+    librecam::track::AutotrackSettings s = librecam::track::autotrack_settings_for(width, height, args.target);
+    const auto typed = [&](const char* flag) { return args.given.count(flag) != 0; };
+    if (typed("--min-active")) s.min_active = args.settings.min_active;
+    if (typed("--max-active")) s.max_active = args.settings.max_active;
+    if (typed("--min-distance")) s.min_distance_px = args.settings.min_distance_px;
+    if (typed("--min-length")) s.min_track_length = args.settings.min_track_length;
+    if (typed("--sensitivity")) s.sensitivity = args.settings.sensitivity;
+    if (typed("--search-interval")) s.search_interval = args.settings.search_interval;
+    if (typed("--image-scale")) s.image_scale = args.settings.image_scale;
+    if (typed("--pattern")) s.pattern_half = args.settings.pattern_half;
+    if (typed("--search")) s.search_half = args.settings.search_half;
+    args.settings = s;
+  }
+  const bool reacquire = args.reacquire.value_or(args.robust);
+  const bool back_pass = args.back_pass.value_or(args.robust);
+  const bool moving = args.moving.value_or(args.robust);
+  double vet_px = args.vet_px;
+  if (args.vet_auto || (args.robust && !args.vet_given)) {
+    vet_px = 1.5 * std::max(1.0, width / 1920.0);
+  }
   librecam::track::AutotrackOptions options;
   librecam::track::AutotrackRegion region;
   region.settings = args.settings;
+  if (!args.matte.empty()) {
+    auto matte = librecam::track::load_exclusion_matte(args.matte, first, last);
+    if (!matte.ok()) {
+      return input_error("matte: " + matte.error().message);
+    }
+    region.exclusion = std::move(matte.value());
+    progress({{"event", "matte"}, {"path", args.matte}});
+  }
   options.regions.push_back(region);
   options.seed = args.seed;
+  options.tracking.reacquire = reacquire;
+  options.backward_pass = back_pass;
+  options.vet_px = vet_px;
+  progress({{"event", "tracking_options"},
+            {"target", args.target},
+            {"reacquire", reacquire},
+            {"back_pass", back_pass},
+            {"vet_px", vet_px},
+            {"moving", moving}});
   for (const librecam::Track& track : project.tracks) {
     options.first_id = std::max(options.first_id, track.id + 1);
   }
@@ -399,7 +507,9 @@ int run_track_command(const std::vector<std::string>& argv, bool solve) {
             {"trackers", report.trackers.size()},
             {"manual", report.manual},
             {"created", report.created},
-            {"discarded_short", report.discarded_short}});
+            {"discarded_short", report.discarded_short},
+            {"extended_back", report.extended_back},
+            {"rejected", report.rejected.size()}});
 
   // Every tracker with at least two usable frames becomes (or replaces) a plain track.
   std::set<int> tracker_ids;
@@ -418,6 +528,63 @@ int run_track_command(const std::vector<std::string>& argv, bool solve) {
   }
   std::sort(project.tracks.begin(), project.tracks.end(),
             [](const librecam::Track& a, const librecam::Track& b) { return a.id < b.id; });
+  // Features the vetting did not trust are switched off (weight 0), never removed.
+  for (const int id : report.rejected) {
+    for (librecam::Track& t : project.tracks) {
+      if (t.id == id) {
+        t.weight = 0.0;
+        project.extra["switched_off"][std::to_string(id)] = "vetting";  // so the viewer can say why
+      }
+    }
+  }
+  if (moving) {
+    librecam::MovingTrackOptions moving_options;
+    moving_options.threshold_px = 1.5 * std::max(1.0, width / 1920.0);
+    const auto found = librecam::detect_moving_tracks(project, moving_options);
+    if (found.ok()) {
+      int whole = 0;
+      int partial = 0;
+      for (const librecam::MovingTrack& m : found.value().moving) {
+        if (m.whole) {
+          for (librecam::Track& t : project.tracks) {
+            if (t.id == m.track_id) {
+              t.weight = 0.0;
+              project.extra["switched_off"][std::to_string(t.id)] = "moving";
+              ++whole;
+            }
+          }
+        } else {
+          // Only the stretch where it moves is switched off: the frames are disabled on its tracker
+          // and the track made again from what is left.
+          for (librecam::Tracker& tracker : report.trackers) {
+            if (tracker.id != m.track_id) {
+              continue;
+            }
+            for (const librecam::FrameRange& range : m.frames) {
+              tracker.disable(range);
+              tracker.force_disable(range);
+            }
+            for (librecam::Track& t : project.tracks) {
+              if (t.id == tracker.id) {
+                const double weight = t.weight;
+                t = librecam::to_track(tracker);
+                t.weight = weight;
+              }
+            }
+            project.extra["switched_off"][std::to_string(tracker.id)] = "moving";
+          }
+          ++partial;
+        }
+      }
+      progress({{"event", "moving"},
+                {"whole", whole},
+                {"partial", partial},
+                {"tested", found.value().tracks_tested},
+                {"pairs_used", found.value().pairs_used},
+                {"pairs_skipped", found.value().pairs_skipped},
+                {"note", found.value().note}});
+    }
+  }
   project.trackers = std::move(report.trackers);
   project.provenance["track"] = {{"librecam_version", std::string(librecam::version())},
                                  {"first_frame", first},

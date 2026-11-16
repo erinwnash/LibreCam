@@ -21,6 +21,7 @@
     "openfx",
     "sqlite3",
     "yaml-cpp",
+    "expat",
     {
       "name": "opencv4",
       "default-features": false,

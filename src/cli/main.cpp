@@ -3,6 +3,7 @@
 //   librecam solve <project.json> -o <solved.json> [options]
 //   librecam track <images> -o <project.json> [options]     (see track_cmd.cpp)
 //   librecam run   <images> -o <project.json> [options]     track, clean and solve
+//   librecam batch <runfile.json|runfile.xml> [options]      many plates from a run file (batch_cmd.cpp)
 //
 // Options of solve:
 //   --loss none|huber|cauchy|tukey   robust loss (default none)
@@ -31,6 +32,8 @@
 
 // track_cmd.cpp
 int run_track_command(const std::vector<std::string>& argv, bool solve);
+// batch_cmd.cpp
+int run_batch_command(const std::vector<std::string>& argv);
 
 namespace {
 
@@ -55,7 +58,8 @@ int usage(const std::string& message) {
          "         [--loss-scale PX] [--max-iterations N] [--threads N] [--fix-intrinsics]\n"
          "         [--log DIR]\n"
          "       librecam track <images> -o <project.json> [options]\n"
-         "       librecam run <images> -o <project.json> [options]\n";
+         "       librecam run <images> -o <project.json> [options]\n"
+         "       librecam batch <runfile.json|runfile.xml> [--force] [--only NAME] [--dry-run]\n";
   return kExitUsage;
 }
 
@@ -221,6 +225,9 @@ int run(int argc, char** argv) {
   if (args[0] == "track" || args[0] == "run") {
     return run_track_command(std::vector<std::string>(args.begin() + 1, args.end()),
                              args[0] == "run");
+  }
+  if (args[0] == "batch") {
+    return run_batch_command(std::vector<std::string>(args.begin() + 1, args.end()));
   }
   if (args[0] == "--version" || args[0] == "version") {
     std::cout << librecam::version() << "\n";
