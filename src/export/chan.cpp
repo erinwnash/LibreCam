@@ -38,6 +38,19 @@ constexpr int axis_index(char c) {
 
 }  // namespace
 
+Eigen::Vector3d unwrap_euler_toward(const Eigen::Vector3d& previous, const Eigen::Vector3d& angles) {
+  Eigen::Vector3d out = angles;
+  for (int axis = 0; axis < 3; ++axis) {
+    while (out[axis] - previous[axis] > 180.0) {
+      out[axis] -= 360.0;
+    }
+    while (out[axis] - previous[axis] < -180.0) {
+      out[axis] += 360.0;
+    }
+  }
+  return out;
+}
+
 Result<Eigen::Vector3d> euler_degrees(const Eigen::Matrix3d& rotation, std::string_view order) {
   if (!valid_order(order)) {
     return Error{"The rotation order must be a permutation of XYZ, such as ZXY."};
@@ -105,6 +118,8 @@ class ChanExporter final : public Exporter {
     }
     const double vfov = 2.0 * std::atan(p.camera.image_height / (2.0 * p.camera.fy)) * kDeg;
     std::string text;
+    Eigen::Vector3d previous_angles = Eigen::Vector3d::Zero();
+    bool have_previous = false;
     for (const FramePose& fp : poses.value()) {
       const Eigen::Vector3d pos = camera_io::position(fp.camera_from_world);
       auto angles =
@@ -112,9 +127,15 @@ class ChanExporter final : public Exporter {
       if (!angles.ok()) {
         return Error{angles.error().message};
       }
+      // Continuous from frame to frame: a camera never swings a whole turn between two frames.
+      Eigen::Vector3d turned = angles.value();
+      if (have_previous) {
+        turned = unwrap_euler_toward(previous_angles, turned);
+      }
+      previous_angles = turned;
+      have_previous = true;
       text += std::to_string(fp.frame);
-      for (const double v : {pos[0], pos[1], pos[2], angles.value()[0], angles.value()[1],
-                             angles.value()[2], vfov}) {
+      for (const double v : {pos[0], pos[1], pos[2], turned[0], turned[1], turned[2], vfov}) {
         text += " " + camera_io::num(v);
       }
       text += '\n';

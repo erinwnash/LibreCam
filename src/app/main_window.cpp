@@ -2091,9 +2091,18 @@ void MainWindow::updateSolveSummary() {
   const librecam::Project& project = m_session.project();
   const QString dash = QStringLiteral("-");
   const bool estimated = project.camera.source != librecam::ParamSource::kKnown;
-  const QString focal = project.camera.fx > 0.0
-                            ? tr("%1 px%2").arg(project.camera.fx, 0, 'f', 1).arg(estimated ? tr(" (est.)") : QString())
-                            : dash;
+  // The lens is said in millimetres, as on the barrel, once the sensor width is known; pixels follow.
+  const double sensor_mm = m_solvePanel->sensorWidthMm();
+  const QString focal =
+      project.camera.fx <= 0.0 ? dash
+      : sensor_mm > 0.0 && project.camera.image_width > 0
+          ? tr("%1 mm%2  (%3 px)")
+                .arg(project.camera.fx * sensor_mm / project.camera.image_width, 0, 'f', 1)
+                .arg(estimated ? tr(" est.") : QString())
+                .arg(project.camera.fx, 0, 'f', 0)
+          : tr("%1 px%2  (enter the sensor for mm)")
+                .arg(project.camera.fx, 0, 'f', 0)
+                .arg(estimated ? tr(" est.") : QString());
   if (!health.has_value()) {
     m_solvePanel->setState(SolvePanel::State::kNone, tr("Not solved yet"));
     m_solvePanel->setStats(dash, dash, focal, dash);

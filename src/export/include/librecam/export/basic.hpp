@@ -48,6 +48,10 @@ struct CameraSample {
 /// axes "a b c". The second angle is kept within +-90 degrees. Fails for an invalid order.
 [[nodiscard]] Result<Eigen::Vector3d> euler_degrees(const Eigen::Matrix3d& rotation,
                                                     std::string_view order);
+/// Moves each of `angles` (degrees) by whole turns so it lies within half a turn of `previous`: an
+/// angle that reads 359 after 1 is -1, not a 358 degree swing. The same rotation, kept continuous.
+[[nodiscard]] Eigen::Vector3d unwrap_euler_toward(const Eigen::Vector3d& previous,
+                                                  const Eigen::Vector3d& angles);
 [[nodiscard]] Result<Eigen::Matrix3d> rotation_from_euler(const Eigen::Vector3d& degrees,
                                                           std::string_view order);
 

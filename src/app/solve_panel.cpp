@@ -78,7 +78,7 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   auto* form = new QFormLayout();
   form->setContentsMargins(0, 0, 0, 0);
   m_mode = new QComboBox(this);
-  m_mode->addItems({tr("Automatic (look at the shot)"), tr("Free camera"), tr("Planar scene"),
+  m_mode->addItems({tr("Automatic (look at the shot)"), tr("Free camera (it moves: jib, dolly, handheld)"), tr("Planar scene"),
                     tr("Nodal (rotation only)")});
   m_mode->setToolTip(tr("Automatic picks from the tracks and checks the choice against them; the others force it."));
   m_focalMode = new QComboBox(this);
@@ -88,7 +88,8 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   m_known->setDecimals(1);
   m_known->setSuffix(tr(" px"));
   m_known->setSpecialValueText(tr("unknown (estimated)"));
-  m_known->setToolTip(tr("The focal length in pixels, when you know it. 0 leaves a guess to be solved."));
+  m_known->setToolTip(tr("The focal length in pixels: worked out from the lens and sensor above, or typed if you only know it "
+                         "this way. 0 leaves a guess to be solved."));
   m_focalMm = new QDoubleSpinBox(this);
   m_focalMm->setRange(0.0, 2000.0);
   m_focalMm->setDecimals(2);
@@ -146,11 +147,11 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   m_shutter->setToolTip(tr("Rolling shutter: the readout time from the top row to the bottom, in frame periods."));
   form->addRow(tr("Camera"), m_mode);
   form->addRow(tr("Focal length"), m_focalMode);
-  form->addRow(tr("Lens"), m_focalMm);
+  form->addRow(tr("Lens focal length"), m_focalMm);
   form->addRow(tr("Sensor"), m_sensorPreset);
   form->addRow(tr("Sensor x (width)"), m_sensorMm);
   form->addRow(tr("Sensor y (height)"), m_sensorHeightMm);
-  form->addRow(tr("Known focal"), m_known);
+  form->addRow(tr("Focal in pixels (derived)"), m_known);
   form->addRow(tr("Shutter"), m_shutter);
   form->addRow(m_lens);
   form->addRow(m_moving);

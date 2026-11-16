@@ -8,6 +8,7 @@
 #include "librecam/camera_model.hpp"
 #include "librecam/nodal.hpp"
 #include "librecam/problem.hpp"
+#include "librecam/path_check.hpp"
 #include "librecam/path_prior.hpp"
 #include "librecam/sfm.hpp"
 #include "librecam/solver.hpp"
@@ -54,56 +55,6 @@ std::vector<double> point_parallax(const SolveProblem& problem) {
     }
   }
   return angles;
-}
-
-// Real cameras do not jump. The step of the camera centre per frame is compared with the typical
-// step and with the size of the whole path; a step far above both is a frame the solve could not
-// place, whatever the reprojection error there says.
-struct PathCheck {
-  std::vector<int> jumps;  ///< The first frame of each jump.
-  double extent = 0.0;     ///< How far the path ranges from its middle (90th percentile).
-};
-
-PathCheck check_path(const Project& project) {
-  PathCheck out;
-  std::vector<const FramePose*> poses;
-  for (const FramePose& p : project.poses) {
-    poses.push_back(&p);
-  }
-  std::sort(poses.begin(), poses.end(),
-            [](const FramePose* a, const FramePose* b) { return a->frame < b->frame; });
-  if (poses.size() < 4) {
-    return out;
-  }
-  std::vector<Vec3> centres;
-  for (const FramePose* p : poses) {
-    centres.push_back(p->camera_from_world.inverse().translation());
-  }
-  Vec3 middle = Vec3::Zero();
-  for (int axis = 0; axis < 3; ++axis) {
-    std::vector<double> v;
-    for (const Vec3& c : centres) {
-      v.push_back(c[axis]);
-    }
-    middle[axis] = percentile(v, 0.5);
-  }
-  std::vector<double> distances;
-  for (const Vec3& c : centres) {
-    distances.push_back((c - middle).norm());
-  }
-  out.extent = percentile(distances, 0.9);
-  std::vector<double> steps;
-  for (std::size_t i = 1; i < poses.size(); ++i) {
-    const int gap = std::max(1, poses[i]->frame - poses[i - 1]->frame);
-    steps.push_back((centres[i] - centres[i - 1]).norm() / gap);
-  }
-  const double limit = std::max(6.0 * percentile(steps, 0.5), 0.06 * out.extent);
-  for (std::size_t i = 0; i < steps.size(); ++i) {
-    if (steps[i] > limit) {
-      out.jumps.push_back(poses[i]->frame);
-    }
-  }
-  return out;
 }
 
 }  // namespace
@@ -264,8 +215,65 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
       health.rms_px = filled.value().rms_px;
     }
   }
-  const PathCheck path_before = check_path(out.project);
-  const bool path_jumps = !path_before.jumps.empty();
+  // A wrong frame shows as a bump (the camera off the line its neighbours draw) or a flip (a rotation
+  // no camera makes in a frame). Such frames are taken out and placed again from the frames around
+  // them, and the whole shot is fitted again with them, so a correction reaches the frames after it
+  // too instead of leaving them to pick up from wherever they were. This repeats while it helps.
+  PathFaults faults = check_camera_path(out.project);
+  {
+    int rounds = 0;
+    std::size_t repaired = 0;
+    while (faults.any() && rounds < 3 && !stopped()) {
+      const std::set<int> bad = faults.frames();
+      Project trimmed = out.project;
+      std::erase_if(trimmed.poses, [&bad](const FramePose& p) { return bad.count(p.frame) != 0; });
+      SfmOptions again_options;
+      again_options.cancel = options.cancel;
+      auto again = extend_solve(trimmed, again_options);
+      if (!again.ok() && is_cancelled(again.error())) {
+        return again.error();
+      }
+      if (!again.ok() || again.value().added.empty() || !(again.value().rms_px > 0.0) ||
+          again.value().rms_px > std::max(1.0, 1.5 * health.rms_px) ||
+          again.value().project.poses.size() < out.project.poses.size()) {
+        break;  // the frames cannot be placed again from their neighbours: they are dealt with below
+      }
+      const PathFaults after = check_camera_path(again.value().project);
+      if (after.frames().size() >= bad.size()) {
+        break;  // placing them again did not make the path better
+      }
+      out.project = again.value().project;
+      health.rms_px = again.value().rms_px;
+      health.registered_frames = static_cast<int>(out.project.poses.size());
+      health.points = static_cast<int>(out.project.points.size());
+      repaired += bad.size() - after.frames().size();
+      faults = after;
+      ++rounds;
+    }
+    if (rounds > 0) {
+      health.notes.push_back("the camera path had " + std::to_string(repaired) +
+                             " frames off it (bumps or flips); they were placed again from their "
+                             "neighbours and the shot fitted again, in " +
+                             std::to_string(rounds) + (rounds == 1 ? " round" : " rounds"));
+    }
+    // A flip that is still there is a frame that cannot be trusted: it is taken out, not kept.
+    if (!faults.flips.empty()) {
+      const std::set<int> flipped(faults.flips.begin(), faults.flips.end());
+      std::erase_if(out.project.poses, [&flipped](const FramePose& p) { return flipped.count(p.frame) != 0; });
+      health.registered_frames = static_cast<int>(out.project.poses.size());
+      health.notes.push_back(std::to_string(flipped.size()) +
+                             " frames had a rotation no camera makes in one frame (first: " +
+                             std::to_string(*flipped.begin()) + ") and were removed");
+      health.warnings.push_back(IdentifiabilityWarning{
+          Severity::kWarning, "camera_flips_removed",
+          "Frame " + std::to_string(*flipped.begin()) + " and " + std::to_string(flipped.size() - 1) +
+              " more were solved with a rotation that jumps from their neighbours, so they were "
+              "left without a camera.",
+          "Track points on those frames, or solve them again after adding tracks."});
+      faults = check_camera_path(out.project);
+    }
+  }
+  const bool path_jumps = !faults.bumps.empty();
 
   // ---- 3. Measure the result.
   // Tracks that never triangulated take no part in the measurement; they are reported as bad (a
@@ -328,11 +336,11 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
     // where the position is not measured). Pull the path smooth, against the tracks, and keep
     // the result; the strength follows the size of the path.
     SmoothnessPrior prior;
-    prior.position_sigma = Vec3::Constant(std::max(1e-6, 0.03 * path_before.extent));
+    prior.position_sigma = Vec3::Constant(std::max(1e-6, 0.03 * faults.extent));
     add_smoothness_prior(sp, prior);
     robust.max_iterations = std::max(robust.max_iterations, 60);
-    health.notes.push_back("the camera path jumps at " + std::to_string(path_before.jumps.size()) +
-                           " frames (first: " + std::to_string(path_before.jumps.front()) +
+    health.notes.push_back("the camera path still jumps at " + std::to_string(faults.bumps.size()) +
+                           " frames (first: " + std::to_string(faults.bumps.front()) +
                            "); solved again with a smoothness prior on the path");
   }
   const auto polished = solve(sp, robust);
@@ -348,16 +356,16 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
       }
     }
     if (path_jumps) {
-      const PathCheck after = check_path(out.project);
-      health.notes.push_back(after.jumps.empty()
+      const PathFaults after = check_camera_path(out.project);
+      health.notes.push_back(after.bumps.empty()
                                  ? "the camera path is smooth now"
                                  : "the camera path still jumps at " +
-                                       std::to_string(after.jumps.size()) + " frames");
-      if (!after.jumps.empty()) {
+                                       std::to_string(after.bumps.size()) + " frames");
+      if (!after.bumps.empty()) {
         health.warnings.push_back(IdentifiabilityWarning{
             Severity::kWarning, "camera_path_jumps",
-            "The camera position jumps at frame " + std::to_string(after.jumps.front()) +
-                " (and " + std::to_string(after.jumps.size() - 1) +
+            "The camera position jumps at frame " + std::to_string(after.bumps.front()) +
+                " (and " + std::to_string(after.bumps.size() - 1) +
                 " more): there the position is not measured by the tracks, which is what a camera "
                 "that turns more than it moves does. Treat those frames as unreliable.",
             "Track points at different depths there, or solve the turning stretch as nodal."});

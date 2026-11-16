@@ -282,3 +282,17 @@ TEST_CASE("json_csv: files are written beside a report through run_export", "[js
   CHECK(out.value().report.files == std::vector<std::string>{"camera.chan"});
   fs::remove_all(dir, ec);
 }
+
+TEST_CASE("export: Euler angles stay continuous from frame to frame", "[export][euler]") {
+  using librecam::unwrap_euler_toward;
+  const Eigen::Vector3d one(1.0, 2.0, 3.0);
+  // 1 degree then a reading of 361 is the same rotation, and the camera did not swing a turn.
+  const Eigen::Vector3d next = unwrap_euler_toward(one, Eigen::Vector3d(361.0, 2.0, -357.0));
+  CHECK(next[0] == Catch::Approx(1.0));
+  CHECK(next[1] == Catch::Approx(2.0));
+  CHECK(next[2] == Catch::Approx(3.0));
+  // A real move is left alone, also across the half-turn line the other way.
+  const Eigen::Vector3d moved = unwrap_euler_toward(Eigen::Vector3d(179.0, 0.0, 0.0), Eigen::Vector3d(-179.0, 0.0, 0.0));
+  CHECK(moved[0] == Catch::Approx(181.0));
+  CHECK(unwrap_euler_toward(one, Eigen::Vector3d(10.0, 20.0, 30.0)).isApprox(Eigen::Vector3d(10.0, 20.0, 30.0)));
+}
