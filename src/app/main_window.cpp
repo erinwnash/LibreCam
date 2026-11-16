@@ -15,14 +15,21 @@
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QMetaObject>
+#include <QIcon>
+#include <QPainter>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QThread>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -40,6 +47,40 @@ bool holds_linear_light(const std::filesystem::path& file) {
   std::string ext = file.extension().string();
   std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return ext == ".exr" || ext == ".hdr";
+}
+
+// A transport button's picture: a filled triangle or bar, drawn in code so no image files ship.
+QIcon transport_icon(const QLatin1String& kind) {
+  QPixmap pm(40, 40);
+  pm.setDevicePixelRatio(2.0);
+  pm.fill(Qt::transparent);
+  QPainter p(&pm);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setPen(Qt::NoPen);
+  p.setBrush(QColor(234, 236, 239));
+  const auto triangle = [&](double x, bool right) {
+    QPolygonF t;
+    if (right) {
+      t << QPointF(x, 4) << QPointF(x + 11, 10) << QPointF(x, 16);
+    } else {
+      t << QPointF(x + 11, 4) << QPointF(x, 10) << QPointF(x + 11, 16);
+    }
+    p.drawPolygon(t);
+  };
+  if (kind == QLatin1String("play")) {
+    triangle(5.0, true);
+  } else if (kind == QLatin1String("next")) {
+    triangle(5.0, true);
+  } else if (kind == QLatin1String("prev")) {
+    triangle(5.0, false);
+  } else if (kind == QLatin1String("last")) {
+    triangle(3.0, true);
+    p.drawRect(QRectF(15.0, 4.0, 2.4, 12.0));
+  } else {  // first
+    p.drawRect(QRectF(2.6, 4.0, 2.4, 12.0));
+    triangle(6.0, false);
+  }
+  return QIcon(pm);
 }
 
 // The tracker's picture as an image to look at. A band-pass or an edge picture is centred on zero
@@ -78,10 +119,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_view = new PlateView(central);
   m_slider = new QSlider(Qt::Horizontal, central);
   m_slider->setEnabled(false);
-  m_timeline = new TrackTimeline(central);
+  m_timeline = new GroupTimeline(this);  // lives in the bottom dock, with the track groups
   layout->addWidget(m_view, 1);
   layout->addWidget(m_slider);
-  layout->addWidget(m_timeline);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(0);
   setCentralWidget(central);
 
   m_statusLabel = new QLabel(QString::fromUtf8(librecam::version().data()), this);
@@ -228,12 +270,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     a->setCheckable(true);
     a->setChecked(item.kind == m_altImage);
     imageGroup->addAction(a);
+    m_imageActions[item.kind - 1] = a;
     connect(a, &QAction::triggered, this, [this, kind = item.kind] {
       m_altImage = kind;
       m_altActive = true;  // choosing one switches to it
       if (m_altToggle != nullptr) {
         const QSignalBlocker block(m_altToggle);
         m_altToggle->setChecked(true);
+      }
+      if (m_workflow != nullptr) {
+        m_workflow->setTrackingImage(kind);
       }
       applyTrackingImage();
     });
@@ -244,6 +290,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_altToggle->setToolTip(tr("Flip between the normal picture and the one chosen under Tracking image."));
   connect(m_altToggle, &QAction::toggled, this, [this](bool on) {
     m_altActive = on;
+    if (m_workflow != nullptr) {
+      m_workflow->setTrackingImage(on ? m_altImage : 0);
+    }
     applyTrackingImage();
   });
 
@@ -278,6 +327,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                   QKeySequence(Qt::CTRL | Qt::Key_Backspace),
                                   tr("Forget everything before this frame; this frame becomes a key to track back from."),
                                   [this] { clearSelectedRange(false); });
+  pointAction(tr("&Group selected points...  (Ctrl+G)"), QKeySequence(Qt::CTRL | Qt::Key_G),
+              tr("Put the selected points in a named, coloured group shown in the tracks panel."),
+              [this] { assignGroup(0); });
   m_deleteKeyAction = pointAction(tr("&Delete the key on this frame  (Backspace)"), QKeySequence(Qt::Key_Backspace),
                                   tr("Remove the selected point's key on this frame."), [this] {
                                     const std::vector<int> ids = selection();
@@ -394,6 +446,27 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_pathsAllAction, &QAction::toggled, this, [this] { updatePaths(m_slider->value()); });
   view->addSeparator();
 
+  // The workspaces: connected views of one session, not steps of a wizard. Each brings its panels
+  // forward; any of them can be used at any time (Alt+1 to Alt+4).
+  {
+    auto* bar = addToolBar(tr("Workspaces"));
+    bar->setObjectName(QStringLiteral("workspaces"));
+    bar->setMovable(false);
+    bar->setFloatable(false);
+    auto* brand = new QLabel(tr("LibreCam"), bar);
+    brand->setProperty("role", "brand");
+    bar->addWidget(brand);
+    m_workspaceBar = new QTabBar(bar);
+    m_workspaceBar->setDrawBase(false);
+    m_workspaceBar->setExpanding(false);
+    for (const QString& name : {tr("Track"), tr("Solve"), tr("Refine"), tr("Export")}) {
+      m_workspaceBar->addTab(name);
+    }
+    bar->addWidget(m_workspaceBar);
+    connect(m_workspaceBar, &QTabBar::currentChanged, this, [this](int i) { applyWorkspace(i); });
+    addToolBarBreak();
+  }
+
   // Colour management: what the pixels are encoded as, the display, the view, exposure, channel.
   auto* toolbar = addToolBar(tr("Display"));
   toolbar->setObjectName(QStringLiteral("display"));
@@ -432,20 +505,50 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_channelCombo, &QComboBox::activated, this, [this] { displayChanged(); });
   connect(m_exposure, &QDoubleSpinBox::valueChanged, this, [this] { displayChanged(); });
 
+  // The panels. Tracks, Solve and Export share one column as tabs (the workspace brings the right one
+  // forward, and picking a track brings the Tracks tab: the panel follows the selection); the 3D view
+  // sits under them and can be pulled out to a window of its own, on a second display if wanted.
   m_tracks = new TrackPanel(this);
-  auto* trackDock = new QDockWidget(tr("Tracks"), this);
-  trackDock->setWidget(m_tracks);
-  addDockWidget(Qt::RightDockWidgetArea, trackDock);
-  resizeDocks({trackDock}, {440}, Qt::Horizontal);
-  m_health = new QPlainTextEdit(this);
-  m_health->setReadOnly(true);
-  auto* healthDock = new QDockWidget(tr("Solve health"), this);
-  healthDock->setWidget(m_health);
-  addDockWidget(Qt::RightDockWidgetArea, healthDock);
+  m_workflow = new WorkflowPanel(this);
+  m_solvePanel = new SolvePanel(this);
+  m_exportPanel = new ExportPanel(this);
+  m_health = m_solvePanel->diagnosis();
   m_scene = new SceneView(this);
-  auto* sceneDock = new QDockWidget(tr("3D"), this);
-  sceneDock->setWidget(m_scene);
-  addDockWidget(Qt::BottomDockWidgetArea, sceneDock);
+  const auto makeDock = [this](const QString& title, const QString& name, QWidget* content, Qt::DockWidgetArea area) {
+    auto* dock = new QDockWidget(title, this);
+    dock->setObjectName(name);
+    dock->setWidget(content);
+    addDockWidget(area, dock);
+    return dock;
+  };
+  m_leftDock = makeDock(tr("Workflow"), QStringLiteral("workflow"), m_workflow, Qt::LeftDockWidgetArea);
+  // Right column: the Solve card, which the point inspector shares as a tab (it comes forward when a
+  // point is picked), over the 3D view. Bottom: the tracks as groups with their timeline, and the
+  // Export card beside it.
+  m_solveDock = makeDock(tr("Solve"), QStringLiteral("solve"), m_solvePanel, Qt::RightDockWidgetArea);
+  auto* inspectorScroll = new QScrollArea(this);  // the inspector keeps its natural size and scrolls when short
+  inspectorScroll->setWidgetResizable(true);
+  inspectorScroll->setFrameShape(QFrame::NoFrame);
+  inspectorScroll->setWidget(m_tracks);
+  m_tracksDock = makeDock(tr("Point inspector"), QStringLiteral("tracks"), inspectorScroll, Qt::RightDockWidgetArea);
+  m_sceneDock = makeDock(tr("3D view"), QStringLiteral("scene"), m_scene, Qt::RightDockWidgetArea);
+  splitDockWidget(m_solveDock, m_sceneDock, Qt::Vertical);  // 3D under Solve, then the inspector as a tab with Solve
+  tabifyDockWidget(m_solveDock, m_tracksDock);
+  m_solveDock->raise();
+  m_timelineDock = makeDock(tr("Tracks"), QStringLiteral("timeline"), m_timeline, Qt::BottomDockWidgetArea);
+  m_exportDock = makeDock(tr("Export"), QStringLiteral("export"), m_exportPanel, Qt::BottomDockWidgetArea);
+  splitDockWidget(m_timelineDock, m_exportDock, Qt::Horizontal);
+  resizeDocks({m_leftDock, m_solveDock}, {250, 380}, Qt::Horizontal);
+  resizeDocks({m_solveDock, m_sceneDock}, {480, 260}, Qt::Vertical);
+  resizeDocks({m_timelineDock, m_exportDock}, {900, 320}, Qt::Horizontal);
+  resizeDocks({m_timelineDock}, {170}, Qt::Vertical);
+  {
+    QStringList ids;
+    for (const std::string& id : librecam::Session::exporter_ids()) {
+      ids << QString::fromStdString(id);
+    }
+    m_exportPanel->setFormats(ids);
+  }
 
   connect(m_tracks, &TrackPanel::selected, this, [this](int id) { onTrackSelected(id); });
   connect(m_tracks, &TrackPanel::frameRequested, this, [this](int f) { m_slider->setValue(f); });
@@ -521,6 +624,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   // The tools. Nothing adds a tracker but the Add tool; Select only picks.
   {
     auto* tools = addToolBar(tr("Tools"));
+    tools->setObjectName(QStringLiteral("tools"));
+    tools->setVisible(false);  // the tools live in the Workflow panel; the toolbar can be shown from the Window menu
     auto* group = new QActionGroup(this);
     struct ToolItem {
       const char* text;
@@ -551,6 +656,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         m_view->setTool(tool);
         m_statusLabel->setText(tip);
       });
+      const char* glyph = item.tool == PlateTool::kSelect          ? "select"
+                          : item.tool == PlateTool::kAdd           ? "add"
+                          : item.tool == PlateTool::kMarqueeSelect ? "marquee"
+                          : item.tool == PlateTool::kLassoSelect   ? "lasso"
+                          : item.tool == PlateTool::kMarqueeRegion ? "marquee_region"
+                                                                   : "lasso_region";
+      m_workflow->addTool(a, QString::fromLatin1(glyph));
+      addAction(a);  // the key works whichever panel is showing
     }
     tools->addSeparator();
     m_isolateAction = tools->addAction(tr("Isolate (I)"));
@@ -565,42 +678,53 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       m_view->setRegionOutline({});
       m_statusLabel->setText(tr("auto-track works over the whole plate"));
     });
+    m_workflow->addTool(m_isolateAction, QStringLiteral("isolate"));
+    m_workflow->addTool(clearRegion, QStringLiteral("clear"));
+    addAction(m_isolateAction);
   }
   connect(m_view, &PlateView::shapeDrawn, this,
           [this](PlateTool tool, std::vector<QPointF> outline, bool additive) { onShapeDrawn(tool, outline, additive); });
   connect(m_view, &PlateView::selectionCleared, this, [this] { m_tracks->setSelection({}); });
   // The transport: play head moves, play, and the work range tracking is limited to.
   {
-    auto* transport = addToolBar(tr("Transport"));
+    // The transport sits right under the picture, as part of the viewer.
+    auto* transport = new QToolBar(tr("Transport"), central);
+    transport->setObjectName(QStringLiteral("transport"));
+    transport->setMovable(false);
+    layout->addWidget(transport);
     const auto step = [this](int target) {
       if (m_session.has_sequence()) {
         m_slider->setValue(std::clamp(target, m_session.first_frame(), m_session.last_frame()));
       }
     };
-    connect(transport->addAction(tr("|<  First")), &QAction::triggered, this, [this, step] { step(m_session.first_frame()); });
-    connect(transport->addAction(tr("<  Prev")), &QAction::triggered, this, [this, step] { step(m_slider->value() - 1); });
-    m_playAction = transport->addAction(tr("Play  (Space)"));
+    const auto icon = [](const char* kind) { return transport_icon(QLatin1String(kind)); };
+    transport->setIconSize(QSize(20, 20));
+    transport->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    connect(transport->addAction(icon("first"), QString()), &QAction::triggered, this, [this, step] { step(m_session.first_frame()); });
+    connect(transport->addAction(icon("prev"), QString()), &QAction::triggered, this, [this, step] { step(m_slider->value() - 1); });
+    m_playAction = transport->addAction(icon("play"), QString());
+    m_playAction->setToolTip(tr("Play / pause  (Space)"));
     m_playAction->setCheckable(true);
     m_playAction->setShortcuts({QKeySequence(Qt::Key_Space), QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)});
     connect(m_playAction, &QAction::triggered, this, [this] { togglePlay(); });
-    connect(transport->addAction(tr("Next  >")), &QAction::triggered, this, [this, step] { step(m_slider->value() + 1); });
-    connect(transport->addAction(tr("Last  >|")), &QAction::triggered, this, [this, step] { step(m_session.last_frame()); });
+    connect(transport->addAction(icon("next"), QString()), &QAction::triggered, this, [this, step] { step(m_slider->value() + 1); });
+    connect(transport->addAction(icon("last"), QString()), &QAction::triggered, this, [this, step] { step(m_session.last_frame()); });
     transport->addSeparator();
-    QAction* in = transport->addAction(tr("Set in  ["));
+    QAction* in = transport->addAction(tr("In ["));
     in->setShortcut(QKeySequence(Qt::Key_BracketLeft));
     in->setToolTip(tr("Start of the work range: tracking works only between in and out."));
     connect(in, &QAction::triggered, this, [this] {
       m_in = m_slider->value();
       applyWorkRange();
     });
-    QAction* out = transport->addAction(tr("Set out  ]"));
+    QAction* out = transport->addAction(tr("Out ]"));
     out->setShortcut(QKeySequence(Qt::Key_BracketRight));
     out->setToolTip(tr("End of the work range."));
     connect(out, &QAction::triggered, this, [this] {
       m_out = m_slider->value();
       applyWorkRange();
     });
-    connect(transport->addAction(tr("Clear range")), &QAction::triggered, this, [this] {
+    connect(transport->addAction(tr("Clear")), &QAction::triggered, this, [this] {
       m_in = m_out = -1;
       applyWorkRange();
     });
@@ -610,9 +734,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_stepBox->setRange(1, 100);
     m_stepBox->setValue(1);
     m_stepBox->setPrefix(tr("Jump "));
-    m_stepBox->setSuffix(tr(" frames"));
     m_stepBox->setToolTip(tr("How many frames Left and Right move (Ctrl+Left and Ctrl+Right move one)."));
     transport->addWidget(m_stepBox);
+    auto* gap = new QWidget(transport);
+    gap->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    transport->addWidget(gap);
+    m_frameLabel = new QLabel(tr("Frame - / -"), transport);
+    m_frameLabel->setMinimumWidth(110);
+    m_frameLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    transport->addWidget(m_frameLabel);
     const auto key = [this](const QKeySequence& sequence, std::function<void()> work) {
       auto* a = new QAction(this);
       a->setShortcut(sequence);
@@ -635,6 +765,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   // What is drawn over the plate and how the view behaves: paths, and following a track.
   {
     auto* overlays = addToolBar(tr("Overlays"));
+    overlays->setObjectName(QStringLiteral("overlays"));
     overlays->addAction(m_pathsAction);
     m_pathFrames = new QSpinBox(overlays);
     m_pathFrames->setRange(0, 1000);
@@ -662,7 +793,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             refreshRegions();
             refreshPanels();
           });
-  connect(m_timeline, &TrackTimeline::frameRequested, this, [this](int f) { m_slider->setValue(f); });
+  connect(m_timeline, &GroupTimeline::frameRequested, this, [this](int f) { m_slider->setValue(f); });
+  connect(m_timeline, &GroupTimeline::groupVisibilityChanged, this, [this](int group, bool visible) {
+    if (visible) {
+      m_hiddenGroups.erase(group);
+    } else {
+      m_hiddenGroups.insert(group);
+    }
+    updateGroups(m_lastRows);
+  });
+  connect(m_timeline, &GroupTimeline::groupClicked, this, [this](int group, bool additive) { selectGroup(group, additive); });
   connect(this, &MainWindow::progressed, this, [this](const QString& stage, double fraction) {
     if (fraction < 0.0) {
       m_progress->setRange(0, 0);  // no measure of progress: show activity
@@ -684,7 +824,101 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_statusLabel->setText(fraction >= 0.0 ? tr("%1: %2%").arg(what).arg(static_cast<int>(fraction * 100.0))
                                            : what + QStringLiteral("..."));
   });
+  // --- The new panels. ---
+  m_infoLabel = new QLabel(this);
+  statusBar()->insertPermanentWidget(0, m_infoLabel);
+  const auto go = [this](int workspace) {
+    if (m_workspaceBar->currentIndex() == workspace) {
+      applyWorkspace(workspace);
+    } else {
+      m_workspaceBar->setCurrentIndex(workspace);
+    }
+  };
+  connect(m_workflow, &WorkflowPanel::stepRequested, this, [this, go](int step) {
+    if (step == WorkflowPanel::kImport) {
+      openSequenceDialog();
+      return;
+    }
+    go(step == WorkflowPanel::kTrack ? 0 : step == WorkflowPanel::kSolve ? 1 : step == WorkflowPanel::kReview ? 2 : 3);
+  });
+  connect(m_workflow, &WorkflowPanel::autotrackRequested, this, [this] { trackOnly(); });
+  connect(m_workflow, &WorkflowPanel::autotrackSettingsChanged, this, [this](int target, double sensitivity) {
+    m_target = target;
+    m_sensitivity = sensitivity;
+    QSettings saved;
+    saved.setValue("autotrack/target", m_target);
+    saved.setValue("autotrack/sensitivity", m_sensitivity);
+    applyAutotrackSettings();
+    if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
+      m_previewTimer->start();
+    }
+  });
+  connect(m_workflow, &WorkflowPanel::advancedRequested, this, [this] { autotrackDialog(); });
+  connect(m_workflow, &WorkflowPanel::trackerTypeChosen, this, [this](int i) {
+    const librecam::TrackerMode modes[3] = {librecam::TrackerMode::kPattern, librecam::TrackerMode::kMarker,
+                                            librecam::TrackerMode::kCorner};
+    setSelectedMode(modes[std::clamp(i, 0, 2)]);
+  });
+  connect(m_workflow, &WorkflowPanel::trackingImageChosen, this, [this](int kind) { changeTrackingImage(kind); });
+  connect(m_solvePanel, &SolvePanel::view3dRequested, this, [this] {
+    m_sceneDock->setFloating(true);  // its own window, which can go to a second display
+    m_sceneDock->resize(960, 680);
+    m_sceneDock->raise();
+  });
+  connect(m_solvePanel, &SolvePanel::solveRequested, this, [this] { solveOnly(); });
+  connect(m_solvePanel, &SolvePanel::restoreRequested, this, [this](int i) { restoreSolve(i); });
+  connect(m_solvePanel, &SolvePanel::compareRequested, this, [this](int i) { compareSolve(i); });
+  connect(m_exportPanel, &ExportPanel::exportRequested, this,
+          [this](const QString& id, const QString& dir) { exportTo(id, dir); });
+
+  auto* windowMenu = menuBar()->addMenu(tr("&Window"));
+  const QString workspaceNames[4] = {tr("Track"), tr("Solve"), tr("Refine"), tr("Export")};
+  for (int i = 0; i < 4; ++i) {
+    QAction* a = windowMenu->addAction(tr("%1 workspace").arg(workspaceNames[i]));
+    a->setShortcut(QKeySequence(Qt::ALT | static_cast<Qt::Key>(Qt::Key_1 + i)));
+    connect(a, &QAction::triggered, this, [go, i] { go(i); });
+  }
+  windowMenu->addSeparator();
+  for (QDockWidget* dock : {m_leftDock, m_solveDock, m_tracksDock, m_sceneDock, m_timelineDock, m_exportDock}) {
+    windowMenu->addAction(dock->toggleViewAction());
+  }
+  for (QToolBar* bar : findChildren<QToolBar*>()) {
+    if (bar->objectName() != QLatin1String("workspaces")) {
+      windowMenu->addAction(bar->toggleViewAction());
+    }
+  }
+  QAction* detach = windowMenu->addAction(tr("Detach the 3D view (to a second display)"));
+  detach->setCheckable(true);
+  connect(detach, &QAction::toggled, this, [this](bool on) { m_sceneDock->setFloating(on); });
+  connect(m_sceneDock, &QDockWidget::topLevelChanged, detach, [detach](bool floating) {
+    const QSignalBlocker block(detach);
+    detach->setChecked(floating);
+  });
+  windowMenu->addSeparator();
+  windowMenu->addAction(tr("&Command search..."), QKeySequence(Qt::CTRL | Qt::Key_K), this, [this] { openCommandSearch(); });
+  windowMenu->addSeparator();
+  windowMenu->addAction(tr("&Save layout as..."), this, [this] { saveLayoutAs(); });
+  m_layoutMenu = windowMenu->addMenu(tr("Saved layouts"));
+  connect(m_layoutMenu, &QMenu::aboutToShow, this, [this] {
+    m_layoutMenu->clear();
+    QSettings saved;
+    saved.beginGroup(QStringLiteral("layouts"));
+    for (const QString& name : saved.childKeys()) {
+      m_layoutMenu->addAction(name, this, [this, name] { loadLayout(name); });
+    }
+    if (m_layoutMenu->isEmpty()) {
+      m_layoutMenu->addAction(tr("(none saved)"))->setEnabled(false);
+    }
+  });
+  windowMenu->addAction(tr("&Reset layout"), this, [this] {
+    restoreState(m_defaultLayout);
+    applyWorkspace(0);
+  });
+
   resize(1280, 820);
+  applyWorkspace(0);
+  m_defaultLayout = saveState();
+  updateWorkflow();
 }
 
 MainWindow::~MainWindow() {
@@ -879,6 +1113,12 @@ void MainWindow::showFrame(int frame) {
   m_scene->setCurrentFrame(frame);
   m_timeline->setCurrent(frame);
   updatePaths(frame);
+  m_frameLabel->setText(tr("Frame %1 / %2").arg(frame).arg(m_session.last_frame()));
+  static const char* const kImageNames[5] = {"Red", "Green", "Blue", "Band-pass", "Edges"};
+  m_view->setBadges(m_altActive && m_altImage >= 1 && m_altImage <= 5
+                        ? tr("Tracking image: %1").arg(tr(kImageNames[m_altImage - 1]))
+                        : m_channelCombo->currentText(),
+                    tr("%1 x %2").arg(m_session.project().camera.image_width).arg(m_session.project().camera.image_height));
 }
 
 void MainWindow::deleteTracker(int id) {
@@ -909,9 +1149,16 @@ void MainWindow::syncModeActions() {
   const librecam::Tracker* t = id >= 0 ? m_session.tracker(id) : nullptr;
   const librecam::TrackerMode modes[3] = {librecam::TrackerMode::kPattern, librecam::TrackerMode::kMarker,
                                           librecam::TrackerMode::kCorner};
+  int type = -1;
   for (int i = 0; i < 3; ++i) {
     const QSignalBlocker block(m_modeActions[i]);
     m_modeActions[i]->setChecked(t != nullptr && t->mode == modes[i]);
+    if (t != nullptr && t->mode == modes[i]) {
+      type = i;
+    }
+  }
+  if (m_workflow != nullptr) {
+    m_workflow->setTrackerType(type);
   }
 }
 
@@ -1543,6 +1790,13 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
       frames->addAction(a);
     }
     menu.addSeparator();
+    QMenu* group = menu.addMenu(tr("Group"));
+    group->addAction(tr("New group..."), [this] { assignGroup(0); });
+    for (const GroupDef& d : m_groups) {
+      group->addAction(tr("Move to %1").arg(d.name), [this, id = d.id] { assignGroup(id); });
+    }
+    group->addAction(tr("Take out of its group"), [this] { assignGroup(-1); });
+    menu.addSeparator();
     menu.addAction(m_grabAction);
     QMenu* kind = menu.addMenu(tr("Tracker type"));
     for (QAction* a : m_modeActions) {
@@ -1559,8 +1813,19 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
 void MainWindow::onSelectionChanged(const QList<int>& ids) {
   m_selectedSet = std::set<int>(ids.begin(), ids.end());
   m_view->setSelectedSet(m_selectedSet);
+  std::set<int> active;
+  for (const int id : ids) {
+    if (const auto it = m_rowGroup.find(id); it != m_rowGroup.end()) {
+      active.insert(it->second);
+    }
+  }
+  m_timeline->setActiveGroups(std::move(active));
   updatePointActions();
   updatePaths(m_slider->value());
+  // The right-hand panel follows the selection: picking a point shows its inspector.
+  if (!ids.isEmpty() && (m_workspace == 0 || m_workspace == 2) && m_tracksDock != nullptr) {
+    m_tracksDock->raise();
+  }
 }
 
 void MainWindow::updatePointActions() {
@@ -1607,6 +1872,330 @@ void MainWindow::updatePaths(int frame) {
   m_view->setPaths(std::move(paths));
 }
 
+void MainWindow::applyWorkspace(int workspace) {
+  m_workspace = workspace;
+  {
+    const QSignalBlocker block(m_workspaceBar);
+    m_workspaceBar->setCurrentIndex(workspace);
+  }
+  const WorkflowPanel::Step steps[4] = {WorkflowPanel::kTrack, WorkflowPanel::kSolve, WorkflowPanel::kReview,
+                                        WorkflowPanel::kExport};
+  m_workflow->setCurrent(steps[workspace]);
+  // Track keeps the tools beside the plate; the others give that room to the plate and their own panel.
+  m_leftDock->setVisible(workspace == 0);
+  // The Solve card is compact beside the plate and the whole panel in the Solve workspace; Refine
+  // brings the point inspector forward, which is where weights and per-track errors are.
+  m_solvePanel->setCompact(workspace != 1);
+  QDockWidget* front = workspace == 2 ? m_tracksDock : m_solveDock;
+  front->show();
+  front->raise();
+  m_sceneDock->show();
+  const char* hints[4] = {"Track: place points, auto-track, and edit them. Alt+2 is Solve.",
+                          "Solve: choose how the camera is solved, and see why it works or does not.",
+                          "Refine: review each track's error, weight it or switch it off, then solve again.",
+                          "Export: write the camera for your pipeline."};
+  m_statusLabel->setText(tr(hints[workspace]));
+}
+
+librecam::PipelineOptions MainWindow::pipelineOptionsFor(const SolveChoices& c) {
+  librecam::PipelineOptions o;
+  o.self_calibrate = c.focal != 1;  // held: the focal length given is kept
+  o.variable_focal = c.focal == 2;
+  o.remove_bad_tracks = c.remove_bad;
+  o.rolling_shutter_readout = c.rolling_shutter;
+  if (c.mode > 0) {
+    o.force_mode = true;
+    o.mode = c.mode == 1 ? librecam::PipelineMode::kGeneral
+             : c.mode == 2 ? librecam::PipelineMode::kPlanar
+                           : librecam::PipelineMode::kNodal;
+  }
+  return o;
+}
+
+void MainWindow::updateWorkflow() {
+  const bool open = m_session.has_sequence();
+  const librecam::Project& project = m_session.project();
+  const auto& health = m_session.health();
+  const bool solved = health.has_value() && !m_session.edited_since_solve();
+  m_workflow->setStep(WorkflowPanel::kImport, open,
+                      open ? tr("%1 x %2, %3 frames")
+                                 .arg(project.camera.image_width)
+                                 .arg(project.camera.image_height)
+                                 .arg(m_session.last_frame() - m_session.first_frame() + 1)
+                           : tr("Plate or sequence"));
+  m_workflow->setStep(WorkflowPanel::kTrack, !project.tracks.empty(),
+                      project.tracks.empty() ? tr("Auto or manual") : tr("%1 tracks").arg(project.tracks.size()));
+  m_workflow->setStep(WorkflowPanel::kSolve, solved,
+                      solved ? tr("%1 px error").arg(health->rms_px, 0, 'f', 2)
+                      : health.has_value() ? tr("Out of date") : tr("Camera and scene"));
+  m_workflow->setStep(WorkflowPanel::kReview, solved && health->bad_tracks.empty(),
+                      health.has_value() ? tr("%1 tracks look bad").arg(health->bad_tracks.size()) : tr("Adjust if needed"));
+  m_workflow->setStep(WorkflowPanel::kExport, false, tr("For your pipeline"));
+  m_workflow->setAutotrack(m_target, m_sensitivity);
+  m_exportPanel->setReady(!project.poses.empty(), tr("Solve the shot first."));
+  m_infoLabel->setText(open ? tr("%1 x %2  |  frames %3-%4")
+                                  .arg(project.camera.image_width)
+                                  .arg(project.camera.image_height)
+                                  .arg(m_session.first_frame())
+                                  .arg(m_session.last_frame())
+                            : QString());
+  updateSolveSummary();
+}
+
+void MainWindow::updateSolveSummary() {
+  const auto& health = m_session.health();
+  const librecam::Project& project = m_session.project();
+  const QString dash = QStringLiteral("-");
+  const bool estimated = project.camera.source != librecam::ParamSource::kKnown;
+  const QString focal = project.camera.fx > 0.0
+                            ? tr("%1 px%2").arg(project.camera.fx, 0, 'f', 1).arg(estimated ? tr(" (est.)") : QString())
+                            : dash;
+  if (!health.has_value()) {
+    m_solvePanel->setState(SolvePanel::State::kNone, tr("Not solved yet"));
+    m_solvePanel->setStats(dash, dash, focal, dash);
+  } else {
+    const librecam::HealthReport& h = *health;
+    bool warned = false;
+    for (const librecam::IdentifiabilityWarning& w : h.warnings) {
+      warned = warned || w.severity != librecam::Severity::kInfo;
+    }
+    if (m_session.edited_since_solve()) {
+      m_solvePanel->setState(SolvePanel::State::kStale, tr("Out of date: the tracks changed since this solve"));
+    } else if (h.rms_px > 1.5 || warned) {
+      m_solvePanel->setState(SolvePanel::State::kWarning, tr("Solved, with warnings"));
+    } else {
+      m_solvePanel->setState(SolvePanel::State::kGood, tr("Solve complete"));
+    }
+    m_solvePanel->setStats(tr("%1 px").arg(h.rms_px, 0, 'f', 2),
+                           h.frames > 0 ? tr("%1 of %2").arg(h.registered_frames).arg(h.frames) : dash, focal,
+                           project.lens.has_value() ? QString::fromStdString(project.lens->model) : tr("none"));
+  }
+  m_solvePanel->setFocalPx(project.camera.fx);
+  QStringList lines;
+  int n = 0;
+  for (const librecam::SolveVersion& v : m_session.solve_versions()) {
+    lines << tr("v%1  %2  %3 px  %4/%5 frames  %6")
+                 .arg(++n)
+                 .arg(QString::fromStdString(v.time))
+                 .arg(v.rms_px, 0, 'f', 2)
+                 .arg(v.registered_frames)
+                 .arg(v.frames)
+                 .arg(QString::fromStdString(v.label));
+  }
+  m_solvePanel->setVersions(lines);
+}
+
+void MainWindow::compareSolve(int index) {
+  const auto& versions = m_session.solve_versions();
+  if (index < 0 || index >= static_cast<int>(versions.size())) {
+    return;
+  }
+  const librecam::SolveVersion& v = versions[static_cast<std::size_t>(index)];
+  const auto& health = m_session.health();
+  const librecam::Project& p = m_session.project();
+  QString text = tr("                    this version        current\n");
+  const auto row = [&](const QString& name, const QString& a, const QString& b) {
+    text += QStringLiteral("%1%2%3\n").arg(name, -18).arg(a, -20).arg(b);
+  };
+  row(tr("error (px)"), QString::number(v.rms_px, 'f', 3), health ? QString::number(health->rms_px, 'f', 3) : QStringLiteral("-"));
+  row(tr("frames solved"), QStringLiteral("%1/%2").arg(v.registered_frames).arg(v.frames),
+      health ? QStringLiteral("%1/%2").arg(health->registered_frames).arg(health->frames) : QStringLiteral("-"));
+  row(tr("points"), QString::number(v.points), health ? QString::number(health->points) : QStringLiteral("-"));
+  row(tr("focal (px)"), QString::number(v.camera.fx, 'f', 1), QString::number(p.camera.fx, 'f', 1));
+  row(tr("lens"), v.project_lens ? QString::fromStdString(v.project_lens->model) : tr("none"),
+      p.lens ? QString::fromStdString(p.lens->model) : tr("none"));
+  QMessageBox::information(this, tr("Compare solves"), text);
+}
+
+void MainWindow::restoreSolve(int index) {
+  if (m_busy) {
+    return;
+  }
+  const auto restored = m_session.restore_solve_version(index);
+  m_statusLabel->setText(restored.ok() ? tr("went back to solve v%1").arg(index + 1)
+                                       : QString::fromStdString(restored.error().message));
+  showFrame(m_slider->value());
+  refreshPanels();
+}
+
+void MainWindow::changeTrackingImage(int kind) {
+  if (kind <= 0) {
+    if (m_altToggle->isChecked()) {
+      m_altToggle->setChecked(false);
+    }
+    return;
+  }
+  m_imageActions[kind - 1]->trigger();
+}
+
+namespace {
+
+void collectCommands(const QMenu* menu, const QString& path, std::vector<CommandPalette::Entry>& out) {
+  for (QAction* a : menu->actions()) {
+    QString name = a->text();
+    name.remove(QLatin1Char('&'));
+    if (a->menu() != nullptr) {
+      collectCommands(a->menu(), path.isEmpty() ? name : path + QStringLiteral(" > ") + name, out);
+    } else if (!a->isSeparator() && !name.isEmpty()) {
+      out.push_back({path.isEmpty() ? name : path + QStringLiteral(" > ") + name, a});
+    }
+  }
+}
+
+}  // namespace
+
+void MainWindow::openCommandSearch() {
+  std::vector<CommandPalette::Entry> entries;
+  for (QAction* top : menuBar()->actions()) {
+    if (top->menu() != nullptr) {
+      QString name = top->text();
+      name.remove(QLatin1Char('&'));
+      collectCommands(top->menu(), name, entries);
+    }
+  }
+  if (m_palette == nullptr) {
+    m_palette = new CommandPalette(this);
+  }
+  m_palette->setEntries(std::move(entries));
+  m_palette->open();
+}
+
+void MainWindow::saveLayoutAs() {
+  bool accepted = false;
+  const QString name = QInputDialog::getText(this, tr("Save layout"), tr("Name for this arrangement of panels:"),
+                                             QLineEdit::Normal, {}, &accepted)
+                           .trimmed();
+  if (!accepted || name.isEmpty()) {
+    return;
+  }
+  QSettings saved;
+  saved.setValue(QStringLiteral("layouts/%1").arg(name), saveState());
+  m_statusLabel->setText(tr("layout \"%1\" saved (Window > Saved layouts)").arg(name));
+}
+
+void MainWindow::loadLayout(const QString& name) {
+  const QByteArray state = QSettings().value(QStringLiteral("layouts/%1").arg(name)).toByteArray();
+  if (state.isEmpty() || !restoreState(state)) {
+    m_statusLabel->setText(tr("could not restore layout \"%1\"").arg(name));
+    return;
+  }
+  m_statusLabel->setText(tr("layout \"%1\"").arg(name));
+}
+
+void MainWindow::updateGroups(const std::vector<librecam::TrackRow>& rows) {
+  m_lastRows = rows;
+  const int first = m_session.first_frame();
+  const int count = std::max(1, m_session.last_frame() - first + 1);
+  std::map<int, TimelineGroup> by;
+  const auto ensure = [&](int gid) -> TimelineGroup& {
+    TimelineGroup& g = by[gid];
+    if (g.coverage.empty()) {
+      g.id = gid;
+      g.coverage.assign(static_cast<std::size_t>(count), 0);
+      g.visible = m_hiddenGroups.count(gid) == 0;
+      if (gid == -1) {
+        g.name = tr("Auto-tracked");
+        g.colour = QColor(111, 134, 174);
+      } else if (gid == -2) {
+        g.name = tr("Placed by hand");
+        g.colour = QColor(194, 163, 90);
+      } else {
+        for (const GroupDef& d : m_groups) {
+          if (d.id == gid) {
+            g.name = d.name;
+            g.colour = d.colour;
+          }
+        }
+      }
+    }
+    return g;
+  };
+  m_rowGroup.clear();
+  std::set<int> hidden;
+  for (const librecam::TrackRow& r : rows) {
+    int gid = r.manual ? -2 : -1;
+    if (const auto it = m_groupOf.find(r.id); it != m_groupOf.end() &&
+        std::any_of(m_groups.begin(), m_groups.end(), [&](const GroupDef& d) { return d.id == it->second; })) {
+      gid = it->second;
+    }
+    m_rowGroup[r.id] = gid;
+    TimelineGroup& g = ensure(gid);
+    ++g.tracks;
+    for (const librecam::FrameRange& range : r.ranges) {
+      g.births.push_back(range.first);
+      for (int f = std::max(range.first, first); f <= std::min(range.last, first + count - 1); ++f) {
+        ++g.coverage[static_cast<std::size_t>(f - first)];
+      }
+    }
+    if (m_hiddenGroups.count(gid) != 0) {
+      hidden.insert(r.id);
+    }
+  }
+  std::vector<TimelineGroup> list;
+  for (const GroupDef& d : m_groups) {
+    list.push_back(ensure(d.id));
+  }
+  for (const int gid : {-1, -2}) {
+    if (by.count(gid) != 0) {
+      list.push_back(by[gid]);
+    }
+  }
+  m_timeline->setGroups(std::move(list), static_cast<int>(rows.size()));
+  m_view->setHiddenTracks(std::move(hidden));
+  std::set<int> active;
+  for (const int id : selection()) {
+    if (const auto it = m_rowGroup.find(id); it != m_rowGroup.end()) {
+      active.insert(it->second);
+    }
+  }
+  m_timeline->setActiveGroups(std::move(active));
+}
+
+void MainWindow::assignGroup(int groupId) {
+  const std::vector<int> ids = selection();
+  if (ids.empty() || m_busy) {
+    m_statusLabel->setText(tr("Select points first, then group them"));
+    return;
+  }
+  if (groupId == 0) {
+    bool accepted = false;
+    const QString name = QInputDialog::getText(this, tr("New group"), tr("Name for the group:"), QLineEdit::Normal,
+                                               tr("Group %1").arg(m_nextGroup), &accepted)
+                             .trimmed();
+    if (!accepted || name.isEmpty()) {
+      return;
+    }
+    static const QColor colours[] = {QColor(0, 158, 115),   QColor(160, 130, 200), QColor(200, 120, 110),
+                                     QColor(110, 180, 190), QColor(214, 170, 80),  QColor(130, 170, 120)};
+    GroupDef d;
+    d.id = m_nextGroup++;
+    d.name = name;
+    d.colour = colours[static_cast<std::size_t>(d.id - 1) % 6];
+    m_groups.push_back(d);
+    groupId = d.id;
+  }
+  for (const int id : ids) {
+    if (groupId < 0) {
+      m_groupOf.erase(id);
+    } else {
+      m_groupOf[id] = groupId;
+    }
+  }
+  updateGroups(m_lastRows);
+  m_statusLabel->setText(groupId < 0 ? tr("%1 point(s) taken out of their group").arg(ids.size())
+                                     : tr("%1 point(s) grouped").arg(ids.size()));
+}
+
+void MainWindow::selectGroup(int groupId, bool additive) {
+  std::vector<int> ids = additive ? m_tracks->selectedIds() : std::vector<int>();
+  for (const auto& [track, gid] : m_rowGroup) {
+    if (gid == groupId && std::find(ids.begin(), ids.end(), track) == ids.end()) {
+      ids.push_back(track);
+    }
+  }
+  m_tracks->setSelection(ids, ids.empty() ? -1 : ids.back());
+}
+
 void MainWindow::cancelStep() {
   if (!m_busy) {
     return;
@@ -1622,7 +2211,9 @@ QString MainWindow::cancelledText() const {
 }
 
 void MainWindow::refreshPanels() {
-  m_tracks->setRows(m_session.track_rows());
+  const std::vector<librecam::TrackRow> rows = m_session.track_rows();
+  m_tracks->setRows(rows);
+  updateGroups(rows);
   updateTimeline();
   m_undoAction->setEnabled(!m_busy && m_session.can_undo());
   m_undistortAction->setEnabled(m_session.project().lens.has_value());
@@ -1630,6 +2221,7 @@ void MainWindow::refreshPanels() {
   m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_scene->setScene(m_session.scene());
   refreshHealth();
+  updateWorkflow();
   updatePaths(m_slider->value());
 }
 
@@ -1658,6 +2250,17 @@ void MainWindow::refreshHealth() {
               .arg(h.depth_uncertainty_p90, 0, 'g', 3);
   for (const std::string& note : h.notes) {
     text += QStringLiteral("- ") + QString::fromStdString(note) + QLatin1Char('\n');
+  }
+  // What is wrong, and what would help, in plain words.
+  for (const librecam::IdentifiabilityWarning& w : h.warnings) {
+    if (w.severity == librecam::Severity::kInfo) {
+      continue;
+    }
+    text += QStringLiteral("! ") + QString::fromStdString(w.message);
+    if (!w.capture_improvement.empty()) {
+      text += QStringLiteral(" ") + QString::fromStdString(w.capture_improvement);
+    }
+    text += QLatin1Char('\n');
   }
   if (const auto& lens = m_session.project().lens) {
     text += tr("lens: %1, %2").arg(QString::fromStdString(lens->model),
@@ -1698,6 +2301,7 @@ void MainWindow::setBusy(bool busy) {
   m_view->setEditable(!busy);
   m_undoAction->setEnabled(!busy && m_session.can_undo());
   m_deselectAction->setEnabled(!busy);  // Esc cancels while a step runs, and deselects otherwise
+  m_solvePanel->setBusy(busy || !open);
   updatePointActions();
 }
 
@@ -1712,7 +2316,12 @@ void MainWindow::trackAndSolve() {
 }
 
 void MainWindow::startStep(bool track, bool solve) {
-  startJob([this, track, solve](const librecam::Session::Progress& progress) -> JobResult {
+  // How to solve is read from the Solve panel when the step starts.
+  const SolveChoices choices = m_solvePanel->choices();
+  if (solve && !m_busy && choices.known_focal_px > 0.0) {
+    m_session.set_known_focal(choices.known_focal_px);
+  }
+  startJob([this, track, solve, choices](const librecam::Session::Progress& progress) -> JobResult {
     QString message;
     if (track) {
       const auto tracked = m_session.track(m_settings, 0, progress, &m_cancel);
@@ -1724,9 +2333,9 @@ void MainWindow::startStep(bool track, bool solve) {
     }
     if (solve) {
       progress("solving", -1.0);
-      librecam::PipelineOptions options;
+      librecam::PipelineOptions options = pipelineOptionsFor(choices);
       options.cancel = &m_cancel;
-      const auto solved = m_session.solve(options);
+      const auto solved = m_session.solve(options, choices.fit_lens);
       if (!solved.ok()) {
         return {false, librecam::is_cancelled(solved.error()) ? cancelledText()
                                                                : QString::fromStdString(solved.error().message)};

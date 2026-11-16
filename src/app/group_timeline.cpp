@@ -1,0 +1,326 @@
+#include "group_timeline.hpp"
+
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QWheelEvent>
+#include <algorithm>
+#include <cmath>
+
+namespace LibreCam {
+
+namespace {
+
+// An eye: an almond outline with a pupil, open or struck through.
+void draw_eye(QPainter& p, const QPointF& centre, bool open, const QColor& colour) {
+  p.save();
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setPen(QPen(colour, 1.3));
+  p.setBrush(Qt::NoBrush);
+  QPainterPath almond;
+  almond.moveTo(centre.x() - 7, centre.y());
+  almond.quadTo(centre.x(), centre.y() - 7, centre.x() + 7, centre.y());
+  almond.quadTo(centre.x(), centre.y() + 7, centre.x() - 7, centre.y());
+  p.drawPath(almond);
+  if (open) {
+    p.setBrush(colour);
+    p.drawEllipse(centre, 2.2, 2.2);
+  } else {
+    p.drawLine(QPointF(centre.x() - 6, centre.y() + 5), QPointF(centre.x() + 6, centre.y() - 5));
+  }
+  p.restore();
+}
+
+}  // namespace
+
+GroupTimeline::GroupTimeline(QWidget* parent) : QWidget(parent) {
+  setMinimumHeight(kAxisHeight + 3 * kRowHeight);
+  setFocusPolicy(Qt::NoFocus);
+}
+
+QSize GroupTimeline::sizeHint() const {
+  return {900, kAxisHeight + 6 * kRowHeight};
+}
+
+void GroupTimeline::setRange(int first, int last) {
+  m_first = first;
+  m_last = std::max(first, last);
+  update();
+}
+
+void GroupTimeline::setCurrent(int frame) {
+  m_current = frame;
+  update();
+}
+
+void GroupTimeline::setData(std::optional<TimelineData> data) {
+  m_data = std::move(data);
+  update();
+}
+
+void GroupTimeline::setWorkRange(std::optional<std::pair<int, int>> range) {
+  m_work = range;
+  update();
+}
+
+void GroupTimeline::setCachedFrames(std::vector<int> frames) {
+  m_cached = std::move(frames);
+  update();
+}
+
+void GroupTimeline::setGroups(std::vector<TimelineGroup> groups, int totalTracks) {
+  m_groups = std::move(groups);
+  m_totalTracks = totalTracks;
+  const int content = rowCount() * kRowHeight;
+  const int visible = std::max(0, height() - kAxisHeight - kRowHeight);
+  m_scroll = std::clamp(m_scroll, 0, std::max(0, content - visible));
+  update();
+}
+
+void GroupTimeline::setActiveGroups(std::set<int> ids) {
+  m_active = std::move(ids);
+  update();
+}
+
+double GroupTimeline::cellWidth() const {
+  return std::max(1.0, width() - canvasLeft() - 14.0) / static_cast<double>(m_last - m_first + 1);
+}
+
+int GroupTimeline::frameAt(double x) const {
+  const int f = m_first + static_cast<int>(std::floor((x - canvasLeft()) / cellWidth()));
+  return std::clamp(f, m_first, m_last);
+}
+
+int GroupTimeline::rowAt(double y) const {
+  if (y < kAxisHeight + kRowHeight) {
+    return -2;  // the axis or the header
+  }
+  const int row = static_cast<int>(std::floor((y - (kAxisHeight + kRowHeight) + m_scroll) / kRowHeight));
+  return row >= 0 && row < rowCount() ? row : -1;
+}
+
+void GroupTimeline::mousePressEvent(QMouseEvent* event) {
+  if (event->button() != Qt::LeftButton) {
+    return;
+  }
+  const QPointF at = event->position();
+  if (at.x() < kListWidth) {
+    const int row = rowAt(at.y());
+    if (row >= 1) {
+      const TimelineGroup& g = m_groups[static_cast<std::size_t>(row - 1)];
+      if (at.x() > kListWidth - 30) {
+        emit groupVisibilityChanged(g.id, !g.visible);  // the eye
+      } else {
+        emit groupClicked(g.id, (event->modifiers() & Qt::ShiftModifier) != 0);
+      }
+    }
+    return;
+  }
+  m_scrubbing = true;
+  emit frameRequested(frameAt(at.x()));
+}
+
+void GroupTimeline::mouseMoveEvent(QMouseEvent* event) {
+  if (m_scrubbing && (event->buttons() & Qt::LeftButton)) {
+    emit frameRequested(frameAt(event->position().x()));
+  }
+}
+
+void GroupTimeline::mouseReleaseEvent(QMouseEvent* /*event*/) {
+  m_scrubbing = false;
+}
+
+void GroupTimeline::wheelEvent(QWheelEvent* event) {
+  const int content = rowCount() * kRowHeight;
+  const int visible = std::max(0, height() - kAxisHeight - kRowHeight);
+  m_scroll = std::clamp(m_scroll - event->angleDelta().y() / 4, 0, std::max(0, content - visible));
+  update();
+  event->accept();
+}
+
+void GroupTimeline::paintEvent(QPaintEvent* /*event*/) {
+  QPainter p(this);
+  const QColor text = palette().color(QPalette::WindowText);
+  const QColor muted = palette().color(QPalette::Disabled, QPalette::WindowText);
+  const QColor list_bg = palette().color(QPalette::Window);
+  const QColor canvas_bg = palette().color(QPalette::Base);
+  p.fillRect(rect(), canvas_bg);
+  p.fillRect(QRect(0, 0, kListWidth, height()), list_bg);
+
+  const double cw = cellWidth();
+  const double left = canvasLeft();
+  const double right = left + cw * (m_last - m_first + 1);
+  const auto x_of = [&](double frame) { return left + (frame - m_first) * cw; };
+
+  // Rows are clipped under the axis and the header.
+  p.save();
+  p.setClipRect(QRect(0, kAxisHeight + kRowHeight, width(), std::max(0, height() - kAxisHeight - kRowHeight)));
+
+  // Row 0: the selected track's frames.
+  {
+    const int top = rowTop(0);
+    p.setPen(muted);
+    if (!m_data.has_value()) {
+      p.drawText(QRect(14, top, kListWidth - 20, kRowHeight), Qt::AlignVCenter | Qt::AlignLeft, tr("Selected track"));
+      p.drawText(QRectF(left, top, right - left, kRowHeight), Qt::AlignCenter, tr("Select a point to see its frames"));
+    } else {
+      p.setPen(text);
+      p.drawText(QRect(14, top, kListWidth - 20, kRowHeight), Qt::AlignVCenter | Qt::AlignLeft,
+                 p.fontMetrics().elidedText(m_data->name, Qt::ElideRight, kListWidth - 24));
+      using librecam::TrackerState;
+      for (const auto& [frame, state] : m_data->states) {
+        QColor c;
+        switch (state) {
+          case TrackerState::kStart:
+          case TrackerState::kEnd:
+          case TrackerState::kUserKey:
+            c = QColor(194, 163, 90);  // keys: the user's decisions
+            break;
+          case TrackerState::kTracked:
+            c = QColor(0, 158, 115);
+            break;
+          case TrackerState::kInterpolated:
+            c = QColor(111, 134, 174);
+            break;
+          case TrackerState::kInvalid:
+            c = QColor(213, 94, 0);
+            break;
+        }
+        p.fillRect(QRectF(x_of(frame), top + 6, std::max(1.0, cw - (cw > 4 ? 1.0 : 0.0)), kRowHeight - 12), c);
+      }
+      for (const librecam::FrameRange& r : m_data->disabled) {
+        const int a = std::max(r.first, m_first);
+        const int b = std::min(r.last, m_last);
+        if (b >= a) {
+          p.fillRect(QRectF(x_of(a), top + 4, (b - a + 1) * cw, kRowHeight - 8),
+                     QBrush(QColor(10, 10, 12, 190), Qt::BDiagPattern));
+        }
+      }
+    }
+  }
+
+  // The group rows.
+  int busiest = 1;
+  for (const TimelineGroup& g : m_groups) {
+    for (const int n : g.coverage) {
+      busiest = std::max(busiest, n);
+    }
+  }
+  for (std::size_t i = 0; i < m_groups.size(); ++i) {
+    const TimelineGroup& g = m_groups[i];
+    const int top = rowTop(static_cast<int>(i) + 1);
+    if (top + kRowHeight < kAxisHeight || top > height()) {
+      continue;
+    }
+    const bool active = m_active.count(g.id) != 0;
+    if (active) {
+      p.fillRect(QRect(0, top, kListWidth, kRowHeight), palette().color(QPalette::Button));
+      p.fillRect(QRect(0, top, 3, kRowHeight), palette().color(QPalette::Highlight));
+    }
+    // The list side: swatch, name and count, the eye.
+    p.setPen(Qt::NoPen);
+    p.setBrush(g.visible ? g.colour : g.colour.darker(250));
+    p.drawRoundedRect(QRectF(16, top + 8, 10, 10), 2, 2);
+    p.setPen(g.visible ? text : muted);
+    p.drawText(QRect(36, top, kListWidth - 36 - 34, kRowHeight), Qt::AlignVCenter | Qt::AlignLeft,
+               p.fontMetrics().elidedText(QStringLiteral("%1 (%2)").arg(g.name).arg(g.tracks), Qt::ElideRight,
+                                          kListWidth - 36 - 34));
+    draw_eye(p, QPointF(kListWidth - 18, top + kRowHeight / 2.0), g.visible, g.visible ? text : muted);
+
+    // The timeline side: a faint line, the live tracks as an area, a dot where tracks begin.
+    p.setPen(QPen(g.colour.darker(300), 1));
+    p.drawLine(QPointF(left, top + kRowHeight / 2.0), QPointF(right, top + kRowHeight / 2.0));
+    QColor fill = g.colour;
+    fill.setAlpha(g.visible ? 120 : 30);
+    QColor line = g.colour;
+    line.setAlpha(g.visible ? 230 : 70);
+    QPainterPath area;
+    const double base = top + kRowHeight - 4.0;
+    const double span = kRowHeight - 9.0;
+    area.moveTo(left, base);
+    for (std::size_t f = 0; f < g.coverage.size(); ++f) {
+      const double h = span * std::sqrt(static_cast<double>(g.coverage[f]) / busiest);
+      area.lineTo(x_of(static_cast<double>(f) + m_first), base - h);
+      area.lineTo(x_of(static_cast<double>(f) + m_first + 1.0), base - h);
+    }
+    area.lineTo(right, base);
+    area.closeSubpath();
+    p.fillPath(area, fill);
+    p.setPen(QPen(line, 1.2));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(area);
+    p.setPen(Qt::NoPen);
+    p.setBrush(line);
+    for (const int b : g.births) {
+      p.drawEllipse(QPointF(x_of(b + 0.5), top + kRowHeight / 2.0), 1.6, 1.6);
+    }
+  }
+  p.restore();
+
+  // The header: the whole set.
+  p.setPen(text);
+  QFont bold = p.font();
+  bold.setPointSizeF(std::max(7.0, bold.pointSizeF() - 1.0));
+  bold.setBold(true);
+  p.setFont(bold);
+  p.drawText(QRect(14, kAxisHeight, kListWidth - 20, kRowHeight), Qt::AlignVCenter | Qt::AlignLeft,
+             tr("TRACKS (%1)").arg(m_totalTracks));
+  p.setFont(font());
+  p.setPen(QPen(palette().color(QPalette::Mid), 1));
+  p.drawLine(0, kAxisHeight + kRowHeight, width(), kAxisHeight + kRowHeight);
+  p.drawLine(kListWidth, 0, kListWidth, height());
+
+  // The axis: labels at round numbers.
+  p.setPen(muted);
+  const double per_label = 70.0;
+  const double frames_per_label = std::max(1.0, per_label / cw);
+  double step = 1.0;
+  for (const double nice : {1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0}) {
+    step = nice;
+    if (nice >= frames_per_label) {
+      break;
+    }
+  }
+  for (double f = std::ceil(m_first / step) * step; f <= m_last; f += step) {
+    const double x = x_of(f + 0.5);
+    p.drawLine(QPointF(x, kAxisHeight - 6), QPointF(x, kAxisHeight - 2));
+    p.drawText(QRectF(x - 30, 2, 60, kAxisHeight - 9), Qt::AlignCenter, QString::number(static_cast<int>(f)));
+  }
+
+  // Frames held in the cache: a thin band under the axis.
+  p.setPen(Qt::NoPen);
+  p.setBrush(QColor(111, 134, 174));
+  for (const int f : m_cached) {
+    if (f >= m_first && f <= m_last) {
+      p.drawRect(QRectF(x_of(f), kAxisHeight - 2, std::max(1.0, cw), 2));
+    }
+  }
+  // The work range: outside it is dimmed, the ends are bracketed.
+  if (m_work.has_value()) {
+    const int lo = std::clamp(m_work->first, m_first, m_last);
+    const int hi = std::clamp(m_work->second, m_first, m_last);
+    const double a = x_of(lo);
+    const double b = x_of(hi + 1.0);
+    const QRectF body(left, kAxisHeight, right - left, height() - kAxisHeight);
+    p.fillRect(QRectF(body.left(), body.top(), a - body.left(), body.height()), QColor(0, 0, 0, 110));
+    p.fillRect(QRectF(b, body.top(), body.right() - b, body.height()), QColor(0, 0, 0, 110));
+    p.setPen(QPen(QColor(255, 255, 255, 210), 2));
+    p.drawLine(QPointF(a, kAxisHeight), QPointF(a, height()));
+    p.drawLine(QPointF(b, kAxisHeight), QPointF(b, height()));
+  }
+
+  // The playhead, with its frame number.
+  const double px = x_of(m_current + 0.5);
+  const QColor accent = palette().color(QPalette::Highlight);
+  p.setPen(QPen(accent, 1.5));
+  p.drawLine(QPointF(px, kAxisHeight - 4), QPointF(px, height()));
+  const QString label = QString::number(m_current);
+  const double bw = p.fontMetrics().horizontalAdvance(label) + 14;
+  p.setPen(Qt::NoPen);
+  p.setBrush(accent);
+  p.drawRoundedRect(QRectF(px - bw / 2, 1, bw, kAxisHeight - 6), 4, 4);
+  p.setPen(Qt::white);
+  p.drawText(QRectF(px - bw / 2, 1, bw, kAxisHeight - 6), Qt::AlignCenter, label);
+}
+
+}  // namespace LibreCam

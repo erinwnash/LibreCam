@@ -1,0 +1,81 @@
+#pragma once
+
+#include <QString>
+#include <QStringList>
+#include <QWidget>
+
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
+class QLabel;
+class QListWidget;
+class QPlainTextEdit;
+class QPushButton;
+
+namespace LibreCam {
+
+/// What the user asked of the next solve, from the panel's controls.
+struct SolveChoices {
+  int mode = 0;                 ///< 0 automatic, 1 free camera, 2 planar, 3 nodal
+  int focal = 0;                ///< 0 solve it from the shot, 1 hold the value, 2 variable (a zoom)
+  double known_focal_px = 0.0;  ///< above 0: the focal length is known (pixels)
+  bool fit_lens = true;         ///< estimate lens distortion and keep it when it earns its place
+  bool remove_bad = false;      ///< solve again without the tracks judged bad
+  double rolling_shutter = 0.0; ///< readout in frame periods; 0 is a global shutter
+};
+
+/// The Solve workspace: how the camera is solved (the strategy is the user's to choose), what the
+/// last solve achieved, why it may be failing, and the earlier solves to compare with or go back to.
+class SolvePanel : public QWidget {
+  Q_OBJECT
+
+ public:
+  enum class State { kNone, kStale, kGood, kWarning };
+
+  explicit SolvePanel(QWidget* parent = nullptr);
+
+  void setState(State state, const QString& headline);
+  void setStats(const QString& error, const QString& coverage, const QString& focal, const QString& distortion);
+  /// The explanation of the last solve: what it did, and what is wrong with it.
+  void setDiagnosis(const QString& text);
+  [[nodiscard]] QPlainTextEdit* diagnosis() const {
+    return m_diagnosis;
+  }
+  [[nodiscard]] SolveChoices choices() const;
+  /// The focal length the camera has now, so the field can start from it.
+  void setFocalPx(double px);
+  /// One line per kept solve, oldest first.
+  void setVersions(const QStringList& lines);
+  void setBusy(bool busy);
+  /// The compact card (status, figures, View 3D Scene) or the whole panel with the strategy controls.
+  void setCompact(bool compact);
+
+ signals:
+  void view3dRequested();
+  void solveRequested();
+  void restoreRequested(int index);
+  void compareRequested(int index);
+
+ private:
+  QWidget* m_detail = nullptr;
+  QPushButton* m_view3d = nullptr;
+  QLabel* m_dot = nullptr;
+  QLabel* m_headline = nullptr;
+  QLabel* m_error = nullptr;
+  QLabel* m_coverage = nullptr;
+  QLabel* m_focal = nullptr;
+  QLabel* m_distortion = nullptr;
+  QComboBox* m_mode = nullptr;
+  QComboBox* m_focalMode = nullptr;
+  QDoubleSpinBox* m_known = nullptr;
+  QCheckBox* m_lens = nullptr;
+  QCheckBox* m_bad = nullptr;
+  QDoubleSpinBox* m_shutter = nullptr;
+  QPushButton* m_solve = nullptr;
+  QPlainTextEdit* m_diagnosis = nullptr;
+  QListWidget* m_versions = nullptr;
+  QPushButton* m_restore = nullptr;
+  QPushButton* m_compare = nullptr;
+};
+
+}  // namespace LibreCam

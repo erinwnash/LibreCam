@@ -125,6 +125,16 @@ add_executable(librecam_gui
   track_panel.hpp
   track_timeline.cpp
   track_timeline.hpp
+  command_palette.cpp
+  command_palette.hpp
+  export_panel.cpp
+  export_panel.hpp
+  group_timeline.cpp
+  group_timeline.hpp
+  solve_panel.cpp
+  solve_panel.hpp
+  workflow_panel.cpp
+  workflow_panel.hpp
 )
 
 if(WIN32)

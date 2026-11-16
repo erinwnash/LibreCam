@@ -76,6 +76,10 @@ class PlateView : public QWidget {
   void setSelectedSet(std::set<int> ids);
   /// Show only the selected markers.
   void setIsolate(bool isolate);
+  /// Markers of these tracks are not drawn and cannot be picked (a group whose eye is closed).
+  void setHiddenTracks(std::set<int> ids);
+  /// Text in the top corners of the picture, e.g. what is being shown and the size.
+  void setBadges(const QString& left, const QString& right);
   /// The region auto-track is limited to (plate pixels); empty clears it. Drawn as a dashed outline.
   void setRegionOutline(std::vector<QPointF> outline);
   void setImage(const QImage& image);
@@ -192,6 +196,9 @@ class PlateView : public QWidget {
   std::vector<QPointF> m_shape;          // widget pixels
   std::vector<QPointF> m_preview;
   std::vector<MotionPath> m_paths;
+  std::set<int> m_hidden;
+  QString m_badgeLeft;
+  QString m_badgeRight;
   bool m_follow = false;
   bool m_panning = false;
   bool m_spaceDown = false;

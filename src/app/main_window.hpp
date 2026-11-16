@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QByteArray>
+#include <QColor>
 #include <QImage>
 #include <QLabel>
 #include <QList>
@@ -18,8 +20,13 @@
 #include <utility>
 #include <vector>
 
+#include "command_palette.hpp"
+#include "export_panel.hpp"
 #include "frame_prefetcher.hpp"
+#include "group_timeline.hpp"
 #include "plate_view.hpp"
+#include "solve_panel.hpp"
+#include "workflow_panel.hpp"
 #include "playback/frame_store.hpp"
 #include "scene_view.hpp"
 #include "session/session.hpp"
@@ -31,7 +38,10 @@ class QAction;
 class QCheckBox;
 class QComboBox;
 class QDialog;
+class QDockWidget;
 class QDoubleSpinBox;
+class QMenu;
+class QTabBar;
 class QSpinBox;
 class QTimer;
 class QPlainTextEdit;
@@ -206,6 +216,26 @@ class MainWindow : public QMainWindow {
   void updatePaths(int frame);
   void updatePointActions();
   void stepFrames(int delta);
+
+  // The workspaces (Track, Solve, Refine, Export) are views of the same session: each shows the docks
+  // that belong to it and brings the right panel to the front.
+  void applyWorkspace(int workspace);
+  /// The workflow steps, the solve summary and the export button follow the session.
+  void updateWorkflow();
+  void updateSolveSummary();
+  [[nodiscard]] static librecam::PipelineOptions pipelineOptionsFor(const SolveChoices& choices);
+  void compareSolve(int index);
+  void restoreSolve(int index);
+  void openCommandSearch();
+  void saveLayoutAs();
+  void loadLayout(const QString& name);
+  void changeTrackingImage(int kind);
+  /// The tracks panel follows the tracks: groups, how many are alive per frame, what is hidden.
+  void updateGroups(const std::vector<librecam::TrackRow>& rows);
+  /// Moves the selected tracks into a group: `groupId` 0 asks for a name and makes a new one, a
+  /// negative id takes them out of any group.
+  void assignGroup(int groupId);
+  void selectGroup(int groupId, bool additive);
   void fillDisplayChoices();
   void displayChanged();
   [[nodiscard]] QString cancelledText() const;
@@ -219,7 +249,7 @@ class MainWindow : public QMainWindow {
   QLabel* m_cacheLabel = nullptr;
   PlateView* m_view = nullptr;
   QSlider* m_slider = nullptr;
-  TrackTimeline* m_timeline = nullptr;
+  GroupTimeline* m_timeline = nullptr;
   QLabel* m_statusLabel = nullptr;
   QProgressBar* m_progress = nullptr;
   QPushButton* m_cancelButton = nullptr;
@@ -263,6 +293,36 @@ class MainWindow : public QMainWindow {
   QAction* m_activeAction = nullptr;
   QAction* m_deleteKeyAction = nullptr;
   QAction* m_frameActions[4] = {nullptr, nullptr, nullptr, nullptr};  // frames in the solve
+  QAction* m_imageActions[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};  // Tracker > Tracking image
+  WorkflowPanel* m_workflow = nullptr;
+  SolvePanel* m_solvePanel = nullptr;
+  ExportPanel* m_exportPanel = nullptr;
+  CommandPalette* m_palette = nullptr;
+  QDockWidget* m_leftDock = nullptr;
+  QDockWidget* m_tracksDock = nullptr;
+  QDockWidget* m_solveDock = nullptr;
+  QDockWidget* m_exportDock = nullptr;
+  QDockWidget* m_sceneDock = nullptr;
+  QDockWidget* m_timelineDock = nullptr;
+  QLabel* m_frameLabel = nullptr;
+  // Track groups: the tracks shown as named, coloured sets. Tracks you have not put in a group are
+  // grouped by where they came from (auto-tracked, or placed by hand).
+  struct GroupDef {
+    int id = 0;
+    QString name;
+    QColor colour;
+  };
+  std::vector<GroupDef> m_groups;           // the groups you made
+  std::map<int, int> m_groupOf;             // track id -> group id (built in: -1 auto, -2 by hand)
+  std::set<int> m_hiddenGroups;             // groups whose eye is closed
+  std::map<int, int> m_rowGroup;            // track id -> group id as last shown
+  std::vector<librecam::TrackRow> m_lastRows;
+  int m_nextGroup = 1;
+  QTabBar* m_workspaceBar = nullptr;
+  QLabel* m_infoLabel = nullptr;
+  QMenu* m_layoutMenu = nullptr;
+  QByteArray m_defaultLayout;
+  int m_workspace = 0;
   QAction* m_deleteAction = nullptr;
   QAction* m_deselectAction = nullptr;
   QAction* m_followAction = nullptr;

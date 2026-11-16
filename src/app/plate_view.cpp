@@ -130,7 +130,8 @@ void PlateView::setFrameLabel(int frame) {
 
 void PlateView::resizeEvent(QResizeEvent* /*event*/) {
   syncTransform();
-  // Keep it in the top right until the user has moved it, and inside the view always.
+  // Keep it in the bottom right (the top corners carry the badges) until the user has moved it, and
+  // inside the view always.
   if (m_loupe == nullptr) {
     return;
   }
@@ -138,7 +139,7 @@ void PlateView::resizeEvent(QResizeEvent* /*event*/) {
     m_loupe->move(std::clamp(m_loupe->x(), 0, std::max(0, width() - m_loupe->width())),
                   std::clamp(m_loupe->y(), 0, std::max(0, height() - m_loupe->height())));
   } else {
-    m_loupe->move(std::max(0, width() - m_loupe->width() - 8), 8);
+    m_loupe->move(std::max(0, width() - m_loupe->width() - 8), std::max(0, height() - m_loupe->height() - 8));
   }
 }
 
@@ -338,6 +339,9 @@ int PlateView::nearestMarker(const QPointF& p) const {
   for (const librecam::Marker& m : m_markers) {
     if (m_isolate && m.track_id != m_selected && m_selectedSet.count(m.track_id) == 0) {
       continue;  // hidden by Isolate: it cannot be picked either
+    }
+    if (m_hidden.count(m.track_id) != 0) {
+      continue;  // its group is switched off
     }
     const QPointF c(target.left() + (m.x + 0.5) * scale, target.top() + (m.y + 0.5) * scale);
     const double d = std::hypot(c.x() - p.x(), c.y() - p.y());
@@ -794,24 +798,32 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
       at = m_dragNow;
     }
     const QPointF c(target.left() + (at.x() + 0.5) * scale, target.top() + (at.y() + 0.5) * scale);
+    if (m_hidden.count(m.track_id) != 0) {
+      continue;  // its group's eye is closed
+    }
     if (m_selectedSet.count(m.track_id) != 0 && m.track_id != m_selected) {
-      painter.setPen(QPen(QColor(255, 200, 60), 2.0));  // part of a marquee or lasso selection
-      painter.drawEllipse(c, 9.0, 9.0);
+      painter.setPen(QPen(QColor(150, 175, 215), 2.0));  // part of the selection
+      painter.drawRect(QRectF(c.x() - 7.0, c.y() - 7.0, 14.0, 14.0));
     }
     if (m.track_id == m_selected) {
-      painter.setPen(QPen(QColor(255, 80, 80), 2.0));
-      painter.drawEllipse(c, 9.0, 9.0);
+      // The point being worked on: a box with crosshair arms, bright over any footage.
+      painter.setPen(QPen(QColor(255, 255, 255), 1.5));
+      painter.drawRect(QRectF(c.x() - 8.0, c.y() - 8.0, 16.0, 16.0));
+      painter.drawLine(QPointF(c.x() - 19.0, c.y()), QPointF(c.x() - 8.0, c.y()));
+      painter.drawLine(QPointF(c.x() + 8.0, c.y()), QPointF(c.x() + 19.0, c.y()));
+      painter.drawLine(QPointF(c.x(), c.y() - 19.0), QPointF(c.x(), c.y() - 8.0));
+      painter.drawLine(QPointF(c.x(), c.y() + 8.0), QPointF(c.x(), c.y() + 19.0));
     }
     if (m.lost) {
-      painter.setPen(QPen(QColor(230, 70, 70), 1.5, Qt::DashLine));
-      painter.drawEllipse(c, 6.0, 6.0);
+      painter.setPen(QPen(QColor(213, 94, 0), 1.5, Qt::DashLine));
+      painter.drawRect(QRectF(c.x() - 5.0, c.y() - 5.0, 10.0, 10.0));
       painter.drawLine(QPointF(c.x() - 4, c.y() - 4), QPointF(c.x() + 4, c.y() + 4));
       painter.drawLine(QPointF(c.x() - 4, c.y() + 4), QPointF(c.x() + 4, c.y() - 4));
       continue;
     }
-    painter.setPen(QPen(m.solved ? QColor(80, 220, 120) : QColor(240, 200, 60), 1.5));
-    painter.drawLine(QPointF(c.x() - 5, c.y()), QPointF(c.x() + 5, c.y()));
-    painter.drawLine(QPointF(c.x(), c.y() - 5), QPointF(c.x(), c.y() + 5));
+    // A small square: pale blue while the point is only tracked, green once a solve placed it.
+    painter.setPen(QPen(m.solved ? QColor(110, 225, 170) : QColor(140, 195, 255), 1.4));
+    painter.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7.0, 7.0));
   }
 
   // The selected tracker's windows: the pattern it matches and the search area it looks in, each
@@ -865,6 +877,37 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
       painter.drawPolygon(shape);
     }
   }
+
+  // Small badges in the corners, over the picture: what is shown, the size, the zoom.
+  painter.setRenderHint(QPainter::Antialiasing);
+  const auto badge = [&](const QString& text, const QPointF& anchor, bool right, bool bottom) {
+    if (text.isEmpty()) {
+      return;
+    }
+    const QFontMetrics fm(painter.font());
+    const double w = fm.horizontalAdvance(text) + 20.0;
+    const double h = fm.height() + 10.0;
+    const QRectF box(right ? anchor.x() - w : anchor.x(), bottom ? anchor.y() - h : anchor.y(), w, h);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(22, 24, 28, 200));
+    painter.drawRoundedRect(box, 5.0, 5.0);
+    painter.setPen(QColor(234, 236, 239));
+    painter.drawText(box, Qt::AlignCenter, text);
+  };
+  badge(m_badgeLeft, QPointF(10.0, 10.0), false, false);
+  badge(m_badgeRight, QPointF(width() - 10.0, 10.0), true, false);
+  badge(tr("%1%").arg(scale * 100.0, 0, 'f', 0), QPointF(10.0, height() - 10.0), false, true);
+}
+
+void PlateView::setBadges(const QString& left, const QString& right) {
+  m_badgeLeft = left;
+  m_badgeRight = right;
+  update();
+}
+
+void PlateView::setHiddenTracks(std::set<int> ids) {
+  m_hidden = std::move(ids);
+  update();
 }
 
 }  // namespace LibreCam

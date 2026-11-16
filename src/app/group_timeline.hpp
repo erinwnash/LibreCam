@@ -1,0 +1,91 @@
+#pragma once
+
+#include <QColor>
+#include <QString>
+#include <QWidget>
+#include <optional>
+#include <set>
+#include <utility>
+#include <vector>
+
+#include "track_timeline.hpp"
+
+namespace LibreCam {
+
+/// A row of the tracks panel: a named set of tracks with one colour, how many tracks are alive on
+/// each frame, and whether its markers are shown on the plate.
+struct TimelineGroup {
+  int id = 0;
+  QString name;
+  QColor colour;
+  bool visible = true;
+  int tracks = 0;
+  std::vector<int> coverage;  ///< live tracks on each frame, index 0 is the first frame of the range
+  std::vector<int> births;    ///< frames on which a track of the group starts
+};
+
+/// The bottom panel: the tracks as groups with colour and an eye, beside a timeline with one row per
+/// group showing how many of its tracks are alive over time, the playhead with its frame number, the
+/// cache band and the work range, and, at the top, the frames of the selected track (keys, matched,
+/// filled in, lost). Click or drag on the timeline to go to a frame.
+class GroupTimeline : public QWidget {
+  Q_OBJECT
+
+ public:
+  explicit GroupTimeline(QWidget* parent = nullptr);
+  void setRange(int first, int last);
+  void setCurrent(int frame);
+  /// The frames of the selected track, drawn as the top row; nothing clears it.
+  void setData(std::optional<TimelineData> data);
+  void setWorkRange(std::optional<std::pair<int, int>> range);
+  void setCachedFrames(std::vector<int> frames);
+  void setGroups(std::vector<TimelineGroup> groups, int totalTracks);
+  /// Groups holding a selected track are marked.
+  void setActiveGroups(std::set<int> ids);
+  [[nodiscard]] QSize sizeHint() const override;
+  [[nodiscard]] int frameAt(double x) const;
+
+ signals:
+  void frameRequested(int frame);
+  void groupVisibilityChanged(int groupId, bool visible);
+  /// A group's name was clicked: select its tracks (Shift adds them to the selection).
+  void groupClicked(int groupId, bool additive);
+
+ protected:
+  void paintEvent(QPaintEvent* event) override;
+  void mousePressEvent(QMouseEvent* event) override;
+  void mouseMoveEvent(QMouseEvent* event) override;
+  void mouseReleaseEvent(QMouseEvent* event) override;
+  void wheelEvent(QWheelEvent* event) override;
+
+ private:
+  static constexpr int kListWidth = 236;
+  static constexpr int kAxisHeight = 26;
+  static constexpr int kRowHeight = 26;
+  [[nodiscard]] double cellWidth() const;
+  [[nodiscard]] double canvasLeft() const {
+    return kListWidth + 8;
+  }
+  /// The y of the top of row `row` (0 is the selected-track strip, then the groups).
+  [[nodiscard]] int rowTop(int row) const {
+    return kAxisHeight + kRowHeight + row * kRowHeight - m_scroll;
+  }
+  [[nodiscard]] int rowAt(double y) const;
+  [[nodiscard]] int rowCount() const {
+    return 1 + static_cast<int>(m_groups.size());
+  }
+
+  int m_first = 0;
+  int m_last = 0;
+  int m_current = 0;
+  int m_scroll = 0;
+  bool m_scrubbing = false;
+  int m_totalTracks = 0;
+  std::optional<TimelineData> m_data;
+  std::optional<std::pair<int, int>> m_work;
+  std::vector<int> m_cached;
+  std::vector<TimelineGroup> m_groups;
+  std::set<int> m_active;
+};
+
+}  // namespace LibreCam

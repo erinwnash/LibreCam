@@ -37,45 +37,73 @@
 
 #include "crash_report.hpp"
 #include "main_window.hpp"
+#include "theme/tokens.hpp"
+#include "theme/tokens.hpp"
 
 namespace {
 
-// A dark, even interface that does not fight the picture: panels and windows are 18% grey (sRGB
-// 118, middle grey), lists and fields a step darker, buttons a step lighter, text near white, and
-// the accent the orange the plate view already uses. Qt's own Fusion style draws it, so nothing is
-// added to what ships.
+// A calm charcoal interface that keeps the footage dominant. Every colour comes from the design
+// tokens (theme/tokens.hpp): neutral surfaces in steps, one restrained blue accent for selection and
+// focus, and green, amber and vermillion kept for meaning (solved, warning, error). Qt's own Fusion
+// style draws it with a little stylesheet for the panel headings, steps and workspace tabs.
 void apply_theme(QApplication& app) {
+  using namespace LibreCam::Theme;
+  const auto colour = [](const char* token) { return QColor(QLatin1String(token)); };
   app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+  const QColor background = colour(kBackground);
+  const QColor surface = colour(kSurface);
+  const QColor alt = colour(kSurfaceAlt);
+  const QColor border = colour(kBorder);
+  const QColor text = colour(kTextPrimary);
+  const QColor accent = colour(kAccent);
   QPalette p;
-  const QColor window(118, 118, 118);
-  const QColor text(240, 240, 240);
-  const QColor accent(255, 150, 40);
-  p.setColor(QPalette::Window, window);
+  p.setColor(QPalette::Window, surface);
   p.setColor(QPalette::WindowText, text);
-  p.setColor(QPalette::Base, QColor(96, 96, 96));
-  p.setColor(QPalette::AlternateBase, QColor(104, 104, 104));
+  p.setColor(QPalette::Base, background);
+  p.setColor(QPalette::AlternateBase, surface);
   p.setColor(QPalette::Text, text);
-  p.setColor(QPalette::PlaceholderText, QColor(190, 190, 190));
-  p.setColor(QPalette::Button, QColor(132, 132, 132));
+  p.setColor(QPalette::PlaceholderText, colour(kTextMuted));
+  p.setColor(QPalette::Button, alt);
   p.setColor(QPalette::ButtonText, text);
   p.setColor(QPalette::BrightText, Qt::white);
-  p.setColor(QPalette::ToolTipBase, QColor(60, 60, 60));
+  p.setColor(QPalette::ToolTipBase, alt);
   p.setColor(QPalette::ToolTipText, text);
   p.setColor(QPalette::Highlight, accent);
-  p.setColor(QPalette::HighlightedText, Qt::black);
-  p.setColor(QPalette::Link, QColor(140, 195, 255));
-  p.setColor(QPalette::Light, QColor(160, 160, 160));
-  p.setColor(QPalette::Midlight, QColor(142, 142, 142));
-  p.setColor(QPalette::Mid, QColor(98, 98, 98));
-  p.setColor(QPalette::Dark, QColor(80, 80, 80));
+  p.setColor(QPalette::HighlightedText, Qt::white);
+  p.setColor(QPalette::Link, accent.lighter(140));
+  p.setColor(QPalette::Light, alt.lighter(150));
+  p.setColor(QPalette::Midlight, alt.lighter(120));
+  p.setColor(QPalette::Mid, border.darker(200));
+  p.setColor(QPalette::Dark, background);
   p.setColor(QPalette::Shadow, Qt::black);
-  const QColor dim(78, 78, 78);
+  const QColor dim = colour(kTextMuted).darker(150);
   for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
     p.setColor(QPalette::Disabled, role, dim);
   }
-  p.setColor(QPalette::Disabled, QPalette::Highlight, QColor(100, 100, 100));
-  p.setColor(QPalette::Disabled, QPalette::HighlightedText, QColor(150, 150, 150));
+  p.setColor(QPalette::Disabled, QPalette::Highlight, alt);
+  p.setColor(QPalette::Disabled, QPalette::HighlightedText, dim);
   app.setPalette(p);
+
+  const QString sheet = QStringLiteral(
+                            "QLabel[role=\"section\"] { color: %1; font-size: 8pt; font-weight: 600; padding-top: 4px; }"
+                            "QLabel[role=\"caption\"] { color: %2; font-size: 8pt; }"
+                            "QLabel[role=\"figure\"] { font-size: 13pt; color: %3; }"
+                            "QPushButton[role=\"step\"] { text-align: left; padding: 6px 8px; border: none;"
+                            "  border-left: 3px solid transparent; border-radius: 4px; background: transparent; }"
+                            "QPushButton[role=\"step\"]:checked { background: %4; border-left: 3px solid %5; }"
+                            "QPushButton[role=\"step\"]:hover { background: %4; }"
+                            "QTabBar::tab { padding: 8px 18px; color: %2; background: transparent;"
+                            "  border-bottom: 2px solid transparent; }"
+                            "QTabBar::tab:selected { color: %3; border-bottom: 2px solid %5; }"
+                            "QTabBar::tab:hover { color: %3; }"
+                            "QToolBar { border: none; spacing: 4px; }"
+                            "QToolButton:checked { background: %4; border: 1px solid %5; border-radius: 3px; }"
+                            "QLabel[role=\"brand\"] { font-size: 12pt; font-weight: 600; padding: 0 18px 0 8px; }"
+                            "QDockWidget::title { background: %6; padding: 3px 8px; }"
+                            "QPlainTextEdit, QListWidget, QTableWidget { border: 1px solid %6; }")
+                            .arg(QLatin1String(kTextMuted), QLatin1String(kTextSecondary), QLatin1String(kTextPrimary),
+                                 QLatin1String(kSurfaceAlt), QLatin1String(kAccent), QLatin1String(kBackground));
+  app.setStyleSheet(sheet);
 }
 
 }  // namespace

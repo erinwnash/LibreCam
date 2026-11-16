@@ -1,0 +1,202 @@
+#include "solve_panel.hpp"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QVBoxLayout>
+
+#include "theme/tokens.hpp"
+
+namespace LibreCam {
+
+namespace {
+
+QLabel* heading(const QString& text, QWidget* parent) {
+  auto* label = new QLabel(text.toUpper(), parent);
+  label->setProperty("role", "section");
+  return label;
+}
+
+// A figure with its caption above it.
+QWidget* figure(const QString& caption, QLabel*& value, QWidget* parent) {
+  auto* box = new QWidget(parent);
+  auto* l = new QVBoxLayout(box);
+  l->setContentsMargins(0, 0, 0, 0);
+  l->setSpacing(0);
+  auto* c = new QLabel(caption, box);
+  c->setProperty("role", "caption");
+  value = new QLabel(QStringLiteral("-"), box);
+  value->setProperty("role", "figure");
+  l->addWidget(c);
+  l->addWidget(value);
+  return box;
+}
+
+}  // namespace
+
+SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
+  auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(6);
+
+  layout->addWidget(heading(tr("Solve"), this));
+  auto* status = new QHBoxLayout();
+  m_dot = new QLabel(QStringLiteral("●"), this);
+  m_headline = new QLabel(tr("Not solved yet"), this);
+  status->addWidget(m_dot);
+  status->addWidget(m_headline, 1);
+  layout->addLayout(status);
+
+  auto* grid = new QGridLayout();
+  grid->addWidget(figure(tr("Reprojection error"), m_error, this), 0, 0);
+  grid->addWidget(figure(tr("Frames solved"), m_coverage, this), 0, 1);
+  grid->addWidget(figure(tr("Focal length"), m_focal, this), 1, 0);
+  grid->addWidget(figure(tr("Distortion"), m_distortion, this), 1, 1);
+  layout->addLayout(grid);
+
+  m_view3d = new QPushButton(tr("View 3D Scene"), this);
+  m_view3d->setToolTip(tr("Open the 3D view in a window of its own, e.g. on a second display."));
+  layout->addWidget(m_view3d);
+  connect(m_view3d, &QPushButton::clicked, this, [this] { emit view3dRequested(); });
+
+  // Everything below is for the Solve workspace; the compact card shows only what is above.
+  m_detail = new QWidget(this);
+  auto* detail = new QVBoxLayout(m_detail);
+  detail->setContentsMargins(0, 0, 0, 0);
+  detail->setSpacing(6);
+  layout->addWidget(m_detail, 1);
+  detail->addSpacing(4);
+  detail->addWidget(heading(tr("Strategy"), m_detail));
+  auto* form = new QFormLayout();
+  form->setContentsMargins(0, 0, 0, 0);
+  m_mode = new QComboBox(this);
+  m_mode->addItems({tr("Automatic (look at the shot)"), tr("Free camera"), tr("Planar scene"),
+                    tr("Nodal (rotation only)")});
+  m_mode->setToolTip(tr("Automatic picks from the tracks and checks the choice against them; the others force it."));
+  m_focalMode = new QComboBox(this);
+  m_focalMode->addItems({tr("Solve it from the shot"), tr("Hold the value below"), tr("Variable (a zoom)")});
+  m_known = new QDoubleSpinBox(this);
+  m_known->setRange(0.0, 200000.0);
+  m_known->setDecimals(1);
+  m_known->setSuffix(tr(" px"));
+  m_known->setSpecialValueText(tr("unknown (estimated)"));
+  m_known->setToolTip(tr("The focal length in pixels, when you know it. 0 leaves a guess to be solved."));
+  m_lens = new QCheckBox(tr("Estimate lens distortion"), this);
+  m_lens->setChecked(true);
+  m_bad = new QCheckBox(tr("Solve again without bad tracks"), this);
+  m_shutter = new QDoubleSpinBox(this);
+  m_shutter->setRange(0.0, 1.0);
+  m_shutter->setSingleStep(0.1);
+  m_shutter->setDecimals(2);
+  m_shutter->setSpecialValueText(tr("global shutter"));
+  m_shutter->setToolTip(tr("Rolling shutter: the readout time from the top row to the bottom, in frame periods."));
+  form->addRow(tr("Camera"), m_mode);
+  form->addRow(tr("Focal length"), m_focalMode);
+  form->addRow(tr("Known focal"), m_known);
+  form->addRow(tr("Shutter"), m_shutter);
+  form->addRow(m_lens);
+  form->addRow(m_bad);
+  detail->addLayout(form);
+  m_solve = new QPushButton(tr("Solve  (S)"), m_detail);
+  detail->addWidget(m_solve);
+
+  detail->addSpacing(4);
+  detail->addWidget(heading(tr("Why"), m_detail));
+  m_diagnosis = new QPlainTextEdit(m_detail);
+  m_diagnosis->setReadOnly(true);
+  m_diagnosis->setMinimumHeight(90);
+  detail->addWidget(m_diagnosis, 2);
+
+  detail->addWidget(heading(tr("Versions"), m_detail));
+  m_versions = new QListWidget(m_detail);
+  m_versions->setMinimumHeight(70);
+  detail->addWidget(m_versions, 1);
+  auto* buttons = new QHBoxLayout();
+  m_restore = new QPushButton(tr("Go back to this"), m_detail);
+  m_compare = new QPushButton(tr("Compare with current"), m_detail);
+  buttons->addWidget(m_restore);
+  buttons->addWidget(m_compare);
+  detail->addLayout(buttons);
+  layout->addStretch(0);
+
+  connect(m_solve, &QPushButton::clicked, this, [this] { emit solveRequested(); });
+  connect(m_restore, &QPushButton::clicked, this, [this] {
+    if (m_versions->currentRow() >= 0) {
+      emit restoreRequested(m_versions->currentRow());
+    }
+  });
+  connect(m_compare, &QPushButton::clicked, this, [this] {
+    if (m_versions->currentRow() >= 0) {
+      emit compareRequested(m_versions->currentRow());
+    }
+  });
+  setState(State::kNone, tr("Not solved yet"));
+}
+
+void SolvePanel::setState(State state, const QString& headline) {
+  const char* colour = Theme::kStateIdle;
+  if (state == State::kGood) {
+    colour = Theme::kStateTracked;
+  } else if (state == State::kWarning || state == State::kStale) {
+    colour = Theme::kStateWarning;
+  }
+  m_dot->setStyleSheet(QStringLiteral("color: %1;").arg(QLatin1String(colour)));
+  m_headline->setText(headline);
+}
+
+void SolvePanel::setStats(const QString& error, const QString& coverage, const QString& focal, const QString& distortion) {
+  m_error->setText(error);
+  m_coverage->setText(coverage);
+  m_focal->setText(focal);
+  m_distortion->setText(distortion);
+}
+
+void SolvePanel::setDiagnosis(const QString& text) {
+  m_diagnosis->setPlainText(text);
+}
+
+SolveChoices SolvePanel::choices() const {
+  SolveChoices c;
+  c.mode = m_mode->currentIndex();
+  c.focal = m_focalMode->currentIndex();
+  c.known_focal_px = m_known->value();
+  c.fit_lens = m_lens->isChecked();
+  c.remove_bad = m_bad->isChecked();
+  c.rolling_shutter = m_shutter->value();
+  return c;
+}
+
+void SolvePanel::setFocalPx(double px) {
+  // Only suggests a starting value; a value the user typed is kept.
+  if (m_known->value() == 0.0 && px > 0.0) {
+    m_known->setToolTip(tr("The focal length in pixels, when you know it. The camera has %1 px now.").arg(px, 0, 'f', 1));
+  }
+}
+
+void SolvePanel::setVersions(const QStringList& lines) {
+  const int keep = m_versions->currentRow();
+  m_versions->clear();
+  m_versions->addItems(lines);
+  if (!lines.isEmpty()) {
+    m_versions->setCurrentRow(keep >= 0 && keep < lines.size() ? keep : lines.size() - 1);
+  }
+}
+
+void SolvePanel::setCompact(bool compact) {
+  m_detail->setVisible(!compact);
+}
+
+void SolvePanel::setBusy(bool busy) {
+  m_solve->setEnabled(!busy);
+  m_restore->setEnabled(!busy);
+  m_compare->setEnabled(!busy);
+}
+
+}  // namespace LibreCam
