@@ -64,4 +64,20 @@ struct DriverReport {
 [[nodiscard]] Result<DriverReport> run_tracker(Tracker& tracker, std::span<const GrayImage> frames,
                                                const DriverOptions& options = {});
 
+struct ExtendReport {
+  int added_before = 0;  ///< Frames added before the tracker's start.
+  int added_after = 0;   ///< Frames added after its last result.
+};
+
+/// Carries a tracker into frames its results do not reach: the frame range grew, or more frames
+/// were read. `frames` is indexed by frame number and must hold the new frames.
+///   Backward: a tracker starting at frame S (its start anchor) is followed from S towards frame 0
+///   until the feature is lost. The new first frame becomes the start and the old start a key, so
+///   the track passes through it and keeps what the user (or the first run) decided there.
+///   Forward: a tracker with no user-set end, whose last result is a match, is followed on from it
+///   until the feature is lost or the frames end.
+/// Nothing is changed where nothing can be added; a lost tracker is left as it is.
+[[nodiscard]] Result<ExtendReport> extend_tracker(Tracker& tracker, std::span<const GrayImage> frames,
+                                                  const DriverOptions& options = {});
+
 }  // namespace librecam::track

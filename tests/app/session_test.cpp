@@ -611,6 +611,44 @@ TEST_CASE("session: tracking can be limited to a frame range", "[session]") {
   CHECK_FALSE(session.track_range().has_value());
 }
 
+TEST_CASE("session: widening the frame range extends the tracks into the new frames", "[session]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  const auto whole = librecam::Session::probe_range(scratch.path);
+  REQUIRE(whole.ok());
+  const int lo = whole.value().first;
+  const int hi = whole.value().second;
+  REQUIRE(hi - lo >= 6);
+
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path, std::make_pair(lo + 2, hi - 2)).ok());
+  REQUIRE(session.first_frame() == lo + 2);
+  const auto id = session.add_tracker(lo + 3, 100.0, 75.0);
+  REQUIRE(id.ok());
+  REQUIRE(session.retrack(id.value()).ok());
+  const auto span_of = [&] {
+    const librecam::Tracker* t = session.tracker(id.value());
+    REQUIRE(t != nullptr);
+    return std::make_pair(t->samples().begin()->first, t->samples().rbegin()->first);
+  };
+  const auto before = span_of();
+  CHECK(before.first <= lo + 3);  // a hand-placed point is tracked both ways, to the range start
+
+  REQUIRE(session.set_frame_range(lo, hi).ok());  // the project survives the new range
+  CHECK(session.first_frame() == lo);
+  CHECK(session.last_frame() == hi);
+  REQUIRE(session.tracker(id.value()) != nullptr);
+  const auto added = session.extend_trackers();
+  REQUIRE(added.ok());
+  const auto after = span_of();
+  CHECK(after.first <= before.first);
+  CHECK(after.second >= before.second);
+  CHECK(added.value() == (before.first - after.first) + (after.second - before.second));
+
+  CHECK_FALSE(session.set_frame_range(hi + 50, hi + 60).ok());  // nothing there: an error, no change
+  CHECK(session.first_frame() == lo);
+}
+
 TEST_CASE("session: a tracker's key on a frame can be deleted, and undone", "[session][edit]") {
   Scratch scratch;
   write_plate(scratch.path);
@@ -629,10 +667,51 @@ TEST_CASE("session: a tracker's key on a frame can be deleted, and undone", "[se
   CHECK((!after.has_value() || after->state != librecam::TrackerState::kUserKey));
   CHECK(session.undo_edit());
   CHECK(session.tracker(id)->sample(4)->state == librecam::TrackerState::kUserKey);
-  // The first frame is where the tracker starts, not a key; a frame with no key says so.
+  // A start is not a key; a frame with no key says so.
+  REQUIRE(session.set_tracker_start(id, 1, true).ok());
   CHECK_FALSE(session.remove_tracker_key(id, 1).ok());
   CHECK_FALSE(session.remove_tracker_key(id, 6).ok());
   CHECK_FALSE(session.remove_tracker_key(999, 4).ok());
+}
+
+TEST_CASE("session: keys can be cleared forward and backward, ends set and cleared, then tracked on",
+          "[session][edit]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const int lo = session.first_frame();
+  const int hi = session.last_frame();
+  REQUIRE(hi - lo >= 6);
+  const auto added = session.add_tracker(lo + 3, 100, 75);
+  REQUIRE(added.ok());
+  const int id = added.value();
+  REQUIRE(session.retrack(id).ok());  // a placed point is tracked both ways
+  const auto span = [&] {
+    const auto& s = session.tracker(id)->samples();
+    return std::make_pair(s.begin()->first, s.rbegin()->first);
+  };
+  CHECK(span().first < lo + 3);
+  CHECK(span().second > lo + 3);
+
+  // Clear everything after the middle frame; it becomes the last sample and a key.
+  REQUIRE(session.clear_tracker_range(id, lo + 3, true).ok());
+  CHECK(span().second == lo + 3);
+  // Tracking forward carries on from there.
+  REQUIRE(session.retrack(id, {}, nullptr, librecam::track::TrackDirection::kForward).ok());
+  CHECK(span().second > lo + 3);
+  // Clear before it.
+  REQUIRE(session.clear_tracker_range(id, lo + 3, false).ok());
+  CHECK(span().first == lo + 3);
+  CHECK_FALSE(session.clear_tracker_range(id, lo - 5, true).ok());  // no position there
+
+  // An end stops the tracker; clearing it lets it run on.
+  REQUIRE(session.set_tracker_end(id, lo + 5, true).ok());
+  CHECK(span().second == lo + 5);
+  CHECK(session.tracker(id)->sample(lo + 5)->state == librecam::TrackerState::kEnd);
+  REQUIRE(session.set_tracker_end(id, lo + 5, false).ok());
+  CHECK(session.tracker(id)->sample(lo + 5)->state == librecam::TrackerState::kUserKey);
+  CHECK_FALSE(session.set_tracker_end(id, lo + 5, false).ok());  // no end left to remove
 }
 
 TEST_CASE("session: the image the tracker sees can be switched, and switched back", "[session]") {

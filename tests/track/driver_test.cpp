@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <random>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -103,6 +104,69 @@ DriverReport run(Tracker& tracker, const Shot& shot, const DriverOptions& option
 }
 
 }  // namespace
+
+TEST_CASE("driver: a tracker is extended into frames added before and after it", "[track][driver]") {
+  using librecam::track::extend_tracker;
+  using librecam::track::ExtendReport;
+  const Shot shot = render_shot(40, 5);
+  const auto slice = [&](int last) {
+    return std::span<const GrayImage>(shot.frames).first(static_cast<std::size_t>(last) + 1);
+  };
+
+  // Tracked on frames 12..27 only: start at 12, nothing after the last frame it reached.
+  Tracker tracker = make_tracker();
+  tracker.set_start(12, shot.truth.at(12));
+  REQUIRE(run_tracker(tracker, slice(27), DriverOptions{}).ok());
+  REQUIRE(tracker.sample(27).has_value());
+  CHECK_FALSE(tracker.sample(28).has_value());
+  CHECK_FALSE(tracker.sample(11).has_value());
+
+  // The range grows in both directions: the whole shot is there now.
+  const auto extended = extend_tracker(tracker, shot.frames, DriverOptions{});
+  REQUIRE(extended.ok());
+  const ExtendReport report = extended.value();
+  CHECK(report.added_before == 12);  // frames 0..11
+  CHECK(report.added_after == 12);   // frames 28..39
+  CHECK(worst_error(tracker, shot, 0, 39) < 0.15);
+  // It starts at the first frame now; the old start is a key the track passes through.
+  CHECK(tracker.sample(0).value_or(librecam::TrackerSample{}).state == TrackerState::kStart);
+  CHECK(tracker.sample(12).value_or(librecam::TrackerSample{}).state == TrackerState::kUserKey);
+  CHECK(tracker.sample(6).value_or(librecam::TrackerSample{}).state == TrackerState::kTracked);
+  CHECK(tracker.sample(33).value_or(librecam::TrackerSample{}).state == TrackerState::kTracked);
+
+  // Asking again has nothing to add.
+  const auto again = extend_tracker(tracker, shot.frames, DriverOptions{});
+  REQUIRE(again.ok());
+  CHECK(again.value().added_before == 0);
+  CHECK(again.value().added_after == 0);
+}
+
+TEST_CASE("driver: extending leaves alone a tracker the user ended and one that was lost",
+          "[track][driver]") {
+  using librecam::track::extend_tracker;
+  const Shot shot = render_shot(40, 6);
+
+  // A user-set end is a decision: nothing is added after it. Backward still extends.
+  Tracker ended = make_tracker();
+  ended.set_start(10, shot.truth.at(10));
+  ended.set_end(20, shot.truth.at(20));
+  REQUIRE(run_tracker(ended, std::span<const GrayImage>(shot.frames).first(21), DriverOptions{}).ok());
+  const auto from_ended = extend_tracker(ended, shot.frames, DriverOptions{});
+  REQUIRE(from_ended.ok());
+  CHECK(from_ended.value().added_after == 0);
+  CHECK(from_ended.value().added_before == 10);
+  CHECK_FALSE(ended.sample(21).has_value());
+  CHECK(ended.sample(0).has_value());
+
+  // A tracker whose last sample was lost has nothing to continue from.
+  Tracker lost = make_tracker();
+  lost.set_start(5, shot.truth.at(5));
+  REQUIRE(run_tracker(lost, std::span<const GrayImage>(shot.frames).first(15), DriverOptions{}).ok());
+  REQUIRE(lost.invalidate(14));
+  const auto from_lost = extend_tracker(lost, shot.frames, DriverOptions{});
+  REQUIRE(from_lost.ok());
+  CHECK(from_lost.value().added_after == 0);
+}
 
 TEST_CASE("driver: both passes run between anchors and meet them", "[track][driver]") {
   const Shot shot = render_shot(31, 2);

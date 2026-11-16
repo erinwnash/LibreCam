@@ -124,6 +124,50 @@ bool Tracker::remove_key(int frame) {
   return true;
 }
 
+bool Tracker::clear_after(int frame) {
+  const auto it = samples_.find(frame);
+  if (it == samples_.end()) {
+    return false;
+  }
+  samples_.erase(samples_.upper_bound(frame), samples_.end());
+  if (it->second.state == TrackerState::kEnd || !is_anchor(it->second.state)) {
+    it->second.state = TrackerState::kUserKey;
+  }
+  return true;
+}
+
+bool Tracker::clear_before(int frame) {
+  const auto it = samples_.find(frame);
+  if (it == samples_.end()) {
+    return false;
+  }
+  samples_.erase(samples_.begin(), it);
+  if (it->second.state == TrackerState::kStart || !is_anchor(it->second.state)) {
+    it->second.state = TrackerState::kUserKey;
+  }
+  return true;
+}
+
+bool Tracker::clear_end() {
+  for (auto& [f, s] : samples_) {
+    if (s.state == TrackerState::kEnd) {
+      s.state = TrackerState::kUserKey;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool Tracker::clear_start() {
+  for (auto& [f, s] : samples_) {
+    if (s.state == TrackerState::kStart) {
+      s.state = TrackerState::kUserKey;
+      return true;
+    }
+  }
+  return false;
+}
+
 bool Tracker::set_result(int frame, const Vec2& position, TrackerState state) {
   if (!samples_.empty()) {
     const auto& [first_frame, first] = *samples_.begin();

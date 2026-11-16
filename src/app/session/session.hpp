@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "librecam/image_source.hpp"
@@ -20,6 +21,7 @@
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
 #include "librecam/track/autotrack.hpp"
+#include "librecam/track/driver.hpp"
 
 namespace librecam {
 
@@ -125,6 +127,28 @@ class Session {
   /// keeps the whole run.
   [[nodiscard]] Status open_sequence(const std::filesystem::path& spec,
                                      std::optional<std::pair<int, int>> frame_range = std::nullopt);
+  /// First and last frame number of the whole run `spec` names, with no range applied (what a load
+  /// dialog offers to choose from).
+  [[nodiscard]] static Result<std::pair<int, int>> probe_range(const std::filesystem::path& spec);
+  /// Opens the same run again with another range, keeping the project (trackers, tracks, solve).
+  /// Growing the range makes frames available; run `extend_trackers` to carry the tracks into them.
+  /// Frames the files do not have are not added. An error leaves everything as it was.
+  [[nodiscard]] Status set_frame_range(int first, int last);
+  /// What the sequence was opened from; empty without one.
+  [[nodiscard]] const std::filesystem::path& sequence_spec() const noexcept {
+    return spec_;
+  }
+  /// Carries every tracker into frames its results do not reach (see `track::extend_tracker`):
+  /// backwards from where it starts and forwards from where it ends. Tracks are rebuilt, and an
+  /// earlier solve is kept but marked out of date, so solve again. Returns the frames added.
+  [[nodiscard]] Result<int> extend_trackers(const Progress& progress = {},
+                                            const std::atomic<bool>* cancel = nullptr);
+  /// Extends the working solve to the frames the tracks now reach, with the earlier camera as the
+  /// guide: new frames are registered against the points already solved and the result is aligned
+  /// back onto the earlier cameras, so what was solved stays where it was (the report says how
+  /// much it moved anyway). Needs an earlier solve; tracks and lens are as they are. An error, or a
+  /// cancel, leaves the session as it was.
+  [[nodiscard]] Result<SolveReport> extend_solve(const std::atomic<bool>* cancel = nullptr);
   [[nodiscard]] bool has_sequence() const noexcept;
   [[nodiscard]] int first_frame() const;
   [[nodiscard]] int last_frame() const;
@@ -158,9 +182,13 @@ class Session {
   /// without a key is an error. Undoable.
   [[nodiscard]] Status remove_tracker_key(int id, int frame);
   /// Limits the next auto-track to the inside of `outline` (plate pixels, at least three points: a
-  /// marquee or lasso); it holds on every frame. An empty outline, or fewer than three points,
-  /// clears it. Trackers already placed are followed wherever they are.
-  void set_autotrack_region(std::vector<Vec2> outline);
+  /// marquee or lasso), drawn on `frame` (-1: the first frame). Features are then started only on
+  /// that frame and only inside the outline, and each is followed both ways through the sequence.
+  /// An empty outline, or fewer than three points, clears it. Trackers already placed are kept.
+  void set_autotrack_region(std::vector<Vec2> outline, int frame = -1);
+  [[nodiscard]] int autotrack_region_frame() const noexcept {
+    return region_frame_;
+  }
   [[nodiscard]] const std::vector<Vec2>& autotrack_region() const noexcept {
     return region_outline_;
   }
@@ -236,8 +264,24 @@ class Session {
   }
   /// Tracks the tracker again between its keys. Returns how many frames got a result. Honours
   /// `cancel` like `track`.
+  /// `direction` limits it to the frames after the anchors, before them, or both. Only frames inside
+  /// the work range (when one is set) are read, so nothing runs past it.
   [[nodiscard]] Result<int> retrack(int id, const Progress& progress = {},
-                                    const std::atomic<bool>* cancel = nullptr);
+                                    const std::atomic<bool>* cancel = nullptr,
+                                    track::TrackDirection direction = track::TrackDirection::kBoth);
+  /// Drops every key and result of the tracker after (`forward`) or before `frame`; the frame becomes
+  /// a key to carry on from. The tracker must have a position on the frame. Undoable.
+  [[nodiscard]] Status clear_tracker_range(int id, int frame, bool forward);
+  /// Ends the tracker on `frame` (`on`), or removes its end so it can run on. Undoable.
+  [[nodiscard]] Status set_tracker_end(int id, int frame, bool on);
+  /// Starts the tracker on `frame` (`on`), or removes its start so it can run back. Undoable.
+  [[nodiscard]] Status set_tracker_start(int id, int frame, bool on);
+  /// What the tracker sees on `frame` (the tracking image), for showing it. Reads the frame if needed.
+  [[nodiscard]] Result<track::GrayImage> tracking_gray(int frame);
+  /// Where a track sits on each frame from `first` to `last` that has a position, in plate pixels
+  /// (undistorted when asked and a lens exists). For drawing motion paths.
+  [[nodiscard]] std::vector<std::pair<int, Vec2>> track_path(int id, int first, int last,
+                                                             bool undistorted) const;
   [[nodiscard]] Status set_track_weight(int id, double weight);
   [[nodiscard]] Status set_tracker_settings(int id, const TrackerSettings& settings);
   /// Sets the pattern and search boxes of a tracker to any rectangles (half sizes, pixels): the
@@ -287,6 +331,10 @@ class Session {
  private:
   [[nodiscard]] std::vector<Marker> markers_at_distorted(int frame) const;
 
+  /// Auto-track limited to the region: starts features inside it on its frame and follows each both ways.
+  [[nodiscard]] Result<TrackSummary> track_in_region(const track::AutotrackSettings& settings,
+                                                     const Progress& progress,
+                                                     const std::atomic<bool>* cancel);
   [[nodiscard]] Tracker* ensure_tracker(int id);
   void refresh_track(const Tracker& tracker);
   void remember(int id);
@@ -295,8 +343,10 @@ class Session {
                                  double to, const std::atomic<bool>* cancel);
 
   std::unique_ptr<ImageSource> source_;
-  std::vector<track::GrayImage> gray_;  ///< Indexed by frame; empty where not read.
+  std::filesystem::path spec_;
+  std::vector<track::GrayImage> gray_; ///< Indexed by frame; empty where not read.
   std::vector<Vec2> region_outline_;    ///< Auto-track is limited to inside this (plate pixels).
+  int region_frame_ = -1;               ///< The frame the outline was drawn on; features start there.
   std::optional<FrameRange> track_range_;  ///< The work range for tracking.
   ProxySpec proxy_spec_;                ///< What the tracker sees; the default is plain luma.
   std::optional<ProxyMaker> proxy_maker_;  ///< Set only when proxy_spec_ is not the default.
