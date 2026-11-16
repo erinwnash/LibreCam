@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <span>
 #include <vector>
 
@@ -35,6 +37,9 @@ struct DriverOptions {
   bool reacquire = false;
   int reacquire_max_gap = 40;              ///< Frames searched after a stop before giving up.
   double reacquire_min_correlation = 0.9;  ///< Pattern mode: score needed to pick the track up.
+  /// Called with each position the moment it is found: tracker id, frame, position. It may be
+  /// called from several threads at once, so it must be thread safe. Only for watching progress.
+  std::function<void(int tracker, int frame, const Vec2& position)> on_frame;
 };
 
 /// One stop of one pass. A pass that is picked up again after a stop reports each stop.

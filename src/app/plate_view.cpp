@@ -235,6 +235,11 @@ void PlateView::setPreviewPoints(std::vector<QPointF> points) {
   update();
 }
 
+void PlateView::setLiveMarks(std::vector<QPointF> points) {
+  m_live = std::move(points);
+  update();
+}
+
 void PlateView::clearRegions() {
   m_regions.valid = false;
   m_boxDragging = false;
@@ -764,6 +769,21 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawEllipse(c, 4.0, 4.0);
     painter.drawLine(QPointF(c.x() - 2.5, c.y()), QPointF(c.x() + 2.5, c.y()));
     painter.drawLine(QPointF(c.x(), c.y() - 2.5), QPointF(c.x(), c.y() + 2.5));
+  }
+  // A tracking run in progress: each position as it is found, bright, so the run can be watched.
+  for (const QPointF& p : m_live) {
+    const QPointF c(target.left() + (p.x() + 0.5) * scale, target.top() + (p.y() + 0.5) * scale);
+    if (!rect().adjusted(-8, -8, 8, 8).contains(c.toPoint())) {
+      continue;
+    }
+    painter.setPen(QPen(QColor(0, 0, 0, 200), 3.5));
+    painter.drawEllipse(c, 6.0, 6.0);
+    painter.setPen(QPen(QColor(60, 235, 255), 1.8));
+    painter.drawEllipse(c, 6.0, 6.0);
+    painter.drawLine(QPointF(c.x() - 9.0, c.y()), QPointF(c.x() - 3.0, c.y()));
+    painter.drawLine(QPointF(c.x() + 3.0, c.y()), QPointF(c.x() + 9.0, c.y()));
+    painter.drawLine(QPointF(c.x(), c.y() - 9.0), QPointF(c.x(), c.y() - 3.0));
+    painter.drawLine(QPointF(c.x(), c.y() + 3.0), QPointF(c.x(), c.y() + 9.0));
   }
   // Motion paths: where each shown track has been (blue) and is going (pink), a dot per frame.
   for (const MotionPath& path : m_paths) {

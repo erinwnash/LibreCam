@@ -8,7 +8,9 @@
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -258,6 +260,16 @@ class Session {
   [[nodiscard]] Result<SolveReport> solve(const PipelineOptions& options = {},
                                           bool fit_lens = true);
 
+  /// A position a tracker has just found, for watching a run as it happens (the tracker is not
+  /// changed until the run ends). Safe to read from the interface thread while a worker tracks.
+  struct LiveMark {
+    int id = 0;
+    int frame = 0;
+    Vec2 position = Vec2::Zero();
+  };
+  [[nodiscard]] std::vector<LiveMark> live_marks() const;
+  void clear_live_marks();
+
   void set_tracking_options(const TrackingOptions& options) {
     tracking_options_ = options;
   }
@@ -456,6 +468,9 @@ class Session {
   };
   std::vector<SolveVersion> versions_;
   TrackingOptions tracking_options_;
+  void watch(track::DriverOptions& driver);  ///< Make a run report its positions as live marks.
+  mutable std::mutex live_mutex_;
+  std::map<int, LiveMark> live_;
   std::vector<track::GrayImage> matte_;  ///< Occluding matte per frame number, reduced; empty: none.
   std::set<int> moving_judged_;          ///< Tracks already judged for moving by themselves.
   std::vector<Undo> undo_;

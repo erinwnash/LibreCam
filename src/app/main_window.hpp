@@ -175,6 +175,7 @@ class MainWindow : public QMainWindow {
   void startStep(bool track, bool solve);
   void startJob(Work work);
   void setBusy(bool busy);
+  void liveTick();  ///< While a run works: show where its trackers are, on the video.
   void openSequenceDialog();
   /// Frame range (and, when `loading`, colour space) chooser; false when cancelled.
   bool rangeDialog(const QString& spec, bool loading, std::pair<int, int>& range, QString& inputSpace,
@@ -343,6 +344,8 @@ class MainWindow : public QMainWindow {
   QAction* m_deleteAction = nullptr;
   QAction* m_deselectAction = nullptr;
   QAction* m_followAction = nullptr;
+  QAction* m_watchAction = nullptr;  ///< Show a tracking run as it happens.
+  QTimer* m_liveTimer = nullptr;
   QAction* m_pathsAction = nullptr;
   QAction* m_pathsAllAction = nullptr;
   QSpinBox* m_pathFrames = nullptr;  // frames of path each side of the current one; 0 is the whole shot

@@ -1058,3 +1058,27 @@ TEST_CASE("session: a profile file that is not a profile is an error", "[session
   CHECK_FALSE(librecam::load_lens_profile_file(file).ok());
   CHECK_FALSE(librecam::load_lens_profile_file(scratch.path / "missing.json").ok());
 }
+
+TEST_CASE("session: a tracking run publishes the positions it finds, to be watched live",
+          "[session][live]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK(session.live_marks().empty());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const auto marks = session.live_marks();
+  REQUIRE_FALSE(marks.empty());
+  for (const auto& mark : marks) {
+    CHECK(mark.frame >= session.first_frame());
+    CHECK(mark.frame <= session.last_frame());
+  }
+  session.clear_live_marks();
+  CHECK(session.live_marks().empty());
+  // A manual run on one tracker reports that tracker.
+  const int id = longest_track(session);
+  REQUIRE(session.retrack(id, nullptr, nullptr).ok());
+  const auto again = session.live_marks();
+  REQUIRE(again.size() >= 1);
+  CHECK(std::any_of(again.begin(), again.end(), [id](const auto& m) { return m.id == id; }));
+}

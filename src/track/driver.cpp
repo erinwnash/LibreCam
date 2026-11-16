@@ -141,6 +141,9 @@ class Pass {
     velocity_ = (position - last_good_.position) / std::abs(frame - last_good_.frame);
     last_good_ = Anchor{.frame = frame, .position = position};
     positions_[frame] = position;
+    if (options_.on_frame) {
+      options_.on_frame(tracker_.id, frame, position);
+    }
   }
 
   StopEvent run_pattern(const Anchor& origin) {

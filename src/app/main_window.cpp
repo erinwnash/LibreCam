@@ -446,6 +446,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_statusLabel->setText(on ? tr("following the selected track (Shift+F to stop)")
                               : tr("view held still while playing and stepping"));
   });
+  m_watchAction = view->addAction(tr("&Watch tracking live"));
+  m_watchAction->setCheckable(true);
+  m_watchAction->setChecked(true);
+  m_watchAction->setToolTip(tr("While tracking, show each position on the video as it is found, and follow the frame."));
+  m_liveTimer = new QTimer(this);
+  m_liveTimer->setInterval(40);
+  connect(m_liveTimer, &QTimer::timeout, this, [this] { liveTick(); });
   m_pathsAction = view->addAction(tr("Motion &paths  (Shift+P)"));
   m_pathsAction->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_P));
   m_pathsAction->setCheckable(true);
@@ -804,6 +811,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     });
     overlays->addSeparator();
     overlays->addAction(m_followAction);
+    overlays->addAction(m_watchAction);
   }
   connect(m_view, &PlateView::regionsChanged, this,
           [this](int id, double patternW, double patternH, double searchW, double searchH) {
@@ -2437,8 +2445,54 @@ void MainWindow::refreshHealth() {
   m_health->setPlainText(text);
 }
 
+void MainWindow::liveTick() {
+  if (!m_busy || !m_watchAction->isChecked() || !m_session.has_sequence()) {
+    return;
+  }
+  const auto marks = m_session.live_marks();
+  if (marks.empty()) {
+    return;
+  }
+  // The frame most trackers are at (a manual run has one; an auto run, many, spread out).
+  std::map<int, int> at;
+  for (const auto& mark : marks) {
+    ++at[mark.frame];
+  }
+  const int frame = std::max_element(at.begin(), at.end(), [](const auto& a, const auto& b) {
+                      return a.second < b.second;
+                    })->first;
+  const auto cached = m_store.get(frame);
+  if (!cached) {
+    if (m_prefetch) {
+      m_prefetch->setCurrent(frame);  // fetch it; the next tick shows it
+    }
+    return;
+  }
+  m_view->setImage(image_of(cached));
+  m_view->setFrameLabel(frame);
+  m_view->setMarkers({});  // the saved markers belong to the frame the run started on
+  std::vector<QPointF> points;
+  for (const auto& mark : marks) {
+    if (mark.frame == frame) {
+      points.emplace_back(mark.position.x(), mark.position.y());
+    }
+  }
+  m_view->setLiveMarks(std::move(points));
+  const QSignalBlocker block(m_slider);  // the slider follows, without showing a frame itself
+  m_slider->setValue(frame);
+  m_timeline->setCurrent(frame);
+  m_frameLabel->setText(tr("Frame %1 / %2  (tracking)").arg(frame).arg(m_session.last_frame()));
+}
+
 void MainWindow::setBusy(bool busy) {
   m_busy = busy;
+  if (busy) {
+    m_session.clear_live_marks();
+    m_liveTimer->start();
+  } else {
+    m_liveTimer->stop();
+    m_view->setLiveMarks({});
+  }
   m_progress->setVisible(busy);
   m_cancelButton->setVisible(busy);
   m_cancelButton->setEnabled(busy);

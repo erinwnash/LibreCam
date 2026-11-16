@@ -138,6 +138,7 @@ Result<int> Session::extend_trackers(const Progress& progress, const std::atomic
     }
     track::DriverOptions driver;
     driver.reacquire = tracking_options_.reacquire;
+    watch(driver);
     auto extended = track::extend_tracker(work[i], gray_, driver);
     if (!extended.ok()) {
       return extended.error();
@@ -156,6 +157,28 @@ Result<int> Session::extend_trackers(const Progress& progress, const std::atomic
   }
   undo_.clear();
   return added;
+}
+
+std::vector<Session::LiveMark> Session::live_marks() const {
+  const std::lock_guard<std::mutex> lock(live_mutex_);
+  std::vector<LiveMark> marks;
+  marks.reserve(live_.size());
+  for (const auto& [id, mark] : live_) {
+    marks.push_back(mark);
+  }
+  return marks;
+}
+
+void Session::clear_live_marks() {
+  const std::lock_guard<std::mutex> lock(live_mutex_);
+  live_.clear();
+}
+
+void Session::watch(track::DriverOptions& driver) {
+  driver.on_frame = [this](int id, int frame, const Vec2& position) {
+    const std::lock_guard<std::mutex> lock(live_mutex_);
+    live_[id] = LiveMark{id, frame, position};
+  };
 }
 
 Result<SolveReport> Session::extend_solve(const std::atomic<bool>* cancel) {
@@ -427,6 +450,7 @@ Result<TrackSummary> Session::track_in_region(const track::AutotrackSettings& se
     tracker.set_key(at, seeds[i]);  // a key, so the run goes both ways from this frame
     track::DriverOptions driver;
     driver.reacquire = tracking_options_.reacquire;
+    watch(driver);
     const auto run = track::run_tracker(tracker, frames, driver);
     if (!run.ok()) {
       return run.error();
@@ -500,6 +524,7 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   // picked up again on the far side; then every new feature is followed back and checked against
   // itself.
   options.tracking.reacquire = tracking_options_.reacquire;
+  watch(options.tracking);
   options.backward_pass = tracking_options_.backward_pass;
   options.vet_px = tracking_options_.vet
                        ? 1.5 * std::max(1.0, project_.camera.image_width / 1920.0)
@@ -1148,6 +1173,7 @@ Result<int> Session::retrack(int id, const Progress& progress, const std::atomic
   track::DriverOptions driver;
   driver.direction = direction;
   driver.reacquire = tracking_options_.reacquire;
+  watch(driver);
   auto run = track::run_tracker(
       work, std::span<const track::GrayImage>(gray_).first(static_cast<std::size_t>(last) + 1), driver);
   if (!run.ok()) {
