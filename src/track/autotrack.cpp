@@ -416,13 +416,16 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
           frames.first(static_cast<std::size_t>(next_disabled(region, frame, frame_count)));
       const double min_distance2 = settings.min_distance_px * settings.min_distance_px;
       const double margin = settings.pattern_half + 1.0;
-      for (const Feature& feature :
-           detect_features(frames[static_cast<std::size_t>(frame)], settings, options.seed)) {
-        if (active >= settings.max_active) {
+      // The features to start here are chosen first (each blocks its neighbours), then followed
+      // through the shot side by side: following one is independent of the others and is where the
+      // time goes. A feature that turns out too short leaves a gap the next search frame fills.
+      const GrayImage& image = frames[static_cast<std::size_t>(frame)];
+      std::vector<Vec2> chosen;
+      for (const Feature& feature : detect_features(image, settings, options.seed)) {
+        if (active + static_cast<int>(chosen.size()) >= settings.max_active) {
           break;
         }
         const Vec2& p = feature.position;
-        const GrayImage& image = frames[static_cast<std::size_t>(frame)];
         if (p.x() < margin || p.y() < margin || p.x() > image.width - 1.0 - margin ||
             p.y() > image.height - 1.0 - margin || !region_contains(region, frame, p) ||
             excluded(region, frame, p, image.width, image.height) ||
@@ -430,15 +433,51 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
                         [&](const Vec2& o) { return (o - p).squaredNorm() < min_distance2; })) {
           continue;
         }
-        Tracker probe;
-        probe.pattern = TrackerRegion{.half_width = settings.pattern_half,
-                                      .half_height = settings.pattern_half};
-        probe.search =
-            TrackerRegion{.half_width = settings.search_half, .half_height = settings.search_half};
-        probe.set_start(frame, p);
-        if (const auto run = run_tracker(probe, reach, tracking); !run.ok()) {
-          return Error{run.error().message};
+        occupied.push_back(p);
+        chosen.push_back(p);
+      }
+      std::vector<Tracker> probes(chosen.size());
+      std::vector<std::string> failures(chosen.size());
+      std::atomic<std::size_t> next_probe{0};
+      const auto follow = [&] {
+        for (;;) {
+          const std::size_t i = next_probe.fetch_add(1);
+          if (i >= chosen.size() || (options.cancel != nullptr && options.cancel->load())) {
+            return;
+          }
+          Tracker& probe = probes[i];
+          probe.pattern = TrackerRegion{.half_width = settings.pattern_half,
+                                        .half_height = settings.pattern_half};
+          probe.search = TrackerRegion{.half_width = settings.search_half,
+                                       .half_height = settings.search_half};
+          probe.set_start(frame, chosen[i]);
+          if (const auto run = run_tracker(probe, reach, tracking); !run.ok()) {
+            failures[i] = run.error().message;
+          }
         }
+      };
+      {
+        const std::size_t hardware = std::max(1U, std::thread::hardware_concurrency());
+        const std::size_t workers = std::min(
+            chosen.size(), options.threads > 0 ? static_cast<std::size_t>(options.threads) : hardware);
+        std::vector<std::thread> pool;
+        for (std::size_t w = 1; w < workers; ++w) {
+          pool.emplace_back(follow);
+        }
+        follow();
+        for (std::thread& t : pool) {
+          t.join();
+        }
+      }
+      if (options.cancel != nullptr && options.cancel->load()) {
+        return cancelled_error();
+      }
+      for (std::size_t i = 0; i < chosen.size(); ++i) {
+        if (!failures[i].empty()) {
+          return Error{failures[i]};
+        }
+        const Vec2& p = chosen[i];
+        const Tracker& probe = probes[i];
         // Keep the stretch that was tracked and stayed inside the region.
         Tracker tracker;
         tracker.pattern = probe.pattern;
@@ -472,7 +511,6 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
         tracker.id = next_id;
         used_ids.insert(next_id);
         tracker.name = "auto" + std::to_string(next_id);
-        occupied.push_back(p);
         ++active;
         ++report.created;
         owner.push_back(static_cast<int>(r));
