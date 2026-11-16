@@ -100,6 +100,23 @@ struct SolveReport {
   double rms_px_profile_as_given = 0.0;  ///< Fit RMS with the profile held fixed; 0 when none.
 };
 
+/// A kept solve: what it was and what it achieved, with the solved camera and points so it can be
+/// compared with, or gone back to.
+struct SolveVersion {
+  std::string label;  ///< e.g. "general, incremental, lens radial1"
+  std::string time;   ///< when it was made, HH:MM:SS
+  int frames = 0;
+  int registered_frames = 0;
+  int points = 0;
+  double rms_px = 0.0;
+  std::string lens = "none";
+  std::vector<FramePose> poses;
+  std::vector<PointEntry> solved_points;
+  std::optional<ProjectLens> project_lens;
+  CameraDef camera;
+  std::optional<HealthReport> health;
+};
+
 /// The solved scene for the 3D view, in world coordinates.
 struct SceneData {
   struct Camera {
@@ -201,6 +218,16 @@ class Session {
   /// `options.cancel` stops it with a cancelled error and leaves the session as it was.
   [[nodiscard]] Result<SolveReport> solve(const PipelineOptions& options = {},
                                           bool fit_lens = true);
+
+  /// Every solve (and extension) that succeeded is kept, oldest first, up to twenty.
+  [[nodiscard]] const std::vector<SolveVersion>& solve_versions() const noexcept {
+    return versions_;
+  }
+  /// Puts the camera, points and lens of a kept solve back as the current solution. The tracks are
+  /// not touched. Marks the solve as out of date with the tracks, since they may have changed.
+  [[nodiscard]] Status restore_solve_version(int index);
+  /// The camera's focal length is known (pixels): the solve starts from it and, held, keeps it.
+  void set_known_focal(double focal_px);
 
   /// A measured lens (from a grid). It is the starting point and soft prior of the next solve, not
   /// the answer: a lens re-mounted since the grid was shot sits a little differently, so the shot is
@@ -335,6 +362,7 @@ class Session {
   [[nodiscard]] Result<TrackSummary> track_in_region(const track::AutotrackSettings& settings,
                                                      const Progress& progress,
                                                      const std::atomic<bool>* cancel);
+  void record_version(const SolveReport& report);
   [[nodiscard]] Tracker* ensure_tracker(int id);
   void refresh_track(const Tracker& tracker);
   void remember(int id);
@@ -354,6 +382,7 @@ class Session {
     int id = 0;
     std::optional<Tracker> before;  ///< Unset: the tracker did not exist.
   };
+  std::vector<SolveVersion> versions_;
   std::vector<Undo> undo_;
   bool edited_ = false;
   Project project_;

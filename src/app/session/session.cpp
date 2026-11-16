@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <ctime>
 #include <map>
 #include <optional>
 #include <set>
@@ -231,6 +232,7 @@ Result<SolveReport> Session::extend_solve(const std::atomic<bool>* cancel) {
   project_ = std::move(working);
   health_ = std::move(health);
   edited_ = false;
+  record_version(report);
   return report;
 }
 
@@ -635,6 +637,7 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   project_ = std::move(working);
   health_ = std::move(working_health);
   edited_ = false;
+  record_version(report);
   return report;
 }
 
@@ -1109,6 +1112,62 @@ std::vector<std::pair<int, Vec2>> Session::track_path(int id, int first, int las
     }
   }
   return out;
+}
+
+void Session::record_version(const SolveReport& report) {
+  SolveVersion v;
+  const HealthReport* h = health_ ? &*health_ : nullptr;
+  v.label = h != nullptr ? std::string(to_string(h->mode)) + ", " + to_string(h->strategy) : "solve";
+  if (report.lens != "none") {
+    v.label += ", lens " + report.lens;
+  }
+  const std::time_t now = std::time(nullptr);
+  char stamp[16] = {};
+  std::tm local{};
+#ifdef _WIN32
+  localtime_s(&local, &now);
+#else
+  localtime_r(&now, &local);
+#endif
+  std::strftime(stamp, sizeof(stamp), "%H:%M:%S", &local);
+  v.time = stamp;
+  v.frames = report.frames;
+  v.registered_frames = report.registered_frames;
+  v.points = report.points;
+  v.rms_px = report.rms_px;
+  v.lens = report.lens;
+  v.poses = project_.poses;
+  v.solved_points = project_.points;
+  v.project_lens = project_.lens;
+  v.camera = project_.camera;
+  v.health = health_;
+  versions_.push_back(std::move(v));
+  constexpr std::size_t kKept = 20;
+  if (versions_.size() > kKept) {
+    versions_.erase(versions_.begin());
+  }
+}
+
+Status Session::restore_solve_version(int index) {
+  if (index < 0 || index >= static_cast<int>(versions_.size())) {
+    return Error{"no such solve"};
+  }
+  const SolveVersion& v = versions_[static_cast<std::size_t>(index)];
+  project_.poses = v.poses;
+  project_.points = v.solved_points;
+  project_.lens = v.project_lens;
+  project_.camera = v.camera;
+  health_ = v.health;
+  edited_ = true;  // the tracks may have changed since it was made
+  return ok_status();
+}
+
+void Session::set_known_focal(double focal_px) {
+  if (focal_px > 0.0) {
+    project_.camera.fx = focal_px;
+    project_.camera.fy = focal_px;
+    project_.camera.source = ParamSource::kKnown;
+  }
 }
 
 Status Session::set_track_weight(int id, double weight) {
