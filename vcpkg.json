@@ -23,6 +23,10 @@
     "yaml-cpp",
     "expat",
     {
+      "name": "shaderc",
+      "host": true
+    },
+    {
       "name": "opencv4",
       "default-features": false,
       "features": [

@@ -28,7 +28,7 @@ if(LIBRECAM_GPU_VULKAN AND LIBRECAM_GLSLC)
       COMMENT "glslc ${kernel}.comp")
     list(APPEND spv_files ${spv_dir}/${kernel}.spv)
   endforeach()
-  string(REPLACE ";" "\;" kernel_names "${LIBRECAM_GPU_KERNELS}")
+  string(REPLACE ";" "," kernel_names "${LIBRECAM_GPU_KERNELS}")
   add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/spirv_data.cpp
     COMMAND ${CMAKE_COMMAND} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/spirv_data.cpp

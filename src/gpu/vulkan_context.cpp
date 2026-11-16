@@ -120,6 +120,22 @@ struct VulkanContext::Impl {
     }
     get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
         reinterpret_cast<void*>(GetProcAddress(loader.lib, "vkGetInstanceProcAddr")));
+#elif defined(__APPLE__)
+    // Apple GPUs run Vulkan through MoltenVK (Apache-2.0): the Vulkan loader if installed, else
+    // MoltenVK itself, from the system, Homebrew or next to the executable.
+    for (const char* name : {"libvulkan.1.dylib", "libvulkan.dylib", "libMoltenVK.dylib",
+                             "/opt/homebrew/lib/libvulkan.1.dylib", "/opt/homebrew/lib/libMoltenVK.dylib",
+                             "/usr/local/lib/libvulkan.1.dylib", "/usr/local/lib/libMoltenVK.dylib"}) {
+      loader.lib = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+      if (loader.lib != nullptr) {
+        break;
+      }
+    }
+    if (loader.lib == nullptr) {
+      return false;
+    }
+    get_proc =
+        reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(loader.lib, "vkGetInstanceProcAddr"));
 #else
     loader.lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
     if (loader.lib == nullptr) {
@@ -149,9 +165,25 @@ struct VulkanContext::Impl {
     app.apiVersion = VK_API_VERSION_1_1;
     VkInstanceCreateInfo instance_info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     instance_info.pApplicationInfo = &app;
+#ifdef __APPLE__
+    // MoltenVK is a "portability" implementation: the loader hides it unless asked.
+    const char* instance_extensions[] = {"VK_KHR_portability_enumeration"};
+    instance_info.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+    instance_info.enabledExtensionCount = 1;
+    instance_info.ppEnabledExtensionNames = instance_extensions;
+    if (create_instance(&instance_info, nullptr, &instance) != VK_SUCCESS) {
+      instance_info.flags = 0;  // a MoltenVK or loader without the extension
+      instance_info.enabledExtensionCount = 0;
+      instance_info.ppEnabledExtensionNames = nullptr;
+      if (create_instance(&instance_info, nullptr, &instance) != VK_SUCCESS) {
+        return false;
+      }
+    }
+#else
     if (create_instance(&instance_info, nullptr, &instance) != VK_SUCCESS) {
       return false;
     }
+#endif
 #define X(fname) fn.fname = reinterpret_cast<PFN_##fname>(get_proc(instance, #fname));
     LIBRECAM_VK_FUNCTIONS(X)
 #undef X
@@ -218,6 +250,12 @@ struct VulkanContext::Impl {
     VkDeviceCreateInfo device_info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     device_info.queueCreateInfoCount = 1;
     device_info.pQueueCreateInfos = &queue_info;
+#ifdef __APPLE__
+    // A portability device must say it knows it is a subset of Vulkan.
+    const char* device_extensions[] = {"VK_KHR_portability_subset"};
+    device_info.enabledExtensionCount = 1;
+    device_info.ppEnabledExtensionNames = device_extensions;
+#endif
     if (fn.vkCreateDevice(physical, &device_info, nullptr, &device) != VK_SUCCESS) {
       return false;
     }

@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "librecam/gpu/klt_batch.hpp"
+#include "parallel_for.hpp"
 
 namespace librecam::gpu {
 
@@ -77,7 +78,15 @@ std::vector<track::KltResult> track_klt_batch(Device& device, const track::GrayI
     double unit;
   };
   std::map<SizeClass, std::pair<KltBatch, std::vector<Member>>> classes;
-  for (std::size_t q = 0; q < queries.size(); ++q) {
+  // The per-tracker host work (template, gradients, Hessian, and the fallback to the CPU tracker)
+  // runs on all threads; the batches are then assembled in order.
+  struct Prepared {
+    int state = 0;  // 0 not found, 1 on the device, 2 done on the host
+    track::KltTemplate tpl;
+    Eigen::MatrixXd inverse;
+  };
+  std::vector<Prepared> prepared_all(queries.size());
+  parallel_for(queries.size(), [&](std::size_t q) {
     const KltQuery& query = queries[q];
     const track::KltOptions& o = query.options;
     results[q].warp = query.initial;
@@ -87,12 +96,24 @@ std::vector<track::KltResult> track_klt_batch(Device& device, const track::GrayI
                              o.half_height <= kMaxBatchHalfSize && o.max_iterations >= 1;
     if (!device_path) {
       results[q] = track::track_klt(reference, query.reference_centre, target, query.initial, o);
+      prepared_all[q].state = 2;
+      return;
+    }
+    Prepared& p = prepared_all[q];
+    if (!track::prepare_klt_template(reference, query.reference_centre, o, p.tpl)) {
+      return;  // track_klt returns the initial warp, not converged.
+    }
+    p.inverse = Eigen::LDLT<Eigen::MatrixXd>(p.tpl.hessian).solve(Eigen::MatrixXd::Identity(6, 6));
+    p.state = 1;
+  });
+  for (std::size_t q = 0; q < queries.size(); ++q) {
+    const KltQuery& query = queries[q];
+    const track::KltOptions& o = query.options;
+    if (prepared_all[q].state != 1) {
       continue;
     }
-    track::KltTemplate prepared;
-    if (!track::prepare_klt_template(reference, query.reference_centre, o, prepared)) {
-      continue;  // track_klt returns the initial warp, not converged.
-    }
+    const track::KltTemplate& prepared = prepared_all[q].tpl;
+    const Eigen::MatrixXd& inverse = prepared_all[q].inverse;
     auto& [batch, members] = classes[SizeClass{o.half_width, o.half_height, o.max_iterations,
                                                o.tolerance_px, o.max_scale}];
     if (members.empty()) {
@@ -106,8 +127,6 @@ std::vector<track::KltResult> track_klt_batch(Device& device, const track::GrayI
       batch.max_scale = static_cast<float>(o.max_scale);
       batch.unit = static_cast<float>(prepared.unit);
     }
-    const Eigen::MatrixXd inverse =
-        Eigen::LDLT<Eigen::MatrixXd>(prepared.hessian).solve(Eigen::MatrixXd::Identity(6, 6));
     for (Eigen::Index i = 0; i < prepared.centred_pattern.size(); ++i) {
       batch.patterns.push_back(static_cast<float>(prepared.centred_pattern(i)));
       for (Eigen::Index j = 0; j < 6; ++j) {

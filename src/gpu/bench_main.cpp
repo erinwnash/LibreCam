@@ -89,6 +89,34 @@ json measure(Device& device, int trackers, int repeats, const GrayImage& a, cons
                                  (void)librecam::gpu::match_zncc_batch(device, a, b, zncc);
                                });
 
+  {
+    // The scan alone, on prepared patterns: what the device itself does, without the host work
+    // of building patterns and refining peaks that the batch call above includes.
+    librecam::gpu::ZnccScanBatch scan;
+    scan.image = b.pixels.data();
+    scan.width = b.width;
+    scan.height = b.height;
+    scan.half_w = 10;
+    scan.half_h = 10;
+    scan.search_w = 8;
+    scan.search_h = 8;
+    for (const Vec2& p : points) {
+      std::vector<float> pattern;
+      if (librecam::track::normalised_zncc_pattern(a, p, 10, 10, pattern)) {
+        scan.patterns.insert(scan.patterns.end(), pattern.begin(), pattern.end());
+        scan.centres.push_back(static_cast<int>(std::lround(p.x() + 2.4)));
+        scan.centres.push_back(static_cast<int>(std::lround(p.y() - 1.6)));
+      }
+    }
+    std::vector<librecam::gpu::ZnccScanResult> results;
+    out["zncc_scan_only_trackers_per_s"] =
+        static_cast<double>(scan.count()) / best_seconds(repeats, [&] {
+          if (!device.zncc_scan(scan, results)) {
+            (void)librecam::gpu::cpu_zncc_scan(scan, results);
+          }
+        });
+  }
+
   std::vector<librecam::gpu::KltQuery> klt;
   for (const Vec2& p : points) {
     librecam::gpu::KltQuery q;

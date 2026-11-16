@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "librecam/gpu/zncc_batch.hpp"
+#include "parallel_for.hpp"
 
 namespace librecam::gpu {
 
@@ -67,14 +68,23 @@ std::vector<track::ZnccMatch> match_zncc_batch(Device& device, const track::Gray
     int base_y;
   };
   std::map<SizeClass, std::pair<ZnccScanBatch, std::vector<Member>>> classes;
+  std::vector<std::vector<float>> patterns(queries.size());
+  std::vector<char> usable(queries.size(), 0);
+  parallel_for(queries.size(), [&](std::size_t q) {
+    const track::ZnccOptions& o = queries[q].options;
+    usable[q] = track::normalised_zncc_pattern(reference, queries[q].reference_centre,
+                                               o.pattern_half_width, o.pattern_half_height,
+                                               patterns[q])
+                    ? 1
+                    : 0;
+  });
   for (std::size_t q = 0; q < queries.size(); ++q) {
-    const ZnccQuery& query = queries[q];
-    const track::ZnccOptions& o = query.options;
-    std::vector<float> pattern;
-    if (!track::normalised_zncc_pattern(reference, query.reference_centre, o.pattern_half_width,
-                                        o.pattern_half_height, pattern)) {
+    if (usable[q] == 0) {
       continue;  // Not found, exactly as match_zncc reports it.
     }
+    const ZnccQuery& query = queries[q];
+    const track::ZnccOptions& o = query.options;
+    const std::vector<float>& pattern = patterns[q];
     auto& [batch, members] = classes[SizeClass{o.pattern_half_width, o.pattern_half_height,
                                                o.search_half_width, o.search_half_height}];
     if (members.empty()) {
@@ -102,7 +112,7 @@ std::vector<track::ZnccMatch> match_zncc_batch(Device& device, const track::Gray
         continue;
       }
     }
-    for (std::size_t i = 0; i < members.size(); ++i) {
+    parallel_for(members.size(), [&](std::size_t i) {
       const Member& m = members[i];
       const ZnccQuery& query = queries[m.query];
       const bool valid = results[i].valid;
@@ -110,7 +120,7 @@ std::vector<track::ZnccMatch> match_zncc_batch(Device& device, const track::Gray
       matches[m.query] = track::refine_zncc_peak(
           reference, query.reference_centre, target, peak,
           valid ? static_cast<double>(results[i].score) : -1.0, query.options);
-    }
+    });
   }
   return matches;
 }
