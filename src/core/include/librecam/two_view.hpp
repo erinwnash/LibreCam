@@ -42,4 +42,17 @@ struct TwoViewResult {
 [[nodiscard]] Result<TwoViewResult> estimate_relative_pose(const std::vector<Match>& matches,
                                                            const TwoViewOptions& options);
 
+/// Whether two views are a good start for a free-camera solve, by the geometric robust information
+/// criterion (GRIC, Torr 1998): a fundamental matrix (any camera motion) is compared with a
+/// homography (a pure turn, or a plane) on the same matches, each scored by its robust residual plus a
+/// penalty for the parameters it uses. When the homography scores no worse the two views do not
+/// measure the camera's position, only its turn, and the baseline a pose estimate returns for them is
+/// noise. `gric_homography` and `gric_fundamental` are the two scores (lower is better).
+struct PairDegeneracy {
+  bool degenerate = false;
+  double gric_homography = 0.0;
+  double gric_fundamental = 0.0;
+};
+[[nodiscard]] PairDegeneracy assess_pair(const std::vector<Match>& matches, double sigma_px = 1.0);
+
 }  // namespace librecam

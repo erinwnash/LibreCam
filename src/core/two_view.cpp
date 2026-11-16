@@ -128,4 +128,56 @@ Result<TwoViewResult> estimate_relative_pose(const std::vector<Match>& matches,
   return result;
 }
 
+PairDegeneracy assess_pair(const std::vector<Match>& matches, double sigma_px) {
+  PairDegeneracy out;
+  if (matches.size() < 12) {
+    return out;
+  }
+  std::vector<cv::Point2d> first;
+  std::vector<cv::Point2d> second;
+  for (const Match& m : matches) {
+    first.emplace_back(m.a.x(), m.a.y());
+    second.emplace_back(m.b.x(), m.b.y());
+  }
+  cv::Mat h_mask;
+  cv::Mat f_mask;
+  const cv::Mat h = cv::findHomography(first, second, cv::RANSAC, 3.0 * sigma_px, h_mask);
+  const cv::Mat f = cv::findFundamentalMat(first, second, cv::FM_RANSAC, 3.0 * sigma_px, 0.999, f_mask);
+  if (h.empty() || f.empty() || f.rows != 3) {
+    return out;
+  }
+  const double n = static_cast<double>(matches.size());
+  const double r = 4.0;                      // the dimension of the data: a point in each of two images
+  const double lambda1 = std::log(r);
+  const double lambda2 = std::log(r * n);
+  const double lambda3 = 2.0;
+  const auto rho = [&](double e2, double d) {
+    return std::min(e2 / (sigma_px * sigma_px), lambda3 * (r - d));
+  };
+  double gh = lambda1 * 2.0 * n + lambda2 * 8.0;  // homography: model dimension 2, 8 parameters
+  double gf = lambda1 * 3.0 * n + lambda2 * 7.0;  // fundamental: model dimension 3, 7 parameters
+  for (std::size_t i = 0; i < matches.size(); ++i) {
+    // Homography: the squared distance from the point mapped into the second view (transfer error).
+    const double x = first[i].x;
+    const double y = first[i].y;
+    const double w = h.at<double>(2, 0) * x + h.at<double>(2, 1) * y + h.at<double>(2, 2);
+    const double px = (h.at<double>(0, 0) * x + h.at<double>(0, 1) * y + h.at<double>(0, 2)) / w;
+    const double py = (h.at<double>(1, 0) * x + h.at<double>(1, 1) * y + h.at<double>(1, 2)) / w;
+    gh += rho((px - second[i].x) * (px - second[i].x) + (py - second[i].y) * (py - second[i].y), 2.0);
+    // Fundamental: the Sampson distance to the epipolar constraint.
+    const double fx = f.at<double>(0, 0) * x + f.at<double>(0, 1) * y + f.at<double>(0, 2);
+    const double fy = f.at<double>(1, 0) * x + f.at<double>(1, 1) * y + f.at<double>(1, 2);
+    const double fz = f.at<double>(2, 0) * x + f.at<double>(2, 1) * y + f.at<double>(2, 2);
+    const double tx = f.at<double>(0, 0) * second[i].x + f.at<double>(1, 0) * second[i].y + f.at<double>(2, 0);
+    const double ty = f.at<double>(0, 1) * second[i].x + f.at<double>(1, 1) * second[i].y + f.at<double>(2, 1);
+    const double constraint = second[i].x * fx + second[i].y * fy + fz;
+    const double denominator = fx * fx + fy * fy + tx * tx + ty * ty;
+    gf += rho(denominator > 0.0 ? constraint * constraint / denominator : 0.0, 3.0);
+  }
+  out.gric_homography = gh;
+  out.gric_fundamental = gf;
+  out.degenerate = gh <= gf;
+  return out;
+}
+
 }  // namespace librecam

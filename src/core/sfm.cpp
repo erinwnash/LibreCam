@@ -523,7 +523,20 @@ Result<SfmResult> solve_from_tracks(const Project& project, const SfmOptions& op
     if (parallax < options.min_parallax_degrees) {
       continue;
     }
-    const double score = static_cast<double>(fit.value().inliers.size()) * std::min(parallax, 10.0);
+    double score = static_cast<double>(fit.value().inliers.size()) * std::min(parallax, 10.0);
+    // A pair a homography explains as well as a fundamental matrix measures the camera's turn, not
+    // its position: the baseline it returns is noise, and a path built on it jumps. Such a pair is
+    // used only when nothing better exists.
+    const PairDegeneracy pair_quality = assess_pair(matches);
+    if (pair_quality.degenerate) {
+      score *= 0.02;
+      result.diagnostics.push_back(SfmDiagnostic{
+          "turn_pair",
+          "frames " + std::to_string(fa) + " and " + std::to_string(fb) +
+              " are mostly a turn (a homography explains them as well as a general motion), so the "
+              "pair ranks last as a starting pair",
+          fa, -1});
+    }
     if (score > best.score) {
       best = Pair{fa, fb, score, fit.value(), {}};
       for (const int idx : fit.value().inliers) {
