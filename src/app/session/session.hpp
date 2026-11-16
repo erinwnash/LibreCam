@@ -169,6 +169,7 @@ struct SceneData {
   std::vector<Camera> cameras;  ///< In frame order.
   std::vector<Vec3> points;
   std::vector<bool> point_bad;  ///< Parallel to `points`.
+  std::vector<int> point_track;  ///< The track each point was solved from, parallel to `points`.
 };
 
 class Session {

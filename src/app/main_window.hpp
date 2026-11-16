@@ -172,6 +172,8 @@ class MainWindow : public QMainWindow {
   void refreshHealth();
   void updateTimeline();
   void deleteTracker(int id);
+  /// After a solve, deleting points needs a yes: the camera was solved with them. True to go on.
+  [[nodiscard]] bool confirmDelete(int count);
   void startStep(bool track, bool solve);
   void startJob(Work work);
   void setBusy(bool busy);
@@ -228,6 +230,10 @@ class MainWindow : public QMainWindow {
   // The workspaces (Track, Solve, Refine, Export) are views of the same session: each shows the docks
   // that belong to it and brings the right panel to the front.
   void applyWorkspace(int workspace);
+ public:
+  /// Show workspace 1..4 (Track, Solve, Refine, Export), for scripted runs.
+  void showWorkspace(int number) { applyWorkspace(std::clamp(number, 1, 4) - 1); }
+ private:
   /// The workflow steps, the solve summary and the export button follow the session.
   void updateWorkflow();
   void updateSolveSummary();

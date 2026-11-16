@@ -856,6 +856,7 @@ Status Session::remove_tracker(int id) {
   if (project_.trackers.size() + project_.tracks.size() == before) {
     return Error{"no tracker " + std::to_string(id)};
   }
+  edited_ = true;  // a solve made with it is out of date
   return ok_status();
 }
 
@@ -1883,6 +1884,7 @@ SceneData Session::scene() const {
   for (const PointEntry& point : project_.points) {
     out.points.push_back(point.position);
     out.point_bad.push_back(bad.contains(point.track_id));
+    out.point_track.push_back(point.track_id);
   }
   return out;
 }

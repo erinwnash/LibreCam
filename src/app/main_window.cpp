@@ -530,9 +530,29 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_tracks = new TrackPanel(this);
   m_workflow = new WorkflowPanel(this);
   m_solvePanel = new SolvePanel(this);
+  m_solvePanel->setSensorPresets(loadSensorPresets());
   m_exportPanel = new ExportPanel(this);
   m_health = m_solvePanel->diagnosis();
   m_scene = new SceneView(this);
+  // Points picked in 3D select their tracks everywhere; deleting needs a yes after a solve.
+  connect(m_scene, &SceneView::tracksSelected, this, [this](QList<int> ids) {
+    m_tracks->setSelection(std::vector<int>(ids.begin(), ids.end()), ids.isEmpty() ? -1 : ids.front());
+  });
+  connect(m_scene, &SceneView::deleteRequested, this, [this](QList<int> ids) {
+    m_tracks->setSelection(std::vector<int>(ids.begin(), ids.end()), ids.isEmpty() ? -1 : ids.front());
+    deleteSelected();
+  });
+  connect(m_scene, &SceneView::switchOffRequested, this, [this](QList<int> ids) {
+    if (m_busy) {
+      return;
+    }
+    for (const int id : ids) {
+      (void)m_session.set_track_weight(id, 0.0);
+    }
+    m_statusLabel->setText(tr("%1 track(s) switched off: kept, out of the next solve").arg(ids.size()));
+    showFrame(m_slider->value());
+    refreshPanels();
+  });
   const auto makeDock = [this](const QString& title, const QString& name, QWidget* content, Qt::DockWidgetArea area) {
     auto* dock = new QDockWidget(title, this);
     dock->setObjectName(name);
@@ -1177,8 +1197,21 @@ void MainWindow::showFrame(int frame) {
                     tr("%1 x %2").arg(m_session.project().camera.image_width).arg(m_session.project().camera.image_height));
 }
 
+bool MainWindow::confirmDelete(int count) {
+  if (m_session.project().poses.empty()) {
+    return true;  // nothing is solved yet: nothing depends on them
+  }
+  const auto answer = QMessageBox::question(
+      this, tr("Delete tracks"),
+      tr("Delete %1 track(s)?\n\nThe camera was solved with them. Deleting makes the solve out of date and "
+         "they cannot be brought back (switch them off instead to keep them, out of the next solve).")
+          .arg(count),
+      QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+  return answer == QMessageBox::Yes;
+}
+
 void MainWindow::deleteTracker(int id) {
-  if (m_busy || id < 0) {
+  if (m_busy || id < 0 || !confirmDelete(1)) {
     return;
   }
   const auto removed = m_session.remove_tracker(id);
@@ -1468,7 +1501,7 @@ void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outlin
 
 void MainWindow::deleteSelected() {
   const std::vector<int> ids = selection();
-  if (ids.empty() || m_busy) {
+  if (ids.empty() || m_busy || !confirmDelete(static_cast<int>(ids.size()))) {
     return;
   }
   m_tracks->setSelection({});
@@ -1921,6 +1954,7 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
 void MainWindow::onSelectionChanged(const QList<int>& ids) {
   m_selectedSet = std::set<int>(ids.begin(), ids.end());
   m_view->setSelectedSet(m_selectedSet);
+  m_scene->setSelectedTracks(m_selectedSet);
   std::set<int> active;
   for (const int id : ids) {
     if (const auto it = m_rowGroup.find(id); it != m_rowGroup.end()) {
@@ -2383,6 +2417,7 @@ void MainWindow::refreshPanels() {
   m_writePlateAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_scene->setScene(m_session.scene());
+  m_scene->setSelectedTracks(m_selectedSet);
   refreshHealth();
   updateWorkflow();
   updatePaths(m_slider->value());

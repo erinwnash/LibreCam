@@ -10,6 +10,7 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QStandardItemModel>
 #include <QVBoxLayout>
 
 #include "theme/tokens.hpp"
@@ -93,13 +94,23 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   m_focalMm->setDecimals(2);
   m_focalMm->setSuffix(tr(" mm"));
   m_focalMm->setSpecialValueText(tr("unknown"));
+  m_sensorPreset = new QComboBox(this);
+  m_sensorPreset->addItem(tr("Custom size"));
+  m_sensorPreset->setToolTip(tr("Pick the camera and mode from the database, or choose Custom size and type the "
+                                "sensor's width and height."));
   m_sensorMm = new QDoubleSpinBox(this);
   m_sensorMm->setRange(0.0, 200.0);
   m_sensorMm->setDecimals(2);
   m_sensorMm->setSuffix(tr(" mm"));
   m_sensorMm->setSpecialValueText(tr("unknown"));
-  m_sensorMm->setToolTip(tr("The width of the sensor or film back the plate was shot on (36 mm full frame, 24.89 mm "
-                            "super 35 ...). With the lens it gives the focal length in pixels."));
+  m_sensorMm->setToolTip(tr("The width (x) of the sensor or film gate the plate was shot on. With the lens it gives "
+                            "the focal length in pixels."));
+  m_sensorHeightMm = new QDoubleSpinBox(this);
+  m_sensorHeightMm->setRange(0.0, 200.0);
+  m_sensorHeightMm->setDecimals(2);
+  m_sensorHeightMm->setSuffix(tr(" mm"));
+  m_sensorHeightMm->setSpecialValueText(tr("unknown"));
+  m_sensorHeightMm->setToolTip(tr("The height (y) of the sensor or film gate."));
   const auto from_millimetres = [this] {
     if (m_focalMm->value() > 0.0 && m_sensorMm->value() > 0.0 && m_imageWidth > 0) {
       m_known->setValue(m_focalMm->value() * m_imageWidth / m_sensorMm->value());
@@ -107,7 +118,19 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
     }
   };
   connect(m_focalMm, &QDoubleSpinBox::editingFinished, this, from_millimetres);
-  connect(m_sensorMm, &QDoubleSpinBox::editingFinished, this, from_millimetres);
+  connect(m_sensorMm, &QDoubleSpinBox::editingFinished, this, [this, from_millimetres] {
+    m_sensorPreset->setCurrentIndex(0);  // typed by hand: a custom size
+    from_millimetres();
+  });
+  connect(m_sensorHeightMm, &QDoubleSpinBox::editingFinished, this, [this] { m_sensorPreset->setCurrentIndex(0); });
+  connect(m_sensorPreset, &QComboBox::activated, this, [this, from_millimetres](int row) {
+    const int index = m_sensorPreset->itemData(row, Qt::UserRole).toInt() - 1;  // 0 is not a preset
+    if (index >= 0 && index < m_presets.size()) {
+      m_sensorMm->setValue(m_presets[index].width_mm);
+      m_sensorHeightMm->setValue(m_presets[index].height_mm);
+      from_millimetres();
+    }
+  });
   m_lens = new QCheckBox(tr("Estimate lens distortion"), this);
   m_lens->setChecked(true);
   m_bad = new QCheckBox(tr("Solve again without bad tracks"), this);
@@ -124,7 +147,9 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   form->addRow(tr("Camera"), m_mode);
   form->addRow(tr("Focal length"), m_focalMode);
   form->addRow(tr("Lens"), m_focalMm);
-  form->addRow(tr("Sensor width"), m_sensorMm);
+  form->addRow(tr("Sensor"), m_sensorPreset);
+  form->addRow(tr("Sensor x (width)"), m_sensorMm);
+  form->addRow(tr("Sensor y (height)"), m_sensorHeightMm);
   form->addRow(tr("Known focal"), m_known);
   form->addRow(tr("Shutter"), m_shutter);
   form->addRow(m_lens);
@@ -210,6 +235,41 @@ void SolvePanel::setFocalPx(double px) {
 
 void SolvePanel::setImageWidth(int width) {
   m_imageWidth = width;
+}
+
+void SolvePanel::setSensorPresets(const QList<SensorPreset>& presets) {
+  m_presets = presets;
+  m_sensorPreset->clear();
+  m_sensorPreset->addItem(tr("Custom size"));
+  m_sensorPreset->setItemData(0, 0, Qt::UserRole);
+  auto* model = qobject_cast<QStandardItemModel*>(m_sensorPreset->model());
+  QString group;
+  for (int i = 0; i < m_presets.size(); ++i) {
+    if (m_presets[i].maker != group) {
+      group = m_presets[i].maker;
+      m_sensorPreset->addItem(group);  // a heading: shown, not selectable
+      if (model != nullptr) {
+        QStandardItem* heading = model->item(m_sensorPreset->count() - 1);
+        heading->setFlags(heading->flags() & ~(Qt::ItemIsSelectable | Qt::ItemIsEnabled));
+        QFont font = heading->font();
+        font.setBold(true);
+        heading->setFont(font);
+      }
+    }
+    m_sensorPreset->addItem(QStringLiteral("    %1  (%2 x %3 mm)")
+                                .arg(m_presets[i].name)
+                                .arg(m_presets[i].width_mm, 0, 'f', 2)
+                                .arg(m_presets[i].height_mm, 0, 'f', 2));
+    m_sensorPreset->setItemData(m_sensorPreset->count() - 1, i + 1, Qt::UserRole);
+  }
+}
+
+double SolvePanel::sensorWidthMm() const {
+  return m_sensorMm->value();
+}
+
+double SolvePanel::sensorHeightMm() const {
+  return m_sensorHeightMm->value();
 }
 
 void SolvePanel::setVersions(const QStringList& lines) {

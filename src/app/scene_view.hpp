@@ -1,14 +1,31 @@
 #pragma once
 
+#include <QList>
+#include <QPoint>
+#include <QRect>
 #include <QWidget>
+#include <Eigen/Dense>
+#include <functional>
+#include <set>
 #include <vector>
 
 #include "session/session.hpp"
 
+class QToolButton;
+
 namespace LibreCam {
 
-// The solved scene in 3D: the camera path, the camera at the current frame, and the solved points.
-// Drag to orbit, wheel to zoom. Points judged bad are red. A plain painter view: it needs no GPU.
+// The solved scene in 3D, navigated like a 3D editor's viewport. A plain painter view: it needs no GPU.
+//
+//   Middle drag / Alt+left drag  orbit          Shift+middle drag  pan          Ctrl+middle drag, wheel  zoom
+//   Numpad 1 / 3 / 7             front / right / top (Ctrl: back / left / bottom), also the digit row
+//   Numpad 0                     look through the camera at the current frame
+//   Numpad 5                     perspective / orthographic          Home  frame everything     .  frame the selection
+//   Left click / drag a box      select points (Shift adds, Ctrl removes)        A  all   Alt+A  none
+//   Delete / X                   ask to delete the selected points' tracks
+//
+// The buttons along the top do the same. Points are solved 3D points; each belongs to a track, and the
+// selection is reported as track ids so the 2D views follow it.
 class SceneView : public QWidget {
   Q_OBJECT
 
@@ -16,29 +33,83 @@ class SceneView : public QWidget {
   explicit SceneView(QWidget* parent = nullptr);
   void setScene(librecam::SceneData scene);
   void setCurrentFrame(int frame);
+  /// Tracks selected elsewhere (the track list, the plate): their points are highlighted here.
+  void setSelectedTracks(const std::set<int>& ids);
 
-  /// Screen position of a world point for the current orbit, for tests.
+  /// Screen position of a world point for the current view, for tests. Empty (-1e9) behind the eye.
   [[nodiscard]] QPointF project(const librecam::Vec3& world) const;
   [[nodiscard]] bool hasScene() const {
-    return !m_scene.cameras.empty();
+    return !m_scene.cameras.empty() || !m_scene.points.empty();
   }
+  [[nodiscard]] QList<int> selectedTracks() const;
+
+  enum class View { kFront, kBack, kLeft, kRight, kTop, kBottom, kCamera, kUser };
+  void setView(View view);
+  [[nodiscard]] View view() const noexcept {
+    return m_viewName;
+  }
+  [[nodiscard]] bool orthographic() const noexcept {
+    return m_ortho;
+  }
+  void setOrthographic(bool ortho);
+  void frameAll();
+  void framePath();
+  void frameSelection();
+
+ signals:
+  /// The user changed the selection here (track ids of the selected points).
+  void tracksSelected(QList<int> ids);
+  /// The user asked to delete these tracks (Delete or X, or the menu). Nothing is deleted here.
+  void deleteRequested(QList<int> ids);
+  /// The user asked to switch these tracks off (weight 0): kept, but out of the next solve.
+  void switchOffRequested(QList<int> ids);
 
  protected:
   void paintEvent(QPaintEvent* event) override;
   void mousePressEvent(QMouseEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
+  void mouseReleaseEvent(QMouseEvent* event) override;
   void wheelEvent(QWheelEvent* event) override;
+  void keyPressEvent(QKeyEvent* event) override;
+  void contextMenuEvent(QContextMenuEvent* event) override;
+  void resizeEvent(QResizeEvent* event) override;
+  bool event(QEvent* event) override;
 
  private:
-  void fit();
+  using Mat3 = Eigen::Matrix3d;
+  void focusSceneSize();
+  void fitTo(const std::vector<librecam::Vec3>& points);
+  void orbit(double yaw, double pitch);
+  void pan(double dx, double dy);
+  void zoom(double factor);
+  [[nodiscard]] double focalPx() const;
+  [[nodiscard]] bool toScreen(const librecam::Vec3& world, QPointF& out) const;
+  [[nodiscard]] QString viewLabel() const;
+  void selectInBox(const QRect& box, Qt::KeyboardModifiers modifiers);
+  void selectAt(const QPoint& at, Qt::KeyboardModifiers modifiers);
+  void emitSelection();
+  void layoutButtons();
+  void addButton(const QString& text, const QString& tip, std::function<void()> action);
+
   librecam::SceneData m_scene;
   int m_frame = 0;
-  librecam::Vec3 m_centre = librecam::Vec3::Zero();
-  double m_radius = 1.0;  ///< Half the size of the scene.
-  double m_yaw = 0.6;
-  double m_pitch = 0.4;
-  double m_zoom = 1.0;
+  std::set<int> m_selected;  ///< Indices of selected points.
+  Mat3 m_rot = Mat3::Identity();  ///< Rows: screen right, screen down, away from the viewer.
+  librecam::Vec3 m_target = librecam::Vec3::Zero();
+  double m_dist = 3.0;     ///< From the eye to the target.
+  double m_radius = 1.0;   ///< Half the size of the scene.
+  bool m_ortho = false;
+  bool m_autoOrtho = false;  ///< Orthographic only because a straight-on view was chosen.
+  View m_viewName = View::kUser;
   QPoint m_last;
+  QPoint m_press;
+  bool m_dragging = false;
+  bool m_boxing = false;
+  QRect m_box;
+  Qt::MouseButton m_dragButton = Qt::NoButton;
+  std::vector<QToolButton*> m_buttons;
+  QToolButton* m_orthoButton = nullptr;
+  int m_buttonsBottom = 24;  ///< Where the button rows end, so the label sits below them.
 };
 
 }  // namespace LibreCam

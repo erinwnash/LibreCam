@@ -141,6 +141,10 @@ int main(int argc, char* argv[]) {
   parser.addOption(dragOpt);
   QCommandLineOption numpadOpt("numpad", "With --select, press this numpad key (add ,ctrl for a tenth of a pixel).", "key[,ctrl]");
   parser.addOption(numpadOpt);
+  QCommandLineOption workspaceOpt("workspace", "With --screenshot, show workspace 1-4 first.", "n");
+  parser.addOption(workspaceOpt);
+  QCommandLineOption sceneKeyOpt("scene-key", "With --screenshot, press this key (digit) in the 3D view first.", "key[,ctrl]");
+  parser.addOption(sceneKeyOpt);
   QCommandLineOption plateOpt("write-undistorted", "With --auto, write the undistorted plate to this folder.", "dir");
   parser.addOption(plateOpt);
   QCommandLineOption renderOpt("redistort-render", "With --auto, a render of the undistorted plate to put the lens back on.", "spec");
@@ -175,7 +179,7 @@ int main(int argc, char* argv[]) {
     auto first = std::make_shared<bool>(true);
     QObject::connect(
         &window, &LibreCam::MainWindow::stepFinished, &app,
-        [&app, &window, &parser, shotOpt, exportOpt, exporterOpt, undistortedOpt, selectOpt, nudgeOpt, dragOpt, numpadOpt, plateOpt,
+        [&app, &window, &parser, shotOpt, exportOpt, exporterOpt, undistortedOpt, selectOpt, nudgeOpt, dragOpt, numpadOpt, workspaceOpt, sceneKeyOpt, plateOpt,
          renderOpt, renderOutOpt, later, first](bool ok, const QString& message) {
           std::cout << (ok ? "ok: " : "failed: ") << message.toStdString() << "\n";
           if (!ok) {
@@ -263,6 +267,17 @@ int main(int argc, char* argv[]) {
             if (!parser.isSet(selectOpt)) {
               window.showLastFrame();
             }
+            if (parser.isSet(workspaceOpt)) {
+              window.showWorkspace(parser.value(workspaceOpt).toInt());
+            }
+            if (parser.isSet(sceneKeyOpt)) {
+              const QStringList parts = parser.value(sceneKeyOpt).split(QLatin1Char(','));
+              const int key = Qt::Key_0 + parts.value(0).toInt();
+              const auto mods = parts.value(1) == QLatin1String("ctrl") ? Qt::ControlModifier : Qt::NoModifier;
+              QKeyEvent press(QEvent::KeyPress, key, mods);
+              QApplication::sendEvent(window.sceneView(), &press);
+            }
+            QApplication::processEvents();
             window.grab().save(parser.value(shotOpt));
           }
           app.exit(0);

@@ -4,6 +4,8 @@
 #include <QStringList>
 #include <QWidget>
 
+#include "sensor_catalog.hpp"
+
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -47,6 +49,12 @@ class SolvePanel : public QWidget {
   void setFocalPx(double px);
   /// The plate's width in pixels, to turn a lens in millimetres and a sensor width into pixels.
   void setImageWidth(int width);
+  /// The sensors to choose from, grouped by maker (see loadSensorPresets). A custom size can
+  /// always be typed instead.
+  void setSensorPresets(const QList<SensorPreset>& presets);
+  /// The sensor size in the boxes now, in millimetres (0 when not given).
+  [[nodiscard]] double sensorWidthMm() const;
+  [[nodiscard]] double sensorHeightMm() const;
   /// One line per kept solve, oldest first.
   void setVersions(const QStringList& lines);
   void setBusy(bool busy);
@@ -72,7 +80,10 @@ class SolvePanel : public QWidget {
   QComboBox* m_focalMode = nullptr;
   QDoubleSpinBox* m_known = nullptr;
   QDoubleSpinBox* m_focalMm = nullptr;
-  QDoubleSpinBox* m_sensorMm = nullptr;
+  QComboBox* m_sensorPreset = nullptr;
+  QDoubleSpinBox* m_sensorMm = nullptr;      ///< Sensor width (x), mm.
+  QDoubleSpinBox* m_sensorHeightMm = nullptr;  ///< Sensor height (y), mm.
+  QList<SensorPreset> m_presets;
   int m_imageWidth = 0;
   QCheckBox* m_lens = nullptr;
   QCheckBox* m_bad = nullptr;
