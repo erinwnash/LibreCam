@@ -69,6 +69,13 @@ struct ExtendReport {
   int added_after = 0;   ///< Frames added after its last result.
 };
 
+/// Only the backward half of `extend_tracker`: follows a tracker whose first sample is a start or a
+/// key back towards frame 0. Returns how many frames were added (0 when nothing could be). A
+/// feature hidden for a while and found again keeps its later matches; the hidden frames get no
+/// result. The first matched frame becomes the start and the old start a key.
+[[nodiscard]] Result<int> extend_tracker_backward(Tracker& tracker, std::span<const GrayImage> frames,
+                                                  const DriverOptions& options = {});
+
 /// Carries a tracker into frames its results do not reach: the frame range grew, or more frames
 /// were read. `frames` is indexed by frame number and must hold the new frames.
 ///   Backward: a tracker starting at frame S (its start anchor) is followed from S towards frame 0

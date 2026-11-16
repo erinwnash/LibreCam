@@ -15,5 +15,6 @@ add_library(librecam::track ALIAS librecam_track)
 target_include_directories(librecam_track PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
-target_link_libraries(librecam_track PUBLIC librecam::core)
+find_package(Threads REQUIRED)
+target_link_libraries(librecam_track PUBLIC librecam::core Threads::Threads)
 target_compile_features(librecam_track PUBLIC cxx_std_20)

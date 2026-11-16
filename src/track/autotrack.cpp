@@ -1,11 +1,17 @@
 #include "librecam/track/autotrack.hpp"
 
+#include "librecam/image_source.hpp"
+
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <set>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace librecam::track {
 
@@ -151,6 +157,20 @@ int next_disabled(const AutotrackRegion& region, int frame, int limit) {
   return stop;
 }
 
+// Whether an occluding matte covers `position` (full-frame pixels) on `frame`.
+bool excluded(const AutotrackRegion& region, int frame, const Vec2& position, int width, int height) {
+  if (region.exclusion.empty() || frame < 0) {
+    return false;
+  }
+  const GrayImage& matte = region.exclusion[std::min(static_cast<std::size_t>(frame), region.exclusion.size() - 1)];
+  if (matte.width <= 0 || matte.height <= 0 || width <= 0 || height <= 0) {
+    return false;
+  }
+  const int x = static_cast<int>(std::floor(position.x() * matte.width / width));
+  const int y = static_cast<int>(std::floor(position.y() * matte.height / height));
+  return x >= 0 && y >= 0 && x < matte.width && y < matte.height && matte.at(x, y) > 0.5F;
+}
+
 // Usable positions of a tracker on a frame.
 bool active_at(const Tracker& tracker, int frame, Vec2& position) {
   if (!tracker.usable(frame)) {
@@ -286,6 +306,47 @@ std::vector<Feature> detect_features(const GrayImage& image, const AutotrackSett
   return features;
 }
 
+Result<std::vector<GrayImage>> load_exclusion_matte(const std::filesystem::path& spec, int first, int last) {
+  auto opened = open_image_source(spec);
+  if (!opened.ok()) {
+    return opened.error();
+  }
+  const int lo = opened.value()->first_frame();
+  const int hi = opened.value()->last_frame();
+  std::vector<GrayImage> made(static_cast<std::size_t>(std::max(last, 0)) + 1);
+  int read = 0;
+  for (int f = std::max(first, 0); f <= last; ++f) {
+    const int m = std::clamp(f, lo, hi);  // a shorter matte holds its first and last frames
+    if (!opened.value()->has_frame(m)) {
+      continue;
+    }
+    const auto image = opened.value()->frame(m);
+    if (!image.ok()) {
+      return image.error();
+    }
+    const int factor = std::max(1, (std::max(image.value()->width, image.value()->height) + 639) / 640);
+    GrayImage reduced(image.value()->width / factor, image.value()->height / factor);
+    for (int y = 0; y < reduced.height; ++y) {
+      for (int x = 0; x < reduced.width; ++x) {
+        double sum = 0.0;
+        for (int j = 0; j < factor; ++j) {
+          for (int i = 0; i < factor; ++i) {
+            const float* p = image.value()->pixel(x * factor + i, y * factor + j);
+            sum += std::max({p[0], p[1], p[2]});
+          }
+        }
+        reduced.at(x, y) = static_cast<float>(sum / (factor * factor));
+      }
+    }
+    made[static_cast<std::size_t>(f)] = std::move(reduced);
+    ++read;
+  }
+  if (read == 0) {
+    return Error{"the matte sequence holds no frames"};
+  }
+  return made;
+}
+
 Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
                                   const AutotrackOptions& options,
                                   std::span<const Tracker> manual) {
@@ -364,6 +425,7 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
         const GrayImage& image = frames[static_cast<std::size_t>(frame)];
         if (p.x() < margin || p.y() < margin || p.x() > image.width - 1.0 - margin ||
             p.y() > image.height - 1.0 - margin || !region_contains(region, frame, p) ||
+            excluded(region, frame, p, image.width, image.height) ||
             std::any_of(occupied.begin(), occupied.end(),
                         [&](const Vec2& o) { return (o - p).squaredNorm() < min_distance2; })) {
           continue;
@@ -383,11 +445,19 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
         tracker.search = probe.search;
         tracker.point_group = region.point_group;
         tracker.set_start(frame, p);
+        // A frame the feature was hidden on (an occluder crossing it) has no result and none is made
+        // up; the run goes on from where it is picked up again. Leaving the region still ends it.
         int length = 1;
         for (int f = frame + 1; f < static_cast<int>(reach.size()); ++f) {
           Vec2 position = Vec2::Zero();
-          if (!active_at(probe, f, position) || !region_contains(region, f, position)) {
+          if (!active_at(probe, f, position)) {
+            continue;
+          }
+          if (!region_contains(region, f, position)) {
             break;
+          }
+          if (excluded(region, f, position, image.width, image.height)) {
+            continue;  // behind an occluding matte
           }
           tracker.set_tracked(f, position);
           ++length;
@@ -407,6 +477,99 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
         ++report.created;
         owner.push_back(static_cast<int>(r));
         report.trackers.push_back(std::move(tracker));
+      }
+    }
+  }
+
+  // The run went forward and features were started as it went. Now every new feature is followed
+  // back from where it began (so one that appeared late still covers the early frames), and then
+  // tracked both ways between its ends and compared with itself: a feature whose two directions
+  // disagree is not to be trusted. Each feature is independent, so this runs on several cores.
+  const std::size_t first_new = static_cast<std::size_t>(report.manual);
+  const std::size_t total = report.trackers.size() - first_new;
+  if ((options.backward_pass || options.vet_px > 0.0) && total > 0) {
+    struct Outcome {
+      int added = 0;
+      bool rejected = false;
+      std::string failure;
+    };
+    std::vector<Outcome> outcomes(total);
+    std::atomic<std::size_t> next{0};
+    std::atomic<int> done{0};
+    std::atomic<bool> stop{false};
+    DriverOptions backward_options = options.tracking;
+    DriverOptions both = options.tracking;
+    both.direction = TrackDirection::kBoth;
+    const auto work = [&] {
+      for (;;) {
+        const std::size_t i = next.fetch_add(1);
+        if (i >= total || stop.load()) {
+          return;
+        }
+        Tracker& tracker = report.trackers[first_new + i];
+        Outcome& out = outcomes[i];
+        if (options.backward_pass) {
+          const auto added = extend_tracker_backward(tracker, frames, backward_options);
+          if (added.ok()) {
+            out.added = added.value();
+          } else {
+            out.failure = added.error().message;
+          }
+        }
+        if (options.vet_px > 0.0 && out.failure.empty() && !tracker.samples().empty()) {
+          int last = -1;
+          for (auto it = tracker.samples().rbegin(); it != tracker.samples().rend(); ++it) {
+            if (tracker.usable(it->first)) {
+              last = it->first;
+              break;
+            }
+          }
+          const int first = tracker.samples().begin()->first;
+          if (last - first >= 2) {
+            Tracker check = tracker;  // the comparison is made on a copy; the result is not adopted
+            check.set_end(last, check.sample(last)->position);
+            const auto run = run_tracker(check, frames, both);
+            out.rejected = run.ok() && run.value().max_pass_disagreement_px > options.vet_px;
+          }
+        }
+        done.fetch_add(1);
+      }
+    };
+    const std::size_t hardware = std::max(1U, std::thread::hardware_concurrency());
+    const std::size_t workers =
+        std::min(total, options.threads > 0 ? static_cast<std::size_t>(options.threads) : hardware);
+    std::vector<std::thread> pool;
+    for (std::size_t w = 0; w < workers; ++w) {
+      pool.emplace_back(work);
+    }
+    bool cancelled = false;
+    while (static_cast<std::size_t>(done.load()) < total) {
+      if (options.cancel != nullptr && options.cancel->load()) {
+        stop = true;
+        cancelled = true;
+        break;
+      }
+      if (options.vet_progress) {
+        options.vet_progress(done.load(), static_cast<int>(total));
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
+    for (std::thread& t : pool) {
+      t.join();
+    }
+    if (cancelled) {
+      return cancelled_error();
+    }
+    if (options.vet_progress) {
+      options.vet_progress(static_cast<int>(total), static_cast<int>(total));
+    }
+    for (std::size_t i = 0; i < total; ++i) {
+      if (!outcomes[i].failure.empty()) {
+        return Error{outcomes[i].failure};
+      }
+      report.extended_back += outcomes[i].added;
+      if (outcomes[i].rejected) {
+        report.rejected.push_back(report.trackers[first_new + i].id);
       }
     }
   }

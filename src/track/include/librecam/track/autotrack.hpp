@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <span>
@@ -54,6 +55,11 @@ struct AutotrackRegion {
   /// Frames in which the region is switched off: nothing is detected there and the region's
   /// tracks stop before them.
   std::vector<FrameRange> disabled;
+  /// Occluding mattes (a moving object, say), one image per frame of any size: where a matte is
+  /// over one half nothing is detected, and a feature that goes behind one has no result there (it
+  /// is picked up again on the far side when `DriverOptions::reacquire` is on). The last matte is
+  /// held for later frames. Empty means no occluder.
+  std::vector<GrayImage> exclusion;
 };
 
 struct AutotrackOptions {
@@ -66,6 +72,19 @@ struct AutotrackOptions {
   std::function<void(int frame, int frame_count, int trackers)> progress;
   /// Polled before each frame; true stops with a cancelled error and returns nothing.
   const std::atomic<bool>* cancel = nullptr;
+
+  /// After the forward run, every new feature is followed back from the frame it was started on
+  /// to the first frame, so a feature that appeared while the run went forward covers the frames
+  /// before it too.
+  bool backward_pass = false;
+  /// Above 0: every new feature is then tracked both ways between its first and last frame and
+  /// compared with itself; one whose forward and backward results disagree by more than this many
+  /// pixels somewhere is reported in `AutotrackReport::rejected` (it is kept, for the caller to
+  /// switch off, never deleted here).
+  double vet_px = 0.0;
+  int threads = 0;  ///< Workers for the backward pass and the vetting; 0 is one per core.
+  /// Called on the calling thread while features are extended and vetted: how many are done.
+  std::function<void(int done, int total)> vet_progress;
 };
 
 struct AutotrackReport {
@@ -75,6 +94,9 @@ struct AutotrackReport {
   int manual = 0;           ///< How many of `trackers` were handed in.
   int created = 0;          ///< New trackers kept.
   int discarded_short = 0;  ///< New trackers thrown away for being under the minimum length.
+  int extended_back = 0;    ///< Frames added by the backward pass, over all new trackers.
+  /// Ids of new trackers the vetting did not trust (forward and backward results disagree).
+  std::vector<int> rejected;
 };
 
 struct Feature {
@@ -94,6 +116,14 @@ struct Feature {
 [[nodiscard]] std::vector<Feature> detect_features(const GrayImage& image,
                                                    const AutotrackSettings& settings,
                                                    unsigned seed = 0);
+
+/// Reads an occluding matte sequence for frames `first`..`last` of a plate, by frame number (a
+/// shorter matte holds its first and last frames). Each frame is reduced to at most about 640 pixels
+/// across and holds the brightest colour channel; above one half is the occluder. The result is
+/// indexed by frame number, with the frames below `first` empty, and is meant for
+/// `AutotrackRegion::exclusion`. An error when the sequence cannot be opened or holds no frames.
+[[nodiscard]] Result<std::vector<GrayImage>> load_exclusion_matte(const std::filesystem::path& spec,
+                                                                  int first, int last);
 
 /// Detect and follow features through `frames` (indexed by frame number), keeping each region
 /// stocked between its minimum and maximum. `manual` trackers are tracked from their own anchors

@@ -300,3 +300,114 @@ TEST_CASE("autotrack: manual trackers are kept, counted and never doubled", "[tr
   CHECK_FALSE(autotrack(frames, bad).ok());
   CHECK_FALSE(autotrack({}, options).ok());
 }
+
+namespace {
+
+// The sliding surface with a flat band (an occluder) over columns lo..hi on frames from..to.
+std::vector<GrayImage> render_with_occluder(int count, int from, int to, int lo, int hi) {
+  std::vector<GrayImage> frames = render(count);
+  for (int f = from; f <= to; ++f) {
+    for (int y = 0; y < kHeight; ++y) {
+      for (int x = lo; x <= hi; ++x) {
+        frames[static_cast<std::size_t>(f)].at(x, y) = 0.5F;
+      }
+    }
+  }
+  return frames;
+}
+
+}  // namespace
+
+TEST_CASE("autotrack: a feature crossed by an occluder is picked up on the far side, nothing made up",
+          "[track][autotrack][occlusion]") {
+  const std::vector<GrayImage> frames = render_with_occluder(14, 5, 7, 34, 76);
+  AutotrackOptions options;
+  options.regions.push_back(whole_frame(5, 8));
+  options.tracking.reacquire = true;
+  const auto result = autotrack(frames, options);
+  REQUIRE(result.ok());
+
+  int bridged = 0;
+  for (const Tracker& tracker : result.value().trackers) {
+    const int first = tracker.samples().begin()->first;
+    const Vec2 start = tracker.samples().begin()->second.position;
+    bool before = false;
+    bool after = false;
+    bool during = false;
+    for (const auto& [frame, sample] : tracker.samples()) {
+      if (!tracker.usable(frame)) {
+        continue;
+      }
+      before = before || frame < 5;
+      after = after || frame > 7;
+      during = during || (frame >= 5 && frame <= 7);
+      // Wherever it has a result it is where the surface is: before and after the gap alike.
+      // A pattern half under the band is pulled by its edge; that is judged elsewhere, not here.
+      const bool at_band = frame >= 4 && frame <= 8 && sample.position.x() > 34 - 14 && sample.position.x() < 76 + 14;
+      // Nor one seeded on the band itself (first inside the gap), nor one at the image edge.
+      if (!at_band && first < 5 && sample.position.x() < 100.0) {
+        CHECK((sample.position - start - (frame - first) * step()).norm() < 0.15);
+      }
+    }
+    if (before && after && !during) {
+      ++bridged;  // seen, hidden, seen again: nothing was put in the hidden frames
+    }
+  }
+  CHECK(bridged >= 1);
+}
+
+TEST_CASE("autotrack: features that begin late are followed back, and checked against themselves",
+          "[track][autotrack][backward]") {
+  const std::vector<GrayImage> frames = render(10);
+  AutotrackOptions options;
+  options.regions.push_back(whole_frame(5, 8));
+  options.regions.front().disabled.push_back(FrameRange{0, 3});  // nothing starts before frame 4
+  options.backward_pass = true;
+  options.vet_px = 2.0;
+  const auto result = autotrack(frames, options);
+  REQUIRE(result.ok());
+  const AutotrackReport& report = result.value();
+  REQUIRE(report.created >= 3);
+  CHECK(report.extended_back > 0);
+  for (const Tracker& tracker : report.trackers) {
+    CHECK(tracker.samples().begin()->first == 0);  // every one now covers the early frames too
+  }
+  CHECK(report.rejected.empty());  // clean motion: forward and backward agree
+}
+
+TEST_CASE("autotrack: without the backward pass new features start where they were found",
+          "[track][autotrack][backward]") {
+  const std::vector<GrayImage> frames = render(10);
+  AutotrackOptions options;
+  options.regions.push_back(whole_frame(5, 8));
+  options.regions.front().disabled.push_back(FrameRange{0, 3});
+  const auto result = autotrack(frames, options);
+  REQUIRE(result.ok());
+  CHECK(result.value().extended_back == 0);
+  for (const Tracker& tracker : result.value().trackers) {
+    CHECK(tracker.samples().begin()->first >= 4);
+  }
+}
+
+TEST_CASE("autotrack: an occluding matte keeps features out from under it", "[track][autotrack][occlusion]") {
+  const std::vector<GrayImage> frames = render(8);
+  AutotrackOptions options;
+  options.regions.push_back(whole_frame(5, 8));
+  GrayImage matte(kWidth / 2, kHeight / 2, 0.0F);  // half the resolution; white over the left half
+  for (int y = 0; y < matte.height; ++y) {
+    for (int x = 0; x < matte.width / 2; ++x) {
+      matte.at(x, y) = 1.0F;
+    }
+  }
+  options.regions.front().exclusion.push_back(matte);
+  const auto result = autotrack(frames, options);
+  REQUIRE(result.ok());
+  REQUIRE(result.value().created >= 3);
+  for (const Tracker& tracker : result.value().trackers) {
+    for (const auto& [frame, sample] : tracker.samples()) {
+      if (tracker.usable(frame)) {
+        CHECK(sample.position.x() >= kWidth / 2.0 - 1.0);
+      }
+    }
+  }
+}

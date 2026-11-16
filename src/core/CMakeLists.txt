@@ -84,6 +84,7 @@ add_library(librecam_core STATIC
   proxy.cpp
   project.cpp
   solve_log.cpp
+  moving_tracks.cpp
   nodal.cpp
   nonrigid.cpp
   object_group.cpp

@@ -331,59 +331,76 @@ Result<DriverReport> run_tracker(Tracker& tracker, std::span<const GrayImage> fr
   return report;
 }
 
+namespace {
+
+Tracker probe_like(const Tracker& tracker) {
+  Tracker probe;
+  probe.id = tracker.id;
+  probe.pattern = tracker.pattern;
+  probe.search = tracker.search;
+  probe.mode = tracker.mode;
+  probe.channel = tracker.channel;
+  return probe;
+}
+
+}  // namespace
+
+Result<int> extend_tracker_backward(Tracker& tracker, std::span<const GrayImage> frames,
+                                    const DriverOptions& options) {
+  if (tracker.samples().empty() || frames.empty()) {
+    return 0;
+  }
+  const int count = static_cast<int>(frames.size());
+  // From the start anchor towards the first frame. The probe has only an end anchor, so the driver
+  // tracks it "to the first frame". Every match found is kept, also those beyond a gap where the
+  // feature was hidden and picked up again (nothing is made up for the gap itself).
+  const auto& [start_frame, start] = *tracker.samples().begin();
+  const int from = start_frame;
+  if ((start.state != TrackerState::kStart && start.state != TrackerState::kUserKey) || from <= 0 ||
+      from >= count) {
+    return 0;
+  }
+  Tracker probe = probe_like(tracker);
+  probe.set_end(from, start.position);
+  DriverOptions backward = options;
+  backward.direction = TrackDirection::kBackward;
+  auto run = run_tracker(probe, frames.first(static_cast<std::size_t>(from) + 1), backward);
+  if (!run.ok()) {
+    return run.error();
+  }
+  std::vector<std::pair<int, Vec2>> found;  // from the lowest frame up
+  for (int f = 0; f < from; ++f) {
+    const auto s = probe.sample(f);
+    if (s.has_value() && s->state == TrackerState::kTracked) {
+      found.emplace_back(f, s->position);
+    }
+  }
+  if (found.empty()) {
+    return 0;
+  }
+  tracker.set_start(found.front().first, found.front().second);  // the old start becomes a key
+  for (std::size_t i = 1; i < found.size(); ++i) {
+    tracker.set_tracked(found[i].first, found[i].second);
+  }
+  return static_cast<int>(found.size());
+}
+
 Result<ExtendReport> extend_tracker(Tracker& tracker, std::span<const GrayImage> frames,
                                     const DriverOptions& options) {
   ExtendReport report;
   if (tracker.samples().empty() || frames.empty()) {
     return report;
   }
-  const auto probe_like = [&tracker] {
-    Tracker probe;
-    probe.id = tracker.id;
-    probe.pattern = tracker.pattern;
-    probe.search = tracker.search;
-    probe.mode = tracker.mode;
-    probe.channel = tracker.channel;
-    return probe;
-  };
+  const auto probe_like = [&tracker] { return librecam::track::probe_like(tracker); };
   const int count = static_cast<int>(frames.size());
 
-  // Backward: from the start anchor towards the first frame. The probe has only an end anchor, so
-  // the driver tracks it "to the first frame"; the contiguous matches below the start are kept.
+  // Backward: from the start anchor towards the first frame.
   {
-    const auto& [start_frame, start] = *tracker.samples().begin();
-    const int from = start_frame;
-    const Vec2 position = start.position;
-    if ((start.state == TrackerState::kStart || start.state == TrackerState::kUserKey) && from > 0 &&
-        from < count) {
-      Tracker probe = probe_like();
-      probe.set_end(from, position);
-      DriverOptions backward = options;
-      backward.direction = TrackDirection::kBackward;
-      auto run = run_tracker(probe, frames.first(static_cast<std::size_t>(from) + 1), backward);
-      if (!run.ok()) {
-        return run.error();
-      }
-      int lowest = from;
-      while (lowest > 0) {
-        const auto s = probe.sample(lowest - 1);
-        if (!s.has_value() || s->state != TrackerState::kTracked) {
-          break;
-        }
-        --lowest;
-      }
-      if (lowest < from) {
-        std::vector<std::pair<int, Vec2>> found;
-        for (int f = lowest; f < from; ++f) {
-          found.emplace_back(f, probe.sample(f)->position);
-        }
-        tracker.set_start(lowest, found.front().second);  // the old start becomes a key
-        for (std::size_t i = 1; i < found.size(); ++i) {
-          tracker.set_tracked(found[i].first, found[i].second);
-        }
-        report.added_before = from - lowest;
-      }
+    const auto added = extend_tracker_backward(tracker, frames, options);
+    if (!added.ok()) {
+      return added.error();
     }
+    report.added_before = added.value();
   }
 
   // Forward: from the last result, unless the user ended the tracker there or it was lost.
