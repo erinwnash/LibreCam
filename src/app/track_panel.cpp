@@ -92,7 +92,8 @@ TrackPanel::TrackPanel(QWidget* parent) : QWidget(parent) {
   m_table = new QTableWidget(0, kColumns, this);
   m_table->setHorizontalHeaderLabels({tr("#"), tr("Name"), tr("Frames"), tr("Range"), tr("Error px"), tr("Weight"), tr("State")});
   m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-  m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+  m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);  // Shift and Ctrl pick several
+  m_table->setContextMenuPolicy(Qt::CustomContextMenu);
   m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
   m_table->verticalHeader()->setVisible(false);
   m_table->setSortingEnabled(true);  // click a header; worst error first is one click
@@ -146,6 +147,15 @@ TrackPanel::TrackPanel(QWidget* parent) : QWidget(parent) {
     const int id = selectedId();
     showDetails(id);
     emit selected(id);
+    const std::vector<int> all = selectedIds();
+    emit selectionChanged(QList<int>(all.begin(), all.end()));
+  });
+  connect(m_table, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+    const QModelIndex under = m_table->indexAt(at);
+    if (under.isValid() && !m_table->selectionModel()->isRowSelected(under.row())) {
+      m_table->selectRow(under.row());  // right click on a row outside the selection picks just it
+    }
+    emit contextRequested(m_table->viewport()->mapToGlobal(at));
   });
   connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
     const int id = m_table->item(row, kId)->data(Qt::UserRole).toInt();
@@ -180,7 +190,67 @@ int TrackPanel::selectedId() const {
   if (rows.isEmpty()) {
     return -1;
   }
+  const int current = m_table->currentRow();
+  for (const QModelIndex& row : rows) {
+    if (row.row() == current) {
+      return m_table->item(current, kId)->data(Qt::UserRole).toInt();
+    }
+  }
   return m_table->item(rows.first().row(), kId)->data(Qt::UserRole).toInt();
+}
+
+std::vector<int> TrackPanel::selectedIds() const {
+  std::vector<int> out;
+  QList<QModelIndex> rows = m_table->selectionModel()->selectedRows();
+  std::sort(rows.begin(), rows.end(), [](const QModelIndex& a, const QModelIndex& b) { return a.row() < b.row(); });
+  for (const QModelIndex& row : rows) {
+    out.push_back(m_table->item(row.row(), kId)->data(Qt::UserRole).toInt());
+  }
+  return out;
+}
+
+void TrackPanel::stepSelection(int delta) {
+  const int rows = m_table->rowCount();
+  if (rows == 0) {
+    return;
+  }
+  const auto selected = m_table->selectionModel()->selectedRows();
+  int row = delta > 0 ? 0 : rows - 1;
+  if (!selected.isEmpty()) {
+    int current = m_table->currentRow();
+    if (!m_table->selectionModel()->isRowSelected(current)) {
+      current = selected.first().row();
+    }
+    row = ((current + delta) % rows + rows) % rows;
+  }
+  m_table->selectRow(row);
+  m_table->scrollToItem(m_table->item(row, 0));
+}
+
+void TrackPanel::setSelection(const std::vector<int>& ids, int primary) {
+  const bool was = m_filling;
+  m_filling = true;
+  m_table->clearSelection();
+  int current = -1;
+  for (int row = 0; row < m_table->rowCount(); ++row) {
+    const int id = m_table->item(row, kId)->data(Qt::UserRole).toInt();
+    if (std::find(ids.begin(), ids.end(), id) != ids.end()) {
+      m_table->selectionModel()->select(m_table->model()->index(row, 0),
+                                        QItemSelectionModel::Select | QItemSelectionModel::Rows);
+      if (id == primary || current < 0) {
+        current = row;
+      }
+    }
+  }
+  if (current >= 0) {
+    m_table->setCurrentCell(current, 0, QItemSelectionModel::NoUpdate);
+  }
+  m_filling = was;
+  const int id = selectedId();
+  showDetails(id);
+  emit selected(id);
+  const std::vector<int> all = selectedIds();
+  emit selectionChanged(QList<int>(all.begin(), all.end()));
 }
 
 void TrackPanel::select(int id) {
@@ -202,6 +272,7 @@ void TrackPanel::emitSettings() {
 
 void TrackPanel::setRows(const std::vector<librecam::TrackRow>& rows) {
   const int keep = selectedId();
+  const std::vector<int> keep_all = selectedIds();
   m_filling = true;
   m_table->setSortingEnabled(false);  // rows are filled by index; sorting is put back after
   m_rows = rows;
@@ -212,9 +283,9 @@ void TrackPanel::setRows(const std::vector<librecam::TrackRow>& rows) {
       auto* item = key.has_value() ? new NumberItem(text, *key) : new QTableWidgetItem(text);
       item->setData(Qt::UserRole, r.id);
       if (r.bad) {
-        item->setForeground(QColor(230, 90, 90));
+        item->setForeground(QColor(255, 120, 110));
       } else if (r.weight <= 0.0) {
-        item->setForeground(QColor(140, 140, 140));
+        item->setForeground(QColor(165, 165, 165));
       }
       m_table->setItem(i, column, item);
     };
@@ -229,7 +300,11 @@ void TrackPanel::setRows(const std::vector<librecam::TrackRow>& rows) {
   m_table->resizeColumnsToContents();
   m_table->setSortingEnabled(true);
   m_filling = false;
-  select(keep);
+  if (keep_all.size() > 1) {
+    setSelection(keep_all, keep);
+  } else {
+    select(keep);
+  }
   showDetails(selectedId());
 }
 

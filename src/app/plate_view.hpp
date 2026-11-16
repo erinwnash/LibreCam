@@ -111,6 +111,15 @@ class PlateView : public QWidget {
                           double searchHalfH);
   void clearRegions();
 
+  /// A track's positions over a stretch of frames, for drawing its motion path.
+  struct MotionPath {
+    int id = 0;
+    std::vector<std::pair<int, QPointF>> points;  ///< (frame, plate pixels), in frame order
+  };
+  /// Motion paths drawn over the plate: the frames up to the current one in blue, the ones after it
+  /// in pink, a dot on every frame. Empty clears them.
+  void setPaths(std::vector<MotionPath> paths);
+
   /// Where auto-track would start features on this frame (plate pixels), drawn as small orange
   /// marks that are not trackers. Empty clears them.
   void setPreviewPoints(std::vector<QPointF> points);
@@ -144,8 +153,13 @@ class PlateView : public QWidget {
   /// A marquee or lasso was drawn with `tool`: its outline in plate pixels, and whether Shift was
   /// held (add to the selection).
   void shapeDrawn(LibreCam::PlateTool tool, std::vector<QPointF> outline, bool additive);
-  /// Empty plate was clicked with the Select tool: clear the selection.
+  /// Empty plate (or the black around it) was clicked, or Escape pressed: clear the selection.
   void selectionCleared();
+  /// A marker was clicked with Shift: add it to the selection, or take it out when already in.
+  void markerToggled(int trackId);
+  /// Right click. `trackId` is the marker under the cursor, or -1 over empty plate; `image` is the
+  /// spot in plate pixels and `global` where the menu should open.
+  void contextRequested(int trackId, QPointF image, QPoint global);
 
  protected:
   void paintEvent(QPaintEvent* event) override;
@@ -177,10 +191,12 @@ class PlateView : public QWidget {
   bool m_shaping = false;                // a marquee or lasso is being drawn
   std::vector<QPointF> m_shape;          // widget pixels
   std::vector<QPointF> m_preview;
-  bool m_follow = true;
+  std::vector<MotionPath> m_paths;
+  bool m_follow = false;
   bool m_panning = false;
   bool m_spaceDown = false;
   QPointF m_panLast;
+  QPointF m_pressAt;  // widget coordinates of the last left press on the plate
 
   // The selected tracker's boxes (half sizes) and a resize in progress.
   struct Regions {

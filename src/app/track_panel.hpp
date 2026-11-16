@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QList>
+#include <QPoint>
 #include <QString>
 #include <QWidget>
 #include <vector>
@@ -25,13 +27,25 @@ class TrackPanel : public QWidget {
  public:
   explicit TrackPanel(QWidget* parent = nullptr);
   void setRows(const std::vector<librecam::TrackRow>& rows);
+  /// The track the details show: the current one of the selection, or -1 when nothing is selected.
   [[nodiscard]] int selectedId() const;
+  /// Every selected track (Shift and Ctrl pick several, as in any list), in list order.
+  [[nodiscard]] std::vector<int> selectedIds() const;
   void select(int id);
+  /// Selects exactly these tracks; `primary` (when among them) is the one the details show.
+  void setSelection(const std::vector<int>& ids, int primary = -1);
+  /// Selects the track `delta` rows from the current one in the order shown (wrapping round); the
+  /// first or last row when nothing is selected.
+  void stepSelection(int delta);
   /// The text of the details block for a row (what the user reads about a track).
   [[nodiscard]] static QString describe(const librecam::TrackRow& row);
 
  signals:
   void selected(int id);
+  /// The whole selection changed (also when the primary stayed the same).
+  void selectionChanged(QList<int> ids);
+  /// Right click on the list: where to open the menu, with the row under it already selected.
+  void contextRequested(QPoint global);
   void frameRequested(int frame);
   void weightEdited(int id, double weight);
   void settingsEdited(int id, const QString& name, int mode, double patternHalf, double searchHalf);

@@ -24,6 +24,8 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QCommandLineParser>
+#include <QPalette>
+#include <QStyleFactory>
 #include <QTimer>
 #include <functional>
 #include <iostream>
@@ -36,10 +38,53 @@
 #include "crash_report.hpp"
 #include "main_window.hpp"
 
+namespace {
+
+// A dark, even interface that does not fight the picture: panels and windows are 18% grey (sRGB
+// 118, middle grey), lists and fields a step darker, buttons a step lighter, text near white, and
+// the accent the orange the plate view already uses. Qt's own Fusion style draws it, so nothing is
+// added to what ships.
+void apply_theme(QApplication& app) {
+  app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+  QPalette p;
+  const QColor window(118, 118, 118);
+  const QColor text(240, 240, 240);
+  const QColor accent(255, 150, 40);
+  p.setColor(QPalette::Window, window);
+  p.setColor(QPalette::WindowText, text);
+  p.setColor(QPalette::Base, QColor(96, 96, 96));
+  p.setColor(QPalette::AlternateBase, QColor(104, 104, 104));
+  p.setColor(QPalette::Text, text);
+  p.setColor(QPalette::PlaceholderText, QColor(190, 190, 190));
+  p.setColor(QPalette::Button, QColor(132, 132, 132));
+  p.setColor(QPalette::ButtonText, text);
+  p.setColor(QPalette::BrightText, Qt::white);
+  p.setColor(QPalette::ToolTipBase, QColor(60, 60, 60));
+  p.setColor(QPalette::ToolTipText, text);
+  p.setColor(QPalette::Highlight, accent);
+  p.setColor(QPalette::HighlightedText, Qt::black);
+  p.setColor(QPalette::Link, QColor(140, 195, 255));
+  p.setColor(QPalette::Light, QColor(160, 160, 160));
+  p.setColor(QPalette::Midlight, QColor(142, 142, 142));
+  p.setColor(QPalette::Mid, QColor(98, 98, 98));
+  p.setColor(QPalette::Dark, QColor(80, 80, 80));
+  p.setColor(QPalette::Shadow, Qt::black);
+  const QColor dim(78, 78, 78);
+  for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
+    p.setColor(QPalette::Disabled, role, dim);
+  }
+  p.setColor(QPalette::Disabled, QPalette::Highlight, QColor(100, 100, 100));
+  p.setColor(QPalette::Disabled, QPalette::HighlightedText, QColor(150, 150, 150));
+  app.setPalette(p);
+}
+
+}  // namespace
+
 // NOLINTNEXTLINE(readability-identifier-naming): Qt expects argc/argv in main()
 int main(int argc, char* argv[]) {
   LibreCam::install_crash_report();
   QApplication app(argc, argv);
+  apply_theme(app);
   QCoreApplication::setOrganizationName("LibreCam");  // where the user's settings are kept
   QCoreApplication::setApplicationName("LibreCam");
   QCommandLineParser parser;

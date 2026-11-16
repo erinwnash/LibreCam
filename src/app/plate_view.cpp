@@ -26,7 +26,7 @@ void Loupe::look(const QImage& image, const QPointF& position, const QString& la
 
 void Loupe::paintEvent(QPaintEvent* /*event*/) {
   QPainter p(this);
-  p.fillRect(rect(), QColor(16, 16, 20));
+  p.fillRect(rect(), Qt::black);
   QFont small = font();
   small.setPointSizeF(std::max(6.0, small.pointSizeF() - 1.5));
   p.setFont(small);
@@ -380,6 +380,11 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
     setCursor(Qt::ClosedHandCursor);
     return;
   }
+  if (event->button() == Qt::RightButton) {
+    emit contextRequested(nearestMarker(event->position()), toImage(event->position()),
+                          event->globalPosition().toPoint());
+    return;
+  }
   if (event->button() != Qt::LeftButton) {
     return;
   }
@@ -396,8 +401,12 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
     }
   }
   if (!target.contains(p)) {
+    if (m_tool != PlateTool::kAdd) {
+      emit selectionCleared();  // a click on the black around the plate deselects too
+    }
     return;
   }
+  m_pressAt = p;
   const bool alt = (event->modifiers() & Qt::AltModifier) != 0;
   const bool shapeTool = m_tool == PlateTool::kMarqueeSelect || m_tool == PlateTool::kLassoSelect ||
                          m_tool == PlateTool::kMarqueeRegion || m_tool == PlateTool::kLassoRegion;
@@ -428,7 +437,11 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
   }
   const int hit = nearestMarker(p);
   if (hit >= 0) {
-    emit markerPicked(hit);
+    if ((event->modifiers() & Qt::ShiftModifier) != 0) {
+      emit markerToggled(hit);
+    } else {
+      emit markerPicked(hit);
+    }
     return;
   }
   if (m_tool == PlateTool::kAdd) {
@@ -561,7 +574,15 @@ void PlateView::mouseReleaseEvent(QMouseEvent* event) {
     if (outline.size() >= 3) {
       emit shapeDrawn(tool, outline, additive);
     } else if (tool == PlateTool::kMarqueeSelect || tool == PlateTool::kLassoSelect) {
-      emit selectionCleared();  // a click, not a drag
+      // A click, not a drag: it picks the marker under it, or clears the selection over nothing.
+      const int hit = nearestMarker(m_pressAt);
+      if (hit < 0) {
+        emit selectionCleared();
+      } else if (additive) {
+        emit markerToggled(hit);
+      } else {
+        emit markerPicked(hit);
+      }
     }
     return;
   }
@@ -591,7 +612,17 @@ void PlateView::mouseReleaseEvent(QMouseEvent* event) {
   emit markerMoved(m_selected, end.x(), end.y());
 }
 
+void PlateView::setPaths(std::vector<MotionPath> paths) {
+  m_paths = std::move(paths);
+  update();
+}
+
 void PlateView::keyPressEvent(QKeyEvent* event) {
+  if (event->key() == Qt::Key_Escape) {
+    emit selectionCleared();
+    event->accept();
+    return;
+  }
   if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
     m_spaceDown = true;  // Space and the left button pan
     setCursor(Qt::OpenHandCursor);
@@ -702,9 +733,9 @@ void PlateView::keyPressEvent(QKeyEvent* event) {
 
 void PlateView::paintEvent(QPaintEvent* /*event*/) {
   QPainter painter(this);
-  painter.fillRect(rect(), QColor(24, 24, 28));
+  painter.fillRect(rect(), Qt::black);  // nothing but the picture around the image
   if (m_image.isNull()) {
-    painter.setPen(QColor(150, 150, 160));
+    painter.setPen(QColor(170, 170, 170));
     painter.drawText(rect(), Qt::AlignCenter, tr("File > Open Sequence..."));
     return;
   }
@@ -729,6 +760,30 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawEllipse(c, 4.0, 4.0);
     painter.drawLine(QPointF(c.x() - 2.5, c.y()), QPointF(c.x() + 2.5, c.y()));
     painter.drawLine(QPointF(c.x(), c.y() - 2.5), QPointF(c.x(), c.y() + 2.5));
+  }
+  // Motion paths: where each shown track has been (blue) and is going (pink), a dot per frame.
+  for (const MotionPath& path : m_paths) {
+    if (path.points.size() < 2 ||
+        (m_isolate && path.id != m_selected && m_selectedSet.count(path.id) == 0)) {
+      continue;
+    }
+    const bool chosen = path.id == m_selected || m_selectedSet.count(path.id) != 0;
+    const int alpha = chosen ? 230 : 130;
+    const auto widget_of = [&](const QPointF& p) {
+      return QPointF(target.left() + (p.x() + 0.5) * scale, target.top() + (p.y() + 0.5) * scale);
+    };
+    for (std::size_t i = 1; i < path.points.size(); ++i) {
+      const bool past = path.points[i].first <= m_frame;
+      painter.setPen(QPen(past ? QColor(90, 200, 255, alpha) : QColor(255, 110, 220, alpha),
+                          chosen ? 2.0 : 1.2));
+      painter.drawLine(widget_of(path.points[i - 1].second), widget_of(path.points[i].second));
+    }
+    for (const auto& [frame, p] : path.points) {
+      painter.setPen(Qt::NoPen);
+      painter.setBrush(frame <= m_frame ? QColor(90, 200, 255, alpha) : QColor(255, 110, 220, alpha));
+      painter.drawEllipse(widget_of(p), chosen ? 2.4 : 1.6, chosen ? 2.4 : 1.6);
+    }
+    painter.setBrush(Qt::NoBrush);
   }
   for (const librecam::Marker& m : m_markers) {
     if (m_isolate && m.track_id != m_selected && m_selectedSet.count(m.track_id) == 0) {

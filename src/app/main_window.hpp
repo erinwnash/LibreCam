@@ -2,6 +2,9 @@
 
 #include <QImage>
 #include <QLabel>
+#include <QList>
+#include <QPoint>
+#include <map>
 #include <QMainWindow>
 #include <QProgressBar>
 #include <QSlider>
@@ -53,7 +56,15 @@ class MainWindow : public QMainWindow {
 
   /// Opens a sequence. False (and the reason in the status bar) on failure.
   /// `frameRange` keeps only frames first..last of the run (a slate or handles left out).
-  bool openSequence(const QString& spec, std::optional<std::pair<int, int>> frameRange = std::nullopt);
+  /// `inputSpace`, when it names one of the colour spaces offered, is what the plate is read as;
+  /// otherwise it is guessed from the file type.
+  bool openSequence(const QString& spec, std::optional<std::pair<int, int>> frameRange = std::nullopt,
+                    const QString& inputSpace = {});
+  /// Changes which frames of the opened run are used, keeping the tracks. With `extend` the tracks
+  /// are carried into the frames that were added. False, with the reason in the status bar, on failure.
+  bool setFrameRange(int first, int last, bool extend);
+  /// Carries every track into frames its results do not reach, as a step that can be cancelled.
+  void extendTracks();
   /// Tracks, then solves. `finished` carries the outcome when both are done.
   void trackAndSolve();
   void trackOnly();
@@ -155,6 +166,12 @@ class MainWindow : public QMainWindow {
   void startJob(Work work);
   void setBusy(bool busy);
   void openSequenceDialog();
+  /// Frame range (and, when `loading`, colour space) chooser; false when cancelled.
+  bool rangeDialog(const QString& spec, bool loading, std::pair<int, int>& range, QString& inputSpace,
+                   bool* extend);
+  void frameRangeDialog();
+  /// The slider, timeline and cache follow the session's frame range after it changed.
+  void rangeChanged();
   void openProjectDialog();
   void saveProjectDialog();
   void lensProfileDialog();
@@ -163,6 +180,32 @@ class MainWindow : public QMainWindow {
   void redistortDialog();
   void onMarkerMoved(int id, double x, double y);
   void onTrackSelected(int id);
+
+  // Working with the selected points: the same operations are on keys, the Point menu and the
+  // right-click menu.
+  [[nodiscard]] std::vector<int> selection() const;
+  /// Follows the selected points forward, backward or both ways from their keys, as a step that can
+  /// be cancelled.
+  void trackSelected(librecam::track::TrackDirection direction);
+  /// Drops the keys and results after (or before) the current frame, which becomes a key to track on from.
+  void clearSelectedRange(bool forward);
+  /// Sets, or takes away, the end (or start) of the selected points on the current frame.
+  void toggleSelectedBoundary(bool start);
+  /// Switches the selected points off for the solve, or back on.
+  void toggleSelectedActive();
+  /// Switches frames of the selected points off or on for the solve:
+  /// 0 this frame, 1 from this frame on, 2 up to this frame, 3 every frame back on.
+  void setSelectedFrames(int which);
+  /// Moves to the previous or next key of the selected point.
+  void jumpToKey(bool next);
+  void addTrackerAt(double x, double y);
+  /// The right-click menu: `hit` is the point under the cursor (-1 none), `image` the spot clicked.
+  void showPointMenu(const QPoint& global, int hit, std::optional<QPointF> image);
+  void onSelectionChanged(const QList<int>& ids);
+  /// Motion paths of the selected (or all) points around `frame`.
+  void updatePaths(int frame);
+  void updatePointActions();
+  void stepFrames(int delta);
   void fillDisplayChoices();
   void displayChanged();
   [[nodiscard]] QString cancelledText() const;
@@ -206,9 +249,29 @@ class MainWindow : public QMainWindow {
   QAction* m_runAction = nullptr;
   QAction* m_cancelAction = nullptr;
   QAction* m_retrackAction = nullptr;
+  QAction* m_extendAction = nullptr;
+  QAction* m_rangeAction = nullptr;
   QAction* m_undoAction = nullptr;
   QAction* m_writePlateAction = nullptr;
   QAction* m_redistortAction = nullptr;
+  QAction* m_trackFwdAction = nullptr;
+  QAction* m_trackBackAction = nullptr;
+  QAction* m_clearFwdAction = nullptr;
+  QAction* m_clearBackAction = nullptr;
+  QAction* m_endAction = nullptr;
+  QAction* m_startAction = nullptr;
+  QAction* m_activeAction = nullptr;
+  QAction* m_deleteKeyAction = nullptr;
+  QAction* m_frameActions[4] = {nullptr, nullptr, nullptr, nullptr};  // frames in the solve
+  QAction* m_deleteAction = nullptr;
+  QAction* m_deselectAction = nullptr;
+  QAction* m_followAction = nullptr;
+  QAction* m_pathsAction = nullptr;
+  QAction* m_pathsAllAction = nullptr;
+  QSpinBox* m_pathFrames = nullptr;  // frames of path each side of the current one; 0 is the whole shot
+  QSpinBox* m_stepBox = nullptr;     // Left and Right jump this many frames
+  std::vector<QAction*> m_pointActions;  // on only while a point is selected and nothing is running
+  std::map<int, double> m_savedWeights;  // the weight a switched-off point had, to give back
   librecam::track::AutotrackSettings m_settings;
   int m_target = 100;          // points to keep alive (saved)
   double m_spacing = 0.0;      // minimum spacing in plate pixels; 0 is "from the image size" (saved)

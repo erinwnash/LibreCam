@@ -15,6 +15,7 @@
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMetaObject>
 #include <QPlainTextEdit>
@@ -39,6 +40,34 @@ bool holds_linear_light(const std::filesystem::path& file) {
   std::string ext = file.extension().string();
   std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return ext == ".exr" || ext == ".hdr";
+}
+
+// The tracker's picture as an image to look at. A band-pass or an edge picture is centred on zero
+// and mostly tiny numbers, so it is stretched between the 1st and 99th percentile of its values.
+QImage image_of_gray(const librecam::track::GrayImage& gray) {
+  QImage out(gray.width, gray.height, QImage::Format_Grayscale8);
+  if (gray.pixels.empty() || out.isNull()) {
+    return out;
+  }
+  std::vector<float> sample;
+  for (std::size_t i = 0; i < gray.pixels.size(); i += 17) {
+    sample.push_back(gray.pixels[i]);
+  }
+  std::sort(sample.begin(), sample.end());
+  const float lo = sample[sample.size() / 100];
+  float hi = sample[sample.size() - 1 - sample.size() / 100];
+  if (!(hi > lo)) {
+    hi = lo + 1.0F;
+  }
+  const float scale = 255.0F / (hi - lo);
+  for (int y = 0; y < gray.height; ++y) {
+    uchar* row = out.scanLine(y);
+    const float* in = &gray.pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(gray.width)];
+    for (int x = 0; x < gray.width; ++x) {
+      row[x] = static_cast<uchar>(std::clamp((in[x] - lo) * scale, 0.0F, 255.0F));
+    }
+  }
+  return out;
 }
 
 }  // namespace
@@ -89,6 +118,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   auto* file = menuBar()->addMenu(tr("&File"));
   file->addAction(tr("Open &Sequence..."), QKeySequence::Open, this,
                   [this] { openSequenceDialog(); });
+  m_rangeAction = file->addAction(tr("Sequence &Frame Range..."), this, [this] { frameRangeDialog(); });
+  m_rangeAction->setEnabled(false);
   file->addAction(tr("Open &Project..."), this, [this] { openProjectDialog(); });
   file->addAction(tr("&Save Project..."), QKeySequence::Save, this,
                   [this] { saveProjectDialog(); });
@@ -110,17 +141,32 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     showFrame(m_slider->value());
     refreshPanels();
   });
+  m_undoAction->setShortcuts({QKeySequence(QKeySequence::Undo), QKeySequence(Qt::Key_U)});
   m_undoAction->setEnabled(false);
-  auto* del = edit->addAction(tr("&Delete tracker"), QKeySequence::Delete, this, [this] { deleteSelected(); });
-  addAction(del);
+  m_deleteAction = edit->addAction(tr("&Delete selected points"), QKeySequence::Delete, this,
+                                   [this] { deleteSelected(); });
+  addAction(m_deleteAction);
+  edit->addSeparator();
+  edit->addAction(tr("Select &all points"), QKeySequence::SelectAll, this, [this] {
+    std::vector<int> ids;
+    for (const librecam::TrackRow& r : m_session.track_rows()) {
+      ids.push_back(r.id);
+    }
+    m_tracks->setSelection(ids, ids.empty() ? -1 : ids.front());
+  });
+  m_deselectAction = edit->addAction(tr("D&eselect  (Esc, or click empty plate)"), QKeySequence(Qt::Key_Escape),
+                                     this, [this] { m_tracks->setSelection({}); });
+  addAction(m_deselectAction);
 
   auto* calc = menuBar()->addMenu(tr("&Calc"));
   m_trackAction = calc->addAction(tr("&Track"), QKeySequence(Qt::Key_T), this, [this] { trackOnly(); });
   m_solveAction = calc->addAction(tr("&Solve"), QKeySequence(Qt::Key_S), this, [this] { solveOnly(); });
   m_runAction = calc->addAction(tr("Track and Solve"), QKeySequence(Qt::Key_R), this,
                                 [this] { trackAndSolve(); });
-  m_retrackAction = calc->addAction(tr("Track Selected &Again"), QKeySequence(Qt::SHIFT | Qt::Key_T), this,
+  m_retrackAction = calc->addAction(tr("Track Selected Points &Both Ways  (Shift+T)"), QKeySequence(Qt::SHIFT | Qt::Key_T), this,
                                     [this] { retrackSelected(); });
+  m_extendAction = calc->addAction(tr("&Extend Tracks and Camera into New Frames"), this, [this] { extendTracks(); });
+  m_extendAction->setEnabled(false);
   m_cancelAction = calc->addAction(tr("&Cancel"), QKeySequence(Qt::Key_Escape), this, [this] { cancelStep(); });
   m_cancelAction->setEnabled(false);
   addAction(m_cancelAction);
@@ -201,6 +247,88 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     applyTrackingImage();
   });
 
+  // Points: everything that can be done with the selected points, on keys and in this menu. The same
+  // actions are in the right-click menu on a point.
+  auto* point = menuBar()->addMenu(tr("Poi&nt"));
+  const auto pointAction = [this, point](const QString& text, const QKeySequence& key, const QString& tip,
+                                         std::function<void()> work) {
+    QAction* a = point->addAction(text);
+    if (!key.isEmpty()) {
+      a->setShortcut(key);
+    }
+    a->setToolTip(tip);
+    a->setEnabled(false);
+    connect(a, &QAction::triggered, this, [work = std::move(work)] { work(); });
+    m_pointActions.push_back(a);
+    return a;
+  };
+  m_trackFwdAction = pointAction(tr("Track &forward from here  (Alt+Right)"), QKeySequence(Qt::ALT | Qt::Key_Right),
+                                 tr("Follow the selected points from their last key to the end of the shot."),
+                                 [this] { trackSelected(librecam::track::TrackDirection::kForward); });
+  m_trackBackAction = pointAction(tr("Track &backward from here  (Alt+Left)"), QKeySequence(Qt::ALT | Qt::Key_Left),
+                                  tr("Follow the selected points from their first key back to the start of the shot."),
+                                  [this] { trackSelected(librecam::track::TrackDirection::kBackward); });
+  point->addAction(m_retrackAction);  // Track both ways (Shift+T)
+  point->addSeparator();
+  m_clearFwdAction = pointAction(tr("Clear keys and results &after this frame  (Ctrl+Delete)"),
+                                 QKeySequence(Qt::CTRL | Qt::Key_Delete),
+                                 tr("Forget everything after this frame; this frame becomes a key to track on from."),
+                                 [this] { clearSelectedRange(true); });
+  m_clearBackAction = pointAction(tr("Clear keys and results be&fore this frame  (Ctrl+Backspace)"),
+                                  QKeySequence(Qt::CTRL | Qt::Key_Backspace),
+                                  tr("Forget everything before this frame; this frame becomes a key to track back from."),
+                                  [this] { clearSelectedRange(false); });
+  m_deleteKeyAction = pointAction(tr("&Delete the key on this frame  (Backspace)"), QKeySequence(Qt::Key_Backspace),
+                                  tr("Remove the selected point's key on this frame."), [this] {
+                                    const std::vector<int> ids = selection();
+                                    if (ids.empty() || m_busy || !m_session.has_sequence()) {
+                                      m_statusLabel->setText(tr("Select a point first"));
+                                      return;
+                                    }
+                                    QStringList problems;
+                                    for (const int id : ids) {
+                                      const auto done = m_session.remove_tracker_key(id, m_slider->value());
+                                      if (!done.ok()) {
+                                        problems << QString::fromStdString(done.error().message);
+                                      }
+                                    }
+                                    m_statusLabel->setText(problems.isEmpty()
+                                                               ? tr("key removed on frame %1 (track again to fill the gap)")
+                                                                     .arg(m_slider->value())
+                                                               : problems.first());
+                                    showFrame(m_slider->value());
+                                    refreshPanels();
+                                  });
+  m_endAction = pointAction(tr("Set or clear the &end here  (E)"), QKeySequence(Qt::Key_E),
+                            tr("The point ends on this frame; press again to let it run on."),
+                            [this] { toggleSelectedBoundary(false); });
+  m_startAction = pointAction(tr("Set or clear the &start here  (Shift+E)"), QKeySequence(Qt::SHIFT | Qt::Key_E),
+                              tr("The point starts on this frame; press again to let it run back."),
+                              [this] { toggleSelectedBoundary(true); });
+  point->addSeparator();
+  m_activeAction = pointAction(tr("Switch off / on in the &solve  (X)"), QKeySequence(Qt::Key_X),
+                               tr("Leave the selected points out of the solve, or put them back."),
+                               [this] { toggleSelectedActive(); });
+  auto* frames = point->addMenu(tr("Frames in the solve"));
+  const QString frameTexts[4] = {tr("Switch this frame off"), tr("Switch off from this frame on"),
+                                 tr("Switch off up to this frame"), tr("Switch every frame back on")};
+  for (int i = 0; i < 4; ++i) {
+    m_frameActions[i] = frames->addAction(frameTexts[i]);
+    m_frameActions[i]->setEnabled(false);
+    connect(m_frameActions[i], &QAction::triggered, this, [this, i] { setSelectedFrames(i); });
+    m_pointActions.push_back(m_frameActions[i]);
+  }
+  point->addSeparator();
+  point->addAction(m_grabAction);
+  for (QAction* a : m_modeActions) {
+    point->addAction(a);
+  }
+  point->addSeparator();
+  pointAction(tr("&Previous key  (Page Up)"), QKeySequence(Qt::Key_PageUp),
+              tr("Go to the previous key of the selected point."), [this] { jumpToKey(false); });
+  pointAction(tr("Ne&xt key  (Page Down)"), QKeySequence(Qt::Key_PageDown),
+              tr("Go to the next key of the selected point."), [this] { jumpToKey(true); });
+
   auto* view = menuBar()->addMenu(tr("&View"));
   m_undistortAction = view->addAction(tr("&Undistorted"));
   m_undistortAction->setCheckable(true);
@@ -242,10 +370,28 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(view->addAction(tr("Zoom &out  (wheel, Ctrl -)")), &QAction::triggered, this, [this] { m_view->zoomBy(0.8); });
   connect(view->addAction(tr("&Fit plate  (Ctrl 0)")), &QAction::triggered, this, [this] { m_view->zoomFit(); });
   connect(view->addAction(tr("&100%  (Ctrl 1)")), &QAction::triggered, this, [this] { m_view->zoomActual(); });
-  QAction* follow = view->addAction(tr("Follow selected &track when zoomed"));
-  follow->setCheckable(true);
-  follow->setChecked(true);
-  connect(follow, &QAction::toggled, this, [this](bool on) { m_view->setFollowSelected(on); });
+  // The view holds still by default: the picture does not move when a track is selected or played.
+  // Follow centres the selected track while zoomed in (a stabilised view of it).
+  m_followAction = view->addAction(tr("&Follow selected track when zoomed  (Shift+F)"));
+  m_followAction->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F));
+  m_followAction->setCheckable(true);
+  m_followAction->setChecked(false);
+  m_followAction->setToolTip(tr("Keep the selected track at the centre of the view while zoomed in."));
+  connect(m_followAction, &QAction::toggled, this, [this](bool on) {
+    m_view->setFollowSelected(on);
+    m_statusLabel->setText(on ? tr("following the selected track (Shift+F to stop)")
+                              : tr("view held still while playing and stepping"));
+  });
+  m_pathsAction = view->addAction(tr("Motion &paths  (Shift+P)"));
+  m_pathsAction->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_P));
+  m_pathsAction->setCheckable(true);
+  m_pathsAction->setChecked(true);
+  m_pathsAction->setToolTip(tr("Draw where the selected points have been (blue) and are going (pink)."));
+  connect(m_pathsAction, &QAction::toggled, this, [this] { updatePaths(m_slider->value()); });
+  m_pathsAllAction = view->addAction(tr("Paths of &all points"));
+  m_pathsAllAction->setCheckable(true);
+  m_pathsAllAction->setToolTip(tr("Draw the paths of every point, not only the selected ones."));
+  connect(m_pathsAllAction, &QAction::toggled, this, [this] { updatePaths(m_slider->value()); });
   view->addSeparator();
 
   // Colour management: what the pixels are encoded as, the display, the view, exposure, channel.
@@ -304,14 +450,27 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_tracks, &TrackPanel::selected, this, [this](int id) { onTrackSelected(id); });
   connect(m_tracks, &TrackPanel::frameRequested, this, [this](int f) { m_slider->setValue(f); });
   connect(m_tracks, &TrackPanel::retrackRequested, this, [this](int) { retrackSelected(); });
-  connect(m_tracks, &TrackPanel::deleteRequested, this, [this](int id) { deleteTracker(id); });
+  connect(m_tracks, &TrackPanel::deleteRequested, this, [this](int) { deleteSelected(); });
   connect(m_tracks, &TrackPanel::weightEdited, this, [this](int id, double w) {
     if (m_busy) {
       return;
     }
-    const auto set = m_session.set_track_weight(id, w);
-    m_statusLabel->setText(set.ok() ? tr("track %1 weight %2; solve again (S) to use it").arg(id).arg(w)
-                                    : QString::fromStdString(set.error().message));
+    // A weight typed with several points selected applies to all of them.
+    std::vector<int> ids = m_tracks->selectedIds();
+    if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+      ids = {id};
+    }
+    librecam::Status last = librecam::ok_status();
+    for (const int each : ids) {
+      const auto set = m_session.set_track_weight(each, w);
+      if (!set.ok()) {
+        last = set;
+      }
+    }
+    m_statusLabel->setText(last.ok() ? tr("%1 point(s) set to weight %2; solve again (S) to use it")
+                                           .arg(ids.size())
+                                           .arg(w)
+                                     : QString::fromStdString(last.error().message));
     refreshPanels();
   });
   connect(m_tracks, &TrackPanel::settingsEdited, this,
@@ -331,25 +490,28 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
           });
 
   connect(m_view, &PlateView::markerPicked, this, [this](int id) { m_tracks->select(id); });
+  connect(m_view, &PlateView::markerToggled, this, [this](int id) {
+    std::vector<int> ids = m_tracks->selectedIds();
+    const auto at = std::find(ids.begin(), ids.end(), id);
+    const bool removing = at != ids.end();
+    if (removing) {
+      ids.erase(at);  // Shift-click on a selected point takes it out
+    } else {
+      ids.push_back(id);
+    }
+    m_tracks->setSelection(ids, removing ? -1 : id);
+  });
+  connect(m_view, &PlateView::contextRequested, this,
+          [this](int hit, QPointF image, QPoint global) { showPointMenu(global, hit, image); });
+  connect(m_tracks, &TrackPanel::contextRequested, this, [this](QPoint global) { showPointMenu(global, -1, std::nullopt); });
+  connect(m_tracks, &TrackPanel::selectionChanged, this, [this](QList<int> ids) { onSelectionChanged(ids); });
   connect(m_view, &PlateView::markerMoved, this, [this](int id, double x, double y) { onMarkerMoved(id, x, y); });
   connect(m_view, &PlateView::nudged, this, [this](double dx, double dy) { nudgeSelected(dx, dy); });
   connect(m_view, &PlateView::frameStep, this, [this](int delta) {
     m_slider->setValue(std::clamp(m_slider->value() + delta, m_slider->minimum(), m_slider->maximum()));
   });
   connect(m_view, &PlateView::hint, this, [this](const QString& text) { m_statusLabel->setText(text); });
-  connect(m_view, &PlateView::clicked, this, [this](double x, double y) {
-    if (m_busy || !m_session.has_sequence()) {
-      return;
-    }
-    const auto added = m_session.add_tracker(m_slider->value(), x, y);
-    m_statusLabel->setText(added.ok() ? tr("tracker %1 placed; Track (T) follows it").arg(added.value())
-                                      : QString::fromStdString(added.error().message));
-    showFrame(m_slider->value());
-    refreshPanels();
-    if (added.ok()) {
-      m_tracks->select(added.value());
-    }
-  });
+  connect(m_view, &PlateView::clicked, this, [this](double x, double y) { addTrackerAt(x, y); });
   connect(m_slider, &QSlider::valueChanged, this, [this](int f) {
     showFrame(f);
     if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
@@ -406,10 +568,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   }
   connect(m_view, &PlateView::shapeDrawn, this,
           [this](PlateTool tool, std::vector<QPointF> outline, bool additive) { onShapeDrawn(tool, outline, additive); });
-  connect(m_view, &PlateView::selectionCleared, this, [this] {
-    m_selectedSet.clear();
-    m_view->setSelectedSet({});
-  });
+  connect(m_view, &PlateView::selectionCleared, this, [this] { m_tracks->setSelection({}); });
   // The transport: play head moves, play, and the work range tracking is limited to.
   {
     auto* transport = addToolBar(tr("Transport"));
@@ -420,9 +579,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     };
     connect(transport->addAction(tr("|<  First")), &QAction::triggered, this, [this, step] { step(m_session.first_frame()); });
     connect(transport->addAction(tr("<  Prev")), &QAction::triggered, this, [this, step] { step(m_slider->value() - 1); });
-    m_playAction = transport->addAction(tr("Play  (Enter)"));
+    m_playAction = transport->addAction(tr("Play  (Space)"));
     m_playAction->setCheckable(true);
-    m_playAction->setShortcuts({QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)});
+    m_playAction->setShortcuts({QKeySequence(Qt::Key_Space), QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)});
     connect(m_playAction, &QAction::triggered, this, [this] { togglePlay(); });
     connect(transport->addAction(tr("Next  >")), &QAction::triggered, this, [this, step] { step(m_slider->value() + 1); });
     connect(transport->addAction(tr("Last  >|")), &QAction::triggered, this, [this, step] { step(m_session.last_frame()); });
@@ -446,27 +605,49 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       applyWorkRange();
     });
     transport->addSeparator();
-    QAction* deleteKey = transport->addAction(tr("Delete key  (Backspace)"));
-    deleteKey->setShortcut(QKeySequence(Qt::Key_Backspace));
-    deleteKey->setToolTip(tr("Remove the selected tracker's key on this frame."));
-    connect(deleteKey, &QAction::triggered, this, [this] {
-      const int id = m_tracks->selectedId();
-      if (id < 0 || m_busy || !m_session.has_sequence()) {
-        m_statusLabel->setText(tr("Select a tracker first"));
-        return;
-      }
-      const auto done = m_session.remove_tracker_key(id, m_slider->value());
-      m_statusLabel->setText(done.ok() ? tr("key removed from tracker %1 on frame %2 (Retrack to fill the gap)")
-                                             .arg(id)
-                                             .arg(m_slider->value())
-                                       : QString::fromStdString(done.error().message));
-      showFrame(m_slider->value());
-      refreshPanels();
-      updateTimeline();
-    });
+    // Left and Right jump this many frames (the keyboard grid); Ctrl+Left and Ctrl+Right always one.
+    m_stepBox = new QSpinBox(transport);
+    m_stepBox->setRange(1, 100);
+    m_stepBox->setValue(1);
+    m_stepBox->setPrefix(tr("Jump "));
+    m_stepBox->setSuffix(tr(" frames"));
+    m_stepBox->setToolTip(tr("How many frames Left and Right move (Ctrl+Left and Ctrl+Right move one)."));
+    transport->addWidget(m_stepBox);
+    const auto key = [this](const QKeySequence& sequence, std::function<void()> work) {
+      auto* a = new QAction(this);
+      a->setShortcut(sequence);
+      connect(a, &QAction::triggered, this, [work = std::move(work)] { work(); });
+      addAction(a);
+      return a;
+    };
+    key(QKeySequence(Qt::Key_Left), [this] { stepFrames(-m_stepBox->value()); });
+    key(QKeySequence(Qt::Key_Right), [this] { stepFrames(m_stepBox->value()); });
+    key(QKeySequence(Qt::CTRL | Qt::Key_Left), [this] { stepFrames(-1); });
+    key(QKeySequence(Qt::CTRL | Qt::Key_Right), [this] { stepFrames(1); });
+    key(QKeySequence(Qt::Key_Home), [this] { stepFrames(-1000000); });
+    key(QKeySequence(Qt::Key_End), [this] { stepFrames(1000000); });
+    key(QKeySequence(Qt::Key_Up), [this] { m_tracks->stepSelection(-1); });
+    key(QKeySequence(Qt::Key_Down), [this] { m_tracks->stepSelection(1); });
     m_playTimer = new QTimer(this);
     m_playTimer->setInterval(1000 / 24);
     connect(m_playTimer, &QTimer::timeout, this, [this] { playTick(); });
+  }
+  // What is drawn over the plate and how the view behaves: paths, and following a track.
+  {
+    auto* overlays = addToolBar(tr("Overlays"));
+    overlays->addAction(m_pathsAction);
+    m_pathFrames = new QSpinBox(overlays);
+    m_pathFrames->setRange(0, 1000);
+    m_pathFrames->setValue(20);
+    m_pathFrames->setPrefix(tr("path ± "));
+    m_pathFrames->setSuffix(tr(" frames"));
+    m_pathFrames->setSpecialValueText(tr("path: whole shot"));
+    m_pathFrames->setToolTip(tr("How many frames of the path to draw each side of the current one (0: the whole shot)."));
+    overlays->addWidget(m_pathFrames);
+    connect(m_pathFrames, &QSpinBox::valueChanged, this, [this] { updatePaths(m_slider->value()); });
+    overlays->addAction(m_pathsAllAction);
+    overlays->addSeparator();
+    overlays->addAction(m_followAction);
   }
   connect(m_view, &PlateView::regionsChanged, this,
           [this](int id, double patternW, double patternH, double searchW, double searchH) {
@@ -489,7 +670,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       m_progress->setRange(0, 1000);
       m_progress->setValue(static_cast<int>(fraction * 1000.0));
     }
-    m_statusLabel->setText(stage);
+    // Say plainly what is running, with how far along it is.
+    QString what = stage;
+    if (stage == QLatin1String("reading")) {
+      what = tr("Reading frames");
+    } else if (stage == QLatin1String("tracking")) {
+      what = tr("Tracking (auto-track follows every feature through the frames)");
+    } else if (stage == QLatin1String("solving")) {
+      what = tr("Solving the camera");
+    } else if (stage == QLatin1String("extending")) {
+      what = tr("Extending tracks into the new frames");
+    }
+    m_statusLabel->setText(fraction >= 0.0 ? tr("%1: %2%").arg(what).arg(static_cast<int>(fraction * 100.0))
+                                           : what + QStringLiteral("..."));
   });
   resize(1280, 820);
 }
@@ -535,7 +728,8 @@ void MainWindow::displayChanged() {
   showFrame(m_slider->value());
 }
 
-bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, int>> frameRange) {
+bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, int>> frameRange,
+                              const QString& inputSpace) {
   if (m_busy) {
     return false;
   }
@@ -548,9 +742,10 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
   m_slider->setRange(m_session.first_frame(), m_session.last_frame());
   m_slider->setEnabled(true);
   m_timeline->setRange(m_session.first_frame(), m_session.last_frame());
-  for (QAction* a : {m_trackAction, m_runAction}) {
+  for (QAction* a : {m_trackAction, m_runAction, m_rangeAction}) {
     a->setEnabled(true);
   }
+  m_extendAction->setEnabled(false);
   m_solveAction->setEnabled(false);
   applyAutotrackSettings();  // sizes follow the image: a 4K plate is not tracked with HD windows
   if (m_playTimer->isActive()) {
@@ -562,9 +757,13 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
   m_selectedSet.clear();
   m_view->setSelectedSet({});
   // Float image files hold linear light; everything else is sRGB encoded.
-  const std::string input = holds_linear_light(m_session.frame_path(m_session.first_frame()))
-                                ? m_display.linear_input_space()
-                                : m_display.default_input_space();
+  // The load dialog's choice wins when it names a space this build offers.
+  std::string input = holds_linear_light(m_session.frame_path(m_session.first_frame()))
+                          ? m_display.linear_input_space()
+                          : m_display.default_input_space();
+  if (!inputSpace.isEmpty() && m_inputCombo->findText(inputSpace) >= 0) {
+    input = inputSpace.toStdString();
+  }
   m_inputCombo->setCurrentText(QString::fromStdString(input));
   m_displaySettings.input_space = input;
   startPrefetch();  // caching begins at once, on ingest, ahead of the playhead
@@ -639,7 +838,13 @@ void MainWindow::showFrame(int frame) {
   }
   const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
   QImage shown;
-  if (!undistorted) {
+  if (m_altActive && !m_busy && !undistorted) {
+    // What the tracker sees (a band-pass, a channel, edges), stretched so it can be judged by eye.
+    if (const auto picture = m_session.tracking_gray(frame); picture.ok()) {
+      shown = image_of_gray(picture.value());
+    }
+  }
+  if (!undistorted && shown.isNull()) {
     if (const auto cached = m_store.get(frame)) {
       shown = image_of(cached);  // already decoded and colour managed
     }
@@ -673,6 +878,7 @@ void MainWindow::showFrame(int frame) {
   m_view->setEditable(!m_busy && !undistorted);
   m_scene->setCurrentFrame(frame);
   m_timeline->setCurrent(frame);
+  updatePaths(frame);
 }
 
 void MainWindow::deleteTracker(int id) {
@@ -911,9 +1117,10 @@ void MainWindow::applyTrackingImage() {
     m_statusLabel->setText(QString::fromStdString(done.error().message));
     return;
   }
-  m_statusLabel->setText(tr("tracking on %1: Track Selected Again (Shift+T) follows the picked tracker with it, "
-                            "Track (T) all of them")
+  m_statusLabel->setText(tr("tracking on %1, and the plate shows what the tracker sees (F flips back): Shift+T "
+                            "follows the selected points with it, T auto-tracks")
                              .arg(name));
+  showFrame(m_slider->value());  // the plate shows the tracking image while it is switched on
   if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
     m_previewTimer->start();  // the preview shows what the tracker would pick on this picture
   }
@@ -929,9 +1136,14 @@ void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outlin
     for (const QPointF& p : outline) {
       region.emplace_back(p.x(), p.y());
     }
-    m_session.set_autotrack_region(std::move(region));
+    m_session.set_autotrack_region(std::move(region), m_slider->value());
     m_view->setRegionOutline(outline);
-    m_statusLabel->setText(tr("auto-track will place features only inside this region (Clear region to undo)"));
+    m_statusLabel->setText(tr("auto-track (T) will start features only inside this region, on frame %1, and follow "
+                              "them both ways (Clear region to undo)")
+                               .arg(m_slider->value()));
+    if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
+      m_previewTimer->start();
+    }
     return;
   }
   std::vector<Point2> polygon;
@@ -940,31 +1152,29 @@ void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outlin
     polygon.push_back({p.x(), p.y()});
   }
   const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
-  std::set<int> ids = additive ? m_selectedSet : std::set<int>();
+  std::vector<int> ids = additive ? m_tracks->selectedIds() : std::vector<int>();
   for (const librecam::Marker& m : m_session.markers_at(m_slider->value(), undistorted)) {
-    if (point_in_polygon(polygon, {m.x, m.y})) {
-      ids.insert(m.track_id);
+    if (point_in_polygon(polygon, {m.x, m.y}) && std::find(ids.begin(), ids.end(), m.track_id) == ids.end()) {
+      ids.push_back(m.track_id);
     }
   }
-  m_selectedSet = ids;
-  m_view->setSelectedSet(ids);
-  if (ids.size() == 1) {
-    m_tracks->select(*ids.begin());
-  }
-  m_statusLabel->setText(tr("%1 trackers selected (Delete removes them, I shows only them)").arg(ids.size()));
+  m_tracks->setSelection(ids, ids.empty() ? -1 : ids.back());
+  m_statusLabel->setText(tr("%1 points selected (right click for what to do; Delete removes them, I shows only them)")
+                             .arg(ids.size()));
 }
 
 void MainWindow::deleteSelected() {
-  if (m_selectedSet.empty()) {
-    deleteTracker(m_tracks->selectedId());
+  const std::vector<int> ids = selection();
+  if (ids.empty() || m_busy) {
     return;
   }
-  const std::set<int> ids = m_selectedSet;
-  m_selectedSet.clear();
-  m_view->setSelectedSet({});
+  m_tracks->setSelection({});
   for (const int id : ids) {
-    deleteTracker(id);
+    (void)m_session.remove_tracker(id);
   }
+  m_statusLabel->setText(tr("%1 point(s) deleted; solve again to use the rest").arg(ids.size()));
+  showFrame(m_slider->value());
+  refreshPanels();
 }
 
 void MainWindow::setSelectedMode(librecam::TrackerMode mode) {
@@ -1101,19 +1311,300 @@ void MainWindow::onMarkerMoved(int id, double x, double y) {
 }
 
 void MainWindow::retrackSelected() {
-  const int id = m_tracks->selectedId();
-  if (id < 0) {
-    m_statusLabel->setText(tr("select a track first"));
+  trackSelected(librecam::track::TrackDirection::kBoth);
+}
+
+std::vector<int> MainWindow::selection() const {
+  return m_tracks->selectedIds();
+}
+
+void MainWindow::trackSelected(librecam::track::TrackDirection direction) {
+  const std::vector<int> ids = selection();
+  if (ids.empty()) {
+    m_statusLabel->setText(tr("Select a point first (click it, or its row in the list)"));
     return;
   }
-  startJob([this, id](const librecam::Session::Progress& progress) -> JobResult {
-    const auto tracked = m_session.retrack(id, progress, &m_cancel);
-    if (!tracked.ok()) {
-      return {false, librecam::is_cancelled(tracked.error()) ? cancelledText()
-                                                              : QString::fromStdString(tracked.error().message)};
+  startJob([this, ids, direction](const librecam::Session::Progress& progress) -> JobResult {
+    int frames = 0;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      const librecam::Session::Progress share = [&](const std::string& stage, double f) {
+        progress(stage, (static_cast<double>(i) + f) / static_cast<double>(ids.size()));
+      };
+      const auto tracked = m_session.retrack(ids[i], share, &m_cancel, direction);
+      if (!tracked.ok()) {
+        return {false, librecam::is_cancelled(tracked.error()) ? cancelledText()
+                                                                : QString::fromStdString(tracked.error().message)};
+      }
+      frames += tracked.value();
     }
-    return {true, tr("track %1 followed through %2 frames").arg(id).arg(tracked.value())};
+    return {true, tr("%1 point(s) followed through %2 frames").arg(ids.size()).arg(frames)};
   });
+}
+
+void MainWindow::clearSelectedRange(bool forward) {
+  const std::vector<int> ids = selection();
+  if (ids.empty() || m_busy || !m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Select a point first"));
+    return;
+  }
+  const int frame = m_slider->value();
+  QStringList problems;
+  for (const int id : ids) {
+    const auto done = m_session.clear_tracker_range(id, frame, forward);
+    if (!done.ok()) {
+      problems << QString::fromStdString(done.error().message);
+    }
+  }
+  m_statusLabel->setText(problems.isEmpty()
+                             ? tr("cleared %1 frame %2: it is a key now; %3 tracks on from here")
+                                   .arg(forward ? tr("after") : tr("before"))
+                                   .arg(frame)
+                                   .arg(forward ? tr("Alt+Right") : tr("Alt+Left"))
+                             : problems.first());
+  showFrame(frame);
+  refreshPanels();
+}
+
+void MainWindow::toggleSelectedBoundary(bool start) {
+  const std::vector<int> ids = selection();
+  if (ids.empty() || m_busy || !m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Select a point first"));
+    return;
+  }
+  const int frame = m_slider->value();
+  QStringList problems;
+  int changed = 0;
+  for (const int id : ids) {
+    const librecam::Tracker* t = m_session.tracker(id);
+    bool here = false;  // already the end (start) on this frame: the press takes it away
+    if (t != nullptr) {
+      if (const auto s = t->sample(frame)) {
+        here = s->state == (start ? librecam::TrackerState::kStart : librecam::TrackerState::kEnd);
+      }
+    }
+    const auto done = start ? m_session.set_tracker_start(id, frame, !here) : m_session.set_tracker_end(id, frame, !here);
+    if (done.ok()) {
+      ++changed;
+    } else {
+      problems << QString::fromStdString(done.error().message);
+    }
+  }
+  m_statusLabel->setText(changed > 0 ? tr("%1 point(s): %2 changed on frame %3").arg(changed).arg(start ? tr("start") : tr("end")).arg(frame)
+                                     : problems.first());
+  showFrame(frame);
+  refreshPanels();
+}
+
+void MainWindow::toggleSelectedActive() {
+  const std::vector<int> ids = selection();
+  if (ids.empty() || m_busy || !m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Select a point first"));
+    return;
+  }
+  std::map<int, double> weight;
+  for (const librecam::TrackRow& r : m_session.track_rows()) {
+    weight[r.id] = r.weight;
+  }
+  // If any selected point is on, the press switches them all off; otherwise it brings them back.
+  const bool any_on = std::any_of(ids.begin(), ids.end(), [&](int id) { return weight[id] > 0.0; });
+  int changed = 0;
+  for (const int id : ids) {
+    if (any_on) {
+      if (weight[id] > 0.0) {
+        m_savedWeights[id] = weight[id];
+        changed += m_session.set_track_weight(id, 0.0).ok() ? 1 : 0;
+      }
+    } else {
+      const auto saved = m_savedWeights.find(id);
+      changed += m_session.set_track_weight(id, saved != m_savedWeights.end() ? saved->second : 1.0).ok() ? 1 : 0;
+    }
+  }
+  m_statusLabel->setText(tr("%1 point(s) switched %2 in the solve; solve again (S) to use it")
+                             .arg(changed)
+                             .arg(any_on ? tr("off") : tr("on")));
+  refreshPanels();
+}
+
+void MainWindow::setSelectedFrames(int which) {
+  const std::vector<int> ids = selection();
+  if (ids.empty() || m_busy || !m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Select a point first"));
+    return;
+  }
+  const int frame = m_slider->value();
+  const int lo = m_session.first_frame();
+  const int hi = m_session.last_frame();
+  const librecam::FrameRange range = which == 0   ? librecam::FrameRange{frame, frame}
+                                     : which == 1 ? librecam::FrameRange{frame, hi}
+                                     : which == 2 ? librecam::FrameRange{lo, frame}
+                                                  : librecam::FrameRange{lo, hi};
+  for (const int id : ids) {
+    (void)m_session.set_frames_enabled(id, range, which == 3);
+  }
+  m_statusLabel->setText(which == 3 ? tr("every frame of %1 point(s) is back in the solve; solve again (S)").arg(ids.size())
+                                    : tr("frames %1 to %2 of %3 point(s) are out of the solve; solve again (S)")
+                                          .arg(range.first)
+                                          .arg(range.last)
+                                          .arg(ids.size()));
+  showFrame(frame);
+  refreshPanels();
+}
+
+void MainWindow::jumpToKey(bool next) {
+  const int id = m_tracks->selectedId();
+  const librecam::Tracker* t = id >= 0 ? m_session.tracker(id) : nullptr;
+  if (t == nullptr) {
+    m_statusLabel->setText(tr("Select a point with keys first"));
+    return;
+  }
+  const int now = m_slider->value();
+  int target = -1;
+  for (const auto& [frame, sample] : t->samples()) {
+    const bool key = sample.state == librecam::TrackerState::kStart || sample.state == librecam::TrackerState::kUserKey ||
+                     sample.state == librecam::TrackerState::kEnd;
+    if (!key) {
+      continue;
+    }
+    if (next && frame > now) {
+      target = frame;
+      break;
+    }
+    if (!next && frame < now) {
+      target = frame;  // the last one before now
+    }
+  }
+  if (target < 0) {
+    m_statusLabel->setText(next ? tr("no later key") : tr("no earlier key"));
+    return;
+  }
+  m_slider->setValue(target);
+}
+
+void MainWindow::stepFrames(int delta) {
+  if (!m_session.has_sequence()) {
+    return;
+  }
+  m_slider->setValue(std::clamp(m_slider->value() + delta, m_slider->minimum(), m_slider->maximum()));
+}
+
+void MainWindow::addTrackerAt(double x, double y) {
+  if (m_busy || !m_session.has_sequence()) {
+    return;
+  }
+  const auto added = m_session.add_tracker(m_slider->value(), x, y);
+  m_statusLabel->setText(added.ok() ? tr("point %1 placed: Alt+Right tracks it forward, Alt+Left backward, Shift+T both ways")
+                                          .arg(added.value())
+                                    : QString::fromStdString(added.error().message));
+  showFrame(m_slider->value());
+  refreshPanels();
+  if (added.ok()) {
+    m_tracks->select(added.value());
+  }
+}
+
+void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPointF> image) {
+  if (!m_session.has_sequence()) {
+    return;
+  }
+  if (hit >= 0) {
+    const std::vector<int> ids = selection();
+    if (std::find(ids.begin(), ids.end(), hit) == ids.end()) {
+      m_tracks->select(hit);  // right click on a point outside the selection picks just that one
+    }
+  }
+  QMenu menu(this);
+  if (selection().empty()) {
+    if (image.has_value()) {
+      menu.addAction(tr("Add a point here"), [this, at = *image] { addTrackerAt(at.x(), at.y()); });
+    }
+    menu.addAction(tr("Select all points"), [this] {
+      std::vector<int> ids;
+      for (const librecam::TrackRow& r : m_session.track_rows()) {
+        ids.push_back(r.id);
+      }
+      m_tracks->setSelection(ids, ids.empty() ? -1 : ids.front());
+    });
+  } else {
+    const std::size_t n = selection().size();
+    menu.addSection(n == 1 ? tr("Point %1").arg(m_tracks->selectedId()) : tr("%1 points").arg(n));
+    menu.addAction(m_trackFwdAction);
+    menu.addAction(m_trackBackAction);
+    menu.addAction(m_retrackAction);
+    menu.addSeparator();
+    menu.addAction(m_clearFwdAction);
+    menu.addAction(m_clearBackAction);
+    menu.addAction(m_deleteKeyAction);
+    menu.addAction(m_endAction);
+    menu.addAction(m_startAction);
+    menu.addSeparator();
+    menu.addAction(m_activeAction);
+    QMenu* frames = menu.addMenu(tr("Frames in the solve"));
+    for (QAction* a : m_frameActions) {
+      frames->addAction(a);
+    }
+    menu.addSeparator();
+    menu.addAction(m_grabAction);
+    QMenu* kind = menu.addMenu(tr("Tracker type"));
+    for (QAction* a : m_modeActions) {
+      kind->addAction(a);
+    }
+    menu.addSeparator();
+    menu.addAction(m_isolateAction);
+    menu.addAction(m_deleteAction);
+    menu.addAction(m_deselectAction);
+  }
+  menu.exec(global);
+}
+
+void MainWindow::onSelectionChanged(const QList<int>& ids) {
+  m_selectedSet = std::set<int>(ids.begin(), ids.end());
+  m_view->setSelectedSet(m_selectedSet);
+  updatePointActions();
+  updatePaths(m_slider->value());
+}
+
+void MainWindow::updatePointActions() {
+  const bool on = !m_busy && m_session.has_sequence() && !m_tracks->selectedIds().empty();
+  for (QAction* a : m_pointActions) {
+    a->setEnabled(on);
+  }
+  if (m_deleteAction != nullptr) {
+    m_deleteAction->setEnabled(on);
+  }
+}
+
+void MainWindow::updatePaths(int frame) {
+  if (m_pathsAction == nullptr || !m_pathsAction->isChecked() || !m_session.has_sequence()) {
+    m_view->setPaths({});
+    return;
+  }
+  std::set<int> ids;
+  if (m_pathsAllAction->isChecked()) {
+    for (const librecam::Track& t : m_session.project().tracks) {
+      ids.insert(t.id);
+    }
+    for (const librecam::Tracker& t : m_session.project().trackers) {
+      ids.insert(t.id);
+    }
+  } else {
+    for (const int id : m_tracks->selectedIds()) {
+      ids.insert(id);
+    }
+  }
+  const int span = m_pathFrames != nullptr ? m_pathFrames->value() : 20;
+  const int first = span == 0 ? m_session.first_frame() : std::max(m_session.first_frame(), frame - span);
+  const int last = span == 0 ? m_session.last_frame() : std::min(m_session.last_frame(), frame + span);
+  const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
+  std::vector<PlateView::MotionPath> paths;
+  for (const int id : ids) {
+    PlateView::MotionPath path;
+    path.id = id;
+    for (const auto& [f, p] : m_session.track_path(id, first, last, undistorted)) {
+      path.points.emplace_back(f, QPointF(p.x(), p.y()));
+    }
+    paths.push_back(std::move(path));
+  }
+  m_view->setPaths(std::move(paths));
 }
 
 void MainWindow::cancelStep() {
@@ -1139,6 +1630,7 @@ void MainWindow::refreshPanels() {
   m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_scene->setScene(m_session.scene());
   refreshHealth();
+  updatePaths(m_slider->value());
 }
 
 void MainWindow::refreshHealth() {
@@ -1201,8 +1693,12 @@ void MainWindow::setBusy(bool busy) {
   m_runAction->setEnabled(open && !busy);
   m_solveAction->setEnabled(open && !busy && !m_session.project().tracks.empty());
   m_retrackAction->setEnabled(open && !busy && m_tracks->selectedId() >= 0);
+  m_extendAction->setEnabled(open && !busy && !m_session.project().trackers.empty());
+  m_rangeAction->setEnabled(open && !busy);
   m_view->setEditable(!busy);
   m_undoAction->setEnabled(!busy && m_session.can_undo());
+  m_deselectAction->setEnabled(!busy);  // Esc cancels while a step runs, and deselects otherwise
+  updatePointActions();
 }
 
 void MainWindow::trackOnly() {
@@ -1296,9 +1792,164 @@ void MainWindow::startJob(Work work) {
 
 void MainWindow::openSequenceDialog() {
   const QString path = QFileDialog::getOpenFileName(this, tr("Open image sequence (any frame)"));
-  if (!path.isEmpty()) {
-    openSequence(path);
+  if (path.isEmpty()) {
+    return;
   }
+  std::pair<int, int> range{0, 0};
+  QString inputSpace;
+  if (!rangeDialog(path, true, range, inputSpace, nullptr)) {
+    return;
+  }
+  openSequence(path, range, inputSpace);
+}
+
+bool MainWindow::rangeDialog(const QString& spec, bool loading, std::pair<int, int>& range,
+                             QString& inputSpace, bool* extend) {
+  const auto whole = librecam::Session::probe_range(spec.toStdString());
+  if (!whole.ok()) {
+    m_statusLabel->setText(QString::fromStdString(whole.error().message));
+    return false;
+  }
+  QDialog dialog(this);
+  dialog.setWindowTitle(loading ? tr("Load sequence") : tr("Sequence frame range"));
+  auto* form = new QFormLayout(&dialog);
+  form->addRow(new QLabel(tr("The files run from frame %1 to %2. Leave out a slate or handles here; "
+                             "the range can be changed later without losing the tracks.")
+                              .arg(whole.value().first)
+                              .arg(whole.value().second)));
+  auto* first = new QSpinBox(&dialog);
+  auto* last = new QSpinBox(&dialog);
+  for (QSpinBox* s : {first, last}) {
+    s->setRange(whole.value().first, whole.value().second);
+  }
+  first->setValue(loading ? whole.value().first : m_session.first_frame());
+  last->setValue(loading ? whole.value().second : m_session.last_frame());
+  form->addRow(tr("First frame"), first);
+  form->addRow(tr("Last frame"), last);
+  QComboBox* space = nullptr;
+  if (loading) {
+    space = new QComboBox(&dialog);
+    for (int i = 0; i < m_inputCombo->count(); ++i) {
+      space->addItem(m_inputCombo->itemText(i));
+    }
+    space->setToolTip(tr("What the plate's pixel values are encoded as; it can be changed any time "
+                         "from the toolbar"));
+    const std::string guess = holds_linear_light(spec.toStdString()) ? m_display.linear_input_space()
+                                                                      : m_display.default_input_space();
+    space->setCurrentText(QString::fromStdString(guess));
+    form->addRow(tr("Colour space"), space);
+  }
+  QCheckBox* grow = nullptr;
+  if (extend != nullptr) {
+    grow = new QCheckBox(tr("Extend the tracks into frames that are added"), &dialog);
+    grow->setChecked(true);
+    form->addRow(grow);
+  }
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  form->addRow(buttons);
+  if (dialog.exec() != QDialog::Accepted) {
+    return false;
+  }
+  range = {std::min(first->value(), last->value()), std::max(first->value(), last->value())};
+  if (space != nullptr) {
+    inputSpace = space->currentText();
+  }
+  if (extend != nullptr) {
+    *extend = grow->isChecked();
+  }
+  return true;
+}
+
+void MainWindow::frameRangeDialog() {
+  if (m_busy || !m_session.has_sequence()) {
+    return;
+  }
+  std::pair<int, int> range{m_session.first_frame(), m_session.last_frame()};
+  QString unused;
+  bool extend = true;
+  if (!rangeDialog(QString::fromStdString(m_session.sequence_spec().string()), false, range, unused, &extend)) {
+    return;
+  }
+  setFrameRange(range.first, range.second, extend);
+}
+
+bool MainWindow::setFrameRange(int first, int last, bool extend) {
+  if (m_busy || !m_session.has_sequence()) {
+    return false;
+  }
+  const int oldFirst = m_session.first_frame();
+  const int oldLast = m_session.last_frame();
+  m_prefetch->stop();  // the worker reads the session; settle it before the session changes
+  const auto changed = m_session.set_frame_range(first, last);
+  if (!changed.ok()) {
+    m_statusLabel->setText(QString::fromStdString(changed.error().message));
+    startPrefetch();
+    return false;
+  }
+  rangeChanged();
+  const bool grew = m_session.first_frame() < oldFirst || m_session.last_frame() > oldLast;
+  if (extend && grew && !m_session.project().trackers.empty()) {
+    extendTracks();
+  } else {
+    m_statusLabel->setText(tr("frames %1 to %2").arg(m_session.first_frame()).arg(m_session.last_frame()));
+  }
+  return true;
+}
+
+void MainWindow::rangeChanged() {
+  const int lo = m_session.first_frame();
+  const int hi = m_session.last_frame();
+  if (m_playTimer->isActive()) {
+    togglePlay();
+  }
+  m_in = m_out = -1;  // the work range belonged to the old frames
+  m_timeline->setWorkRange(std::nullopt);
+  m_slider->setRange(lo, hi);
+  m_timeline->setRange(lo, hi);
+  const int frame = std::clamp(m_slider->value(), lo, hi);
+  m_slider->setValue(frame);
+  startPrefetch();
+  showFrame(frame);
+  refreshPanels();
+}
+
+void MainWindow::extendTracks() {
+  startJob([this](const librecam::Session::Progress& progress) -> JobResult {
+    const bool wasSolved = m_session.project().poses.size() >= 2 && m_session.project().points.size() >= 4;
+    const auto extended = m_session.extend_trackers(progress, &m_cancel);
+    if (!extended.ok()) {
+      return {false, librecam::is_cancelled(extended.error()) ? cancelledText()
+                                                               : QString::fromStdString(extended.error().message)};
+    }
+    QString message = tr("tracks extended by %1 frames in all").arg(extended.value());
+    if (!wasSolved) {
+      return {true, message + tr("; solve to get the camera")};
+    }
+    if (extended.value() == 0) {
+      return {true, message};
+    }
+    // A working camera guides the new one: the solve is carried into the new frames from it.
+    progress("solving", -1.0);
+    const auto solved = m_session.extend_solve(&m_cancel);
+    if (!solved.ok()) {
+      return {false, message + tr("; the camera was not extended (%1); the earlier solve is kept")
+                         .arg(librecam::is_cancelled(solved.error())
+                                  ? tr("cancelled")
+                                  : QString::fromStdString(solved.error().message))};
+    }
+    message += tr("; camera extended: %1/%2 frames solved, RMS %3 px")
+                   .arg(solved.value().registered_frames)
+                   .arg(solved.value().frames)
+                   .arg(solved.value().rms_px, 0, 'f', 3);
+    for (const std::string& note : solved.value().notes) {
+      if (note.starts_with("the earlier camera moved")) {
+        message += QStringLiteral("; ") + QString::fromStdString(note);
+      }
+    }
+    return {true, message};
+  });
 }
 
 void MainWindow::openProjectDialog() {
