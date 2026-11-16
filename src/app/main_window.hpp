@@ -208,6 +208,13 @@ class MainWindow : public QMainWindow {
   void setSelectedFrames(int which);
   /// Moves to the previous or next key of the selected point.
   void jumpToKey(bool next);
+  /// A deactivation (or reactivation) key on the current frame: from here on the selected points are
+  /// off (or on) in the solve, until a later key says otherwise.
+  void setActiveKey(bool active);
+  /// Switches the selected points back on for good: weight back, every frame on, not judged again.
+  void acceptSelected();
+  /// Which points the viewer and the list show (all, active, switched off, rejected, ...).
+  void applyPointFilter();
   void addTrackerAt(double x, double y);
   /// The right-click menu: `hit` is the point under the cursor (-1 none), `image` the spot clicked.
   void showPointMenu(const QPoint& global, int hit, std::optional<QPointF> image);
@@ -230,6 +237,10 @@ class MainWindow : public QMainWindow {
   void saveLayoutAs();
   void loadLayout(const QString& name);
   void changeTrackingImage(int kind);
+  /// Switches off the tracks that move by themselves (people, cars), as a step that can be cancelled.
+  void findMovingObjects();
+  /// Chooses the occluding matte sequence, or clears the one in use.
+  void chooseMatte();
   /// The tracks panel follows the tracks: groups, how many are alive per frame, what is hidden.
   void updateGroups(const std::vector<librecam::TrackRow>& rows);
   /// Moves the selected tracks into a group: `groupId` 0 asks for a name and makes a new one, a
@@ -280,6 +291,7 @@ class MainWindow : public QMainWindow {
   QAction* m_cancelAction = nullptr;
   QAction* m_retrackAction = nullptr;
   QAction* m_extendAction = nullptr;
+  QAction* m_movingAction = nullptr;
   QAction* m_rangeAction = nullptr;
   QAction* m_undoAction = nullptr;
   QAction* m_writePlateAction = nullptr;
@@ -291,6 +303,11 @@ class MainWindow : public QMainWindow {
   QAction* m_endAction = nullptr;
   QAction* m_startAction = nullptr;
   QAction* m_activeAction = nullptr;
+  QAction* m_deactivateFromAction = nullptr;
+  QAction* m_reactivateFromAction = nullptr;
+  QAction* m_acceptAction = nullptr;
+  QComboBox* m_filterCombo = nullptr;
+  librecam::PointFilter m_pointFilter = librecam::PointFilter::kAll;
   QAction* m_deleteKeyAction = nullptr;
   QAction* m_frameActions[4] = {nullptr, nullptr, nullptr, nullptr};  // frames in the solve
   QAction* m_imageActions[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};  // Tracker > Tracking image

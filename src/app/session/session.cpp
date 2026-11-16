@@ -21,6 +21,7 @@
 #include "librecam/lens_model.hpp"
 #include "librecam/lens_stage.hpp"
 #include "librecam/lens_warp.hpp"
+#include "librecam/moving_tracks.hpp"
 #include "librecam/sfm.hpp"
 #include "librecam/track/driver.hpp"
 #include "librecam/track/modes.hpp"
@@ -82,6 +83,8 @@ Status Session::open_sequence(const std::filesystem::path& spec,
   undo_.clear();
   track_range_.reset();  // a work range and a region belonged to the sequence that was open
   region_outline_.clear();
+  matte_.clear();
+  moving_judged_.clear();
   edited_ = false;
   return ok_status();
 }
@@ -133,7 +136,9 @@ Result<int> Session::extend_trackers(const Progress& progress, const std::atomic
     if (cancel != nullptr && cancel->load()) {
       return cancelled_error();
     }
-    auto extended = track::extend_tracker(work[i], gray_);
+    track::DriverOptions driver;
+    driver.reacquire = tracking_options_.reacquire;
+    auto extended = track::extend_tracker(work[i], gray_, driver);
     if (!extended.ok()) {
       return extended.error();
     }
@@ -420,7 +425,9 @@ Result<TrackSummary> Session::track_in_region(const track::AutotrackSettings& se
     tracker.pattern = TrackerRegion{settings.pattern_half, settings.pattern_half};
     tracker.search = TrackerRegion{settings.search_half, settings.search_half};
     tracker.set_key(at, seeds[i]);  // a key, so the run goes both ways from this frame
-    const auto run = track::run_tracker(tracker, frames);
+    track::DriverOptions driver;
+    driver.reacquire = tracking_options_.reacquire;
+    const auto run = track::run_tracker(tracker, frames, driver);
     if (!run.ok()) {
       return run.error();
     }
@@ -485,9 +492,23 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
     region.kind = track::RegionKind::kSplineMatte;
     region.spline_keys[first] = region_outline_;
   }
+  region.exclusion = matte_;  // an occluding matte, when one is set
   options.regions.push_back(region);
   options.seed = seed;
   options.cancel = cancel;
+  // Forward through the shot, features started as they are needed; a feature hidden for a while is
+  // picked up again on the far side; then every new feature is followed back and checked against
+  // itself.
+  options.tracking.reacquire = tracking_options_.reacquire;
+  options.backward_pass = tracking_options_.backward_pass;
+  options.vet_px = tracking_options_.vet
+                       ? 1.5 * std::max(1.0, project_.camera.image_width / 1920.0)
+                       : 0.0;
+  options.vet_progress = [&](int done, int total) {
+    if (progress) {
+      progress("vetting", total > 0 ? static_cast<double>(done) / total : 1.0);
+    }
+  };
   for (const Track& track : project_.tracks) {
     options.first_id = std::max(options.first_id, track.id + 1);
   }
@@ -520,6 +541,15 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
       project_.tracks.push_back(std::move(track));
     }
   }
+  // Features the vetting did not trust are kept and switched off, never deleted.
+  for (const int rejected : report.rejected) {
+    for (Track& t : project_.tracks) {
+      if (t.id == rejected) {
+        t.weight = 0.0;
+        note_off(rejected, "vetting");
+      }
+    }
+  }
   std::sort(project_.tracks.begin(), project_.tracks.end(),
             [](const Track& a, const Track& b) { return a.id < b.id; });
   project_.trackers = std::move(report.trackers);
@@ -529,7 +559,130 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   health_.reset();
   edited_ = false;
   undo_.clear();
-  return TrackSummary{static_cast<int>(project_.tracks.size()), report.discarded_short};
+  moving_judged_.clear();  // a new set of tracks is judged afresh
+  return TrackSummary{static_cast<int>(project_.tracks.size()), report.discarded_short, report.extended_back,
+                      static_cast<int>(report.rejected.size())};
+}
+
+Result<MovingReport> Session::deactivate_moving_tracks(const std::atomic<bool>* cancel) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (project_.tracks.empty()) {
+    return Error{"nothing is tracked yet"};
+  }
+  if (cancel != nullptr && cancel->load()) {
+    return cancelled_error();
+  }
+  MovingTrackOptions options;
+  options.threshold_px = 1.5 * std::max(1.0, project_.camera.image_width / 1920.0);
+  const auto found = detect_moving_tracks(project_, options);
+  if (!found.ok()) {
+    return found.error();
+  }
+  MovingReport out;
+  out.pairs_used = found.value().pairs_used;
+  out.note = found.value().note;
+  for (const MovingTrack& m : found.value().moving) {
+    if (!moving_judged_.insert(m.track_id).second) {
+      continue;  // judged before: if it was switched back on, that stands
+    }
+    if (m.whole) {
+      if (set_track_weight(m.track_id, 0.0).ok()) {
+        note_off(m.track_id, "moving");
+        ++out.whole;
+      }
+    } else {
+      for (const FrameRange& range : m.frames) {
+        if (set_frames_enabled(m.track_id, range, false).ok()) {
+          out.frames_disabled += range.last - range.first + 1;
+        }
+      }
+      note_off(m.track_id, "moving");
+      ++out.partial;
+    }
+  }
+  if (out.whole + out.partial > 0) {
+    edited_ = true;
+  }
+  return out;
+}
+
+namespace {
+
+// Whether the reduced matte covers a plate position on a frame.
+bool matte_covers(const std::vector<track::GrayImage>& matte, int frame, const Vec2& uv, int width, int height) {
+  if (matte.empty() || frame < 0 || width <= 0 || height <= 0) {
+    return false;
+  }
+  const track::GrayImage& m = matte[std::min(static_cast<std::size_t>(frame), matte.size() - 1)];
+  if (m.width <= 0 || m.height <= 0) {
+    return false;
+  }
+  const int x = static_cast<int>(std::floor(uv.x() * m.width / width));
+  const int y = static_cast<int>(std::floor(uv.y() * m.height / height));
+  return x >= 0 && y >= 0 && x < m.width && y < m.height && m.at(x, y) > 0.5F;
+}
+
+}  // namespace
+
+Status Session::set_exclusion_matte(const std::filesystem::path& spec) {
+  if (spec.empty()) {
+    matte_.clear();
+    return ok_status();
+  }
+  if (!source_) {
+    return no_sequence();
+  }
+  auto made = track::load_exclusion_matte(spec, source_->first_frame(), source_->last_frame());
+  if (!made.ok()) {
+    return made.error();
+  }
+  matte_ = std::move(made.value());
+  return ok_status();
+}
+
+Result<int> Session::apply_exclusion_matte() {
+  if (matte_.empty()) {
+    return 0;
+  }
+  int frames = 0;
+  const int width = project_.camera.image_width;
+  const int height = project_.camera.image_height;
+  const std::vector<Track> tracks = project_.tracks;  // set_frames_enabled changes the originals
+  for (const Track& t : tracks) {
+    std::vector<FrameRange> runs;
+    int start = -1;
+    int last = -1;
+    const auto flush = [&] {
+      if (start >= 0) {
+        runs.push_back(FrameRange{start, last});
+        start = -1;
+      }
+    };
+    for (const Observation& o : t.observations) {
+      if (matte_covers(matte_, o.frame, o.uv, width, height)) {
+        if (start >= 0 && o.frame == last + 1) {
+          last = o.frame;
+        } else {
+          flush();
+          start = last = o.frame;
+        }
+      } else {
+        flush();
+      }
+    }
+    flush();
+    for (const FrameRange& range : runs) {
+      if (set_frames_enabled(t.id, range, false).ok()) {
+        frames += range.last - range.first + 1;
+      }
+    }
+  }
+  if (frames > 0) {
+    edited_ = true;
+  }
+  return frames;
 }
 
 Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens) {
@@ -722,6 +875,7 @@ std::vector<TrackRow> Session::track_rows() const {
     row.id = t.id;
     row.length = static_cast<int>(t.observations.size());
     row.weight = t.weight;
+    row.off_reason = off_reason(t.id);
     row.solved = solved.contains(t.id);
     if (!t.observations.empty()) {
       row.first_frame = t.observations.front().frame;
@@ -993,6 +1147,7 @@ Result<int> Session::retrack(int id, const Progress& progress, const std::atomic
   }
   track::DriverOptions driver;
   driver.direction = direction;
+  driver.reacquire = tracking_options_.reacquire;
   auto run = track::run_tracker(
       work, std::span<const track::GrayImage>(gray_).first(static_cast<std::size_t>(last) + 1), driver);
   if (!run.ok()) {
@@ -1178,10 +1333,94 @@ Status Session::set_track_weight(int id, double weight) {
     if (t.id == id) {
       t.weight = weight;
       edited_ = true;
+      if (weight > 0.0) {
+        forget_off(id);  // switched back on: it no longer says it is off
+      } else if (off_reason(id).empty()) {
+        note_off(id, "user");
+      }
       return ok_status();
     }
   }
   return Error{"no track " + std::to_string(id)};
+}
+
+namespace {
+constexpr const char* kSwitchedOff = "switched_off";  // project.extra: track id -> why it is off
+}  // namespace
+
+std::string Session::off_reason(int id) const {
+  const auto group = project_.extra.find(kSwitchedOff);
+  if (group == project_.extra.end() || !group->is_object()) {
+    return {};
+  }
+  const auto reason = group->find(std::to_string(id));
+  return reason != group->end() && reason->is_string() ? reason->get<std::string>() : std::string();
+}
+
+void Session::note_off(int id, const std::string& reason) {
+  if (!project_.extra.is_object()) {
+    project_.extra = nlohmann::json::object();
+  }
+  project_.extra[kSwitchedOff][std::to_string(id)] = reason;
+}
+
+void Session::forget_off(int id) {
+  const auto group = project_.extra.find(kSwitchedOff);
+  if (group == project_.extra.end() || !group->is_object()) {
+    return;
+  }
+  group->erase(std::to_string(id));
+  if (group->empty()) {
+    project_.extra.erase(kSwitchedOff);
+  }
+}
+
+Status Session::accept_track(int id, double weight) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (const Status w = set_track_weight(id, weight > 0.0 ? weight : 1.0); !w.ok()) {
+    return w;
+  }
+  // Every frame back on too (a stretch the moving-object check or the user had switched off).
+  if (const Status f = set_frames_enabled(id, FrameRange{source_->first_frame(), source_->last_frame()}, true);
+      !f.ok()) {
+    return f;
+  }
+  forget_off(id);
+  moving_judged_.insert(id);  // the checks leave it alone from now on
+  edited_ = true;
+  return ok_status();
+}
+
+Status Session::set_active_from(int id, int frame, bool active) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (!source_->has_frame(frame)) {
+    return Error{"frame " + std::to_string(frame) + " is not in the sequence"};
+  }
+  return set_frames_enabled(id, FrameRange{frame, source_->last_frame()}, active);
+}
+
+bool matches_filter(const TrackRow& row, PointFilter filter) {
+  switch (filter) {
+    case PointFilter::kAll:
+      return true;
+    case PointFilter::kActive:
+      return row.weight > 0.0 && !row.bad;
+    case PointFilter::kSwitchedOff:
+      return row.weight <= 0.0 || row.disabled > 0;
+    case PointFilter::kRejected:
+      return row.off_reason == "vetting";
+    case PointFilter::kMoving:
+      return row.off_reason == "moving";
+    case PointFilter::kBad:
+      return row.bad;
+    case PointFilter::kByHand:
+      return row.manual;
+  }
+  return true;
 }
 
 Status Session::set_tracker_mode(int id, TrackerMode mode) {
@@ -1342,22 +1581,30 @@ std::vector<Marker> Session::markers_at_distorted(int frame) const {
     with_point.insert(point.track_id);
   }
   std::vector<Marker> out;
+  std::map<int, double> weight;
   for (const Track& track : project_.tracks) {
+    weight[track.id] = track.weight;
     for (const Observation& o : track.observations) {
       if (o.frame == frame) {
-        out.push_back(Marker{track.id, o.uv.x(), o.uv.y(), with_point.contains(track.id)});
+        Marker m{track.id, o.uv.x(), o.uv.y(), with_point.contains(track.id)};
+        m.off = track.weight <= 0.0;
+        out.push_back(m);
         break;
       }
     }
   }
-  // A tracker placed by hand shows from the moment it exists, before any tracking.
+  // A tracker placed by hand shows from the moment it exists, before any tracking. A frame the point
+  // is switched off on has no observation in its track, but the point is still shown, dimmed.
   for (const Tracker& tracker : project_.trackers) {
     const bool shown = std::any_of(out.begin(), out.end(),
                                    [&](const Marker& m) { return m.track_id == tracker.id; });
     const auto sample = shown ? std::nullopt : tracker.sample(frame);
     if (sample.has_value()) {
-      out.push_back(Marker{tracker.id, sample->position.x(), sample->position.y(), false,
-                           sample->state == TrackerState::kInvalid});
+      Marker m{tracker.id, sample->position.x(), sample->position.y(), false,
+               sample->state == TrackerState::kInvalid};
+      const auto w = weight.find(tracker.id);
+      m.off = !tracker.is_enabled(frame) || (w != weight.end() && w->second <= 0.0);
+      out.push_back(m);
     }
   }
   return out;

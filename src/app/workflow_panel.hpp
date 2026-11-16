@@ -6,6 +6,7 @@
 
 class QAction;
 class QButtonGroup;
+class QCheckBox;
 class QComboBox;
 class QGridLayout;
 class QPushButton;
@@ -37,6 +38,10 @@ class WorkflowPanel : public QWidget {
   void setTrackingImage(int kind);
   /// The type of the selected tracker (0 pattern, 1 blob, 2 corner); -1 when none is selected.
   void setTrackerType(int mode);
+  /// Pick a feature up again after something crosses it; extend new features back and check them.
+  void setTrackingOptions(bool reacquire, bool backAndVet);
+  /// Whether an occluding matte is in use (the button then clears it).
+  void setMatteActive(bool active);
 
  signals:
   void stepRequested(int step);
@@ -45,6 +50,9 @@ class WorkflowPanel : public QWidget {
   void advancedRequested();
   void trackerTypeChosen(int mode);
   void trackingImageChosen(int kind);
+  void trackingOptionsChanged(bool reacquire, bool backAndVet);
+  /// The matte button was pressed: choose a matte sequence, or clear the one in use.
+  void matteRequested();
 
  private:
   QPushButton* m_steps[kStepCount] = {};
@@ -55,6 +63,9 @@ class WorkflowPanel : public QWidget {
   QSlider* m_sensitivity = nullptr;
   QComboBox* m_type = nullptr;
   QComboBox* m_image = nullptr;
+  QCheckBox* m_reacquire = nullptr;
+  QCheckBox* m_backVet = nullptr;
+  QPushButton* m_matte = nullptr;
   QString m_names[kStepCount];
 };
 

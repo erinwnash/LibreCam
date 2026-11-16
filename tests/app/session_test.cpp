@@ -323,7 +323,9 @@ TEST_CASE("session: tracking again cancels cleanly and keeps the tracker as it w
   CHECK(librecam::is_cancelled(stopped.error()));
   const auto* after = session.tracker(id);
   REQUIRE(after != nullptr);
-  CHECK(after->samples().size() == before[0].samples().size());
+  const auto same = std::find_if(before.begin(), before.end(), [id](const auto& t) { return t.id == id; });
+  REQUIRE(same != before.end());
+  CHECK(after->samples().size() == same->samples().size());
 }
 
 TEST_CASE("session: a track weight is kept, saved, and 0 leaves the track out of the solve",
@@ -712,6 +714,121 @@ TEST_CASE("session: keys can be cleared forward and backward, ends set and clear
   REQUIRE(session.set_tracker_end(id, lo + 5, false).ok());
   CHECK(session.tracker(id)->sample(lo + 5)->state == librecam::TrackerState::kUserKey);
   CHECK_FALSE(session.set_tracker_end(id, lo + 5, false).ok());  // no end left to remove
+}
+
+TEST_CASE("session: a tracked point can be edited, switched off and on by keys, rejected and accepted",
+          "[session][edit]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const int lo = session.first_frame();
+  const int hi = session.last_frame();
+  REQUIRE(hi - lo >= 6);
+  const auto added = session.add_tracker(lo, 100, 75);
+  REQUIRE(added.ok());
+  const int id = added.value();
+  REQUIRE(session.track({}, 0, nullptr).ok());  // follows it, and starts what auto-track finds
+  REQUIRE(session.tracker(id) != nullptr);
+
+  const auto row = [&] {
+    for (const librecam::TrackRow& r : session.track_rows()) {
+      if (r.id == id) {
+        return r;
+      }
+    }
+    FAIL("the point has no row");
+    return librecam::TrackRow{};
+  };
+  const auto off_at = [&](int frame) {
+    for (const librecam::Marker& m : session.markers_at(frame)) {
+      if (m.track_id == id) {
+        return m.off;
+      }
+    }
+    return false;
+  };
+
+  // Editing: a key in the middle, tracked on again, everything after it cleared and followed afresh.
+  const int mid = lo + (hi - lo) / 2;
+  const auto here = session.tracker(id)->sample(mid);
+  REQUIRE(here.has_value());
+  REQUIRE(session.set_tracker_position(id, mid, here->position + librecam::Vec2(1.0, 0.5)).ok());
+  CHECK(session.tracker(id)->sample(mid)->state == librecam::TrackerState::kUserKey);
+  REQUIRE(session.retrack(id).ok());
+  REQUIRE(session.clear_tracker_range(id, mid, true).ok());
+  CHECK(session.tracker(id)->samples().rbegin()->first == mid);
+  REQUIRE(session.retrack(id, {}, nullptr, librecam::track::TrackDirection::kForward).ok());
+
+  // A deactivation key and a later reactivation key switch it off in between, and only there.
+  const int f1 = lo + 2;
+  const int f2 = lo + 4;
+  REQUIRE(session.set_active_from(id, f1, false).ok());
+  REQUIRE(session.set_active_from(id, f2, true).ok());
+  CHECK(session.tracker(id)->is_enabled(f1 - 1));
+  CHECK_FALSE(session.tracker(id)->is_enabled(f1));
+  CHECK_FALSE(session.tracker(id)->is_enabled(f2 - 1));
+  CHECK(session.tracker(id)->is_enabled(f2));
+  CHECK(off_at(f1));  // still drawn, dimmed
+  CHECK_FALSE(off_at(f2));
+  CHECK(row().disabled == f2 - f1);
+  CHECK(librecam::matches_filter(row(), librecam::PointFilter::kSwitchedOff));
+  CHECK_FALSE(session.set_active_from(id, hi + 50, false).ok());  // not a frame of the sequence
+
+  // Rejecting it, and the reason; the filter finds it; the reason survives a save and a load.
+  REQUIRE(session.set_track_weight(id, 0.0).ok());
+  CHECK(session.off_reason(id) == "user");
+  CHECK(librecam::matches_filter(row(), librecam::PointFilter::kSwitchedOff));
+  CHECK_FALSE(librecam::matches_filter(row(), librecam::PointFilter::kActive));
+  CHECK(off_at(lo));
+  const auto saved = std::filesystem::temp_directory_path() / "librecam_session_edit.json";
+  REQUIRE(session.save(saved).ok());
+  librecam::Session again;
+  REQUIRE(again.open_sequence(scratch.path).ok());
+  REQUIRE(again.load(saved).ok());
+  CHECK(again.off_reason(id) == "user");
+  CHECK(again.tracker(id) != nullptr);  // an auto-tracked or hand-placed point stays editable after a reload
+  std::filesystem::remove(saved);
+
+  // Accepting it undoes all of that: on, every frame on, no reason, and active in the filter.
+  REQUIRE(session.accept_track(id).ok());
+  CHECK(session.off_reason(id).empty());
+  CHECK(row().weight == 1.0);
+  CHECK(row().disabled == 0);
+  CHECK_FALSE(off_at(f1));
+  CHECK(librecam::matches_filter(row(), librecam::PointFilter::kActive));
+  CHECK_FALSE(librecam::matches_filter(row(), librecam::PointFilter::kSwitchedOff));
+  CHECK(librecam::matches_filter(row(), librecam::PointFilter::kByHand));
+}
+
+TEST_CASE("session: the point filters pick rows by why they are off", "[session]") {
+  librecam::TrackRow on;
+  librecam::TrackRow vetted;
+  vetted.weight = 0.0;
+  vetted.off_reason = "vetting";
+  librecam::TrackRow moving;
+  moving.weight = 0.0;
+  moving.off_reason = "moving";
+  librecam::TrackRow stretch;  // on, but a stretch of frames is off
+  stretch.disabled = 8;
+  stretch.off_reason = "moving";
+  librecam::TrackRow bad;
+  bad.bad = true;
+  using librecam::PointFilter;
+  using librecam::matches_filter;
+  for (const librecam::TrackRow& r : {on, vetted, moving, stretch, bad}) {
+    CHECK(matches_filter(r, PointFilter::kAll));
+  }
+  CHECK(matches_filter(on, PointFilter::kActive));
+  CHECK_FALSE(matches_filter(vetted, PointFilter::kActive));
+  CHECK_FALSE(matches_filter(bad, PointFilter::kActive));
+  CHECK(matches_filter(vetted, PointFilter::kRejected));
+  CHECK_FALSE(matches_filter(moving, PointFilter::kRejected));
+  CHECK(matches_filter(moving, PointFilter::kMoving));
+  CHECK(matches_filter(stretch, PointFilter::kMoving));
+  CHECK(matches_filter(stretch, PointFilter::kSwitchedOff));
+  CHECK(matches_filter(bad, PointFilter::kBad));
+  CHECK_FALSE(matches_filter(on, PointFilter::kBad));
 }
 
 TEST_CASE("session: the image the tracker sees can be switched, and switched back", "[session]") {

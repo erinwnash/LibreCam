@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,6 +34,9 @@ struct Marker {
   /// The tracker has lost the feature here (an edit left the frame to be tracked again); the
   /// position is only where it was last expected. Can still be picked and given a key.
   bool lost = false;
+  /// The point is switched off here: the whole track (weight 0) or this frame of it. It is still
+  /// drawn, dimmed, and can be picked and switched back on.
+  bool off = false;
 };
 
 /// One line of the track list: the track as an object, with what is known about it.
@@ -63,7 +67,18 @@ struct TrackRow {
   TrackerMode mode = TrackerMode::kPattern;
   double pattern_half = 0.0;       ///< Half sizes of the pattern and search boxes, pixels.
   double search_half = 0.0;
+  /// Why the track is switched off: "vetting" (its forward and backward tracking disagreed),
+  /// "moving" (it moves by itself), "user"; empty when nothing switched it off.
+  std::string off_reason;
 };
+
+/// Which points the track list and the viewer show.
+enum class PointFilter { kAll, kActive, kSwitchedOff, kRejected, kMoving, kBad, kByHand };
+
+/// Whether a row passes a filter. Active: on and not judged bad. Switched off: weight 0, or some
+/// frames off. Rejected: switched off by the check of the track against itself; moving: by the
+/// moving-object check.
+[[nodiscard]] bool matches_filter(const TrackRow& row, PointFilter filter);
 
 /// What `Session::grab` did.
 struct GrabReport {
@@ -85,6 +100,30 @@ struct TrackerSettings {
 struct TrackSummary {
   int tracks = 0;
   int discarded_short = 0;
+  int extended_back = 0;  ///< Frames the backward pass added to features that began late.
+  int rejected = 0;       ///< Features the vetting did not trust; they are kept, switched off.
+};
+
+/// How tracking behaves.
+struct TrackingOptions {
+  /// A feature hidden for a while (something crosses it) is looked for on the far side and picked up
+  /// again where it reappears. The hidden frames get no result: nothing is interpolated.
+  bool reacquire = true;
+  /// Auto-track runs forward, then each feature that began along the way is followed back to the
+  /// start of the shot.
+  bool backward_pass = true;
+  /// Each new feature is tracked both ways and compared with itself; one whose directions disagree
+  /// is switched off (kept, never deleted).
+  bool vet = true;
+};
+
+/// What `deactivate_moving_tracks` found and switched off.
+struct MovingReport {
+  int whole = 0;             ///< Tracks switched off entirely (weight 0).
+  int partial = 0;           ///< Tracks with only a stretch of frames switched off.
+  int frames_disabled = 0;
+  int pairs_used = 0;
+  std::string note;
 };
 
 struct SolveReport {
@@ -219,6 +258,27 @@ class Session {
   [[nodiscard]] Result<SolveReport> solve(const PipelineOptions& options = {},
                                           bool fit_lens = true);
 
+  void set_tracking_options(const TrackingOptions& options) {
+    tracking_options_ = options;
+  }
+  [[nodiscard]] const TrackingOptions& tracking_options() const noexcept {
+    return tracking_options_;
+  }
+  /// Before a solve: finds tracks that sit on things moving by themselves (they disagree with the
+  /// geometry the rest of the tracks share) and switches them off: the whole track (weight 0), or
+  /// just the stretch of frames where it moves. Nothing is deleted, and a track you switch back on
+  /// is not judged again. Needs a sequence and tracks; the note says why nothing was found.
+  [[nodiscard]] Result<MovingReport> deactivate_moving_tracks(const std::atomic<bool>* cancel = nullptr);
+  /// An occluding matte: an image sequence (white where something moves in front of the scene, in
+  /// the plate's frame numbers; a shorter one holds its ends). Auto-track starts nothing under it
+  /// and a feature that goes behind it has no result there. An empty path removes it.
+  [[nodiscard]] Status set_exclusion_matte(const std::filesystem::path& spec);
+  [[nodiscard]] bool has_exclusion_matte() const noexcept {
+    return !matte_.empty();
+  }
+  /// Switches off, in every existing track, the frames the matte covers. Returns how many frames.
+  [[nodiscard]] Result<int> apply_exclusion_matte();
+
   /// Every solve (and extension) that succeeded is kept, oldest first, up to twenty.
   [[nodiscard]] const std::vector<SolveVersion>& solve_versions() const noexcept {
     return versions_;
@@ -310,6 +370,16 @@ class Session {
   [[nodiscard]] std::vector<std::pair<int, Vec2>> track_path(int id, int first, int last,
                                                              bool undistorted) const;
   [[nodiscard]] Status set_track_weight(int id, double weight);
+  /// Why a track is switched off ("vetting", "moving", "user"); empty when it is on. It is kept in
+  /// the project file, so a track the command line switched off still says why.
+  [[nodiscard]] std::string off_reason(int id) const;
+  /// Switches a track back on for good, as the user's decision: its weight back (1 unless given),
+  /// every frame on, the reason forgotten, and the checks do not judge it again.
+  [[nodiscard]] Status accept_track(int id, double weight = 1.0);
+  /// A deactivation or reactivation key: from `frame` to the end of the sequence the point is off
+  /// (`active` false) or on in the solve. A later key says otherwise from there on, so a
+  /// deactivation at one frame and a reactivation at a later one switches it off in between.
+  [[nodiscard]] Status set_active_from(int id, int frame, bool active);
   [[nodiscard]] Status set_tracker_settings(int id, const TrackerSettings& settings);
   /// Sets the pattern and search boxes of a tracker to any rectangles (half sizes, pixels): the
   /// pattern at least 2 px each way and strictly inside the search box. Undoable.
@@ -363,6 +433,8 @@ class Session {
                                                      const Progress& progress,
                                                      const std::atomic<bool>* cancel);
   void record_version(const SolveReport& report);
+  void note_off(int id, const std::string& reason);
+  void forget_off(int id);
   [[nodiscard]] Tracker* ensure_tracker(int id);
   void refresh_track(const Tracker& tracker);
   void remember(int id);
@@ -383,6 +455,9 @@ class Session {
     std::optional<Tracker> before;  ///< Unset: the tracker did not exist.
   };
   std::vector<SolveVersion> versions_;
+  TrackingOptions tracking_options_;
+  std::vector<track::GrayImage> matte_;  ///< Occluding matte per frame number, reduced; empty: none.
+  std::set<int> moving_judged_;          ///< Tracks already judged for moving by themselves.
   std::vector<Undo> undo_;
   bool edited_ = false;
   Project project_;

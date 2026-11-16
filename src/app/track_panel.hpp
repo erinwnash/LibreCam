@@ -34,6 +34,8 @@ class TrackPanel : public QWidget {
   void select(int id);
   /// Selects exactly these tracks; `primary` (when among them) is the one the details show.
   void setSelection(const std::vector<int>& ids, int primary = -1);
+  /// Shows only the rows that pass the filter (the viewer follows the same one).
+  void setFilter(librecam::PointFilter filter);
   /// Selects the track `delta` rows from the current one in the order shown (wrapping round); the
   /// first or last row when nothing is selected.
   void stepSelection(int delta);
@@ -55,6 +57,8 @@ class TrackPanel : public QWidget {
  private:
   void showDetails(int id);
   void emitSettings();
+  void applyFilter();
+  librecam::PointFilter m_filter = librecam::PointFilter::kAll;
 
   QTableWidget* m_table = nullptr;
   QLineEdit* m_name = nullptr;

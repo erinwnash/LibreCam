@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -138,6 +139,21 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   form->addRow(tr("Tracking image"), m_image);
   layout->addLayout(form);
 
+  m_reacquire = new QCheckBox(tr("Pick up after occlusion"), this);
+  m_reacquire->setChecked(true);
+  m_reacquire->setToolTip(tr("A feature hidden for a while (something crosses it) is looked for on the far side and "
+                             "picked up again. The hidden frames get no result: nothing is interpolated."));
+  m_backVet = new QCheckBox(tr("Extend back and vet"), this);
+  m_backVet->setChecked(true);
+  m_backVet->setToolTip(tr("After the forward run, points that began along the way are followed back to the start, "
+                           "then every new point is tracked both ways and compared with itself. Points whose two "
+                           "directions disagree are switched off (kept, never deleted)."));
+  layout->addWidget(m_reacquire);
+  layout->addWidget(m_backVet);
+  m_matte = new QPushButton(tr("Occluding matte..."), this);
+  m_matte->setToolTip(tr("A matte sequence for things that move in front of the scene (white = occluder). "
+                         "Nothing is tracked under it, and existing tracks are switched off where it covers them."));
+  layout->addWidget(m_matte);
   auto* run = new QPushButton(tr("Auto-track  (T)"), this);
   run->setToolTip(tr("Find features and follow them through the shot. A region (Shift+M) limits it to one frame and area."));
   auto* advanced = new QPushButton(tr("Advanced..."), this);
@@ -146,6 +162,10 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   layout->addWidget(advanced);
   layout->addStretch(1);
 
+  const auto options_changed = [this] { emit trackingOptionsChanged(m_reacquire->isChecked(), m_backVet->isChecked()); };
+  connect(m_reacquire, &QCheckBox::toggled, this, options_changed);
+  connect(m_backVet, &QCheckBox::toggled, this, options_changed);
+  connect(m_matte, &QPushButton::clicked, this, [this] { emit matteRequested(); });
   connect(run, &QPushButton::clicked, this, [this] { emit autotrackRequested(); });
   connect(advanced, &QPushButton::clicked, this, [this] { emit advancedRequested(); });
   connect(m_target, &QSpinBox::editingFinished, this,
@@ -192,6 +212,17 @@ void WorkflowPanel::setAutotrack(int target, double sensitivity) {
 void WorkflowPanel::setTrackingImage(int kind) {
   const QSignalBlocker block(m_image);
   m_image->setCurrentIndex(kind);
+}
+
+void WorkflowPanel::setTrackingOptions(bool reacquire, bool backAndVet) {
+  const QSignalBlocker a(m_reacquire);
+  const QSignalBlocker b(m_backVet);
+  m_reacquire->setChecked(reacquire);
+  m_backVet->setChecked(backAndVet);
+}
+
+void WorkflowPanel::setMatteActive(bool active) {
+  m_matte->setText(active ? tr("Occluding matte: on (clear)") : tr("Occluding matte..."));
 }
 
 void WorkflowPanel::setTrackerType(int mode) {

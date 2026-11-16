@@ -42,7 +42,17 @@ QString ranges_text(const std::vector<librecam::FrameRange>& ranges) {
 
 QString state_text(const librecam::TrackRow& r) {
   if (r.weight <= 0.0) {
+    if (r.off_reason == "vetting") {
+      return QObject::tr("off: failed the check");
+    }
+    if (r.off_reason == "moving") {
+      return QObject::tr("off: moving object");
+    }
     return QObject::tr("off");
+  }
+  if (r.disabled > 0) {
+    return r.off_reason == "moving" ? QObject::tr("on, moving stretch off")
+                                    : QObject::tr("on, %1 frames off").arg(r.disabled);
   }
   if (r.bad) {
     return r.rms_px < 0.0 ? QObject::tr("BAD: no 3D point") : QObject::tr("BAD");
@@ -83,6 +93,16 @@ QString TrackPanel::describe(const librecam::TrackRow& r) {
   if (r.bad) {
     text += tr("The solve judged it bad. It has not been removed; weight 0 leaves it out.\n");
   }
+  if (r.weight <= 0.0 && r.off_reason == "vetting") {
+    text += tr("Switched off because tracking it forward and backward gave different answers. "
+               "Press X to switch it back on.\n");
+  } else if (r.off_reason == "moving") {
+    text += tr("Switched off because it moves by itself (a person, a car), not with the scene. "
+               "Press X to switch it back on; it is not judged again.\n");
+  } else if (r.disabled > 0) {
+    text += tr("%1 frames are switched off for the solve (Frames in the solve, in the Point menu, brings them back).\n")
+                .arg(r.disabled);
+  }
   return text;
 }
 
@@ -97,6 +117,8 @@ TrackPanel::TrackPanel(QWidget* parent) : QWidget(parent) {
   m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
   m_table->verticalHeader()->setVisible(false);
   m_table->setSortingEnabled(true);  // click a header; worst error first is one click
+  // Sorting moves rows under their hidden flags; the filter is applied again once it has.
+  connect(m_table->horizontalHeader(), &QHeaderView::sortIndicatorChanged, this, [this] { applyFilter(); });
   m_table->horizontalHeader()->setStretchLastSection(true);
   m_table->setMinimumHeight(140);
   layout->addWidget(m_table, 3);
@@ -209,6 +231,23 @@ std::vector<int> TrackPanel::selectedIds() const {
   return out;
 }
 
+void TrackPanel::setFilter(librecam::PointFilter filter) {
+  m_filter = filter;
+  applyFilter();
+}
+
+void TrackPanel::applyFilter() {
+  for (int row = 0; row < m_table->rowCount(); ++row) {
+    const QTableWidgetItem* item = m_table->item(row, kId);
+    if (item == nullptr) {
+      continue;
+    }
+    const int id = item->data(Qt::UserRole).toInt();
+    const auto found = std::find_if(m_rows.begin(), m_rows.end(), [&](const librecam::TrackRow& r) { return r.id == id; });
+    m_table->setRowHidden(row, found != m_rows.end() && !librecam::matches_filter(*found, m_filter));
+  }
+}
+
 void TrackPanel::stepSelection(int delta) {
   const int rows = m_table->rowCount();
   if (rows == 0) {
@@ -222,6 +261,11 @@ void TrackPanel::stepSelection(int delta) {
       current = selected.first().row();
     }
     row = ((current + delta) % rows + rows) % rows;
+  }
+  // Rows the filter hides are skipped.
+  const int direction = delta > 0 ? 1 : -1;
+  for (int tried = 0; tried < rows && m_table->isRowHidden(row); ++tried) {
+    row = ((row + direction) % rows + rows) % rows;
   }
   m_table->selectRow(row);
   m_table->scrollToItem(m_table->item(row, 0));
@@ -299,6 +343,7 @@ void TrackPanel::setRows(const std::vector<librecam::TrackRow>& rows) {
   }
   m_table->resizeColumnsToContents();
   m_table->setSortingEnabled(true);
+  applyFilter();
   m_filling = false;
   if (keep_all.size() > 1) {
     setSelection(keep_all, keep);

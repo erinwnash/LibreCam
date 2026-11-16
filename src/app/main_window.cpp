@@ -209,6 +209,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                     [this] { retrackSelected(); });
   m_extendAction = calc->addAction(tr("&Extend Tracks and Camera into New Frames"), this, [this] { extendTracks(); });
   m_extendAction->setEnabled(false);
+  m_movingAction = calc->addAction(tr("Switch Off &Moving-Object Tracks"), this, [this] { findMovingObjects(); });
+  m_movingAction->setToolTip(tr("Find tracks that slide against the rest of the scene and switch them off (kept, not deleted)."));
+  m_movingAction->setEnabled(false);
   m_cancelAction = calc->addAction(tr("&Cancel"), QKeySequence(Qt::Key_Escape), this, [this] { cancelStep(); });
   m_cancelAction->setEnabled(false);
   addAction(m_cancelAction);
@@ -361,6 +364,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_activeAction = pointAction(tr("Switch off / on in the &solve  (X)"), QKeySequence(Qt::Key_X),
                                tr("Leave the selected points out of the solve, or put them back."),
                                [this] { toggleSelectedActive(); });
+  m_deactivateFromAction = pointAction(tr("&Deactivate from this frame on  (D)"), QKeySequence(Qt::Key_D),
+                                       tr("A deactivation key: from this frame on the point is off in the solve."),
+                                       [this] { setActiveKey(false); });
+  m_reactivateFromAction = pointAction(tr("&Reactivate from this frame on  (Shift+D)"), QKeySequence(Qt::SHIFT | Qt::Key_D),
+                                       tr("A reactivation key: from this frame on the point is on again."),
+                                       [this] { setActiveKey(true); });
+  m_acceptAction = pointAction(tr("&Accept: switch back on for good"), QKeySequence(),
+                               tr("Undo a rejection: weight back, every frame on, and the checks do not judge it again."),
+                               [this] { acceptSelected(); });
   auto* frames = point->addMenu(tr("Frames in the solve"));
   const QString frameTexts[4] = {tr("Switch this frame off"), tr("Switch off from this frame on"),
                                  tr("Switch off up to this frame"), tr("Switch every frame back on")};
@@ -778,6 +790,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(m_pathFrames, &QSpinBox::valueChanged, this, [this] { updatePaths(m_slider->value()); });
     overlays->addAction(m_pathsAllAction);
     overlays->addSeparator();
+    // Which points are shown, in the viewer and in the list.
+    overlays->addWidget(new QLabel(tr(" Show "), overlays));
+    m_filterCombo = new QComboBox(overlays);
+    m_filterCombo->addItems({tr("All points"), tr("Active"), tr("Switched off"), tr("Rejected by the check"),
+                             tr("Moving objects"), tr("Bad in the solve"), tr("Placed by hand")});
+    m_filterCombo->setToolTip(tr("Show only some of the points: in the viewer and in the list. Switched-off points "
+                                 "are dimmed and can be picked and switched back on (X)."));
+    overlays->addWidget(m_filterCombo);
+    connect(m_filterCombo, &QComboBox::activated, this, [this](int i) {
+      m_pointFilter = static_cast<librecam::PointFilter>(i);
+      applyPointFilter();
+    });
+    overlays->addSeparator();
     overlays->addAction(m_followAction);
   }
   connect(m_view, &PlateView::regionsChanged, this,
@@ -820,6 +845,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       what = tr("Solving the camera");
     } else if (stage == QLatin1String("extending")) {
       what = tr("Extending tracks into the new frames");
+    } else if (stage == QLatin1String("vetting")) {
+      what = tr("Following new points back and checking them against themselves");
+    } else if (stage == QLatin1String("moving")) {
+      what = tr("Looking for tracks that move by themselves");
     }
     m_statusLabel->setText(fraction >= 0.0 ? tr("%1: %2%").arg(what).arg(static_cast<int>(fraction * 100.0))
                                            : what + QStringLiteral("..."));
@@ -854,6 +883,25 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     }
   });
   connect(m_workflow, &WorkflowPanel::advancedRequested, this, [this] { autotrackDialog(); });
+  connect(m_workflow, &WorkflowPanel::matteRequested, this, [this] { chooseMatte(); });
+  connect(m_workflow, &WorkflowPanel::trackingOptionsChanged, this, [this](bool reacquire, bool backAndVet) {
+    librecam::TrackingOptions o;
+    o.reacquire = reacquire;
+    o.backward_pass = backAndVet;
+    o.vet = backAndVet;
+    m_session.set_tracking_options(o);
+    QSettings saved;
+    saved.setValue("tracking/reacquire", reacquire);
+    saved.setValue("tracking/backAndVet", backAndVet);
+  });
+  {
+    QSettings saved;
+    librecam::TrackingOptions o;
+    o.reacquire = saved.value("tracking/reacquire", true).toBool();
+    o.backward_pass = o.vet = saved.value("tracking/backAndVet", true).toBool();
+    m_session.set_tracking_options(o);
+    m_workflow->setTrackingOptions(o.reacquire, o.backward_pass);
+  }
   connect(m_workflow, &WorkflowPanel::trackerTypeChosen, this, [this](int i) {
     const librecam::TrackerMode modes[3] = {librecam::TrackerMode::kPattern, librecam::TrackerMode::kMarker,
                                             librecam::TrackerMode::kCorner};
@@ -1662,14 +1710,63 @@ void MainWindow::toggleSelectedActive() {
         changed += m_session.set_track_weight(id, 0.0).ok() ? 1 : 0;
       }
     } else {
+      // Back on is the user's decision: every frame back on too, and the checks leave it alone.
       const auto saved = m_savedWeights.find(id);
-      changed += m_session.set_track_weight(id, saved != m_savedWeights.end() ? saved->second : 1.0).ok() ? 1 : 0;
+      changed += m_session.accept_track(id, saved != m_savedWeights.end() ? saved->second : 1.0).ok() ? 1 : 0;
     }
   }
   m_statusLabel->setText(tr("%1 point(s) switched %2 in the solve; solve again (S) to use it")
                              .arg(changed)
                              .arg(any_on ? tr("off") : tr("on")));
+  showFrame(m_slider->value());
   refreshPanels();
+}
+
+void MainWindow::setActiveKey(bool active) {
+  const std::vector<int> ids = selection();
+  if (ids.empty() || m_busy || !m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Select a point first"));
+    return;
+  }
+  const int frame = m_slider->value();
+  QStringList problems;
+  for (const int id : ids) {
+    const auto done = m_session.set_active_from(id, frame, active);
+    if (!done.ok()) {
+      problems << QString::fromStdString(done.error().message);
+    }
+  }
+  m_statusLabel->setText(problems.isEmpty()
+                             ? tr("%1 from frame %2: %3 point(s); solve again (S) to use it")
+                                   .arg(active ? tr("reactivated") : tr("deactivated"))
+                                   .arg(frame)
+                                   .arg(ids.size())
+                             : problems.first());
+  showFrame(frame);
+  refreshPanels();
+}
+
+void MainWindow::acceptSelected() {
+  const std::vector<int> ids = selection();
+  if (ids.empty() || m_busy || !m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Select a point first"));
+    return;
+  }
+  int done = 0;
+  for (const int id : ids) {
+    const auto saved = m_savedWeights.find(id);
+    done += m_session.accept_track(id, saved != m_savedWeights.end() ? saved->second : 1.0).ok() ? 1 : 0;
+  }
+  m_statusLabel->setText(tr("%1 point(s) accepted: switched back on, every frame on, not judged again; "
+                            "solve again (S) to use them")
+                             .arg(done));
+  showFrame(m_slider->value());
+  refreshPanels();
+}
+
+void MainWindow::applyPointFilter() {
+  m_tracks->setFilter(m_pointFilter);
+  updateGroups(m_lastRows);  // the viewer's hidden set follows
 }
 
 void MainWindow::setSelectedFrames(int which) {
@@ -1785,6 +1882,9 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
     menu.addAction(m_startAction);
     menu.addSeparator();
     menu.addAction(m_activeAction);
+    menu.addAction(m_deactivateFromAction);
+    menu.addAction(m_reactivateFromAction);
+    menu.addAction(m_acceptAction);
     QMenu* frames = menu.addMenu(tr("Frames in the solve"));
     for (QAction* a : m_frameActions) {
       frames->addAction(a);
@@ -1933,6 +2033,8 @@ void MainWindow::updateWorkflow() {
   m_workflow->setStep(WorkflowPanel::kExport, false, tr("For your pipeline"));
   m_workflow->setAutotrack(m_target, m_sensitivity);
   m_exportPanel->setReady(!project.poses.empty(), tr("Solve the shot first."));
+  m_movingAction->setEnabled(!m_busy && open && !project.tracks.empty());
+  m_workflow->setMatteActive(m_session.has_exclusion_matte());
   m_infoLabel->setText(open ? tr("%1 x %2  |  frames %3-%4")
                                   .arg(project.camera.image_width)
                                   .arg(project.camera.image_height)
@@ -1971,6 +2073,7 @@ void MainWindow::updateSolveSummary() {
                            project.lens.has_value() ? QString::fromStdString(project.lens->model) : tr("none"));
   }
   m_solvePanel->setFocalPx(project.camera.fx);
+  m_solvePanel->setImageWidth(project.camera.image_width);
   QStringList lines;
   int n = 0;
   for (const librecam::SolveVersion& v : m_session.solve_versions()) {
@@ -2014,6 +2117,58 @@ void MainWindow::restoreSolve(int index) {
   const auto restored = m_session.restore_solve_version(index);
   m_statusLabel->setText(restored.ok() ? tr("went back to solve v%1").arg(index + 1)
                                        : QString::fromStdString(restored.error().message));
+  showFrame(m_slider->value());
+  refreshPanels();
+}
+
+void MainWindow::findMovingObjects() {
+  startJob([this](const librecam::Session::Progress& progress) -> JobResult {
+    progress("moving", -1.0);
+    const auto moving = m_session.deactivate_moving_tracks(&m_cancel);
+    if (!moving.ok()) {
+      return {false, librecam::is_cancelled(moving.error()) ? cancelledText()
+                                                              : QString::fromStdString(moving.error().message)};
+    }
+    const librecam::MovingReport& r = moving.value();
+    if (r.whole + r.partial == 0) {
+      return {true, tr("no moving objects found: %1").arg(QString::fromStdString(r.note))};
+    }
+    return {true, tr("%1 track(s) switched off entirely and %2 for a stretch (%3 frames): they move by themselves. "
+                     "Switch one back on in the list and it stays on.")
+                      .arg(r.whole)
+                      .arg(r.partial)
+                      .arg(r.frames_disabled)};
+  });
+}
+
+void MainWindow::chooseMatte() {
+  if (m_busy || !m_session.has_sequence()) {
+    return;
+  }
+  if (m_session.has_exclusion_matte()) {
+    (void)m_session.set_exclusion_matte({});
+    m_workflow->setMatteActive(false);
+    m_statusLabel->setText(tr("occluding matte cleared; tracks it switched off stay off until you switch them on"));
+    return;
+  }
+  const QString path = QFileDialog::getOpenFileName(this, tr("Open occluding matte sequence (any frame)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  const auto set = m_session.set_exclusion_matte(path.toStdString());
+  int frames = 0;
+  if (set.ok()) {
+    if (const auto applied = m_session.apply_exclusion_matte(); applied.ok()) {
+      frames = applied.value();
+    }
+  }
+  QApplication::restoreOverrideCursor();
+  m_workflow->setMatteActive(m_session.has_exclusion_matte());
+  m_statusLabel->setText(set.ok() ? tr("occluding matte in use: nothing is tracked under it, and %1 track frames under it "
+                                       "were switched off")
+                                        .arg(frames)
+                                  : QString::fromStdString(set.error().message));
   showFrame(m_slider->value());
   refreshPanels();
 }
@@ -2127,8 +2282,8 @@ void MainWindow::updateGroups(const std::vector<librecam::TrackRow>& rows) {
         ++g.coverage[static_cast<std::size_t>(f - first)];
       }
     }
-    if (m_hiddenGroups.count(gid) != 0) {
-      hidden.insert(r.id);
+    if (m_hiddenGroups.count(gid) != 0 || !librecam::matches_filter(r, m_pointFilter)) {
+      hidden.insert(r.id);  // its group's eye is closed, or the point filter leaves it out
     }
   }
   std::vector<TimelineGroup> list;
@@ -2297,6 +2452,7 @@ void MainWindow::setBusy(bool busy) {
   m_solveAction->setEnabled(open && !busy && !m_session.project().tracks.empty());
   m_retrackAction->setEnabled(open && !busy && m_tracks->selectedId() >= 0);
   m_extendAction->setEnabled(open && !busy && !m_session.project().trackers.empty());
+  m_movingAction->setEnabled(open && !busy && !m_session.project().tracks.empty());
   m_rangeAction->setEnabled(open && !busy);
   m_view->setEditable(!busy);
   m_undoAction->setEnabled(!busy && m_session.can_undo());
@@ -2330,8 +2486,26 @@ void MainWindow::startStep(bool track, bool solve) {
                                                                 : QString::fromStdString(tracked.error().message)};
       }
       message = tr("%1 tracks").arg(tracked.value().tracks);
+      if (tracked.value().extended_back > 0 || tracked.value().rejected > 0) {
+        message += tr(" (%1 frames added going back, %2 points switched off as unreliable)")
+                       .arg(tracked.value().extended_back)
+                       .arg(tracked.value().rejected);
+      }
     }
     if (solve) {
+      // First, tracks that move by themselves (people, cars) are switched off, so the camera is
+      // solved from the static scene. They are kept, and a track switched back on stays on.
+      if (choices.deactivate_moving) {
+        progress("moving", -1.0);
+        const auto moving = m_session.deactivate_moving_tracks(&m_cancel);
+        if (moving.ok()) {
+          const int n = moving.value().whole + moving.value().partial;
+          message += message.isEmpty() ? QString() : QStringLiteral("; ");
+          message += n > 0 ? tr("%1 moving-object track(s) switched off").arg(n) : tr("no moving objects found");
+        } else if (librecam::is_cancelled(moving.error())) {
+          return {false, cancelledText()};
+        }
+      }
       progress("solving", -1.0);
       librecam::PipelineOptions options = pipelineOptionsFor(choices);
       options.cancel = &m_cancel;

@@ -21,6 +21,7 @@ struct SolveChoices {
   double known_focal_px = 0.0;  ///< above 0: the focal length is known (pixels)
   bool fit_lens = true;         ///< estimate lens distortion and keep it when it earns its place
   bool remove_bad = false;      ///< solve again without the tracks judged bad
+  bool deactivate_moving = true;  ///< first switch off tracks that move by themselves
   double rolling_shutter = 0.0; ///< readout in frame periods; 0 is a global shutter
 };
 
@@ -44,6 +45,8 @@ class SolvePanel : public QWidget {
   [[nodiscard]] SolveChoices choices() const;
   /// The focal length the camera has now, so the field can start from it.
   void setFocalPx(double px);
+  /// The plate's width in pixels, to turn a lens in millimetres and a sensor width into pixels.
+  void setImageWidth(int width);
   /// One line per kept solve, oldest first.
   void setVersions(const QStringList& lines);
   void setBusy(bool busy);
@@ -68,8 +71,12 @@ class SolvePanel : public QWidget {
   QComboBox* m_mode = nullptr;
   QComboBox* m_focalMode = nullptr;
   QDoubleSpinBox* m_known = nullptr;
+  QDoubleSpinBox* m_focalMm = nullptr;
+  QDoubleSpinBox* m_sensorMm = nullptr;
+  int m_imageWidth = 0;
   QCheckBox* m_lens = nullptr;
   QCheckBox* m_bad = nullptr;
+  QCheckBox* m_moving = nullptr;
   QDoubleSpinBox* m_shutter = nullptr;
   QPushButton* m_solve = nullptr;
   QPlainTextEdit* m_diagnosis = nullptr;

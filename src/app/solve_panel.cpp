@@ -88,9 +88,33 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   m_known->setSuffix(tr(" px"));
   m_known->setSpecialValueText(tr("unknown (estimated)"));
   m_known->setToolTip(tr("The focal length in pixels, when you know it. 0 leaves a guess to be solved."));
+  m_focalMm = new QDoubleSpinBox(this);
+  m_focalMm->setRange(0.0, 2000.0);
+  m_focalMm->setDecimals(2);
+  m_focalMm->setSuffix(tr(" mm"));
+  m_focalMm->setSpecialValueText(tr("unknown"));
+  m_sensorMm = new QDoubleSpinBox(this);
+  m_sensorMm->setRange(0.0, 200.0);
+  m_sensorMm->setDecimals(2);
+  m_sensorMm->setSuffix(tr(" mm"));
+  m_sensorMm->setSpecialValueText(tr("unknown"));
+  m_sensorMm->setToolTip(tr("The width of the sensor or film back the plate was shot on (36 mm full frame, 24.89 mm "
+                            "super 35 ...). With the lens it gives the focal length in pixels."));
+  const auto from_millimetres = [this] {
+    if (m_focalMm->value() > 0.0 && m_sensorMm->value() > 0.0 && m_imageWidth > 0) {
+      m_known->setValue(m_focalMm->value() * m_imageWidth / m_sensorMm->value());
+      m_focalMode->setCurrentIndex(1);  // a known focal length is held
+    }
+  };
+  connect(m_focalMm, &QDoubleSpinBox::editingFinished, this, from_millimetres);
+  connect(m_sensorMm, &QDoubleSpinBox::editingFinished, this, from_millimetres);
   m_lens = new QCheckBox(tr("Estimate lens distortion"), this);
   m_lens->setChecked(true);
   m_bad = new QCheckBox(tr("Solve again without bad tracks"), this);
+  m_moving = new QCheckBox(tr("Switch off moving-object tracks first"), this);
+  m_moving->setChecked(true);
+  m_moving->setToolTip(tr("Before solving, find tracks that slide against the rest of the scene (people, cars) and "
+                          "switch them off. They are kept, not deleted; switch one back on and it stays on."));
   m_shutter = new QDoubleSpinBox(this);
   m_shutter->setRange(0.0, 1.0);
   m_shutter->setSingleStep(0.1);
@@ -99,9 +123,12 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   m_shutter->setToolTip(tr("Rolling shutter: the readout time from the top row to the bottom, in frame periods."));
   form->addRow(tr("Camera"), m_mode);
   form->addRow(tr("Focal length"), m_focalMode);
+  form->addRow(tr("Lens"), m_focalMm);
+  form->addRow(tr("Sensor width"), m_sensorMm);
   form->addRow(tr("Known focal"), m_known);
   form->addRow(tr("Shutter"), m_shutter);
   form->addRow(m_lens);
+  form->addRow(m_moving);
   form->addRow(m_bad);
   detail->addLayout(form);
   m_solve = new QPushButton(tr("Solve  (S)"), m_detail);
@@ -169,6 +196,7 @@ SolveChoices SolvePanel::choices() const {
   c.known_focal_px = m_known->value();
   c.fit_lens = m_lens->isChecked();
   c.remove_bad = m_bad->isChecked();
+  c.deactivate_moving = m_moving->isChecked();
   c.rolling_shutter = m_shutter->value();
   return c;
 }
@@ -178,6 +206,10 @@ void SolvePanel::setFocalPx(double px) {
   if (m_known->value() == 0.0 && px > 0.0) {
     m_known->setToolTip(tr("The focal length in pixels, when you know it. The camera has %1 px now.").arg(px, 0, 'f', 1));
   }
+}
+
+void SolvePanel::setImageWidth(int width) {
+  m_imageWidth = width;
 }
 
 void SolvePanel::setVersions(const QStringList& lines) {

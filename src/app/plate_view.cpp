@@ -821,6 +821,15 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
       painter.drawLine(QPointF(c.x() - 4, c.y() + 4), QPointF(c.x() + 4, c.y() - 4));
       continue;
     }
+    if (m.off) {
+      // Switched off (rejected, a moving object, or off from a deactivation key): dim, struck through,
+      // still there to pick and switch back on.
+      painter.setPen(QPen(QColor(150, 155, 165, 200), 1.2, Qt::DashLine));
+      painter.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7.0, 7.0));
+      painter.setPen(QPen(QColor(150, 155, 165, 200), 1.2));
+      painter.drawLine(QPointF(c.x() - 5.0, c.y() + 5.0), QPointF(c.x() + 5.0, c.y() - 5.0));
+      continue;
+    }
     // A small square: pale blue while the point is only tracked, green once a solve placed it.
     painter.setPen(QPen(m.solved ? QColor(110, 225, 170) : QColor(140, 195, 255), 1.4));
     painter.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7.0, 7.0));
