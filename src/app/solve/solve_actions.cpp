@@ -426,7 +426,7 @@ SolveResult SolveActions::solve_internal(const SolveOptions& options,
                 "Init: structure-from-motion reconstruction complete");
   } else {
     // Project already has poses and points: optimize poses and points with held intrinsics
-    auto prob = build_problem(current_proj);
+    auto prob = build_problem(current_proj, librecam::ProblemOptions{.ignore_unplaced_frames = true});
     if (!prob.ok()) {
       is_running_.store(false);
       SolveResult err;
@@ -477,7 +477,7 @@ SolveResult SolveActions::solve_internal(const SolveOptions& options,
   }
 
   if (options.self_calibrate) {
-    auto prob = build_problem(current_proj);
+    auto prob = build_problem(current_proj, librecam::ProblemOptions{.ignore_unplaced_frames = true});
     if (prob.ok()) {
       SolveProblem sp = prob.value();
 
@@ -510,7 +510,7 @@ SolveResult SolveActions::solve_internal(const SolveOptions& options,
 
       // Step 2b: Lens distortion if lens model is present
       if (sp.lens.model && sp.lens.parameter_count() > 0) {
-        auto prob_lens = build_problem(current_proj);
+        auto prob_lens = build_problem(current_proj, librecam::ProblemOptions{.ignore_unplaced_frames = true});
         if (prob_lens.ok()) {
           SolveProblem sp_lens = prob_lens.value();
           for (int i = 0; i < sp_lens.lens.parameter_count(); ++i) {
@@ -532,7 +532,7 @@ SolveResult SolveActions::solve_internal(const SolveOptions& options,
 
       // Step 2c: Principal point (cx, cy) if requested
       if (sp.intrinsics.states.size() >= 4 && sp.intrinsics.states[2].state != ParamState::kFixed) {
-        auto prob_pp = build_problem(current_proj);
+        auto prob_pp = build_problem(current_proj, librecam::ProblemOptions{.ignore_unplaced_frames = true});
         if (prob_pp.ok()) {
           SolveProblem sp_pp = prob_pp.value();
           sp_pp.intrinsics.states[2].state = ParamState::kFree;
@@ -566,7 +566,7 @@ SolveResult SolveActions::solve_internal(const SolveOptions& options,
       return make_stopped_result();
     }
 
-    auto prob = build_problem(current_proj);
+    auto prob = build_problem(current_proj, librecam::ProblemOptions{.ignore_unplaced_frames = true});
     if (!prob.ok()) {
       break;
     }

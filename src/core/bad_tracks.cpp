@@ -240,7 +240,7 @@ Result<std::vector<TrackVerdict>> measure_tracks(const Project& solved,
   if (measured.tracks.empty() || measured.poses.empty()) {
     return std::vector<TrackVerdict>{};
   }
-  auto problem = build_problem(measured);
+  auto problem = build_problem(measured, ProblemOptions{.ignore_unplaced_frames = true});
   if (!problem.ok()) {
     return problem.error();
   }

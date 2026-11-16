@@ -17,7 +17,7 @@ Error fail(const std::string& message) {
 
 }  // namespace
 
-Result<SolveProblem> build_problem(const Project& project) {
+Result<SolveProblem> build_problem(const Project& project, const ProblemOptions& options) {
   SolveProblem sp;
 
   // Cameras, keyed by frame.
@@ -71,9 +71,13 @@ Result<SolveProblem> build_problem(const Project& project) {
     for (const Observation& o : track->observations) {
       const auto cam = frame_index.find(o.frame);
       if (cam == frame_index.end()) {
-        // A frame the solve could not place (a slate, a held or weak start) has no camera to
-        // project through: its observations take no part rather than stopping the whole problem.
-        continue;
+        if (options.ignore_unplaced_frames) {
+          // A frame the solve could not place has no camera to project through: its observations
+          // take no part rather than stopping the whole problem.
+          continue;
+        }
+        return fail("track " + std::to_string(id) + " observes frame " + std::to_string(o.frame) +
+                    " which has no pose");
       }
       sp.observations.push_back(ProblemObservation{cam->second, point_index.at(id), o.uv, track->weight});
       ++len;

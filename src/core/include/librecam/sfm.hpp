@@ -52,6 +52,29 @@ struct SfmResult {
   std::vector<SfmDiagnostic> diagnostics;
 };
 
+struct ExtendSolveResult {
+  Project project;                ///< The input with poses and points for the extended shot.
+  std::vector<int> added;         ///< Frames that got a pose now.
+  std::vector<int> unregistered;  ///< Frames with observations that still have no pose.
+  int new_points = 0;             ///< Points added for tracks that had none.
+  double rms_px = 0.0;            ///< Reprojection RMS of the final fit, all frames.
+  /// How far the earlier solve moved, measured after the result is aligned back onto it: the
+  /// largest camera rotation change in degrees, and the largest camera centre move as a fraction of
+  /// the extent of the earlier camera path. Small values mean the working camera was kept.
+  double max_rotation_drift_deg = 0.0;
+  double max_centre_drift = 0.0;
+  bool aligned = false;  ///< The result was aligned back onto the earlier solve.
+  std::vector<SfmDiagnostic> diagnostics;
+};
+
+/// Extends an earlier solve to frames it did not cover (tracks grown into new frames). `solved`
+/// carries the earlier poses and points and the tracks as they are now. The earlier camera guides
+/// the new one: new frames are registered against the points already solved, new points are
+/// triangulated from them, everything is bundle adjusted, and the result is aligned back onto the
+/// earlier cameras and points so the part that was solved stays where it was. Intrinsics are kept.
+/// Observations must be on the ideal (undistorted) plate.
+[[nodiscard]] Result<ExtendSolveResult> extend_solve(const Project& solved, const SfmOptions& options);
+
 /// Solve a shot from its tracks. The camera of the project supplies the intrinsics (a guess is
 /// fine; see refine_intrinsics). An error carries the diagnostics in its message when no initial
 /// pair can be found.

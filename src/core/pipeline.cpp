@@ -101,21 +101,37 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
     nodal.variable_focal = options.variable_focal;
     nodal.min_shared_tracks = 6;
     const auto solved = solve_nodal(tracks, nodal);
-    if (!solved.ok()) {
-      return Error{"pipeline (nodal): " + solved.error().message};
+    // The look at the shot only compared the first frame with a later one. A nodal solve is
+    // believed only when it explains every track: if the camera really moved, the rotation-only
+    // model leaves errors of many pixels, and the general solve is used instead. A mode the user
+    // forced is never overridden.
+    constexpr double kNodalMaxRmsPx = 2.5;
+    const bool fits = solved.ok() && solved.value().rms_px <= kNodalMaxRmsPx;
+    if (options.force_mode || fits) {
+      if (!solved.ok()) {
+        return Error{"pipeline (nodal): " + solved.error().message};
+      }
+      out.project = solved.value().project;
+      health.registered_frames = static_cast<int>(solved.value().project.poses.size());
+      health.points = static_cast<int>(solved.value().project.points.size());
+      health.rms_px = solved.value().rms_px;
+      health.zoom = solved.value().zoom;
+      health.strategy = SolveStrategy::kIncremental;
+      health.notes.push_back("nodal solve: rotations and a focal length, no depth");
+      health.warnings.push_back(IdentifiabilityWarning{
+          Severity::kInfo, "nodal_mode",
+          "The camera turns without moving, so points have directions but no depth.",
+          "Add reference stills from another position, or move the camera, to get depth."});
+      return out;
     }
-    out.project = solved.value().project;
-    health.registered_frames = static_cast<int>(solved.value().project.poses.size());
-    health.points = static_cast<int>(solved.value().project.points.size());
-    health.rms_px = solved.value().rms_px;
-    health.zoom = solved.value().zoom;
-    health.strategy = SolveStrategy::kIncremental;
-    health.notes.push_back("nodal solve: rotations and a focal length, no depth");
-    health.warnings.push_back(IdentifiabilityWarning{
-        Severity::kInfo, "nodal_mode",
-        "The camera turns without moving, so points have directions but no depth.",
-        "Add reference stills from another position, or move the camera, to get depth."});
-    return out;
+    health.notes.push_back(
+        solved.ok() ? "a nodal solve left " + std::to_string(solved.value().rms_px) +
+                          " px of error, so the camera is moving through space, not just turning; "
+                          "solved as a general shot instead"
+                    : "a nodal solve failed (" + solved.error().message +
+                          "); solved as a general shot instead");
+    mode = PipelineMode::kGeneral;
+    health.mode = mode;
   }
 
   StrategyOptions strategy = options.strategy;
@@ -194,7 +210,7 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
       }
     }
   }
-  auto problem = build_problem(measured);
+  auto problem = build_problem(measured, ProblemOptions{.ignore_unplaced_frames = true});
   if (!problem.ok()) {
     return Error{"pipeline: " + problem.error().message};
   }

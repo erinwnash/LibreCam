@@ -93,6 +93,25 @@ TEST_CASE("observation on a frame without a pose is rejected", "[core][problem]"
   CHECK_THAT(r.error().message, ContainsSubstring("frame 99"));
 }
 
+TEST_CASE("an observation on an unplaced frame can be left out by choice", "[core][problem]") {
+  const Project clean = make_project();
+  const auto reference = build_problem(clean);
+  REQUIRE(reference.ok());
+
+  Project p = make_project();
+  p.tracks[0].observations.push_back(Observation{99, Vec2(1, 1)});  // a frame the solve left unplaced
+  // Strict is the default: a malformed project is reported ...
+  CHECK_FALSE(build_problem(p).ok());
+  // ... and code working on a solved project can leave such observations out, getting exactly the
+  // problem the clean project gives.
+  ProblemOptions lenient;
+  lenient.ignore_unplaced_frames = true;
+  const auto tolerant = build_problem(p, lenient);
+  REQUIRE(tolerant.ok());
+  CHECK(tolerant.value().observations.size() == reference.value().observations.size());
+  CHECK(tolerant.value().frames == reference.value().frames);
+}
+
 TEST_CASE("track without a point is rejected", "[core][problem]") {
   Project p = make_project();
   p.points.pop_back();

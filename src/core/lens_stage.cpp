@@ -27,7 +27,7 @@ Result<LensStageResult> calibrate_lens(const Project& solved, const LensStageOpt
     have_point.insert(point.track_id);
   }
   std::erase_if(working.tracks, [&](const Track& t) { return !have_point.contains(t.id); });
-  auto problem = build_problem(working);
+  auto problem = build_problem(working, ProblemOptions{.ignore_unplaced_frames = true});
   if (!problem.ok()) {
     return problem.error();
   }
@@ -90,7 +90,7 @@ Result<ProfileRefineResult> refine_lens_from_profile(const Project& solved, cons
     have_point.insert(point.track_id);
   }
   std::erase_if(working.tracks, [&](const Track& t) { return !have_point.contains(t.id); });
-  auto problem = build_problem(working);
+  auto problem = build_problem(working, ProblemOptions{.ignore_unplaced_frames = true});
   if (!problem.ok()) {
     return problem.error();
   }

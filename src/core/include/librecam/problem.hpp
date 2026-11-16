@@ -65,6 +65,14 @@ struct SolveProblem {
 
 /// Build a solve problem. The project must carry an initial pose per observed frame and an
 /// initial point per track (initialisation from scratch arrives in sprint S07).
-Result<SolveProblem> build_problem(const Project& project);
+struct ProblemOptions {
+  /// A solve can leave frames without a pose (a slate, a held or weak start) while tracks still
+  /// observe them; such an observation has no camera to project through. False (the default): it is
+  /// an error, as for any malformed project. True: it takes no part, which is what code that works
+  /// on a solved project wants.
+  bool ignore_unplaced_frames = false;
+};
+
+Result<SolveProblem> build_problem(const Project& project, const ProblemOptions& options = {});
 
 }  // namespace librecam

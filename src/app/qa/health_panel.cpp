@@ -410,7 +410,7 @@ void HealthPanel::compute_from_project() {
   }
 
   // 4. Degeneracy analysis via core
-  const auto prob_res = build_problem(*project_);
+  const auto prob_res = build_problem(*project_, librecam::ProblemOptions{.ignore_unplaced_frames = true});
   if (prob_res.ok()) {
     const auto degen_res = analyze_degeneracy(prob_res.value());
     if (degen_res.ok()) {

@@ -10,6 +10,7 @@
 #include <string>
 
 #include "librecam/focal_init.hpp"
+#include "librecam/metrics.hpp"
 #include "librecam/problem.hpp"
 #include "librecam/solver.hpp"
 #include "librecam/two_view.hpp"
@@ -210,7 +211,228 @@ void retriangulate_all(const std::map<int, std::vector<std::pair<int, Vec2>>>& b
   model.points = std::move(rebuilt);
 }
 
+// Pose of a frame from the points the model already knows (RANSAC PnP, then a refinement on the
+// inliers). `known` is how many of the frame's tracks had a point; false when too few agree.
+bool register_by_pnp(const FrameObs& obs, const Model& model, const Intrinsics& k,
+                     const SfmOptions& options, Sophus::SE3d& pose, int& inlier_count, int& known) {
+  std::vector<cv::Point3d> object;
+  std::vector<cv::Point2d> image;
+  for (const auto& [track, uv] : obs) {
+    const auto pt = model.points.find(track);
+    if (pt != model.points.end()) {
+      object.emplace_back(pt->second.x(), pt->second.y(), pt->second.z());
+      image.emplace_back(uv.x(), uv.y());
+    }
+  }
+  known = static_cast<int>(object.size());
+  inlier_count = 0;
+  if (known < 4) {
+    return false;
+  }
+  const cv::Mat camera = (cv::Mat_<double>(3, 3) << k.fx, 0, k.cx, 0, k.fy, k.cy, 0, 0, 1);
+  cv::Mat rvec;
+  cv::Mat tvec;
+  std::vector<int> inliers;
+  const bool ok = cv::solvePnPRansac(object, image, camera, cv::noArray(), rvec, tvec, false, 300,
+                                     static_cast<float>(options.reprojection_threshold_px), 0.999,
+                                     inliers, cv::SOLVEPNP_EPNP);
+  inlier_count = static_cast<int>(inliers.size());
+  if (!ok || inlier_count < std::min(options.min_registration_points, known)) {
+    return false;
+  }
+  std::vector<cv::Point3d> object_in;
+  std::vector<cv::Point2d> image_in;
+  for (const int i : inliers) {
+    object_in.push_back(object[static_cast<std::size_t>(i)]);
+    image_in.push_back(image[static_cast<std::size_t>(i)]);
+  }
+  cv::solvePnPRefineLM(object_in, image_in, camera, cv::noArray(), rvec, tvec);
+  cv::Mat rotation;
+  cv::Rodrigues(rvec, rotation);
+  Eigen::Matrix3d r;
+  for (int a = 0; a < 3; ++a) {
+    for (int b = 0; b < 3; ++b) {
+      r(a, b) = rotation.at<double>(a, b);
+    }
+  }
+  pose = Sophus::SE3d(Sophus::SO3d(r),
+                      Vec3(tvec.at<double>(0), tvec.at<double>(1), tvec.at<double>(2)));
+  return true;
+}
+
 }  // namespace
+
+Result<ExtendSolveResult> extend_solve(const Project& solved, const SfmOptions& given) {
+  ExtendSolveResult result;
+  result.project = solved;
+  const Intrinsics k{solved.camera.fx, solved.camera.fy, solved.camera.cx, solved.camera.cy};
+  if (!(k.fx > 0.0) || !(k.fy > 0.0)) {
+    return Error{"extend: the camera needs a focal length"};
+  }
+  if (solved.poses.size() < 2 || solved.points.size() < 4) {
+    return Error{"extend: there is no earlier solve to extend (solve the shot first)"};
+  }
+  SfmOptions options = given;
+  for (const Track& t : solved.tracks) {
+    options.track_weights.emplace(t.id, t.weight);
+  }
+  cv::setRNGSeed(static_cast<int>(options.seed));
+
+  std::set<int> track_ids;
+  std::map<int, FrameObs> observations;
+  std::map<int, std::vector<std::pair<int, Vec2>>> by_track;
+  for (const Track& t : solved.tracks) {
+    track_ids.insert(t.id);
+    for (const Observation& o : t.observations) {
+      observations[o.frame][t.id] = o.uv;
+      by_track[t.id].emplace_back(o.frame, o.uv);
+    }
+  }
+  Model model;
+  for (const FramePose& p : solved.poses) {
+    model.cameras[p.frame] = p.camera_from_world;
+  }
+  for (const PointEntry& p : solved.points) {
+    if (track_ids.count(p.track_id) != 0) {
+      model.points[p.track_id] = p.position;
+    }
+  }
+  const std::map<int, Sophus::SE3d> cameras_before = model.cameras;
+  const std::map<int, Vec3> points_before = model.points;
+
+  std::set<int> remaining;
+  for (const auto& [frame, obs] : observations) {
+    if (model.cameras.count(frame) == 0) {
+      remaining.insert(frame);
+    }
+  }
+  double rms = 0.0;
+  int since_ba = 0;
+  while (!remaining.empty()) {
+    if (options.cancel != nullptr && options.cancel->load()) {
+      return cancelled_error();
+    }
+    int pick = -1;
+    int pick_count = 0;
+    for (const int f : remaining) {
+      int count = 0;
+      for (const auto& [track, uv] : observations[f]) {
+        count += model.points.count(track) != 0 ? 1 : 0;
+      }
+      if (count > pick_count) {
+        pick_count = count;
+        pick = f;
+      }
+    }
+    if (pick < 0 || pick_count < 4) {
+      break;
+    }
+    Sophus::SE3d pose;
+    int inliers = 0;
+    int known = 0;
+    const bool ok = register_by_pnp(observations[pick], model, k, options, pose, inliers, known);
+    remaining.erase(pick);
+    if (!ok) {
+      result.unregistered.push_back(pick);
+      result.diagnostics.push_back(
+          {"frame_unregistered",
+           "frame " + std::to_string(pick) + ": only " + std::to_string(inliers) + " of " +
+               std::to_string(known) + " known points agree with any pose",
+           pick, -1});
+      continue;
+    }
+    model.cameras[pick] = pose;
+    result.added.push_back(pick);
+    result.new_points += triangulate_new(observations, by_track, model, k, options);
+    if (++since_ba >= options.ba_every) {
+      bundle_adjust(observations, model, k, options, false, nullptr, &rms);
+      since_ba = 0;
+    }
+  }
+  for (const int f : remaining) {
+    result.unregistered.push_back(f);
+    result.diagnostics.push_back(
+        {"frame_unregistered",
+         "frame " + std::to_string(f) + " shares too few solved tracks with the earlier solve", f,
+         -1});
+  }
+  result.new_points += triangulate_new(observations, by_track, model, k, options);
+  if (!bundle_adjust(observations, model, k, options, false, nullptr, &rms)) {
+    result.diagnostics.push_back(
+        {"extend_no_refit", "the extended problem could not be refined; poses are as registered",
+         -1, -1});
+  }
+  result.rms_px = rms;
+
+  // Hold the earlier solve in place: the refit may have turned or slid the whole world a little,
+  // so map the result back onto the earlier cameras and points (a similarity of the world).
+  std::vector<Vec3> now;
+  std::vector<Vec3> then;
+  for (const auto& [frame, pose] : cameras_before) {
+    const auto it = model.cameras.find(frame);
+    if (it != model.cameras.end()) {
+      now.push_back(it->second.inverse().translation());
+      then.push_back(pose.inverse().translation());
+    }
+  }
+  for (const auto& [track, x] : points_before) {
+    const auto it = model.points.find(track);
+    if (it != model.points.end()) {
+      now.push_back(it->second);
+      then.push_back(x);
+    }
+  }
+  const auto similarity = align_similarity(now, then);
+  if (similarity.ok()) {
+    const Similarity& s = similarity.value();
+    for (auto& [frame, pose] : model.cameras) {
+      const Eigen::Matrix3d r = pose.rotationMatrix() * s.rotation.transpose();
+      const Vec3 t = s.scale * pose.translation() - r * s.translation;
+      pose = Sophus::SE3d(Sophus::SO3d(Eigen::Quaterniond(r).normalized()), t);
+    }
+    for (auto& [track, x] : model.points) {
+      x = s.scale * (s.rotation * x) + s.translation;
+    }
+    result.aligned = true;
+  } else {
+    result.diagnostics.push_back(
+        {"extend_not_aligned",
+         "the extended solve could not be aligned back onto the earlier one: " +
+             similarity.error().message,
+         -1, -1});
+  }
+
+  // How much of the earlier camera moved after all.
+  Vec3 lo = Vec3::Constant(1e300);
+  Vec3 hi = Vec3::Constant(-1e300);
+  for (const auto& [frame, pose] : cameras_before) {
+    const Vec3 c = pose.inverse().translation();
+    lo = lo.cwiseMin(c);
+    hi = hi.cwiseMax(c);
+  }
+  const double extent = std::max((hi - lo).norm(), 1e-9);
+  for (const auto& [frame, before] : cameras_before) {
+    const auto it = model.cameras.find(frame);
+    if (it == model.cameras.end()) {
+      continue;
+    }
+    const double degrees = (before.so3().inverse() * it->second.so3()).log().norm() * 180.0 / kPi;
+    const double centre =
+        (it->second.inverse().translation() - before.inverse().translation()).norm() / extent;
+    result.max_rotation_drift_deg = std::max(result.max_rotation_drift_deg, degrees);
+    result.max_centre_drift = std::max(result.max_centre_drift, centre);
+  }
+
+  result.project.poses.clear();
+  for (const auto& [frame, pose] : model.cameras) {
+    result.project.poses.push_back(FramePose{frame, pose});
+  }
+  result.project.points.clear();
+  for (const auto& [track, x] : model.points) {
+    result.project.points.push_back(PointEntry{track, x});
+  }
+  return result;
+}
 
 Result<SfmResult> solve_from_tracks(const Project& project, const SfmOptions& options) {
   SfmResult result;
