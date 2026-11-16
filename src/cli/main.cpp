@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "librecam/gpu/device.hpp"
 #include "librecam/problem.hpp"
 #include "librecam/project.hpp"
 #include "librecam/solve_log.hpp"
@@ -34,6 +35,8 @@
 int run_track_command(const std::vector<std::string>& argv, bool solve);
 // batch_cmd.cpp
 int run_batch_command(const std::vector<std::string>& argv);
+// pipeline_cmd.cpp
+int run_pipeline_command(const std::vector<std::string>& argv);
 
 namespace {
 
@@ -225,6 +228,17 @@ int run(int argc, char** argv) {
   if (args[0] == "track" || args[0] == "run") {
     return run_track_command(std::vector<std::string>(args.begin() + 1, args.end()),
                              args[0] == "run");
+  }
+  if (args[0] == "pipeline") {
+    return run_pipeline_command(std::vector<std::string>(args.begin() + 1, args.end()));
+  }
+  if (args[0] == "gpu") {
+    // Which compute device the build and this machine give: a GPU through Vulkan (NVIDIA, AMD,
+    // Intel; Apple through MoltenVK), or the CPU reference. LIBRECAM_GPU=cpu forces the CPU.
+    const auto device = librecam::gpu::Device::create(true);
+    std::cout << "backend: " << device->backend_name() << '\n'
+              << "device: " << device->description() << '\n';
+    return 0;
   }
   if (args[0] == "batch") {
     return run_batch_command(std::vector<std::string>(args.begin() + 1, args.end()));

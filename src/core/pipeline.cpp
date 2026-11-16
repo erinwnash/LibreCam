@@ -8,6 +8,8 @@
 #include "librecam/camera_model.hpp"
 #include "librecam/nodal.hpp"
 #include "librecam/problem.hpp"
+#include "librecam/path_prior.hpp"
+#include "librecam/sfm.hpp"
 #include "librecam/solver.hpp"
 
 namespace librecam {
@@ -54,6 +56,56 @@ std::vector<double> point_parallax(const SolveProblem& problem) {
   return angles;
 }
 
+// Real cameras do not jump. The step of the camera centre per frame is compared with the typical
+// step and with the size of the whole path; a step far above both is a frame the solve could not
+// place, whatever the reprojection error there says.
+struct PathCheck {
+  std::vector<int> jumps;  ///< The first frame of each jump.
+  double extent = 0.0;     ///< How far the path ranges from its middle (90th percentile).
+};
+
+PathCheck check_path(const Project& project) {
+  PathCheck out;
+  std::vector<const FramePose*> poses;
+  for (const FramePose& p : project.poses) {
+    poses.push_back(&p);
+  }
+  std::sort(poses.begin(), poses.end(),
+            [](const FramePose* a, const FramePose* b) { return a->frame < b->frame; });
+  if (poses.size() < 4) {
+    return out;
+  }
+  std::vector<Vec3> centres;
+  for (const FramePose* p : poses) {
+    centres.push_back(p->camera_from_world.inverse().translation());
+  }
+  Vec3 middle = Vec3::Zero();
+  for (int axis = 0; axis < 3; ++axis) {
+    std::vector<double> v;
+    for (const Vec3& c : centres) {
+      v.push_back(c[axis]);
+    }
+    middle[axis] = percentile(v, 0.5);
+  }
+  std::vector<double> distances;
+  for (const Vec3& c : centres) {
+    distances.push_back((c - middle).norm());
+  }
+  out.extent = percentile(distances, 0.9);
+  std::vector<double> steps;
+  for (std::size_t i = 1; i < poses.size(); ++i) {
+    const int gap = std::max(1, poses[i]->frame - poses[i - 1]->frame);
+    steps.push_back((centres[i] - centres[i - 1]).norm() / gap);
+  }
+  const double limit = std::max(6.0 * percentile(steps, 0.5), 0.06 * out.extent);
+  for (std::size_t i = 0; i < steps.size(); ++i) {
+    if (steps[i] > limit) {
+      out.jumps.push_back(poses[i]->frame);
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 const char* to_string(PipelineMode mode) {
@@ -82,11 +134,17 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   // ---- 1. Look at the shot.
   const ShotClassification shot = classify_shot(tracks);
   health.classified_as = shot.kind;
-  health.notes.push_back(std::string("classified as ") + to_string(shot.kind) + ": " + shot.reason);
+  health.notes.push_back(std::string("the shot looks ") + (shot.kind == ShotKind::kNodal ? "like a pure turn (nodal)" : to_string(shot.kind)) + ": " + shot.reason);
   PipelineMode mode = PipelineMode::kGeneral;
   if (options.force_mode) {
     mode = options.mode;
-    health.notes.push_back(std::string("mode forced to ") + to_string(mode));
+    health.notes.push_back(std::string("you chose ") + (mode == PipelineMode::kGeneral ? "a free camera" : to_string(mode)) +
+                           "; solved that way whatever the shot looks like");
+    if (mode == PipelineMode::kGeneral && shot.kind == ShotKind::kNodal) {
+      health.notes.push_back(
+          "the tracks look like a camera that only turns, so its position is weakly measured; "
+          "expect the path to wander where the turn is largest");
+    }
   } else if (shot.kind == ShotKind::kNodal) {
     mode = PipelineMode::kNodal;
   } else if (shot.kind == ShotKind::kPlanar) {
@@ -186,6 +244,29 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   health.points = solved.value().points;
   health.rms_px = solved.value().rms_px;
 
+  // Frames the first pass could not place: register them against the points already solved. The
+  // earlier camera is kept (the result is aligned back onto it); the extension is believed only if
+  // the fit stays about as good.
+  if (health.registered_frames < health.frames && out.project.points.size() >= 4 && !stopped()) {
+    SfmOptions extend;
+    extend.cancel = options.cancel;
+    auto filled = extend_solve(out.project, extend);
+    if (!filled.ok() && is_cancelled(filled.error())) {
+      return filled.error();
+    }
+    if (filled.ok() && !filled.value().added.empty() &&
+        filled.value().rms_px <= std::max(1.0, 1.5 * health.rms_px)) {
+      health.notes.push_back("placed " + std::to_string(filled.value().added.size()) +
+                             " frames the first pass left out, from the points already solved");
+      out.project = filled.value().project;
+      health.registered_frames = static_cast<int>(out.project.poses.size());
+      health.points = static_cast<int>(out.project.points.size());
+      health.rms_px = filled.value().rms_px;
+    }
+  }
+  const PathCheck path_before = check_path(out.project);
+  const bool path_jumps = !path_before.jumps.empty();
+
   // ---- 3. Measure the result.
   // Tracks that never triangulated take no part in the measurement; they are reported as bad (a
   // negative RMS says there was no fit at all) and stay in the project.
@@ -242,16 +323,44 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
     health.notes.push_back("rolling shutter: readout " +
                            std::to_string(options.rolling_shutter_readout) + " frame periods");
   }
+  if (path_jumps) {
+    // Frames whose camera jumps are weakly placed (often a stretch that is nearly a pure turn,
+    // where the position is not measured). Pull the path smooth, against the tracks, and keep
+    // the result; the strength follows the size of the path.
+    SmoothnessPrior prior;
+    prior.position_sigma = Vec3::Constant(std::max(1e-6, 0.03 * path_before.extent));
+    add_smoothness_prior(sp, prior);
+    robust.max_iterations = std::max(robust.max_iterations, 60);
+    health.notes.push_back("the camera path jumps at " + std::to_string(path_before.jumps.size()) +
+                           " frames (first: " + std::to_string(path_before.jumps.front()) +
+                           "); solved again with a smoothness prior on the path");
+  }
   const auto polished = solve(sp, robust);
   if (!polished.ok() && is_cancelled(polished.error())) {
     return polished.error();
   }
   if (polished.ok()) {
     sp = polished.value().problem;
-    if (options.variable_focal || options.rolling_shutter_readout > 0.0) {
+    if (path_jumps || options.variable_focal || options.rolling_shutter_readout > 0.0) {
       out.project = apply_solution(out.project, polished.value());
       if (options.variable_focal) {
         health.zoom = zoom_curve_of(sp);
+      }
+    }
+    if (path_jumps) {
+      const PathCheck after = check_path(out.project);
+      health.notes.push_back(after.jumps.empty()
+                                 ? "the camera path is smooth now"
+                                 : "the camera path still jumps at " +
+                                       std::to_string(after.jumps.size()) + " frames");
+      if (!after.jumps.empty()) {
+        health.warnings.push_back(IdentifiabilityWarning{
+            Severity::kWarning, "camera_path_jumps",
+            "The camera position jumps at frame " + std::to_string(after.jumps.front()) +
+                " (and " + std::to_string(after.jumps.size() - 1) +
+                " more): there the position is not measured by the tracks, which is what a camera "
+                "that turns more than it moves does. Treat those frames as unreliable.",
+            "Track points at different depths there, or solve the turning stretch as nodal."});
       }
     }
     health.rms_px = polished.value().summary.rms_px;
@@ -296,7 +405,8 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   }
   const auto degeneracy = analyze_degeneracy(sp);
   if (degeneracy.ok()) {
-    health.warnings = degeneracy.value().warnings;
+    health.warnings.insert(health.warnings.end(), degeneracy.value().warnings.begin(),
+                           degeneracy.value().warnings.end());
   }
   return out;
 }
