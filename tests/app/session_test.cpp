@@ -158,17 +158,16 @@ TEST_CASE("session: cancelling a track or a solve stops it and leaves the sessio
   librecam::Session session;
   REQUIRE(session.open_sequence(scratch.path).ok());
 
-  // Cancel part-way through tracking: an error, no tracks kept.
+  // Cancel part-way through tracking: it stops where it is and keeps what was already tracked.
   std::atomic<bool> stop{false};
   const auto stopped = session.track({}, 0, [&](const std::string& stage, double f) {
     if (stage == "tracking" && f > 0.5) {
       stop = true;
     }
   }, &stop);
-  REQUIRE_FALSE(stopped.ok());
-  CHECK(librecam::is_cancelled(stopped.error()));
-  CHECK(session.project().tracks.empty());
-  CHECK(session.project().trackers.empty());
+  REQUIRE(stopped.ok());
+  CHECK(stopped.value().cancelled);
+  CHECK(session.project().tracks.size() == static_cast<std::size_t>(stopped.value().tracks));
 
   // The same session tracks fine afterwards, and a solve cancelled before it starts changes nothing.
   REQUIRE(session.track({}, 0, nullptr).ok());

@@ -107,6 +107,7 @@ struct TrackSummary {
   int discarded_trial = 0;    ///< Candidates that did not hold up in the short trial.
   int on_other_picture = 0;   ///< Features followed on a band-pass or edge picture instead of the main one.
   int moving = 0;             ///< Tracks on things that move by themselves, switched off (kept).
+  bool cancelled = false;     ///< Stopped part-way: the tracks finished so far are kept, the checks were skipped.
 };
 
 /// How tracking behaves.
@@ -456,6 +457,9 @@ class Session {
   /// them. Nothing is changed; it is the preview before a run.
   [[nodiscard]] Result<std::vector<Vec2>> preview_features(int frame,
                                                            const track::AutotrackSettings& settings);
+  /// Told by the window while a job runs on another thread. The grey frames are that job's while it
+  /// runs: nothing else may read, replace or let go of them, so those calls refuse until it ends.
+  void set_working(bool working) noexcept { working_.store(working); }
   /// Switch a stretch of frames of one tracker off or on for the solve, keeping its samples.
   [[nodiscard]] Status set_frames_enabled(int id, FrameRange range, bool enabled);
   [[nodiscard]] const Tracker* tracker(int id) const;
@@ -500,6 +504,7 @@ class Session {
   [[nodiscard]] Status load_gray(int first, int last, const Progress& progress, double from,
                                  double to, const std::atomic<bool>* cancel);
 
+  std::atomic<bool> working_{false};
   std::unique_ptr<ImageSource> source_;
   std::filesystem::path spec_;
   std::vector<track::GrayImage> gray_; ///< Indexed by frame; empty where not read.

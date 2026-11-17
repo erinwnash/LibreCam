@@ -1438,6 +1438,9 @@ void MainWindow::updateAutotrackPreview() {
     m_workflow->setPreviewText(QString());
     return;
   }
+  if (m_busy) {
+    return;  // the job owns the frames while it runs; the preview comes back when it ends
+  }
   const int frame = m_slider->value();
   QApplication::setOverrideCursor(Qt::WaitCursor);
   const auto found = m_session.preview_features(frame, m_settings);
@@ -2989,6 +2992,10 @@ void MainWindow::buildTrackingBar() {
 
 void MainWindow::setBusy(bool busy) {
   m_busy = busy;
+  m_session.set_working(busy);
+  if (!busy && m_workflow->previewEnabled()) {
+    m_previewTimer->start();  // the preview was held back while the job read the frames
+  }
   if (busy) {
     m_session.clear_live_marks();
     m_liveTimer->start();
@@ -3067,6 +3074,11 @@ void MainWindow::startStep(bool track, bool solve) {
       if (!tracked.ok()) {
         return {false, librecam::is_cancelled(tracked.error()) ? cancelledText()
                                                                 : QString::fromStdString(tracked.error().message)};
+      }
+      if (tracked.value().cancelled) {
+        // Stopped where it was: what had been tracked is kept, and a solve does not follow.
+        return {true, tr("stopped: %1 tracks kept (the checks after the forward run were skipped)")
+                          .arg(tracked.value().tracks)};
       }
       message = tr("%1 tracks").arg(tracked.value().tracks);
       if (tracked.value().discarded_trial > 0) {

@@ -223,6 +223,10 @@ void Session::watch(track::DriverOptions& driver) {
     live_[id] = LiveMark{id, frame, position, score, forward_backward};
     LiveTrail& trail = live_trails_[id];
     trail.id = id;
+    if (!(score > 0.0) && !trail.points.empty()) {
+      trail.scores.back() = 0.0;  // not matched on this frame: the path stays where it was, flagged
+      return;
+    }
     trail.points.emplace_back(frame, position);
     trail.scores.push_back(score);
     constexpr std::size_t kKeep = 600;  // a long run keeps its recent part, not all of it
@@ -670,7 +674,7 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   undo_.clear();
   moving_judged_.clear();  // a new set of tracks is judged afresh
   int moving = 0;
-  if (tracking_options_.moving_check) {
+  if (tracking_options_.moving_check && !report.cancelled) {
     if (const auto found = deactivate_moving_tracks(cancel); found.ok()) {
       moving = found.value().whole + found.value().partial;
     }
@@ -678,7 +682,7 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   }
   return TrackSummary{static_cast<int>(project_.tracks.size()), report.discarded_short, report.extended_back,
                       static_cast<int>(report.rejected.size()), report.discarded_trial, report.on_other_picture,
-                      moving};
+                      moving, report.cancelled};
 }
 
 Result<MovingReport> Session::deactivate_moving_tracks(const std::atomic<bool>* cancel) {
@@ -1382,6 +1386,9 @@ Result<track::GrayImage> Session::tracking_gray(int frame) {
   if (!source_) {
     return no_sequence();
   }
+  if (working_.load()) {
+    return Error{"tracking is running"};
+  }
   if (!source_->has_frame(frame)) {
     return Error{"frame " + std::to_string(frame) + " is not in the sequence"};
   }
@@ -1589,6 +1596,9 @@ Result<std::vector<Vec2>> Session::preview_features(int frame,
   if (!source_) {
     return no_sequence();
   }
+  if (working_.load()) {
+    return Error{"tracking is running"};
+  }
   if (!source_->has_frame(frame)) {
     return Error{"frame " + std::to_string(frame) + " is not in the sequence"};
   }
@@ -1637,6 +1647,9 @@ Result<GrabReport> Session::grab(int id, int frame) {
   report.moved_from = here->position;
   report.position = here->position;
   if (t->mode != TrackerMode::kPattern) {
+    if (working_.load()) {
+      return Error{"tracking is running"};
+    }
     if (const Status read = load_gray(frame, frame, {}, 0.0, 1.0, nullptr); !read.ok()) {
       return read.error();
     }

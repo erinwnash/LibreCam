@@ -167,7 +167,10 @@ class Pass {
           options_.on_frame(tracker_.id, f.frame, f.position);
         }
         if (options_.on_sample) {
-          options_.on_sample(tracker_.id, f.frame, f.position, f.found ? f.score : 0.0, f.forward_backward_px);
+          // A frame that was not matched has no position of its own (it is zero): the mark stays where
+          // the feature was last held, shown as a failed match.
+          options_.on_sample(tracker_.id, f.frame, f.found ? f.position : last_good_.position,
+                             f.found ? f.score : 0.0, f.forward_backward_px);
         }
       };
     }
