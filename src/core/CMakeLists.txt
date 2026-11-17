@@ -78,6 +78,7 @@ add_library(librecam_core STATIC
   model_select.cpp
   pipeline.cpp
   path_check.cpp
+  version_up.cpp
   colour_config.cpp
   prior.cpp
   prior_resolve.cpp

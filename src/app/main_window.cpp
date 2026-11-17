@@ -1,5 +1,7 @@
 #include "main_window.hpp"
 
+#include <librecam/version_up.hpp>
+
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -24,6 +26,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPlainTextEdit>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
@@ -163,8 +166,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_rangeAction = file->addAction(tr("Sequence &Frame Range..."), this, [this] { frameRangeDialog(); });
   m_rangeAction->setEnabled(false);
   file->addAction(tr("Open &Project..."), this, [this] { openProjectDialog(); });
-  file->addAction(tr("&Save Project..."), QKeySequence::Save, this,
+  file->addAction(tr("&Save Project"), QKeySequence::Save, this, [this] { saveProject(); });
+  file->addAction(tr("Save Project &As..."), QKeySequence(QStringLiteral("Ctrl+Shift+S")), this,
                   [this] { saveProjectDialog(); });
+  file->addAction(tr("Save &Next Version"), QKeySequence(QStringLiteral("Ctrl+Alt+S")), this,
+                  [this] { saveNextVersion(); });
   file->addAction(tr("&Export Camera..."), this, [this] { exportDialog(); });
   file->addSeparator();
   m_writePlateAction = file->addAction(tr("Write &Undistorted Plate..."), this, [this] { writePlateDialog(); });
@@ -880,6 +886,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     }
     m_statusLabel->setText(fraction >= 0.0 ? tr("%1: %2%").arg(what).arg(static_cast<int>(fraction * 100.0))
                                            : what + QStringLiteral("..."));
+    if (m_modalDialog != nullptr && m_modalJob) {
+      m_modalDialog->setLabelText(what);
+      m_modalDialog->setRange(0, fraction < 0.0 ? 0 : 1000);
+      if (fraction >= 0.0) {
+        m_modalDialog->setValue(static_cast<int>(fraction * 1000.0));
+      }
+    }
   });
   // --- The new panels. ---
   m_infoLabel = new QLabel(this);
@@ -2537,6 +2550,30 @@ void MainWindow::setBusy(bool busy) {
     m_liveTimer->stop();
     m_view->setLiveMarks({});
   }
+  if (busy && m_modalJob) {
+    if (m_modalDialog == nullptr) {
+      m_modalDialog = new QProgressDialog(QString(), tr("Cancel"), 0, 0, this);
+      m_modalDialog->setWindowTitle(tr("Solving"));
+      m_modalDialog->setWindowModality(Qt::WindowModal);  // nothing else can be touched meanwhile
+      m_modalDialog->setMinimumDuration(0);
+      m_modalDialog->setAutoClose(false);
+      m_modalDialog->setAutoReset(false);
+      m_modalDialog->setMinimumWidth(420);
+      connect(m_modalDialog, &QProgressDialog::canceled, this, [this] {
+        cancelStep();
+        if (m_busy && m_modalJob) {  // the dialog hides itself on Cancel; it stays until the solve stops
+          m_modalDialog->setLabelText(tr("Cancelling... the solve stops at its next check"));
+          m_modalDialog->show();
+        }
+      });
+    }
+    m_modalDialog->setLabelText(tr("Starting the solve..."));
+    m_modalDialog->setRange(0, 0);
+    m_modalDialog->show();
+  } else if (!busy && m_modalDialog != nullptr) {
+    m_modalDialog->hide();
+    m_modalJob = false;
+  }
   m_progress->setVisible(busy);
   m_cancelButton->setVisible(busy);
   m_cancelButton->setEnabled(busy);
@@ -2607,6 +2644,7 @@ void MainWindow::startStep(bool track, bool solve) {
       progress("solving", -1.0);
       librecam::PipelineOptions options = pipelineOptionsFor(choices);
       options.cancel = &m_cancel;
+      options.progress = progress;
       const auto solved = m_session.solve(options, choices.fit_lens);
       if (!solved.ok()) {
         return {false, librecam::is_cancelled(solved.error()) ? cancelledText()
@@ -2630,15 +2668,16 @@ void MainWindow::startStep(bool track, bool solve) {
       }
     }
     return {true, message};
-  });
+  }, solve && !track);
 }
 
-void MainWindow::startJob(Work work) {
+void MainWindow::startJob(Work work, bool modal) {
   if (m_busy || !m_session.has_sequence()) {
     emit stepFinished(false, tr("busy or no sequence open"));
     return;
   }
   m_cancel = false;
+  m_modalJob = modal;
   setBusy(true);
   // The worker owns the session while it runs; the UI reads it again once it has finished.
   m_worker = QThread::create([this, work = std::move(work)] {
@@ -2841,17 +2880,60 @@ void MainWindow::openProjectDialog() {
   const auto loaded = m_session.load(path.toStdString());
   m_statusLabel->setText(loaded.ok() ? tr("project loaded; open its sequence to see the tracks")
                                      : QString::fromStdString(loaded.error().message));
+  if (loaded.ok()) {
+    m_projectPath = path;
+    setWindowTitle(tr("LibreCam - %1").arg(QFileInfo(path).fileName()));
+  }
   refreshPanels();
 }
 
-void MainWindow::saveProjectDialog() {
-  const QString path = QFileDialog::getSaveFileName(this, tr("Save project"), {}, "*.json");
-  if (path.isEmpty()) {
+bool MainWindow::saveProjectTo(const QString& path) {
+  const auto saved = m_session.save(path.toStdString());
+  if (!saved.ok()) {
+    m_statusLabel->setText(QString::fromStdString(saved.error().message));
+    return false;
+  }
+  m_projectPath = path;
+  setWindowTitle(tr("LibreCam - %1").arg(QFileInfo(path).fileName()));
+  m_statusLabel->setText(tr("saved %1").arg(QDir::toNativeSeparators(path)));
+  return true;
+}
+
+void MainWindow::saveProject() {
+  if (m_busy) {
     return;
   }
-  const auto saved = m_session.save(path.toStdString());
-  m_statusLabel->setText(saved.ok() ? tr("saved %1").arg(path)
-                                    : QString::fromStdString(saved.error().message));
+  if (m_projectPath.isEmpty()) {
+    saveProjectDialog();
+  } else {
+    saveProjectTo(m_projectPath);  // over the file in use, with no question
+  }
+}
+
+void MainWindow::saveProjectDialog() {
+  if (m_busy) {
+    return;
+  }
+  const QString path = QFileDialog::getSaveFileName(this, tr("Save project as"), m_projectPath, "*.json");
+  if (!path.isEmpty()) {
+    saveProjectTo(path.endsWith(QLatin1String(".json"), Qt::CaseInsensitive) ? path : path + QStringLiteral(".json"));
+  }
+}
+
+void MainWindow::saveNextVersion() {
+  if (m_busy) {
+    return;
+  }
+  if (m_projectPath.isEmpty()) {
+    saveProjectDialog();  // nothing to version yet: name it first
+    return;
+  }
+  const QFileInfo current(m_projectPath);
+  const QDir folder = current.absoluteDir();
+  const std::string next = librecam::next_version_name(
+      current.fileName().toStdString(),
+      [&folder](const std::string& name) { return folder.exists(QString::fromStdString(name)); });
+  saveProjectTo(folder.absoluteFilePath(QString::fromStdString(next)));
 }
 
 bool MainWindow::loadLensProfile(const QString& path) {

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -31,6 +32,9 @@ struct SfmOptions {
   const std::atomic<bool>* cancel = nullptr;
   /// Residual weight per track id for the bundle adjustment; tracks not listed weigh 1.
   std::map<int, double> track_weights;
+  /// Called after each registered frame with how far the solve is (0..1), so a person can watch it.
+  /// May be called from the solving thread only.
+  std::function<void(double fraction)> progress;
 };
 
 /// One thing that went wrong or was worth saying.

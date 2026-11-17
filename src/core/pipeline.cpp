@@ -145,6 +145,15 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
 
   StrategyOptions strategy = options.strategy;
   strategy.sfm.cancel = options.cancel;
+  const auto report = [&options](const char* stage, double fraction) {
+    if (options.progress) {
+      options.progress(stage, fraction);
+    }
+  };
+  if (options.progress) {
+    strategy.sfm.progress = [report](double f) { report("placing the cameras", 0.55 * f); };
+  }
+  report("placing the cameras", 0.0);
   for (const Track& t : tracks.tracks) {
     if (t.weight != 1.0) {
       strategy.sfm.track_weights[t.id] = t.weight;
@@ -169,6 +178,10 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
     free_focal.sfm.refine_intrinsics = true;
     free_focal.sfm.cancel = options.cancel;
     free_focal.sfm.track_weights = strategy.sfm.track_weights;
+    if (options.progress) {
+      free_focal.sfm.progress = [report](double f) { report("trying a free focal length", 0.55 + 0.4 * f); };
+    }
+    report("trying a free focal length", 0.55);
     SolveStrategy used_free = used;
     auto trial = solve_shot(tracks, free_focal, &used_free);
     if (!trial.ok() && is_cancelled(trial.error())) {
@@ -219,6 +232,7 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   // no camera makes in a frame). Such frames are taken out and placed again from the frames around
   // them, and the whole shot is fitted again with them, so a correction reaches the frames after it
   // too instead of leaving them to pick up from wherever they were. This repeats while it helps.
+  report("checking the camera path", 0.96);
   PathFaults faults = check_camera_path(out.project);
   {
     int rounds = 0;
@@ -343,6 +357,7 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
                            " frames (first: " + std::to_string(faults.bumps.front()) +
                            "); solved again with a smoothness prior on the path");
   }
+  report("polishing the fit", 0.98);
   const auto polished = solve(sp, robust);
   if (!polished.ok() && is_cancelled(polished.error())) {
     return polished.error();

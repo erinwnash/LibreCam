@@ -59,6 +59,7 @@ add_executable(librecam_tests
   batch/job_file_test.cpp
   core/moving_tracks_test.cpp
   core/path_check_test.cpp
+  core/version_up_test.cpp
   core/nodal_test.cpp
   core/object_group_test.cpp
   core/path_edit_test.cpp

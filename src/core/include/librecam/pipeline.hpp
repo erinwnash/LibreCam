@@ -7,6 +7,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,8 @@ struct PipelineOptions {
   PipelineMode mode = PipelineMode::kGeneral;
   /// Polled throughout; true stops the solve with a cancelled error and changes nothing.
   const std::atomic<bool>* cancel = nullptr;
+  /// What the solve is doing and how far along it is (0..1); called from the solving thread.
+  std::function<void(const std::string& stage, double fraction)> progress;
 };
 
 struct ParallaxDistribution {

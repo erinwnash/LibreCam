@@ -610,6 +610,9 @@ Result<SfmResult> solve_from_tracks(const Project& project, const SfmOptions& op
                                        static_cast<float>(options.reprojection_threshold_px), 0.999,
                                        inliers, cv::SOLVEPNP_EPNP);
     remaining.erase(pick);
+    if (options.progress) {
+      options.progress(1.0 - static_cast<double>(remaining.size()) / static_cast<double>(frames.size()));
+    }
     if (!ok || static_cast<int>(inliers.size()) < options.min_registration_points) {
       result.unregistered.push_back(pick);
       result.diagnostics.push_back(

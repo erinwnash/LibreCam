@@ -46,6 +46,7 @@ class QSpinBox;
 class QTimer;
 class QPlainTextEdit;
 class QPushButton;
+class QProgressDialog;
 class QThread;
 
 // Main window of the LibreCam desktop application (Qt6 Widgets).
@@ -175,7 +176,8 @@ class MainWindow : public QMainWindow {
   /// After a solve, deleting points needs a yes: the camera was solved with them. True to go on.
   [[nodiscard]] bool confirmDelete(int count);
   void startStep(bool track, bool solve);
-  void startJob(Work work);
+  /// `modal`: the window is frozen behind a progress dialog with Cancel (a solve), instead of the status bar.
+  void startJob(Work work, bool modal = false);
   void setBusy(bool busy);
   void liveTick();  ///< While a run works: show where its trackers are, on the video.
   void openSequenceDialog();
@@ -186,7 +188,12 @@ class MainWindow : public QMainWindow {
   /// The slider, timeline and cache follow the session's frame range after it changed.
   void rangeChanged();
   void openProjectDialog();
+  /// Save writes over the project file already in use (asks for a name the first time), Save As asks
+  /// for one, Save Next Version raises the version number in the name and writes that.
+  void saveProject();
   void saveProjectDialog();
+  void saveNextVersion();
+  bool saveProjectTo(const QString& path);
   void lensProfileDialog();
   void exportDialog();
   void writePlateDialog();
@@ -367,7 +374,10 @@ class MainWindow : public QMainWindow {
   QLabel* m_previewLabel = nullptr;
   QTimer* m_previewTimer = nullptr;
   std::atomic<bool> m_cancel{false};
+  QString m_projectPath;  ///< The project file in use; empty until it has been opened or saved.
   bool m_busy = false;
+  bool m_modalJob = false;  ///< The running step froze the window behind m_modalDialog.
+  QProgressDialog* m_modalDialog = nullptr;
   QThread* m_worker = nullptr;
 };
 
