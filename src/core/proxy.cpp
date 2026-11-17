@@ -99,7 +99,20 @@ std::vector<float> blur(const std::vector<float>& in, int w, int h, double sigma
   }
   const cv::Mat source(h, w, CV_32F, const_cast<float*>(in.data()));
   cv::Mat target(h, w, CV_32F, out.data());
-  cv::GaussianBlur(source, target, cv::Size(0, 0), sigma, sigma, cv::BORDER_REPLICATE);
+  // A wide blur is smooth, so it loses nothing at a smaller size: shrink, blur there, and enlarge.
+  // That costs a fraction of the full-size blur and is what keeps a band-pass playable on a big plate.
+  int shrink = 1;
+  while (shrink < 8 && sigma / (2.0 * shrink) >= 3.0) {
+    shrink *= 2;
+  }
+  if (shrink == 1) {
+    cv::GaussianBlur(source, target, cv::Size(0, 0), sigma, sigma, cv::BORDER_REPLICATE);
+    return out;
+  }
+  cv::Mat small;
+  cv::resize(source, small, cv::Size((w + shrink - 1) / shrink, (h + shrink - 1) / shrink), 0, 0, cv::INTER_AREA);
+  cv::GaussianBlur(small, small, cv::Size(0, 0), sigma / shrink, sigma / shrink, cv::BORDER_REPLICATE);
+  cv::resize(small, target, cv::Size(w, h), 0, 0, cv::INTER_LINEAR);
   return out;
 }
 

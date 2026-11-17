@@ -430,6 +430,8 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
         if (p.x() < margin || p.y() < margin || p.x() > image.width - 1.0 - margin ||
             p.y() > image.height - 1.0 - margin || !region_contains(region, frame, p) ||
             excluded(region, frame, p, image.width, image.height) ||
+            std::any_of(region.blocked.begin(), region.blocked.end(),
+                        [&](const Vec2& b) { return (b - p).norm() < region.blocked_radius_px; }) ||
             std::any_of(occupied.begin(), occupied.end(),
                         [&](const Vec2& o) { return (o - p).squaredNorm() < min_distance2; })) {
           continue;

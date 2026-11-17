@@ -691,6 +691,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(clearRegion, &QAction::triggered, this, [this] {
       m_session.set_autotrack_region({});
       m_view->setRegionOutline({});
+      refreshCandidates();
       m_statusLabel->setText(tr("auto-track works over the whole plate"));
     });
     m_workflow->addTool(m_isolateAction, QStringLiteral("isolate"));
@@ -699,7 +700,23 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   }
   connect(m_view, &PlateView::shapeDrawn, this,
           [this](PlateTool tool, std::vector<QPointF> outline, bool additive) { onShapeDrawn(tool, outline, additive); });
-  connect(m_view, &PlateView::selectionCleared, this, [this] { m_tracks->setSelection({}); });
+  connect(m_view, &PlateView::selectionCleared, this, [this] {
+    m_tracks->setSelection({});
+    m_candidateSel.clear();
+    m_view->setPreviewSelected({});
+  });
+  connect(m_view, &PlateView::previewPicked, this, [this](int index, bool additive) {
+    if (!additive) {
+      m_candidateSel.clear();
+    }
+    if (!m_candidateSel.erase(index)) {
+      m_candidateSel.insert(index);
+    }
+    m_view->setPreviewSelected(m_candidateSel);
+    m_deleteAction->setEnabled(!m_candidateSel.empty());
+    m_statusLabel->setText(tr("%1 region points picked: Delete takes them out of what auto-track starts")
+                               .arg(m_candidateSel.size()));
+  });
   // The transport: play head moves, play, and the work range tracking is limited to.
   {
     // The transport sits right under the picture, as part of the viewer.
@@ -1230,6 +1247,7 @@ void MainWindow::showFrame(int frame) {
     m_prefetch->setCurrent(frame);
   }
   m_view->setMarkers(m_session.markers_at(frame, undistorted));
+  showCandidates(frame);
   m_view->setEditable(!m_busy && !undistorted);
   m_scene->setCurrentFrame(frame);
   m_timeline->setCurrent(frame);
@@ -1564,6 +1582,7 @@ void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outlin
     m_statusLabel->setText(tr("auto-track (T) will start features only inside this region, on frame %1, and follow "
                               "them both ways (Clear region to undo)")
                                .arg(m_slider->value()));
+    refreshCandidates();
     if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
       m_previewTimer->start();
     }
@@ -1582,11 +1601,67 @@ void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outlin
     }
   }
   m_tracks->setSelection(ids, ids.empty() ? -1 : ids.back());
-  m_statusLabel->setText(tr("%1 points selected (right click for what to do; Delete removes them, I shows only them)")
-                             .arg(ids.size()));
+  // Candidates shown for a region are picked with the same marquee and lasso.
+  std::size_t picked = 0;
+  if (!m_candidates.empty() && m_view->previewShown()) {
+    if (!additive) {
+      m_candidateSel.clear();
+    }
+    for (std::size_t i = 0; i < m_candidates.size(); ++i) {
+      if (point_in_polygon(polygon, {m_candidates[i].x(), m_candidates[i].y()})) {
+        m_candidateSel.insert(static_cast<int>(i));
+      }
+    }
+    picked = m_candidateSel.size();
+    m_view->setPreviewSelected(m_candidateSel);
+    m_deleteAction->setEnabled(picked > 0 || !ids.empty());
+  }
+  m_statusLabel->setText(picked > 0 ? tr("%1 region points picked: Delete takes them out of what auto-track starts")
+                                          .arg(picked)
+                                    : tr("%1 points selected (right click for what to do; Delete removes them, I shows only them)")
+                                          .arg(ids.size()));
+}
+
+void MainWindow::refreshCandidates() {
+  m_candidates.clear();
+  m_candidateSel.clear();
+  if (m_session.has_sequence() && m_session.autotrack_region_frame() >= 0) {
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const auto found = m_session.preview_features(m_session.autotrack_region_frame(), m_settings);
+    QApplication::restoreOverrideCursor();
+    if (found.ok()) {
+      for (const librecam::Vec2& p : found.value()) {
+        m_candidates.emplace_back(p.x(), p.y());
+      }
+      m_statusLabel->setText(tr("%1 points would start inside the region, on frame %2. Click or marquee them (Select "
+                                "tool) and press Delete to take some out; T tracks the rest.")
+                                 .arg(m_candidates.size())
+                                 .arg(m_session.autotrack_region_frame()));
+    } else {
+      m_statusLabel->setText(QString::fromStdString(found.error().message));
+    }
+  }
+  m_view->setPreviewSelected({});
+  showCandidates(m_slider->value());
+}
+
+void MainWindow::showCandidates(int frame) {
+  const bool here = !m_candidates.empty() && m_session.autotrack_region_frame() == frame && !m_busy;
+  m_view->setPreviewPoints(here ? m_candidates : std::vector<QPointF>());
+  m_view->setPreviewSelected(here ? m_candidateSel : std::set<int>());
 }
 
 void MainWindow::deleteSelected() {
+  if (!m_candidateSel.empty() && m_view->previewShown() && selection().empty()) {
+    // Candidates picked on a region: taken out of what auto-track starts, then the rest is shown again.
+    std::vector<librecam::Vec2> spots;
+    for (const int i : m_candidateSel) {
+      spots.emplace_back(m_candidates[static_cast<std::size_t>(i)].x(), m_candidates[static_cast<std::size_t>(i)].y());
+    }
+    m_session.block_autotrack_points(spots);
+    refreshCandidates();
+    return;
+  }
   const std::vector<int> ids = selection();
   if (ids.empty() || m_busy || !confirmDelete(static_cast<int>(ids.size()))) {
     return;

@@ -168,6 +168,11 @@ class MainWindow : public QMainWindow {
   void onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outline, bool additive);
   /// Removes every selected tracker (a marquee or lasso selection), or the picked one.
   void deleteSelected();
+  /// The features auto-track would start inside the drawn region, shown on the region's frame so
+  /// some can be picked and taken out before tracking.
+  void refreshCandidates();
+  /// Shows the candidates only while the playhead is on the region's frame.
+  void showCandidates(int frame);
   /// The auto-track settings from the target point count, spacing and sensitivity, for the size of
   /// the open sequence.
   void applyAutotrackSettings();
@@ -314,6 +319,8 @@ class MainWindow : public QMainWindow {
   int m_altImage = 4;           // which alternative F switches to (see applyTrackingImage)
   bool m_altActive = false;     // the alternative is what the tracker sees now
   QAction* m_altToggle = nullptr;
+  std::vector<QPointF> m_candidates;  // where auto-track would start features inside the region
+  std::set<int> m_candidateSel;        // the ones picked to be taken out
   std::set<int> m_selectedSet;  // a marquee or lasso selection (the picked track is separate)
   QAction* m_isolateAction = nullptr;
   std::vector<QAction*> m_toolActions;  ///< The plate tools (select, add, marquee, lasso, regions), one group.

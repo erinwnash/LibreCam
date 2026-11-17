@@ -127,6 +127,11 @@ class PlateView : public QWidget {
   /// Where auto-track would start features on this frame (plate pixels), drawn as small orange
   /// marks that are not trackers. Empty clears them.
   void setPreviewPoints(std::vector<QPointF> points);
+  /// Which of the preview points are picked (by index): drawn filled red, to be removed.
+  void setPreviewSelected(std::set<int> picked);
+  [[nodiscard]] bool previewShown() const noexcept {
+    return !m_preview.empty();
+  }
   /// A position a tracking run has just found (image pixels). `quality` is 0 (about to fail) to 1
   /// (a perfect match) and colours the dot red to green; -1 when it is not measured.
   struct LiveDot {
@@ -149,6 +154,8 @@ class PlateView : public QWidget {
   /// A click on empty plate, in image pixels.
   void clicked(double x, double y);
   void markerPicked(int trackId);
+  /// A preview point (a candidate auto-track would start) was clicked with the Select tool.
+  void previewPicked(int index, bool additive);
   /// An edit finished: the selected tracker should be at (x, y) on the current frame.
   void markerMoved(int trackId, double x, double y);
   /// A numpad nudge, in image pixels.
@@ -188,6 +195,7 @@ class PlateView : public QWidget {
   [[nodiscard]] std::optional<QPointF> selectedPosition() const;
   [[nodiscard]] QPointF toImage(const QPointF& widgetPoint) const;
   [[nodiscard]] int nearestMarker(const QPointF& widgetPoint) const;
+  [[nodiscard]] int nearestPreview(const QPointF& widgetPoint) const;
   void refreshLoupe();
   void syncTransform();
   void followIfNeeded();
@@ -203,6 +211,7 @@ class PlateView : public QWidget {
   bool m_shaping = false;                // a marquee or lasso is being drawn
   std::vector<QPointF> m_shape;          // widget pixels
   std::vector<QPointF> m_preview;
+  std::set<int> m_previewPicked;
   std::vector<LiveDot> m_live;
   std::vector<MotionPath> m_paths;
   std::set<int> m_hidden;

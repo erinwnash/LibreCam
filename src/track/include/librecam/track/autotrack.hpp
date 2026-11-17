@@ -60,6 +60,10 @@ struct AutotrackRegion {
   /// is picked up again on the far side when `DriverOptions::reacquire` is on). The last matte is
   /// held for later frames. Empty means no occluder.
   std::vector<GrayImage> exclusion;
+  /// Spots the person took out of the candidates they were shown: no feature is started within
+  /// `blocked_radius_px` of one.
+  std::vector<Vec2> blocked;
+  double blocked_radius_px = 8.0;
 };
 
 struct AutotrackOptions {

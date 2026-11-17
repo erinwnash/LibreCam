@@ -245,6 +245,10 @@ class Session {
   /// that frame and only inside the outline, and each is followed both ways through the sequence.
   /// An empty outline, or fewer than three points, clears it. Trackers already placed are kept.
   void set_autotrack_region(std::vector<Vec2> outline, int frame = -1);
+  /// Takes these spots out of what auto-track starts (and of the preview), for the current region.
+  void block_autotrack_points(const std::vector<Vec2>& spots) {
+    region_blocked_.insert(region_blocked_.end(), spots.begin(), spots.end());
+  }
   [[nodiscard]] int autotrack_region_frame() const noexcept {
     return region_frame_;
   }
@@ -471,6 +475,7 @@ class Session {
   std::filesystem::path spec_;
   std::vector<track::GrayImage> gray_; ///< Indexed by frame; empty where not read.
   std::vector<Vec2> region_outline_;    ///< Auto-track is limited to inside this (plate pixels).
+  std::vector<Vec2> region_blocked_;    ///< Candidates the person removed; cleared with the region.
   int region_frame_ = -1;               ///< The frame the outline was drawn on; features start there.
   std::optional<FrameRange> track_range_;  ///< The work range for tracking.
   ProxySpec proxy_spec_;                ///< What the tracker sees; the default is plain luma.

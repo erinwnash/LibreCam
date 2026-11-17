@@ -235,6 +235,27 @@ void PlateView::setPreviewPoints(std::vector<QPointF> points) {
   update();
 }
 
+void PlateView::setPreviewSelected(std::set<int> picked) {
+  m_previewPicked = std::move(picked);
+  update();
+}
+
+int PlateView::nearestPreview(const QPointF& p) const {
+  const QRectF target = imageRect();
+  const double scale = target.width() / m_image.width();
+  int best = -1;
+  double best_distance = 10.0;  // widget pixels
+  for (std::size_t i = 0; i < m_preview.size(); ++i) {
+    const QPointF c(target.left() + (m_preview[i].x() + 0.5) * scale, target.top() + (m_preview[i].y() + 0.5) * scale);
+    const double d = std::hypot(c.x() - p.x(), c.y() - p.y());
+    if (d < best_distance) {
+      best_distance = d;
+      best = static_cast<int>(i);
+    }
+  }
+  return best;
+}
+
 void PlateView::setLiveMarks(std::vector<LiveDot> points) {
   m_live = std::move(points);
   update();
@@ -445,6 +466,12 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
     return;
   }
   const int hit = nearestMarker(p);
+  if (hit < 0 && m_tool == PlateTool::kSelect) {
+    if (const int candidate = nearestPreview(p); candidate >= 0) {
+      emit previewPicked(candidate, (event->modifiers() & Qt::ShiftModifier) != 0);
+      return;
+    }
+  }
   if (hit >= 0) {
     if ((event->modifiers() & Qt::ShiftModifier) != 0) {
       emit markerToggled(hit);
@@ -761,12 +788,17 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
   // Where auto-track would start features: drawn under the real markers, in a colour they never use.
   painter.setPen(QPen(QColor(255, 150, 40), 1.5));
   painter.setBrush(Qt::NoBrush);
-  for (const QPointF& p : m_preview) {
+  for (std::size_t i = 0; i < m_preview.size(); ++i) {
+    const QPointF& p = m_preview[i];
     const QPointF c(target.left() + (p.x() + 0.5) * scale, target.top() + (p.y() + 0.5) * scale);
     if (!rect().adjusted(-8, -8, 8, 8).contains(c.toPoint())) {
       continue;
     }
-    painter.drawEllipse(c, 4.0, 4.0);
+    const bool picked = m_previewPicked.count(static_cast<int>(i)) != 0;
+    painter.setPen(QPen(picked ? QColor(255, 60, 60) : QColor(255, 150, 40), picked ? 2.2 : 1.5));
+    painter.setBrush(picked ? QBrush(QColor(255, 60, 60, 120)) : Qt::NoBrush);
+    painter.drawEllipse(c, picked ? 5.5 : 4.0, picked ? 5.5 : 4.0);
+    painter.setBrush(Qt::NoBrush);
     painter.drawLine(QPointF(c.x() - 2.5, c.y()), QPointF(c.x() + 2.5, c.y()));
     painter.drawLine(QPointF(c.x(), c.y() - 2.5), QPointF(c.x(), c.y() + 2.5));
   }

@@ -395,6 +395,7 @@ Status Session::set_tracking_image(const ProxySpec& spec) {
 
 void Session::set_autotrack_region(std::vector<Vec2> outline, int frame) {
   region_outline_ = outline.size() >= 3 ? std::move(outline) : std::vector<Vec2>();
+  region_blocked_.clear();  // a new region is a new set of candidates
   region_frame_ = region_outline_.empty() ? -1 : frame;
 }
 
@@ -540,6 +541,8 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
     region.spline_keys[first] = region_outline_;
   }
   region.exclusion = matte_;  // an occluding matte, when one is set
+  region.blocked = region_blocked_;
+  region.blocked_radius_px = std::max(4.0, 0.5 * settings.min_distance_px);
   options.regions.push_back(region);
   options.seed = seed;
   options.cancel = cancel;
@@ -1541,6 +1544,10 @@ Result<std::vector<Vec2>> Session::preview_features(int frame,
     }
     if (region_outline_.size() >= 3 && !inside_polygon(region_outline_, p)) {
       continue;  // auto-track works only inside the region
+    }
+    if (std::any_of(region_blocked_.begin(), region_blocked_.end(),
+                    [&](const Vec2& b) { return (b - p).norm() < std::max(4.0, 0.5 * settings.min_distance_px); })) {
+      continue;  // the person took this one out
     }
     out.push_back(p);
   }
