@@ -118,7 +118,7 @@ target_include_directories(librecam_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>
 )
 target_link_libraries(librecam_core PUBLIC librecam_lens_min Eigen3::Eigen Sophus::Sophus nlohmann_json::nlohmann_json Ceres::ceres OpenImageIO::OpenImageIO)
-target_link_libraries(librecam_core PRIVATE unofficial::sqlite3::sqlite3 yaml-cpp::yaml-cpp opencv_core opencv_calib3d)
+target_link_libraries(librecam_core PRIVATE unofficial::sqlite3::sqlite3 yaml-cpp::yaml-cpp opencv_core opencv_imgproc opencv_calib3d)
 # colour_config.hpp exposes OpenColorIO types, so consumers need its headers too.
 target_link_libraries(librecam_core PUBLIC OpenColorIO::OpenColorIO)
 target_include_directories(librecam_core PRIVATE ${PICOSHA2_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})

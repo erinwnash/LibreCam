@@ -127,8 +127,14 @@ class PlateView : public QWidget {
   /// Where auto-track would start features on this frame (plate pixels), drawn as small orange
   /// marks that are not trackers. Empty clears them.
   void setPreviewPoints(std::vector<QPointF> points);
-  /// Positions found a moment ago by a tracking run in progress (image pixels), drawn bright.
-  void setLiveMarks(std::vector<QPointF> points);
+  /// A position a tracking run has just found (image pixels). `quality` is 0 (about to fail) to 1
+  /// (a perfect match) and colours the dot red to green; -1 when it is not measured.
+  struct LiveDot {
+    QPointF position;
+    double quality = -1.0;
+  };
+  /// Positions found a moment ago by a tracking run in progress, drawn bright.
+  void setLiveMarks(std::vector<LiveDot> points);
 
   /// Where a track's marker is drawn, in widget coordinates; empty when it has none on this frame.
   /// For scripted runs that send real mouse events.
@@ -197,7 +203,7 @@ class PlateView : public QWidget {
   bool m_shaping = false;                // a marquee or lasso is being drawn
   std::vector<QPointF> m_shape;          // widget pixels
   std::vector<QPointF> m_preview;
-  std::vector<QPointF> m_live;
+  std::vector<LiveDot> m_live;
   std::vector<MotionPath> m_paths;
   std::set<int> m_hidden;
   QString m_badgeLeft;

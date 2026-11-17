@@ -4,9 +4,13 @@
 
 #include <OpenColorIO/OpenColorIO.h>
 
+#include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 
 namespace librecam {
 
@@ -86,42 +90,29 @@ double mix_pixel(const ProxySpec& spec, double r, double g, double b) {
   return luma;
 }
 
+// A Gaussian blur, edges repeated. OpenCV's is vectorised and runs over several threads, which is
+// what makes a band-pass on a 6K plate playable.
 std::vector<float> blur(const std::vector<float>& in, int w, int h, double sigma) {
-  const int radius = std::max(1, static_cast<int>(std::ceil(3.0 * sigma)));
-  std::vector<double> kernel(static_cast<std::size_t>(2 * radius + 1));
-  double total = 0.0;
-  for (int i = -radius; i <= radius; ++i) {
-    const double v = std::exp(-0.5 * i * i / (sigma * sigma));
-    kernel[i + radius] = v;
-    total += v;
-  }
-  for (double& v : kernel) {
-    v /= total;
-  }
-  const auto index = [w](int x, int y) {
-    return static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x);
-  };
-  std::vector<float> tmp(in.size());
   std::vector<float> out(in.size());
-  for (int y = 0; y < h; ++y) {
-    for (int x = 0; x < w; ++x) {
-      double sum = 0.0;
-      for (int i = -radius; i <= radius; ++i) {
-        sum += kernel[i + radius] * static_cast<double>(in[index(std::clamp(x + i, 0, w - 1), y)]);
-      }
-      tmp[index(x, y)] = static_cast<float>(sum);
-    }
+  if (w <= 0 || h <= 0) {
+    return out;
   }
-  for (int y = 0; y < h; ++y) {
-    for (int x = 0; x < w; ++x) {
-      double sum = 0.0;
-      for (int i = -radius; i <= radius; ++i) {
-        sum += kernel[i + radius] * static_cast<double>(tmp[index(x, std::clamp(y + i, 0, h - 1))]);
-      }
-      out[index(x, y)] = static_cast<float>(sum);
-    }
-  }
+  const cv::Mat source(h, w, CV_32F, const_cast<float*>(in.data()));
+  cv::Mat target(h, w, CV_32F, out.data());
+  cv::GaussianBlur(source, target, cv::Size(0, 0), sigma, sigma, cv::BORDER_REPLICATE);
   return out;
+}
+
+// The levels of a spec on one value.
+float apply_levels(const ProxySpec& spec, float v) {
+  const double range = spec.white - spec.black;
+  double x = (static_cast<double>(v) - spec.black) / (range != 0.0 ? range : 1.0);
+  x = std::clamp(x, 0.0, 1.0);
+  if (spec.gamma != 1.0) {
+    x = std::pow(x, 1.0 / spec.gamma);
+  }
+  x = (x - 0.5) * spec.contrast + 0.5;
+  return static_cast<float>(x);
 }
 
 std::vector<float> sobel_magnitude(const std::vector<float>& in, int w, int h) {
@@ -206,7 +197,9 @@ const char* to_string(FilterKind kind) {
 json ProxySpec::to_json() const {
   return {{"input_space", input_space},   {"working_space", working_space},
           {"saturation", saturation},     {"mix", to_string(mix)},
-          {"weights", weights},           {"filter", to_string(filter)},
+          {"weights", weights},           {"black", black},
+          {"white", white},               {"gamma", gamma},
+          {"contrast", contrast},         {"filter", to_string(filter)},
           {"low_sigma_px", low_sigma_px}, {"high_sigma_px", high_sigma_px}};
 }
 
@@ -219,6 +212,10 @@ Result<ProxySpec> ProxySpec::from_json(const json& j) {
     spec.input_space = j.value("input_space", spec.input_space);
     spec.working_space = j.value("working_space", spec.working_space);
     spec.saturation = j.value("saturation", spec.saturation);
+    spec.black = j.value("black", spec.black);
+    spec.white = j.value("white", spec.white);
+    spec.gamma = j.value("gamma", spec.gamma);
+    spec.contrast = j.value("contrast", spec.contrast);
     spec.low_sigma_px = j.value("low_sigma_px", spec.low_sigma_px);
     spec.high_sigma_px = j.value("high_sigma_px", spec.high_sigma_px);
     if (j.contains("weights")) {
@@ -256,8 +253,17 @@ std::string ProxySpec::validate() const {
   if (!(saturation >= 0.0)) {
     return "saturation must not be negative";
   }
-  if (filter != FilterKind::kNone && !(low_sigma_px > 0.0)) {
+  if (!(white != black)) {
+    return "white must differ from black";
+  }
+  if (!(gamma > 0.0)) {
+    return "gamma must be positive";
+  }
+  if (filter == FilterKind::kEdge && !(low_sigma_px > 0.0)) {
     return "low_sigma_px must be positive";
+  }
+  if (filter == FilterKind::kBandPass && !(low_sigma_px >= 0.0)) {
+    return "low_sigma_px must not be negative";
   }
   if (filter == FilterKind::kBandPass && !(high_sigma_px > low_sigma_px)) {
     return "band pass needs high_sigma_px above low_sigma_px";
@@ -293,15 +299,21 @@ Result<ProxyMaker> ProxyMaker::create(const ProxySpec& spec) {
 ProxyImage ProxyMaker::make(const ImageFrame& frame) const {
   const auto count = static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height);
   std::vector<float> rgb(3 * count);
-  for (std::size_t i = 0; i < count; ++i) {
-    // The frame is premultiplied; colours are transformed and mixed straight.
-    const float* p = &frame.rgba[4 * i];
-    const float alpha = p[3];
-    const float scale = alpha > 0.0F ? 1.0F / alpha : 1.0F;
-    for (std::size_t c = 0; c < 3; ++c) {
-      rgb[3 * i + c] = p[c] * scale;
+  const int width = frame.width;
+  const auto rows = [&](const std::function<void(int, int)>& body) {
+    cv::parallel_for_(cv::Range(0, frame.height), [&](const cv::Range& r) { body(r.start, r.end); });
+  };
+  rows([&](int y0, int y1) {
+    for (std::size_t i = static_cast<std::size_t>(y0) * width; i < static_cast<std::size_t>(y1) * width; ++i) {
+      // The frame is premultiplied; colours are transformed and mixed straight.
+      const float* p = &frame.rgba[4 * i];
+      const float alpha = p[3];
+      const float scale = alpha > 0.0F ? 1.0F / alpha : 1.0F;
+      for (std::size_t c = 0; c < 3; ++c) {
+        rgb[3 * i + c] = p[c] * scale;
+      }
     }
-  }
+  });
   if (transform_) {
     OCIO::PackedImageDesc desc(rgb.data(), frame.width, frame.height, OCIO::CHANNEL_ORDERING_RGB);
     transform_->cpu->apply(desc);
@@ -310,18 +322,28 @@ ProxyImage ProxyMaker::make(const ImageFrame& frame) const {
   out.width = frame.width;
   out.height = frame.height;
   out.pixels.resize(count);
-  for (std::size_t i = 0; i < count; ++i) {
-    out.pixels[i] =
-        static_cast<float>(mix_pixel(spec_, rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]));
-  }
+  const bool levels = spec_.has_levels();
+  rows([&](int y0, int y1) {
+    for (std::size_t i = static_cast<std::size_t>(y0) * width; i < static_cast<std::size_t>(y1) * width; ++i) {
+      float v = static_cast<float>(mix_pixel(spec_, rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]));
+      out.pixels[i] = levels ? apply_levels(spec_, v) : v;
+    }
+  });
   switch (spec_.filter) {
     case FilterKind::kNone:
       break;
     case FilterKind::kBandPass: {
-      const std::vector<float> low = blur(out.pixels, out.width, out.height, spec_.low_sigma_px);
+      // The plate less a blurred copy of itself; with a little softening first, to leave out the grain.
       const std::vector<float> high = blur(out.pixels, out.width, out.height, spec_.high_sigma_px);
-      for (std::size_t i = 0; i < count; ++i) {
-        out.pixels[i] = low[i] - high[i];
+      if (spec_.low_sigma_px > 0.0) {
+        const std::vector<float> low = blur(out.pixels, out.width, out.height, spec_.low_sigma_px);
+        for (std::size_t i = 0; i < count; ++i) {
+          out.pixels[i] = low[i] - high[i];
+        }
+      } else {
+        for (std::size_t i = 0; i < count; ++i) {
+          out.pixels[i] -= high[i];
+        }
       }
       break;
     }

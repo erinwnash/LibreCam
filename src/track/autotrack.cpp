@@ -380,6 +380,7 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
   // Region each tracker counts towards: -1 for manual trackers (counted by position).
   std::vector<int> owner(report.trackers.size(), -1);
   int next_id = options.first_id;
+  int next_probe_serial = 1000000;  // live-view numbers of features being followed (not track ids)
 
   for (int frame = 0; frame < frame_count; ++frame) {
     if (options.cancel != nullptr && options.cancel->load()) {
@@ -437,6 +438,8 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
         chosen.push_back(p);
       }
       std::vector<Tracker> probes(chosen.size());
+      const int probe_serial = next_probe_serial;
+      next_probe_serial += static_cast<int>(chosen.size());
       std::vector<std::string> failures(chosen.size());
       std::atomic<std::size_t> next_probe{0};
       const auto follow = [&] {
@@ -450,6 +453,7 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
                                         .half_height = settings.pattern_half};
           probe.search = TrackerRegion{.half_width = settings.search_half,
                                        .half_height = settings.search_half};
+          probe.id = probe_serial + static_cast<int>(i);  // its own number, so each shows live
           probe.set_start(frame, chosen[i]);
           if (const auto run = run_tracker(probe, reach, tracking); !run.ok()) {
             failures[i] = run.error().message;

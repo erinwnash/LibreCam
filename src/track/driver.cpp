@@ -137,11 +137,11 @@ class Pass {
                            : event(frame, StopReason::kEndOfRange);
   }
 
-  void accept(int frame, const Vec2& position) {
+  void accept(int frame, const Vec2& position, bool notify = true) {
     velocity_ = (position - last_good_.position) / std::abs(frame - last_good_.frame);
     last_good_ = Anchor{.frame = frame, .position = position};
     positions_[frame] = position;
-    if (options_.on_frame) {
+    if (notify && options_.on_frame) {
       options_.on_frame(tracker_.id, frame, position);
     }
   }
@@ -149,6 +149,18 @@ class Pass {
   StopEvent run_pattern(const Anchor& origin) {
     SequenceOptions sequence = sequence_;
     sequence.initial_velocity = velocity_;
+    sequence.cancel = options_.cancel;
+    if (options_.on_frame || options_.on_sample) {
+      // Watched as it goes: each frame is reported when it is matched, not when the pass is done.
+      sequence.on_frame = [this](const SequenceFrame& f) {
+        if (f.found && options_.on_frame) {
+          options_.on_frame(tracker_.id, f.frame, f.position);
+        }
+        if (options_.on_sample) {
+          options_.on_sample(tracker_.id, f.frame, f.position, f.found ? f.score : 0.0, f.forward_backward_px);
+        }
+      };
+    }
     const std::vector<SequenceFrame> track =
         track_sequence(frames_, origin.frame, plan_.to, origin.position, sequence);
     std::optional<double> previous_score;
@@ -164,7 +176,7 @@ class Pass {
         stop.closure_px = (f.position - *plan_.to_anchor).norm();
         return stop;
       }
-      accept(f.frame, f.position);
+      accept(f.frame, f.position, false);  // already reported while it was matched
     }
     if (last_good_.frame == last_writable()) {
       return finish(last_good_.frame);
@@ -176,6 +188,9 @@ class Pass {
   StopEvent run_located(const Anchor& origin) {
     std::optional<double> previous_score;
     for (int frame = origin.frame + step_; frame != last_writable() + step_; frame += step_) {
+      if (options_.cancel != nullptr && options_.cancel->load()) {
+        return event(frame, StopReason::kLost);
+      }
       const Vec2 predicted = last_good_.position + velocity_ * std::abs(frame - last_good_.frame);
       const FeatureLocation found = locate_feature(tracker_, image_at(frames_, frame), predicted);
       if (const auto reason =
@@ -184,6 +199,9 @@ class Pass {
       }
       previous_score = found.score;
       accept(frame, found.position);
+      if (options_.on_sample) {
+        options_.on_sample(tracker_.id, frame, found.position, found.score, -1.0);
+      }
     }
     return finish(last_writable());
   }
@@ -192,6 +210,9 @@ class Pass {
   std::optional<Anchor> reacquire(int stopped) {
     ZnccOptions matcher = sequence_.matcher;
     for (int gap = 1; gap <= options_.reacquire_max_gap; ++gap) {
+      if (options_.cancel != nullptr && options_.cancel->load()) {
+        break;
+      }
       const int frame = stopped + gap * step_;
       if ((frame - last_writable()) * step_ > 0) {
         break;

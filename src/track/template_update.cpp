@@ -91,6 +91,9 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
   const int step = last >= first ? 1 : -1;
   int since_update = 0;
   for (int f = first + step; f != last + step; f += step) {
+    if (options.cancel != nullptr && options.cancel->load()) {
+      break;
+    }
     SequenceFrame result;
     result.frame = f;
     const Vec2 blur = options.motion_blur ? Vec2(velocity * options.shutter) : Vec2(0.0, 0.0);
@@ -101,6 +104,9 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
     result.score = match.score;
     if (!match.found) {
       out.push_back(result);
+      if (options.on_frame) {
+        options.on_frame(result);
+      }
       break;
     }
     result.found = true;
@@ -132,6 +138,9 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
       // not a measurement worth keeping.
       result.found = false;
       out.push_back(result);
+      if (options.on_frame) {
+        options.on_frame(result);
+      }
       break;
     }
     warp.translation = result.position;
@@ -187,6 +196,9 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
     velocity = result.position - previous;
     previous = result.position;
     out.push_back(result);
+    if (options.on_frame) {
+      options.on_frame(result);
+    }
   }
   return out;
 }

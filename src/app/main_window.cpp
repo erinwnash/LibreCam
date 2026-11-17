@@ -86,34 +86,6 @@ QIcon transport_icon(const QLatin1String& kind) {
   return QIcon(pm);
 }
 
-// The tracker's picture as an image to look at. A band-pass or an edge picture is centred on zero
-// and mostly tiny numbers, so it is stretched between the 1st and 99th percentile of its values.
-QImage image_of_gray(const librecam::track::GrayImage& gray) {
-  QImage out(gray.width, gray.height, QImage::Format_Grayscale8);
-  if (gray.pixels.empty() || out.isNull()) {
-    return out;
-  }
-  std::vector<float> sample;
-  for (std::size_t i = 0; i < gray.pixels.size(); i += 17) {
-    sample.push_back(gray.pixels[i]);
-  }
-  std::sort(sample.begin(), sample.end());
-  const float lo = sample[sample.size() / 100];
-  float hi = sample[sample.size() - 1 - sample.size() / 100];
-  if (!(hi > lo)) {
-    hi = lo + 1.0F;
-  }
-  const float scale = 255.0F / (hi - lo);
-  for (int y = 0; y < gray.height; ++y) {
-    uchar* row = out.scanLine(y);
-    const float* in = &gray.pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(gray.width)];
-    for (int x = 0; x < gray.width; ++x) {
-      row[x] = static_cast<uchar>(std::clamp((in[x] - lo) * scale, 0.0F, 255.0F));
-    }
-  }
-  return out;
-}
-
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
@@ -271,25 +243,24 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     const char* text;
     int kind;
   };
-  const ImageItem imageItems[] = {{"&Red channel only", 1},      {"&Green channel only", 2},
-                                  {"&Blue channel only", 3},     {"&Band-pass (detail without shading)", 4},
-                                  {"&Edges (gradient)", 5}};
+  const ImageItem imageItems[] = {{"&Luma (Rec.709)", 0},
+                                  {"&Red channel only", 1},
+                                  {"&Green channel only", 2},
+                                  {"&Blue channel only", 3},
+                                  {"&Band-pass (plate minus a blur of itself)", 4},
+                                  {"&Edges (gradient)", 5},
+                                  {"&Y (linear-light luminance)", 6},
+                                  {"&Desaturated", 7}};
   for (const ImageItem& item : imageItems) {
     QAction* a = imageMenu->addAction(tr(item.text));
     a->setCheckable(true);
     a->setChecked(item.kind == m_altImage);
     imageGroup->addAction(a);
-    m_imageActions[item.kind - 1] = a;
+    m_imageActions[item.kind] = a;
     connect(a, &QAction::triggered, this, [this, kind = item.kind] {
       m_altImage = kind;
       m_altActive = true;  // choosing one switches to it
-      if (m_altToggle != nullptr) {
-        const QSignalBlocker block(m_altToggle);
-        m_altToggle->setChecked(true);
-      }
-      if (m_workflow != nullptr) {
-        m_workflow->setTrackingImage(kind);
-      }
+      syncImageUi();
       applyTrackingImage();
     });
   }
@@ -299,9 +270,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_altToggle->setToolTip(tr("Flip between the normal picture and the one chosen under Tracking image."));
   connect(m_altToggle, &QAction::toggled, this, [this](bool on) {
     m_altActive = on;
-    if (m_workflow != nullptr) {
-      m_workflow->setTrackingImage(on ? m_altImage : 0);
-    }
+    syncImageUi();
     applyTrackingImage();
   });
 
@@ -697,6 +666,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       a->setCheckable(true);
       a->setChecked(item.tool == PlateTool::kSelect);
       group->addAction(a);
+      m_toolActions.push_back(a);
       connect(a, &QAction::triggered, this, [this, tool = item.tool, tip = QString(tr(item.tip))] {
         m_view->setTool(tool);
         m_statusLabel->setText(tip);
@@ -807,6 +777,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_playTimer->setInterval(1000 / 24);
     connect(m_playTimer, &QTimer::timeout, this, [this] { playTick(); });
   }
+  buildTrackingBar();
   // What is drawn over the plate and how the view behaves: paths, and following a track.
   {
     auto* overlays = addToolBar(tr("Overlays"));
@@ -949,6 +920,25 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setSelectedMode(modes[std::clamp(i, 0, 2)]);
   });
   connect(m_workflow, &WorkflowPanel::trackingImageChosen, this, [this](int kind) { changeTrackingImage(kind); });
+  connect(m_workflow, &WorkflowPanel::trackingImageSwitched, this, [this](bool on) {
+    if (m_altToggle->isChecked() != on) {
+      m_altToggle->setChecked(on);
+    }
+  });
+  // The picture is redone once the level controls have rested a moment, not on every step of a spin box.
+  m_imageTimer = new QTimer(this);
+  m_imageTimer->setSingleShot(true);
+  m_imageTimer->setInterval(250);
+  connect(m_imageTimer, &QTimer::timeout, this, [this] {
+    if (m_altActive) {
+      applyTrackingImage();
+    }
+  });
+  connect(m_workflow, &WorkflowPanel::imageLevelsChanged, this, [this] {
+    if (m_altActive) {
+      m_imageTimer->start();
+    }
+  });
   connect(m_solvePanel, &SolvePanel::view3dRequested, this, [this] {
     m_sceneDock->setFloating(true);  // its own window, which can go to a second display
     m_sceneDock->resize(960, 680);
@@ -1113,6 +1103,54 @@ QImage image_of(const std::shared_ptr<const DisplayFrame>& frame) {
 
 }  // namespace
 
+MainWindow::AltView MainWindow::altView() const {
+  AltView alt;
+  alt.on = m_altActive;
+  alt.gain = m_workflow->imageLevels().gain;
+  alt.offset = m_altImage == 4 ? 0.5 : m_altImage == 5 ? 0.0 : -1.0;
+  return alt;
+}
+
+std::shared_ptr<const DisplayFrame> MainWindow::renderFrame(int frame, const DisplaySettings& settings,
+                                                            const AltView& alt) const {
+  auto out = std::make_shared<DisplayFrame>();
+  if (!alt.on) {
+    const auto image = m_session.frame(frame);
+    if (!image.ok()) {
+      return nullptr;
+    }
+    out->width = image.value()->width;
+    out->height = image.value()->height;
+    return m_display.render(image.value()->rgba.data(), out->width, out->height, settings, out->rgba) ? out : nullptr;
+  }
+  const auto picture = m_session.tracking_view(frame);
+  if (!picture.ok() || picture.value().pixels.empty()) {
+    return nullptr;
+  }
+  const librecam::track::GrayImage& gray = picture.value();
+  out->width = gray.width;
+  out->height = gray.height;
+  const std::size_t count = gray.pixels.size();
+  if (alt.offset >= 0.0) {
+    // A band-pass or an edge picture is tiny numbers about zero: gained up, and shown as it is.
+    out->rgba.resize(4 * count);
+    for (std::size_t i = 0; i < count; ++i) {
+      const float v = std::clamp(static_cast<float>(alt.offset) + gray.pixels[i] * static_cast<float>(alt.gain), 0.0F, 1.0F);
+      const auto byte = static_cast<std::uint8_t>(v * 255.0F + 0.5F);
+      out->rgba[4 * i] = out->rgba[4 * i + 1] = out->rgba[4 * i + 2] = byte;
+      out->rgba[4 * i + 3] = 255;
+    }
+    return out;
+  }
+  // A grey picture of the plate's own values: through the same colour pipeline as the plate.
+  std::vector<float> grey(4 * count);
+  for (std::size_t i = 0; i < count; ++i) {
+    grey[4 * i] = grey[4 * i + 1] = grey[4 * i + 2] = gray.pixels[i];
+    grey[4 * i + 3] = 1.0F;
+  }
+  return m_display.render(grey.data(), out->width, out->height, settings, out->rgba) ? out : nullptr;
+}
+
 void MainWindow::startPrefetch() {
   if (!m_session.has_sequence()) {
     return;
@@ -1120,19 +1158,12 @@ void MainWindow::startPrefetch() {
   const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
   FramePrefetcher::Renderer renderer;
   if (!undistorted) {
+    // A snapshot of how frames look now: the reader never sees settings change under it (a change
+    // stops it and starts it again).
     const DisplaySettings settings = m_displaySettings;
-    renderer = [this, settings](int f) -> std::shared_ptr<const DisplayFrame> {
-      const auto image = m_session.frame(f);
-      if (!image.ok()) {
-        return nullptr;
-      }
-      auto out = std::make_shared<DisplayFrame>();
-      out->width = image.value()->width;
-      out->height = image.value()->height;
-      if (!m_display.render(image.value()->rgba.data(), out->width, out->height, settings, out->rgba)) {
-        return nullptr;
-      }
-      return out;
+    const AltView alt = altView();
+    renderer = [this, settings, alt](int f) -> std::shared_ptr<const DisplayFrame> {
+      return renderFrame(f, settings, alt);
     };
   }
   m_prefetch->configure(m_session.first_frame(), m_session.last_frame(), std::move(renderer),
@@ -1161,15 +1192,16 @@ void MainWindow::showFrame(int frame) {
   }
   const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
   QImage shown;
-  if (m_altActive && !m_busy && !undistorted) {
-    // What the tracker sees (a band-pass, a channel, edges), stretched so it can be judged by eye.
-    if (const auto picture = m_session.tracking_gray(frame); picture.ok()) {
-      shown = image_of_gray(picture.value());
-    }
-  }
   if (!undistorted && shown.isNull()) {
     if (const auto cached = m_store.get(frame)) {
       shown = image_of(cached);  // already decoded and colour managed
+    }
+  }
+  if (shown.isNull() && !undistorted && m_altActive) {
+    // What the tracker sees is not in the cache yet: make it now, and keep it for the next visit.
+    if (const auto made = renderFrame(frame, m_displaySettings, altView())) {
+      m_store.put(frame, m_store.generation(), made, frame);
+      shown = image_of(made);
     }
   }
   if (shown.isNull()) {
@@ -1202,10 +1234,11 @@ void MainWindow::showFrame(int frame) {
   m_scene->setCurrentFrame(frame);
   m_timeline->setCurrent(frame);
   updatePaths(frame);
+  updateQualityStrip();
   m_frameLabel->setText(tr("Frame %1 / %2").arg(frame).arg(m_session.last_frame()));
-  static const char* const kImageNames[5] = {"Red", "Green", "Blue", "Band-pass", "Edges"};
-  m_view->setBadges(m_altActive && m_altImage >= 1 && m_altImage <= 5
-                        ? tr("Tracking image: %1").arg(tr(kImageNames[m_altImage - 1]))
+  static const char* const kImageNames[8] = {"Luma", "Red", "Green", "Blue", "Band-pass", "Edges", "Y", "Desaturated"};
+  m_view->setBadges(m_altActive && m_altImage >= 0 && m_altImage <= 7
+                        ? tr("Tracking image: %1").arg(tr(kImageNames[m_altImage]))
                         : m_channelCombo->currentText(),
                     tr("%1 x %2").arg(m_session.project().camera.image_width).arg(m_session.project().camera.image_height));
 }
@@ -1404,10 +1437,24 @@ void MainWindow::playTick() {
   m_slider->setValue(next);
 }
 
+void MainWindow::syncRangeSpins() {
+  if (m_inSpin == nullptr || !m_session.has_sequence()) {
+    return;
+  }
+  // The range boxes show the range, without answering to being set.
+  const QSignalBlocker a(m_inSpin);
+  const QSignalBlocker b(m_outSpin);
+  m_inSpin->setRange(m_session.first_frame() - 1, m_session.last_frame());
+  m_outSpin->setRange(m_session.first_frame() - 1, m_session.last_frame());
+  m_inSpin->setValue(m_in >= 0 ? m_in : m_inSpin->minimum());
+  m_outSpin->setValue(m_out >= 0 ? m_out : m_outSpin->minimum());
+}
+
 void MainWindow::applyWorkRange() {
   if (!m_session.has_sequence()) {
     return;
   }
+  syncRangeSpins();
   if (m_in < 0 && m_out < 0) {
     m_session.set_track_range(std::nullopt);
     m_timeline->setWorkRange(std::nullopt);
@@ -1435,6 +1482,11 @@ void MainWindow::applyTrackingImage() {
   librecam::ProxySpec spec;
   QString name = tr("the normal picture (luma)");
   if (m_altActive) {
+    const WorkflowPanel::ImageLevels levels = m_workflow->imageLevels();
+    spec.black = levels.black;
+    spec.white = levels.white == levels.black ? levels.black + 1e-6 : levels.white;
+    spec.gamma = levels.gamma;
+    spec.contrast = levels.contrast;
     switch (m_altImage) {
       case 1:
         spec.mix = librecam::MixKind::kRed;
@@ -1450,25 +1502,47 @@ void MainWindow::applyTrackingImage() {
         break;
       case 4:
         spec.filter = librecam::FilterKind::kBandPass;
-        spec.low_sigma_px = 1.0 * scale;
-        spec.high_sigma_px = 4.0 * scale;
+        spec.low_sigma_px = levels.soften * scale;
+        spec.high_sigma_px = std::max(levels.blur, levels.soften + 0.25) * scale;
         name = tr("a band-pass");
         break;
-      default:
+      case 5:
         spec.filter = librecam::FilterKind::kEdge;
-        spec.low_sigma_px = 1.5 * scale;
+        spec.low_sigma_px = std::max(0.25, levels.blur * 0.375) * scale;
         name = tr("edges");
+        break;
+      case 6: {
+        // Luminance in linear light: the plate is brought to scene-linear first, then weighted.
+        const std::string input = m_inputCombo->currentText().toStdString();
+        const std::string linear = m_display.linear_input_space();
+        if (!input.empty() && !linear.empty() && input != linear) {
+          spec.input_space = input;
+          spec.working_space = linear;
+        }
+        name = tr("Y (linear-light luminance)");
+        break;
+      }
+      case 7:
+        spec.mix = librecam::MixKind::kHslLightness;
+        name = tr("the desaturated picture");
+        break;
+      default:
         break;
     }
   }
+  // The background reader must not be inside the old picture while the session switches to the new one.
+  m_prefetch->stop();
   const auto done = m_session.set_tracking_image(spec);
   if (!done.ok()) {
     m_statusLabel->setText(QString::fromStdString(done.error().message));
+    startPrefetch();
     return;
   }
-  m_statusLabel->setText(tr("tracking on %1, and the plate shows what the tracker sees (F flips back): Shift+T "
-                            "follows the selected points with it, T auto-tracks")
-                             .arg(name));
+  m_statusLabel->setText(m_altActive ? tr("tracking on %1, and the plate shows what the tracker sees (F flips back): "
+                                          "Shift+T follows the selected points with it, T auto-tracks")
+                                           .arg(name)
+                                     : tr("tracking on the normal picture"));
+  startPrefetch();
   showFrame(m_slider->value());  // the plate shows the tracking image while it is switched on
   if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
     m_previewTimer->start();  // the preview shows what the tracker would pick on this picture
@@ -1685,6 +1759,10 @@ void MainWindow::trackSelected(librecam::track::TrackDirection direction) {
                                                                 : QString::fromStdString(tracked.error().message)};
       }
       frames += tracked.value();
+      if (m_cancel) {
+        // Stop keeps the frames followed so far: the track was being watched and was good up to here.
+        return {true, tr("stopped: %1 frames followed and kept (Grab with G and track on from a good frame)").arg(frames)};
+      }
     }
     return {true, tr("%1 point(s) followed through %2 frames").arg(ids.size()).arg(frames)};
   });
@@ -1911,6 +1989,46 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
     }
   }
   QMenu menu(this);
+  const auto commonSections = [this, &menu] {
+    menu.addSeparator();
+    QMenu* tools = menu.addMenu(tr("Tool"));
+    for (QAction* a : m_toolActions) {
+      tools->addAction(a);
+    }
+    tools->addAction(m_isolateAction);
+    QMenu* tracking = menu.addMenu(tr("Track"));
+    tracking->addAction(m_trackAction);
+    tracking->addAction(m_runAction);
+    tracking->addAction(m_solveAction);
+    tracking->addAction(m_extendAction);
+    tracking->addAction(m_movingAction);
+    tracking->addAction(m_cancelAction);
+    QMenu* range = menu.addMenu(tr("Work range"));
+    range->addAction(tr("Set in here  ["), [this] {
+      m_in = m_slider->value();
+      applyWorkRange();
+    });
+    range->addAction(tr("Set out here  ]"), [this] {
+      m_out = m_slider->value();
+      applyWorkRange();
+    });
+    range->addAction(tr("Clear the range"), [this] {
+      m_in = m_out = -1;
+      applyWorkRange();
+    });
+    QMenu* picture = menu.addMenu(tr("Tracking image"));
+    picture->addAction(m_altToggle);
+    picture->addSeparator();
+    for (QAction* a : m_imageActions) {
+      picture->addAction(a);
+    }
+    QMenu* show = menu.addMenu(tr("Show"));
+    show->addAction(m_pathsAction);
+    show->addAction(m_pathsAllAction);
+    show->addAction(m_watchAction);
+    show->addAction(m_followAction);
+    menu.addAction(m_undoAction);
+  };
   if (selection().empty()) {
     if (image.has_value()) {
       menu.addAction(tr("Add a point here"), [this, at = *image] { addTrackerAt(at.x(), at.y()); });
@@ -1922,6 +2040,7 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
       }
       m_tracks->setSelection(ids, ids.empty() ? -1 : ids.front());
     });
+    commonSections();
   } else {
     const std::size_t n = selection().size();
     menu.addSection(n == 1 ? tr("Point %1").arg(m_tracks->selectedId()) : tr("%1 points").arg(n));
@@ -1960,6 +2079,7 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
     menu.addAction(m_isolateAction);
     menu.addAction(m_deleteAction);
     menu.addAction(m_deselectAction);
+    commonSections();
   }
   menu.exec(global);
 }
@@ -1977,6 +2097,7 @@ void MainWindow::onSelectionChanged(const QList<int>& ids) {
   m_timeline->setActiveGroups(std::move(active));
   updatePointActions();
   updatePaths(m_slider->value());
+  updateQualityStrip();
   // The right-hand panel follows the selection: picking a point shows its inspector.
   if (!ids.isEmpty() && (m_workspace == 0 || m_workspace == 2) && m_tracksDock != nullptr) {
     m_tracksDock->raise();
@@ -2237,14 +2358,28 @@ void MainWindow::chooseMatte() {
   refreshPanels();
 }
 
-void MainWindow::changeTrackingImage(int kind) {
-  if (kind <= 0) {
-    if (m_altToggle->isChecked()) {
-      m_altToggle->setChecked(false);
-    }
-    return;
+void MainWindow::syncImageUi() {
+  if (m_altToggle != nullptr) {
+    const QSignalBlocker block(m_altToggle);
+    m_altToggle->setChecked(m_altActive);
   }
-  m_imageActions[kind - 1]->trigger();
+  if (m_workflow != nullptr) {
+    m_workflow->setTrackingImage(m_altImage);
+    m_workflow->setImageOn(m_altActive);
+  }
+  if (m_barImage != nullptr) {
+    const QSignalBlocker block(m_barImage);
+    m_barImage->setCurrentIndex(m_altImage);
+  }
+  if (m_imageActions[m_altImage] != nullptr) {
+    const QSignalBlocker block(m_imageActions[m_altImage]);
+    m_imageActions[m_altImage]->setChecked(true);
+  }
+}
+
+void MainWindow::changeTrackingImage(int kind) {
+  // Choosing a picture switches the tracker over to it; "Track on this image" (F) switches back.
+  m_imageActions[std::clamp(kind, 0, 7)]->trigger();
 }
 
 namespace {
@@ -2510,35 +2645,219 @@ void MainWindow::liveTick() {
   if (marks.empty()) {
     return;
   }
-  // The frame most trackers are at (a manual run has one; an auto run, many, spread out).
-  std::map<int, int> at;
+  // The frame the run is at: the newest for a single tracker, the middle of where they all are for many
+  // (an auto run has trackers spread over frames, and the middle is what advances steadily).
+  std::vector<int> latest;
+  latest.reserve(marks.size());
   for (const auto& mark : marks) {
-    ++at[mark.frame];
+    latest.push_back(mark.frame);
   }
-  const int frame = std::max_element(at.begin(), at.end(), [](const auto& a, const auto& b) {
-                      return a.second < b.second;
-                    })->first;
-  const auto cached = m_store.get(frame);
-  if (!cached) {
-    if (m_prefetch) {
-      m_prefetch->setCurrent(frame);  // fetch it; the next tick shows it
-    }
-    return;
-  }
-  m_view->setImage(image_of(cached));
-  m_view->setFrameLabel(frame);
-  m_view->setMarkers({});  // the saved markers belong to the frame the run started on
-  std::vector<QPointF> points;
-  for (const auto& mark : marks) {
-    if (mark.frame == frame) {
-      points.emplace_back(mark.position.x(), mark.position.y());
-    }
-  }
-  m_view->setLiveMarks(std::move(points));
-  const QSignalBlocker block(m_slider);  // the slider follows, without showing a frame itself
+  const std::size_t middle = latest.size() == 1 ? 0 : latest.size() / 2;
+  std::nth_element(latest.begin(), latest.begin() + static_cast<std::ptrdiff_t>(middle), latest.end());
+  const int frame = latest[middle];
+  m_slider->blockSignals(true);
   m_slider->setValue(frame);
+  m_slider->blockSignals(false);
   m_timeline->setCurrent(frame);
   m_frameLabel->setText(tr("Frame %1 / %2  (tracking)").arg(frame).arg(m_session.last_frame()));
+  if (const auto cached = m_store.get(frame)) {
+    m_view->setImage(image_of(cached));
+    m_view->setFrameLabel(frame);
+    m_view->setMarkers({});  // the saved markers belong to the frame the run started on
+  } else if (m_prefetch) {
+    m_prefetch->setCurrent(frame);  // fetch it; a later tick shows it
+  }
+  // Each position as it was found, coloured by how good the match was: green, through yellow, to red
+  // as it nears the point where the tracker gives up.
+  constexpr double kStopScore = 0.75;
+  std::vector<PlateView::LiveDot> dots;
+  for (const auto& mark : marks) {
+    if (std::abs(mark.frame - frame) <= 1) {
+      const double severity = std::clamp((1.0 - mark.score) / (1.0 - kStopScore), 0.0, 1.0);
+      dots.push_back({QPointF(mark.position.x(), mark.position.y()), 1.0 - severity});
+    }
+  }
+  m_view->setLiveMarks(std::move(dots));
+  // And where each has been so far, the last stretch of its path up to this frame.
+  if (m_pathsAction->isChecked()) {
+    const int span = m_pathFrames != nullptr && m_pathFrames->value() > 0 ? std::max(5, m_pathFrames->value()) : 40;
+    std::vector<PlateView::MotionPath> paths;
+    for (const auto& trail : m_session.live_trails()) {
+      if (paths.size() >= 300 || trail.points.empty() || trail.points.back().first < frame - 1 ||
+          trail.points.front().first > frame) {
+        continue;
+      }
+      PlateView::MotionPath path;
+      path.id = trail.id;
+      for (const auto& [f, p] : trail.points) {
+        if (f <= frame && f >= frame - span) {
+          path.points.emplace_back(f, QPointF(p.x(), p.y()));
+        }
+      }
+      paths.push_back(std::move(path));
+    }
+    m_view->setPaths(std::move(paths));
+  }
+  updateQualityStrip();
+}
+
+void MainWindow::updateQualityStrip() {
+  if (m_quality == nullptr) {
+    return;
+  }
+  constexpr double kStopScore = 0.75;  // the tracker's own limit (DriverOptions::min_correlation)
+  std::vector<double> scores;
+  QString label;
+  const int id = m_tracks->selectedId();
+  if (m_busy) {
+    // From the run: the selected tracker's, else the one doing worst.
+    const auto trails = m_session.live_trails();
+    const librecam::Session::LiveTrail* pick = nullptr;
+    for (const auto& trail : trails) {
+      if (trail.scores.empty()) {
+        continue;
+      }
+      if (trail.id == id) {
+        pick = &trail;
+        break;
+      }
+      if (id < 0 && (pick == nullptr || trail.scores.back() < pick->scores.back())) {
+        pick = &trail;
+      }
+    }
+    if (pick != nullptr) {
+      scores = pick->scores;
+      label = pick->id == id ? tr("point %1").arg(id) : tr("worst");
+    }
+  } else if (id >= 0 && m_session.has_sequence()) {
+    // At rest: the selected tracker's quality up to the frame being looked at, as the last run found it.
+    if (const librecam::Tracker* t = m_session.tracker(id)) {
+      const int frame = m_slider->value();
+      for (const auto& [f, q] : t->quality) {
+        if (f <= frame) {
+          scores.push_back(q);
+        }
+      }
+      label = tr("point %1").arg(id);
+    }
+  }
+  m_quality->setScores(scores, kStopScore, label);
+}
+
+void MainWindow::buildTrackingBar() {
+  // Everything for tracking by hand, in one place under the display line, with its keys shown.
+  const auto shortText = [](QAction* a, const QString& text) {
+    if (a != nullptr) {
+      a->setIconText(text);
+    }
+  };
+  const auto tool = [this](std::size_t i) { return i < m_toolActions.size() ? m_toolActions[i] : nullptr; };
+  shortText(tool(0), tr("Select  V"));
+  shortText(tool(1), tr("Add  A"));
+  shortText(tool(2), tr("Marquee  M"));
+  shortText(tool(3), tr("Lasso  L"));
+  shortText(tool(4), tr("Region ▭  ⇧M"));
+  shortText(tool(5), tr("Region ◯  ⇧L"));
+  shortText(m_isolateAction, tr("Isolate  I"));
+  shortText(m_trackBackAction, tr("◀ Track back  Alt+←"));
+  shortText(m_trackFwdAction, tr("Track fwd ▶  Alt+→"));
+  shortText(m_retrackAction, tr("◀ Both ▶  ⇧T"));
+  shortText(m_cancelAction, tr("■ Stop  Esc"));
+  shortText(m_trackAction, tr("Auto-track  T"));
+  shortText(m_solveAction, tr("Solve  S"));
+  shortText(m_grabAction, tr("Grab  G"));
+  shortText(m_clearFwdAction, tr("Clear after  Ctrl+Del"));
+  shortText(m_clearBackAction, tr("Clear before  Ctrl+⌫"));
+  shortText(m_deleteKeyAction, tr("Del key  ⌫"));
+  shortText(m_endAction, tr("End  E"));
+  shortText(m_startAction, tr("Start  ⇧E"));
+  shortText(m_activeAction, tr("On/off in solve  X"));
+  shortText(m_altToggle, tr("Track on alt image  F"));
+
+  addToolBarBreak();
+  auto* tools = addToolBar(tr("Tracking"));
+  tools->setObjectName(QStringLiteral("trackingbar"));
+  tools->setMovable(false);
+  tools->setFloatable(false);
+  tools->setToolButtonStyle(Qt::ToolButtonTextOnly);
+  m_trackingBar = tools;
+  tools->addWidget(new QLabel(tr(" Tools "), tools));
+  for (QAction* a : m_toolActions) {
+    tools->addAction(a);
+  }
+  tools->addAction(m_isolateAction);
+  tools->addSeparator();
+  tools->addWidget(new QLabel(tr(" Track "), tools));
+  for (QAction* a : {m_trackBackAction, m_trackFwdAction, m_retrackAction, m_cancelAction}) {
+    tools->addAction(a);
+  }
+  tools->addSeparator();
+  for (QAction* a : {m_grabAction, m_deleteKeyAction, m_endAction, m_startAction, m_clearBackAction, m_clearFwdAction,
+                     m_activeAction}) {
+    tools->addAction(a);
+  }
+  tools->addSeparator();
+  for (QAction* a : {m_trackAction, m_solveAction}) {
+    tools->addAction(a);
+  }
+
+  addToolBarBreak();
+  auto* second = addToolBar(tr("Tracking range, picture and quality"));
+  second->setObjectName(QStringLiteral("trackingbar2"));
+  second->setMovable(false);
+  second->setFloatable(false);
+  second->setToolButtonStyle(Qt::ToolButtonTextOnly);
+  second->addWidget(new QLabel(tr(" Range "), second));
+  const auto rangeSpin = [second](QSpinBox*& box, const QString& special, const QString& tip) {
+    box = new QSpinBox(second);
+    box->setRange(0, 0);
+    box->setSpecialValueText(special);
+    box->setToolTip(tip);
+    box->setKeyboardTracking(false);
+    second->addWidget(box);
+  };
+  rangeSpin(m_inSpin, tr("in: start"), tr("First frame tracking works on. Type a frame, or set it from the playhead ( [ )."));
+  rangeSpin(m_outSpin, tr("out: end"), tr("Last frame tracking works on. Type a frame, or set it from the playhead ( ] )."));
+  const auto rangeAction = [this, second](const QString& text, const QString& tip, std::function<void()> work) {
+    QAction* a = second->addAction(text);
+    a->setToolTip(tip);
+    connect(a, &QAction::triggered, this, [work = std::move(work)] { work(); });
+  };
+  rangeAction(tr("Set in  ["), tr("The work range starts at the playhead."), [this] {
+    m_in = m_slider->value();
+    applyWorkRange();
+  });
+  rangeAction(tr("Set out  ]"), tr("The work range ends at the playhead."), [this] {
+    m_out = m_slider->value();
+    applyWorkRange();
+  });
+  rangeAction(tr("Clear range"), tr("Track the whole sequence again."), [this] {
+    m_in = m_out = -1;
+    applyWorkRange();
+  });
+  connect(m_inSpin, &QSpinBox::valueChanged, this, [this](int v) {
+    m_in = v == m_inSpin->minimum() ? -1 : v;
+    applyWorkRange();
+  });
+  connect(m_outSpin, &QSpinBox::valueChanged, this, [this](int v) {
+    m_out = v == m_outSpin->minimum() ? -1 : v;
+    applyWorkRange();
+  });
+  second->addSeparator();
+  second->addWidget(new QLabel(tr(" Picture "), second));
+  second->addAction(m_altToggle);
+  m_barImage = new QComboBox(second);
+  m_barImage->addItems({tr("Luma"), tr("Red"), tr("Green"), tr("Blue"), tr("Band-pass"), tr("Edges"), tr("Y (linear)"),
+                        tr("Desaturated")});
+  m_barImage->setCurrentIndex(m_altImage);
+  m_barImage->setToolTip(tr("What the tracker sees when \"Track on alt image\" (F) is on. Levels, gamma and the "
+                            "band-pass blur are under Advanced, in the left column."));
+  second->addWidget(m_barImage);
+  connect(m_barImage, &QComboBox::activated, this, [this](int kind) { changeTrackingImage(kind); });
+  second->addSeparator();
+  m_quality = new QualityStrip(second);
+  second->addWidget(m_quality);
+  addToolBarBreak();
 }
 
 void MainWindow::setBusy(bool busy) {
@@ -2548,7 +2867,7 @@ void MainWindow::setBusy(bool busy) {
     m_liveTimer->start();
   } else {
     m_liveTimer->stop();
-    m_view->setLiveMarks({});
+    m_view->setLiveMarks({});  // the run's trails stay in the session: the quality strip still shows the last run
   }
   if (busy && m_modalJob) {
     if (m_modalDialog == nullptr) {
@@ -2826,6 +3145,7 @@ void MainWindow::rangeChanged() {
   }
   m_in = m_out = -1;  // the work range belonged to the old frames
   m_timeline->setWorkRange(std::nullopt);
+  syncRangeSpins();
   m_slider->setRange(lo, hi);
   m_timeline->setRange(lo, hi);
   const int frame = std::clamp(m_slider->value(), lo, hi);

@@ -118,6 +118,8 @@ add_executable(librecam_gui
   main_window.cpp
   main_window.hpp
   plate_view.cpp
+  quality_strip.cpp
+  quality_strip.hpp
   plate_view.hpp
   scene_view.cpp
   scene_view.hpp

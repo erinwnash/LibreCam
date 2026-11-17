@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -15,6 +17,8 @@ enum class TemplateUpdate {
   kPeriodic,      ///< Replaced every `update_period` frames: tolerant, drifts a little each time.
   kDriftBounded,  ///< Replaced only while the first frame's pattern confirms the position.
 };
+
+struct SequenceFrame;
 
 struct SequenceOptions {
   ZnccOptions matcher;
@@ -44,6 +48,11 @@ struct SequenceOptions {
   /// Match each result back into the previous frame and report the distance to where it came
   /// from.
   bool forward_backward = true;
+  /// Called with each frame the moment it has been matched (found or not), so a person can watch
+  /// the track grow. Called on the tracking thread.
+  std::function<void(const SequenceFrame&)> on_frame;
+  /// Polled once per frame; true ends the sequence at the frames reached so far.
+  const std::atomic<bool>* cancel = nullptr;
 };
 
 struct SequenceFrame {

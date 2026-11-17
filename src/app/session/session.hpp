@@ -267,8 +267,17 @@ class Session {
     int id = 0;
     int frame = 0;
     Vec2 position = Vec2::Zero();
+    double score = 1.0;             ///< Match score of that frame (1 perfect); lower is a worse match.
+    double forward_backward = -1.0; ///< Pixels the way back disagrees; -1 when not measured.
+  };
+  /// The positions a run has found so far for one tracker, oldest first (the last ones only).
+  struct LiveTrail {
+    int id = 0;
+    std::vector<std::pair<int, Vec2>> points;  ///< frame, position
+    std::vector<double> scores;                ///< match score of each point
   };
   [[nodiscard]] std::vector<LiveMark> live_marks() const;
+  [[nodiscard]] std::vector<LiveTrail> live_trails() const;
   void clear_live_marks();
 
   void set_tracking_options(const TrackingOptions& options) {
@@ -378,6 +387,9 @@ class Session {
   [[nodiscard]] Status set_tracker_start(int id, int frame, bool on);
   /// What the tracker sees on `frame` (the tracking image), for showing it. Reads the frame if needed.
   [[nodiscard]] Result<track::GrayImage> tracking_gray(int frame);
+  /// What the tracker sees of one frame, made without touching the tracking cache, so it may be
+  /// called from the display's background reader while nothing changes the tracking image.
+  [[nodiscard]] Result<track::GrayImage> tracking_view(int frame) const;
   /// Where a track sits on each frame from `first` to `last` that has a position, in plate pixels
   /// (undistorted when asked and a lens exists). For drawing motion paths.
   [[nodiscard]] std::vector<std::pair<int, Vec2>> track_path(int id, int first, int last,
@@ -472,6 +484,7 @@ class Session {
   void watch(track::DriverOptions& driver);  ///< Make a run report its positions as live marks.
   mutable std::mutex live_mutex_;
   std::map<int, LiveMark> live_;
+  std::map<int, LiveTrail> live_trails_;
   std::vector<track::GrayImage> matte_;  ///< Occluding matte per frame number, reduced; empty: none.
   std::set<int> moving_judged_;          ///< Tracks already judged for moving by themselves.
   std::vector<Undo> undo_;

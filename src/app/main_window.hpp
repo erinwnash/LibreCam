@@ -25,6 +25,7 @@
 #include "frame_prefetcher.hpp"
 #include "group_timeline.hpp"
 #include "plate_view.hpp"
+#include "quality_strip.hpp"
 #include "solve_panel.hpp"
 #include "workflow_panel.hpp"
 #include "playback/frame_store.hpp"
@@ -47,6 +48,7 @@ class QTimer;
 class QPlainTextEdit;
 class QPushButton;
 class QProgressDialog;
+class QToolBar;
 class QThread;
 
 // Main window of the LibreCam desktop application (Qt6 Widgets).
@@ -155,9 +157,13 @@ class MainWindow : public QMainWindow {
   void playTick();
   /// Sets or clears the work range (in and out frames) that tracking is limited to.
   void applyWorkRange();
+  /// The in and out boxes of the tracking bar follow the work range.
+  void syncRangeSpins();
   /// What the tracker looks at: the normal picture, or the alternative picked in Tracker > Tracking
   /// image (a channel, a band-pass, edges), flipped on and off with F.
   void applyTrackingImage();
+  /// The menu, the panel, the bar and F all show the same choice.
+  void syncImageUi();
   /// A marquee or lasso was drawn: select the markers inside it, or limit auto-track to it.
   void onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outline, bool additive);
   /// Removes every selected tracker (a marquee or lasso selection), or the picked one.
@@ -180,6 +186,20 @@ class MainWindow : public QMainWindow {
   void startJob(Work work, bool modal = false);
   void setBusy(bool busy);
   void liveTick();  ///< While a run works: show where its trackers are, on the video.
+  /// The tracking bar under the display line: tools, tracking, range, tracking image and quality.
+  void buildTrackingBar();
+  /// The quality strip shows the selected tracker's last run (or the run in progress).
+  void updateQualityStrip();
+  /// A picture of a frame as shown: the plate through the colour pipeline, or what the tracker sees
+  /// while "track on this image" is on. Safe from the background reader.
+  struct AltView {
+    bool on = false;
+    double gain = 4.0;
+    double offset = -1.0;  ///< 0 or more: shown as offset + value * gain (band-pass 0.5, edges 0); -1: through the colour pipeline.
+  };
+  [[nodiscard]] std::shared_ptr<const DisplayFrame> renderFrame(int frame, const DisplaySettings& settings,
+                                                                const AltView& alt) const;
+  [[nodiscard]] AltView altView() const;
   void openSequenceDialog();
   /// Frame range (and, when `loading`, colour space) chooser; false when cancelled.
   bool rangeDialog(const QString& spec, bool loading, std::pair<int, int>& range, QString& inputSpace,
@@ -296,6 +316,7 @@ class MainWindow : public QMainWindow {
   QAction* m_altToggle = nullptr;
   std::set<int> m_selectedSet;  // a marquee or lasso selection (the picked track is separate)
   QAction* m_isolateAction = nullptr;
+  std::vector<QAction*> m_toolActions;  ///< The plate tools (select, add, marquee, lasso, regions), one group.
   QAction* m_modeActions[3] = {nullptr, nullptr, nullptr};  // pattern, blob, corner
   QAction* m_grabAction = nullptr;
   QAction* m_undistortAction = nullptr;
@@ -324,7 +345,7 @@ class MainWindow : public QMainWindow {
   librecam::PointFilter m_pointFilter = librecam::PointFilter::kAll;
   QAction* m_deleteKeyAction = nullptr;
   QAction* m_frameActions[4] = {nullptr, nullptr, nullptr, nullptr};  // frames in the solve
-  QAction* m_imageActions[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};  // Tracker > Tracking image
+  QAction* m_imageActions[8] = {};  // Tracker > Tracking image, by kind: luma, red, green, blue, band-pass, edges, Y, desaturated
   WorkflowPanel* m_workflow = nullptr;
   SolvePanel* m_solvePanel = nullptr;
   ExportPanel* m_exportPanel = nullptr;
@@ -354,6 +375,12 @@ class MainWindow : public QMainWindow {
   QMenu* m_layoutMenu = nullptr;
   QByteArray m_defaultLayout;
   int m_workspace = 0;
+  QToolBar* m_trackingBar = nullptr;
+  QualityStrip* m_quality = nullptr;
+  QSpinBox* m_inSpin = nullptr;
+  QSpinBox* m_outSpin = nullptr;
+  QComboBox* m_barImage = nullptr;
+  QTimer* m_imageTimer = nullptr;  ///< Waits for the level controls to rest before the picture is redone.
   QAction* m_deleteAction = nullptr;
   QAction* m_deselectAction = nullptr;
   QAction* m_followAction = nullptr;

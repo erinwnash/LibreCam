@@ -235,7 +235,7 @@ void PlateView::setPreviewPoints(std::vector<QPointF> points) {
   update();
 }
 
-void PlateView::setLiveMarks(std::vector<QPointF> points) {
+void PlateView::setLiveMarks(std::vector<LiveDot> points) {
   m_live = std::move(points);
   update();
 }
@@ -771,14 +771,18 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawLine(QPointF(c.x(), c.y() - 2.5), QPointF(c.x(), c.y() + 2.5));
   }
   // A tracking run in progress: each position as it is found, bright, so the run can be watched.
-  for (const QPointF& p : m_live) {
+  for (const LiveDot& dot : m_live) {
+    const QPointF& p = dot.position;
     const QPointF c(target.left() + (p.x() + 0.5) * scale, target.top() + (p.y() + 0.5) * scale);
     if (!rect().adjusted(-8, -8, 8, 8).contains(c.toPoint())) {
       continue;
     }
     painter.setPen(QPen(QColor(0, 0, 0, 200), 3.5));
     painter.drawEllipse(c, 6.0, 6.0);
-    painter.setPen(QPen(QColor(60, 235, 255), 1.8));
+    // Green for a match as good as can be, through yellow to red as it nears the point it is lost.
+    const QColor ring = dot.quality < 0.0 ? QColor(60, 235, 255)
+                                          : QColor::fromHsvF(std::clamp(dot.quality, 0.0, 1.0) / 3.0, 0.85, 1.0);
+    painter.setPen(QPen(ring, 1.8));
     painter.drawEllipse(c, 6.0, 6.0);
     painter.drawLine(QPointF(c.x() - 9.0, c.y()), QPointF(c.x() - 3.0, c.y()));
     painter.drawLine(QPointF(c.x() + 3.0, c.y()), QPointF(c.x() + 9.0, c.y()));

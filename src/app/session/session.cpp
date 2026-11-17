@@ -138,6 +138,7 @@ Result<int> Session::extend_trackers(const Progress& progress, const std::atomic
     }
     track::DriverOptions driver;
     driver.reacquire = tracking_options_.reacquire;
+    driver.cancel = cancel;
     watch(driver);
     auto extended = track::extend_tracker(work[i], gray_, driver);
     if (!extended.ok()) {
@@ -169,15 +170,36 @@ std::vector<Session::LiveMark> Session::live_marks() const {
   return marks;
 }
 
+std::vector<Session::LiveTrail> Session::live_trails() const {
+  const std::lock_guard<std::mutex> lock(live_mutex_);
+  std::vector<LiveTrail> trails;
+  trails.reserve(live_trails_.size());
+  for (const auto& [id, trail] : live_trails_) {
+    trails.push_back(trail);
+  }
+  return trails;
+}
+
 void Session::clear_live_marks() {
   const std::lock_guard<std::mutex> lock(live_mutex_);
   live_.clear();
+  live_trails_.clear();
 }
 
 void Session::watch(track::DriverOptions& driver) {
-  driver.on_frame = [this](int id, int frame, const Vec2& position) {
+  // One call per matched frame, from whichever thread is tracking: where it is, and how good the match.
+  driver.on_sample = [this](int id, int frame, const Vec2& position, double score, double forward_backward) {
     const std::lock_guard<std::mutex> lock(live_mutex_);
-    live_[id] = LiveMark{id, frame, position};
+    live_[id] = LiveMark{id, frame, position, score, forward_backward};
+    LiveTrail& trail = live_trails_[id];
+    trail.id = id;
+    trail.points.emplace_back(frame, position);
+    trail.scores.push_back(score);
+    constexpr std::size_t kKeep = 600;  // a long run keeps its recent part, not all of it
+    if (trail.points.size() > kKeep) {
+      trail.points.erase(trail.points.begin(), trail.points.begin() + 100);
+      trail.scores.erase(trail.scores.begin(), trail.scores.begin() + 100);
+    }
   };
 }
 
@@ -450,6 +472,7 @@ Result<TrackSummary> Session::track_in_region(const track::AutotrackSettings& se
     tracker.set_key(at, seeds[i]);  // a key, so the run goes both ways from this frame
     track::DriverOptions driver;
     driver.reacquire = tracking_options_.reacquire;
+    driver.cancel = cancel;
     watch(driver);
     const auto run = track::run_tracker(tracker, frames, driver);
     if (!run.ok()) {
@@ -525,6 +548,7 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   // itself.
   options.tracking.reacquire = tracking_options_.reacquire;
   watch(options.tracking);
+  options.tracking.cancel = cancel;
   options.backward_pass = tracking_options_.backward_pass;
   options.vet_px = tracking_options_.vet
                        ? 1.5 * std::max(1.0, project_.camera.image_width / 1920.0)
@@ -1174,11 +1198,21 @@ Result<int> Session::retrack(int id, const Progress& progress, const std::atomic
   track::DriverOptions driver;
   driver.direction = direction;
   driver.reacquire = tracking_options_.reacquire;
+  driver.cancel = cancel;
   watch(driver);
   auto run = track::run_tracker(
       work, std::span<const track::GrayImage>(gray_).first(static_cast<std::size_t>(last) + 1), driver);
   if (!run.ok()) {
     return run.error();
+  }
+  {
+    // What the run saw of each frame is kept with the tracker, so its quality can be looked at later.
+    const std::lock_guard<std::mutex> lock(live_mutex_);
+    if (const auto trail = live_trails_.find(id); trail != live_trails_.end()) {
+      for (std::size_t i = 0; i < trail->second.points.size(); ++i) {
+        work.quality[trail->second.points[i].first] = std::clamp(trail->second.scores[i], 0.0, 1.0);
+      }
+    }
   }
   Undo u;
   u.id = id;
@@ -1255,6 +1289,25 @@ Status Session::set_tracker_start(int id, int frame, bool on) {
   refresh_track(*t);
   edited_ = true;
   return ok_status();
+}
+
+Result<track::GrayImage> Session::tracking_view(int frame) const {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (!source_->has_frame(frame)) {
+    return Error{"frame " + std::to_string(frame) + " is not in the sequence"};
+  }
+  auto image = source_->frame(frame);
+  if (!image.ok()) {
+    return image.error();
+  }
+  if (!proxy_maker_.has_value()) {
+    return to_gray(*image.value());
+  }
+  track::GrayImage seen(image.value()->width, image.value()->height);
+  seen.pixels = proxy_maker_->make(*image.value()).pixels;
+  return seen;
 }
 
 Result<track::GrayImage> Session::tracking_gray(int frame) {

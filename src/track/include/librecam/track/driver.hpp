@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 
 #include <span>
@@ -40,6 +41,14 @@ struct DriverOptions {
   /// Called with each position the moment it is found: tracker id, frame, position. It may be
   /// called from several threads at once, so it must be thread safe. Only for watching progress.
   std::function<void(int tracker, int frame, const Vec2& position)> on_frame;
+  /// Called with the quality of each frame as it is matched: tracker id, frame, position, the
+  /// match score (1 is perfect; below `min_correlation` the pass stops) and the forward-backward
+  /// error in pixels (-1 when not measured). Same threading as `on_frame`. Fires for a frame the
+  /// pass then rejects too, so a failing track can be seen going bad.
+  std::function<void(int tracker, int frame, const Vec2& position, double score, double forward_backward_px)>
+      on_sample;
+  /// Polled once per frame; true stops every pass where it is, keeping the frames reached.
+  const std::atomic<bool>* cancel = nullptr;
 };
 
 /// One stop of one pass. A pass that is picked up again after a stop reports each stop.

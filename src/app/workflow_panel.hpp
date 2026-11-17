@@ -8,6 +8,7 @@ class QAction;
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QGridLayout;
 class QPushButton;
 class QSlider;
@@ -24,7 +25,22 @@ class WorkflowPanel : public QWidget {
  public:
   enum Step { kImport, kTrack, kSolve, kReview, kExport, kStepCount };
 
+  /// How the tracker's picture is adjusted before it is followed (and shown): levels, and for the
+  /// band-pass and edge pictures the two blurs and the gain of the display.
+  struct ImageLevels {
+    double black = 0.0;
+    double white = 1.0;
+    double gamma = 1.0;
+    double contrast = 1.0;
+    double soften = 0.0;  ///< Band-pass: softening of the plate before the difference (0 none).
+    double blur = 4.0;    ///< Band-pass: the blurred copy that is taken off. Edges: the softening.
+    double gain = 4.0;    ///< Brightens a band-pass or edge picture on screen only; tracking is unaffected.
+  };
+
   explicit WorkflowPanel(QWidget* parent = nullptr);
+  [[nodiscard]] ImageLevels imageLevels() const;
+  /// The "track on this image" switch follows F.
+  void setImageOn(bool on);
 
   /// What a step shows: a tick when done, and a line of detail under its name.
   void setStep(Step step, bool done, const QString& detail);
@@ -34,7 +50,7 @@ class WorkflowPanel : public QWidget {
   /// pictures select, add, marquee, lasso, marquee_region, lasso_region, isolate or clear.
   void addTool(QAction* action, const QString& glyph);
   void setAutotrack(int target, double sensitivity);
-  /// 0 the normal picture, then red, green, blue, band-pass, edges.
+  /// 0 the normal picture (luma), then red, green, blue, band-pass, edges, Y (linear light), desaturated.
   void setTrackingImage(int kind);
   /// The type of the selected tracker (0 pattern, 1 blob, 2 corner); -1 when none is selected.
   void setTrackerType(int mode);
@@ -50,6 +66,10 @@ class WorkflowPanel : public QWidget {
   void advancedRequested();
   void trackerTypeChosen(int mode);
   void trackingImageChosen(int kind);
+  /// The "track on this image" box was ticked or cleared.
+  void trackingImageSwitched(bool on);
+  /// A level, blur or gain was changed.
+  void imageLevelsChanged();
   void trackingOptionsChanged(bool reacquire, bool backAndVet);
   /// The matte button was pressed: choose a matte sequence, or clear the one in use.
   void matteRequested();
@@ -63,6 +83,14 @@ class WorkflowPanel : public QWidget {
   QSlider* m_sensitivity = nullptr;
   QComboBox* m_type = nullptr;
   QComboBox* m_image = nullptr;
+  QCheckBox* m_imageOn = nullptr;
+  QDoubleSpinBox* m_black = nullptr;
+  QDoubleSpinBox* m_white = nullptr;
+  QDoubleSpinBox* m_gamma = nullptr;
+  QDoubleSpinBox* m_contrast = nullptr;
+  QDoubleSpinBox* m_soften = nullptr;
+  QDoubleSpinBox* m_blur = nullptr;
+  QDoubleSpinBox* m_gain = nullptr;
   QCheckBox* m_reacquire = nullptr;
   QCheckBox* m_backVet = nullptr;
   QPushButton* m_matte = nullptr;

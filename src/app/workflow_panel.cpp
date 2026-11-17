@@ -4,6 +4,7 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QIcon>
@@ -130,13 +131,13 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   m_type->addItems({tr("Pattern"), tr("Blob / marker"), tr("Corner")});
   m_type->setToolTip(tr("How the selected point finds its feature (P, B, C)."));
   m_image = new QComboBox(this);
-  m_image->addItems({tr("Normal picture"), tr("Red channel"), tr("Green channel"), tr("Blue channel"),
-                     tr("Band-pass"), tr("Edges")});
-  m_image->setToolTip(tr("What the tracker sees. The plate shows it while it is not the normal picture (F flips)."));
+  m_image->addItems({tr("Luma (Rec.709)"), tr("Red channel"), tr("Green channel"), tr("Blue channel"),
+                     tr("Band-pass (plate minus a blur)"), tr("Edges"), tr("Y (linear-light luminance)"),
+                     tr("Desaturated")});
+  m_image->setToolTip(tr("What the tracker sees. The plate shows it while \"Track on this image\" is on (F flips)."));
   form->addRow(tr("Points"), m_target);
   form->addRow(tr("Sensitivity"), m_sensitivity);
   form->addRow(tr("Point type"), m_type);
-  form->addRow(tr("Tracking image"), m_image);
   layout->addLayout(form);
 
   m_reacquire = new QCheckBox(tr("Pick up after occlusion"), this);
@@ -160,6 +161,57 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   advanced->setFlat(true);
   layout->addWidget(run);
   layout->addWidget(advanced);
+
+  // The picture the tracker works on, with levels, kept under Advanced: the tracker follows what is
+  // set up here, and the plate shows it while it is on.
+  layout->addSpacing(6);
+  layout->addWidget(heading(tr("Tracking image"), this));
+  layout->addWidget(m_image);
+  m_imageOn = new QCheckBox(tr("Track on this image  (F)"), this);
+  m_imageOn->setToolTip(tr("Off: the tracker sees the normal picture. On: it sees this one, with the levels below, "
+                           "and so does the plate."));
+  layout->addWidget(m_imageOn);
+  auto* levels = new QFormLayout();
+  levels->setContentsMargins(0, 0, 0, 0);
+  const auto spin = [this, levels](QDoubleSpinBox*& box, const QString& name, double lo, double hi, double step,
+                                   double value, const QString& tip) {
+    box = new QDoubleSpinBox(this);
+    box->setRange(lo, hi);
+    box->setDecimals(3);
+    box->setSingleStep(step);
+    box->setValue(value);
+    box->setToolTip(tip);
+    levels->addRow(name, box);
+    connect(box, &QDoubleSpinBox::valueChanged, this, [this] { emit imageLevelsChanged(); });
+  };
+  spin(m_black, tr("Black point"), -10.0, 10.0, 0.01, 0.0, tr("Values at or under this go to black."));
+  spin(m_white, tr("White point"), -10.0, 100.0, 0.05, 1.0, tr("Values at or over this go to white."));
+  spin(m_gamma, tr("Gamma"), 0.05, 10.0, 0.05, 1.0, tr("Above 1 brightens the mid-tones, below 1 darkens them."));
+  spin(m_contrast, tr("Contrast"), 0.0, 20.0, 0.1, 1.0, tr("About middle grey: above 1 pushes tones apart."));
+  spin(m_soften, tr("Soften"), 0.0, 20.0, 0.25, 0.0,
+       tr("Band-pass: blur the plate this much before taking the difference (0: none). Takes out grain."));
+  spin(m_blur, tr("Blur"), 0.25, 80.0, 0.5, 4.0,
+       tr("Band-pass: the plate minus a copy blurred this much, in pixels (at 1920 wide; it scales with the plate). "
+          "Edges: the softening before the gradient."));
+  spin(m_gain, tr("Display gain"), 0.1, 100.0, 0.5, 4.0,
+       tr("Only brightens a band-pass or edge picture on screen. What is tracked is not changed by it."));
+  layout->addLayout(levels);
+  auto* reset = new QPushButton(tr("Reset levels"), this);
+  layout->addWidget(reset);
+  connect(reset, &QPushButton::clicked, this, [this] {
+    {
+      const QSignalBlocker a(m_black), b(m_white), c(m_gamma), d(m_contrast), e(m_soften), f(m_blur), g(m_gain);
+      m_black->setValue(0.0);
+      m_white->setValue(1.0);
+      m_gamma->setValue(1.0);
+      m_contrast->setValue(1.0);
+      m_soften->setValue(0.0);
+      m_blur->setValue(4.0);
+      m_gain->setValue(4.0);
+    }
+    emit imageLevelsChanged();
+  });
+  connect(m_imageOn, &QCheckBox::toggled, this, [this](bool on) { emit trackingImageSwitched(on); });
   layout->addStretch(1);
 
   const auto options_changed = [this] { emit trackingOptionsChanged(m_reacquire->isChecked(), m_backVet->isChecked()); };
@@ -207,6 +259,16 @@ void WorkflowPanel::setAutotrack(int target, double sensitivity) {
   const QSignalBlocker b(m_sensitivity);
   m_target->setValue(target);
   m_sensitivity->setValue(static_cast<int>(sensitivity * 100.0 + 0.5));
+}
+
+WorkflowPanel::ImageLevels WorkflowPanel::imageLevels() const {
+  return ImageLevels{m_black->value(),  m_white->value(), m_gamma->value(), m_contrast->value(),
+                     m_soften->value(), m_blur->value(),  m_gain->value()};
+}
+
+void WorkflowPanel::setImageOn(bool on) {
+  const QSignalBlocker block(m_imageOn);
+  m_imageOn->setChecked(on);
 }
 
 void WorkflowPanel::setTrackingImage(int kind) {
