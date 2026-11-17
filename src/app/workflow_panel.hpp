@@ -5,6 +5,8 @@
 #include <vector>
 
 class QAction;
+class QLabel;
+class QScrollArea;
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
@@ -15,6 +17,8 @@ class QSlider;
 class QSpinBox;
 
 namespace LibreCam {
+
+class CollapsibleSection;
 
 /// The left column of the Track workspace: the five workflow steps with what each has reached, the
 /// tracking tools, and the settings of the tracker and the auto-tracker. It owns no state of the
@@ -53,7 +57,13 @@ class WorkflowPanel : public QWidget {
   /// A button for a tool (the action keeps its shortcut and checked state), drawn as one of the
   /// pictures select, add, marquee, lasso, marquee_region, lasso_region, isolate or clear.
   void addTool(QAction* action, const QString& glyph);
-  void setAutotrack(int target, double sensitivity);
+  void setAutotrack(int target, double sensitivity, double spacing);
+  /// Opens the Advanced section and brings it into view.
+  void showAdvanced();
+  /// The "show where features start" box under Advanced, and the line it writes its count on.
+  [[nodiscard]] bool previewEnabled() const;
+  void setPreviewText(const QString& text);
+  void setSpacing(double px);
   /// 0 the normal picture (luma), then red, green, blue, band-pass, edges, Y (linear light), desaturated.
   void setTrackingImage(int kind);
   /// The type of the selected tracker (0 pattern, 1 blob, 2 corner); -1 when none is selected.
@@ -67,7 +77,8 @@ class WorkflowPanel : public QWidget {
   void stepRequested(int step);
   void autotrackRequested();
   void autotrackSettingsChanged(int target, double sensitivity);
-  void advancedRequested();
+  void spacingChanged(double px);
+  void previewToggled(bool on);
   void trackerTypeChosen(int mode);
   void trackingImageChosen(int kind);
   /// Robust matching or blur-aware matching was ticked or cleared.
@@ -90,6 +101,12 @@ class WorkflowPanel : public QWidget {
   QComboBox* m_type = nullptr;
   QComboBox* m_image = nullptr;
   QCheckBox* m_imageOn = nullptr;
+  QScrollArea* m_scroll = nullptr;
+  CollapsibleSection* m_advanced = nullptr;
+  QDoubleSpinBox* m_spacing = nullptr;
+  QCheckBox* m_preview = nullptr;
+  QLabel* m_previewLabel = nullptr;
+  QLabel* m_robustHint = nullptr;
   QCheckBox* m_robust = nullptr;
   QCheckBox* m_blurAware = nullptr;
   QCheckBox* m_bestPicture = nullptr;

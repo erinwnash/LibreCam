@@ -104,6 +104,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   setCentralWidget(central);
 
   m_statusLabel = new QLabel(QString::fromUtf8(librecam::version().data()), this);
+  // A long message must not widen the window (it jumps about when it does): it is cut at the edge.
+  m_statusLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  m_statusLabel->setMinimumWidth(0);
   m_progress = new QProgressBar(this);
   m_progress->setRange(0, 1000);
   m_progress->setMaximumWidth(200);
@@ -214,7 +217,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     group->addAction(a);
     connect(a, &QAction::triggered, this, [this, scale] { m_settings.image_scale = scale; });
   }
-  calc->addAction(tr("Auto-track &Settings..."), this, [this] { autotrackDialog(); });
+  calc->addAction(tr("Auto-track &Settings (Advanced panel)"), this, [this] { autotrackDialog(); });
   calc->addAction(tr("Load &Lens Profile..."), this, [this] { lensProfileDialog(); });
   for (QAction* a : {m_trackAction, m_solveAction, m_runAction, m_retrackAction}) {
     a->setEnabled(false);
@@ -643,7 +646,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_view, &PlateView::clicked, this, [this](double x, double y) { addTrackerAt(x, y); });
   connect(m_slider, &QSlider::valueChanged, this, [this](int f) {
     showFrame(f);
-    if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
+    if (m_workflow->previewEnabled()) {
       m_previewTimer->start();  // the preview follows the playhead, a moment after it stops
     }
   });
@@ -923,11 +926,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     saved.setValue("autotrack/target", m_target);
     saved.setValue("autotrack/sensitivity", m_sensitivity);
     applyAutotrackSettings();
-    if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
+    if (m_workflow->previewEnabled()) {
       m_previewTimer->start();
     }
   });
-  connect(m_workflow, &WorkflowPanel::advancedRequested, this, [this] { autotrackDialog(); });
+  connect(m_workflow, &WorkflowPanel::spacingChanged, this, [this](double px) {
+    m_spacing = px;
+    QSettings().setValue("autotrack/spacing", m_spacing);
+    applyAutotrackSettings();
+    if (m_workflow->previewEnabled()) {
+      m_previewTimer->start();
+    }
+  });
+  connect(m_workflow, &WorkflowPanel::previewToggled, this, [this](bool) { updateAutotrackPreview(); });
   connect(m_workflow, &WorkflowPanel::matteRequested, this, [this] { chooseMatte(); });
   connect(m_workflow, &WorkflowPanel::trackingOptionsChanged, this, [this](bool reacquire, bool backAndVet) {
     librecam::TrackingOptions o = m_session.tracking_options();
@@ -1422,12 +1433,9 @@ void MainWindow::applyAutotrackSettings() {
 }
 
 void MainWindow::updateAutotrackPreview() {
-  if (m_autoDialog == nullptr || !m_autoDialog->isVisible() || !m_previewCheck->isChecked() ||
-      !m_session.has_sequence()) {
+  if (!m_workflow->previewEnabled() || !m_session.has_sequence()) {
     m_view->setPreviewPoints({});
-    if (m_previewLabel != nullptr) {
-      m_previewLabel->clear();
-    }
+    m_workflow->setPreviewText(QString());
     return;
   }
   const int frame = m_slider->value();
@@ -1436,7 +1444,7 @@ void MainWindow::updateAutotrackPreview() {
   QApplication::restoreOverrideCursor();
   if (!found.ok()) {
     m_view->setPreviewPoints({});
-    m_previewLabel->setText(QString::fromStdString(found.error().message));
+    m_workflow->setPreviewText(QString::fromStdString(found.error().message));
     return;
   }
   std::vector<QPointF> points;
@@ -1445,70 +1453,20 @@ void MainWindow::updateAutotrackPreview() {
     points.emplace_back(p.x(), p.y());
   }
   m_view->setPreviewPoints(std::move(points));
-  m_previewLabel->setText(tr("%1 features would start on frame %2 (target %3, at least %4 px apart)")
-                              .arg(found.value().size())
-                              .arg(frame)
-                              .arg(m_target)
-                              .arg(m_settings.min_distance_px, 0, 'f', 0));
+  m_workflow->setPreviewText(tr("%1 features would start on frame %2 (target %3, at least %4 px apart)")
+                                 .arg(found.value().size())
+                                 .arg(frame)
+                                 .arg(m_target)
+                                 .arg(m_settings.min_distance_px, 0, 'f', 0));
 }
 
 void MainWindow::autotrackDialog() {
-  if (!m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Open a sequence first"));
-    return;
+  // The auto-track settings live under Advanced in the left column now, rolled up with the rest.
+  m_leftDock->show();
+  m_workflow->showAdvanced();
+  if (m_session.has_sequence()) {
+    updateAutotrackPreview();
   }
-  if (m_autoDialog == nullptr) {
-    m_autoDialog = new QDialog(this);
-    m_autoDialog->setWindowTitle(tr("Auto-track settings"));
-    auto* form = new QFormLayout(m_autoDialog);
-    auto* target = new QSpinBox(m_autoDialog);
-    target->setRange(5, 3000);
-    target->setValue(m_target);
-    target->setToolTip(tr("How many features the auto-tracker keeps alive. It adds new ones as soon as "
-                          "the count falls 15 % short."));
-    form->addRow(tr("Target points"), target);
-    auto* spacing = new QDoubleSpinBox(m_autoDialog);
-    spacing->setRange(0.0, 800.0);
-    spacing->setDecimals(0);
-    spacing->setSpecialValueText(tr("Auto (from the image size)"));
-    spacing->setSuffix(tr(" px"));
-    spacing->setValue(m_spacing);
-    spacing->setToolTip(tr("Closest two features may be: the density. Smaller packs them tighter."));
-    form->addRow(tr("Minimum spacing"), spacing);
-    auto* sensitivity = new QSlider(Qt::Horizontal, m_autoDialog);
-    sensitivity->setRange(0, 100);
-    sensitivity->setValue(static_cast<int>(m_sensitivity * 100.0));
-    sensitivity->setToolTip(tr("Low takes only the strongest corners; high takes nearly anything with texture."));
-    form->addRow(tr("Sensitivity"), sensitivity);
-    m_previewCheck = new QCheckBox(tr("Show where features will start on this frame"), m_autoDialog);
-    m_previewCheck->setChecked(true);
-    form->addRow(m_previewCheck);
-    m_previewLabel = new QLabel(m_autoDialog);
-    m_previewLabel->setWordWrap(true);
-    form->addRow(m_previewLabel);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, m_autoDialog);
-    connect(buttons, &QDialogButtonBox::rejected, m_autoDialog, &QDialog::close);
-    form->addRow(buttons);
-    const auto changed = [this, target, spacing, sensitivity] {
-      m_target = target->value();
-      m_spacing = spacing->value();
-      m_sensitivity = sensitivity->value() / 100.0;
-      QSettings saved;
-      saved.setValue("autotrack/target", m_target);
-      saved.setValue("autotrack/spacing", m_spacing);
-      saved.setValue("autotrack/sensitivity", m_sensitivity);
-      applyAutotrackSettings();
-      m_previewTimer->start();
-    };
-    connect(target, &QSpinBox::valueChanged, this, changed);
-    connect(spacing, &QDoubleSpinBox::valueChanged, this, changed);
-    connect(sensitivity, &QSlider::valueChanged, this, changed);
-    connect(m_previewCheck, &QCheckBox::toggled, this, [this] { updateAutotrackPreview(); });
-    connect(m_autoDialog, &QDialog::finished, this, [this] { m_view->setPreviewPoints({}); });
-  }
-  m_autoDialog->show();  // not modal: scrub the plate with it open and the preview follows
-  m_autoDialog->raise();
-  updateAutotrackPreview();
 }
 
 void MainWindow::togglePlay() {
@@ -1654,7 +1612,7 @@ void MainWindow::applyTrackingImage() {
                                      : tr("tracking on the normal picture"));
   startPrefetch();
   showFrame(m_slider->value());  // the plate shows the tracking image while it is switched on
-  if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
+  if (m_workflow->previewEnabled()) {
     m_previewTimer->start();  // the preview shows what the tracker would pick on this picture
   }
 }
@@ -1675,7 +1633,7 @@ void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outlin
                               "them both ways (Clear region to undo)")
                                .arg(m_slider->value()));
     refreshCandidates();
-    if (m_autoDialog != nullptr && m_autoDialog->isVisible()) {
+    if (m_workflow->previewEnabled()) {
       m_previewTimer->start();
     }
     return;
@@ -2375,7 +2333,7 @@ void MainWindow::updateWorkflow() {
   m_workflow->setStep(WorkflowPanel::kReview, solved && health->bad_tracks.empty(),
                       health.has_value() ? tr("%1 tracks look bad").arg(health->bad_tracks.size()) : tr("Adjust if needed"));
   m_workflow->setStep(WorkflowPanel::kExport, false, tr("For your pipeline"));
-  m_workflow->setAutotrack(m_target, m_sensitivity);
+  m_workflow->setAutotrack(m_target, m_sensitivity, m_spacing);
   m_exportPanel->setReady(!project.poses.empty(), tr("Solve the shot first."));
   m_movingAction->setEnabled(!m_busy && open && !project.tracks.empty());
   m_workflow->setMatteActive(m_session.has_exclusion_matte());

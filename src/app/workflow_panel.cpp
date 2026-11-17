@@ -13,6 +13,8 @@
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
@@ -86,12 +88,74 @@ QIcon glyph_icon(const QString& kind, const QColor& colour) {
 
 }  // namespace
 
-WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
-  auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(10, 8, 10, 8);
-  layout->setSpacing(6);
+// A panel section that rolls up under an arrow. Its open or closed state is remembered between runs.
+class CollapsibleSection : public QWidget {
+ public:
+  CollapsibleSection(const QString& title, const QString& key, bool open, QWidget* parent, bool nested = false)
+      : QWidget(parent), m_key(QStringLiteral("ui/section/") + key) {
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(2);
+    m_head = new QToolButton(this);
+    m_head->setText(nested ? title : title.toUpper());
+    m_head->setCheckable(true);
+    m_head->setAutoRaise(true);
+    m_head->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_head->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    QFont font = m_head->font();
+    font.setBold(!nested);
+    m_head->setFont(font);
+    m_body = new QWidget(this);
+    m_layout = new QVBoxLayout(m_body);
+    m_layout->setContentsMargins(nested ? 10 : 2, 2, 0, 6);
+    m_layout->setSpacing(6);
+    outer->addWidget(m_head);
+    outer->addWidget(m_body);
+    open = QSettings().value(m_key, open).toBool();
+    m_head->setChecked(open);
+    show_body(open);
+    connect(m_head, &QToolButton::toggled, this, [this](bool on) {
+      show_body(on);
+      QSettings().setValue(m_key, on);
+    });
+  }
+  [[nodiscard]] QVBoxLayout* body() const {
+    return m_layout;
+  }
+  void setOpen(bool on) {
+    m_head->setChecked(on);
+  }
 
-  layout->addWidget(heading(tr("Workflow"), this));
+ private:
+  void show_body(bool on) {
+    m_body->setVisible(on);
+    m_head->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
+  }
+  QString m_key;
+  QToolButton* m_head = nullptr;
+  QWidget* m_body = nullptr;
+  QVBoxLayout* m_layout = nullptr;
+};
+
+WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
+  // Everything scrolls: the panel never asks the window for more room than it has, however many
+  // sections are open.
+  auto* outerLayout = new QVBoxLayout(this);
+  outerLayout->setContentsMargins(0, 0, 0, 0);
+  m_scroll = new QScrollArea(this);
+  m_scroll->setWidgetResizable(true);
+  m_scroll->setFrameShape(QFrame::NoFrame);
+  m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  auto* page = new QWidget(m_scroll);
+  m_scroll->setWidget(page);
+  outerLayout->addWidget(m_scroll);
+  auto* layout = new QVBoxLayout(page);
+  layout->setContentsMargins(10, 8, 10, 8);
+  layout->setSpacing(4);
+
+  // ---- Workflow
+  auto* workflow = new CollapsibleSection(tr("Workflow"), QStringLiteral("workflow"), true, page);
+  layout->addWidget(workflow);
   const QString titles[kStepCount] = {tr("Import"), tr("Track"), tr("Solve"), tr("Review"), tr("Export")};
   const QString hints[kStepCount] = {tr("Plate or sequence"), tr("Auto or manual"), tr("Camera and scene"),
                                      tr("Adjust if needed"), tr("For your pipeline")};
@@ -99,86 +163,107 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   m_stepGroup->setExclusive(true);
   for (int i = 0; i < kStepCount; ++i) {
     m_names[i] = titles[i];
-    auto* b = new QPushButton(this);
+    auto* b = new QPushButton(page);
     b->setCheckable(true);
     b->setFlat(true);
     b->setProperty("role", "step");
     b->setToolTip(tr("Go to the %1 workspace").arg(titles[i]));
     m_steps[i] = b;
     m_stepGroup->addButton(b, i);
-    layout->addWidget(b);
+    workflow->body()->addWidget(b);
     setStep(static_cast<Step>(i), false, hints[i]);
     connect(b, &QPushButton::clicked, this, [this, i] { emit stepRequested(i); });
   }
 
-  layout->addSpacing(6);
-  layout->addWidget(heading(tr("Tracking tools"), this));
+  // ---- Tracking tools
+  auto* tools = new CollapsibleSection(tr("Tracking tools"), QStringLiteral("tools"), true, page);
+  layout->addWidget(tools);
   m_tools = new QGridLayout();
   m_tools->setSpacing(4);
-  layout->addLayout(m_tools);
+  tools->body()->addLayout(m_tools);
 
-  layout->addSpacing(6);
-  layout->addWidget(heading(tr("Track settings"), this));
+  // ---- Track settings
+  auto* settings = new CollapsibleSection(tr("Track settings"), QStringLiteral("settings"), true, page);
+  layout->addWidget(settings);
   auto* form = new QFormLayout();
   form->setContentsMargins(0, 0, 0, 0);
-  m_target = new QSpinBox(this);
+  m_target = new QSpinBox(page);
   m_target->setRange(5, 3000);
   m_target->setToolTip(tr("How many features auto-track keeps alive."));
-  m_sensitivity = new QSlider(Qt::Horizontal, this);
+  m_sensitivity = new QSlider(Qt::Horizontal, page);
   m_sensitivity->setRange(0, 100);
   m_sensitivity->setToolTip(tr("Low takes only the strongest corners, high takes nearly anything with texture."));
-  m_type = new QComboBox(this);
+  m_type = new QComboBox(page);
   m_type->addItems({tr("Pattern"), tr("Blob / marker"), tr("Corner")});
   m_type->setToolTip(tr("How the selected point finds its feature (P, B, C)."));
-  m_image = new QComboBox(this);
-  m_image->addItems({tr("Luma (Rec.709)"), tr("Red channel"), tr("Green channel"), tr("Blue channel"),
-                     tr("Band-pass (plate minus a blur)"), tr("Edges"), tr("Y (linear-light luminance)"),
-                     tr("Desaturated")});
-  m_image->setToolTip(tr("What the tracker sees. The plate shows it while \"Track on this image\" is on (F flips)."));
   form->addRow(tr("Points"), m_target);
   form->addRow(tr("Sensitivity"), m_sensitivity);
   form->addRow(tr("Point type"), m_type);
-  layout->addLayout(form);
-
-  m_reacquire = new QCheckBox(tr("Pick up after occlusion"), this);
+  settings->body()->addLayout(form);
+  m_reacquire = new QCheckBox(tr("Pick up after occlusion"), page);
   m_reacquire->setChecked(true);
   m_reacquire->setToolTip(tr("A feature hidden for a while (something crosses it) is looked for on the far side and "
                              "picked up again. The hidden frames get no result: nothing is interpolated."));
-  m_backVet = new QCheckBox(tr("Extend back and vet"), this);
+  m_backVet = new QCheckBox(tr("Extend back and vet"), page);
   m_backVet->setChecked(true);
   m_backVet->setToolTip(tr("After the forward run, points that began along the way are followed back to the start, "
                            "then every new point is tracked both ways and compared with itself. Points whose two "
                            "directions disagree are switched off (kept, never deleted)."));
-  layout->addWidget(m_reacquire);
-  layout->addWidget(m_backVet);
-  m_matte = new QPushButton(tr("Occluding matte..."), this);
+  settings->body()->addWidget(m_reacquire);
+  settings->body()->addWidget(m_backVet);
+  m_matte = new QPushButton(tr("Occluding matte..."), page);
   m_matte->setToolTip(tr("A matte sequence for things that move in front of the scene (white = occluder). "
                          "Nothing is tracked under it, and existing tracks are switched off where it covers them."));
-  layout->addWidget(m_matte);
-  auto* run = new QPushButton(tr("Auto-track  (T)"), this);
+  settings->body()->addWidget(m_matte);
+  auto* run = new QPushButton(tr("Auto-track  (T)"), page);
   run->setToolTip(tr("Find features and follow them through the shot. A region (Shift+M) limits it to one frame and area."));
-  auto* advanced = new QPushButton(tr("Advanced..."), this);
-  advanced->setFlat(true);
-  layout->addWidget(run);
-  layout->addWidget(advanced);
+  settings->body()->addWidget(run);
 
-  // How the tracker matches: options that cost a little time and help on difficult plates.
-  layout->addSpacing(6);
-  layout->addWidget(heading(tr("Matching"), this));
-  m_robust = new QCheckBox(tr("Robust matching"), this);
+  // ---- Advanced: everything else, rolled up, in sub-sections
+  m_advanced = new CollapsibleSection(tr("Advanced"), QStringLiteral("advanced"), false, page);
+  layout->addWidget(m_advanced);
+
+  auto* auto_section = new CollapsibleSection(tr("Auto-track placement"), QStringLiteral("advanced_auto"), false, page, true);
+  m_advanced->body()->addWidget(auto_section);
+  auto* auto_form = new QFormLayout();
+  auto_form->setContentsMargins(0, 0, 0, 0);
+  m_spacing = new QDoubleSpinBox(page);
+  m_spacing->setRange(0.0, 800.0);
+  m_spacing->setDecimals(0);
+  m_spacing->setSpecialValueText(tr("Auto"));
+  m_spacing->setSuffix(tr(" px"));
+  m_spacing->setToolTip(tr("Closest two features may be: the density. Smaller packs them tighter. Auto takes it from the "
+                           "image size."));
+  auto_form->addRow(tr("Min spacing"), m_spacing);
+  auto_section->body()->addLayout(auto_form);
+  m_preview = new QCheckBox(tr("Show where features start"), page);
+  m_preview->setToolTip(tr("Marks, on the current frame, where auto-track would start features with these settings. "
+                           "It follows the playhead."));
+  auto_section->body()->addWidget(m_preview);
+  m_previewLabel = new QLabel(page);
+  m_previewLabel->setWordWrap(true);
+  auto_section->body()->addWidget(m_previewLabel);
+
+  auto* matching = new CollapsibleSection(tr("Matching"), QStringLiteral("advanced_matching"), false, page, true);
+  m_advanced->body()->addWidget(matching);
+  m_robust = new QCheckBox(tr("Robust matching"), page);
   m_robust->setToolTip(tr("Down-weights grain, flicker, passing highlights and a partly covered pattern, so they do not "
                           "drag the result. Exposure changes (gain and offset) are always compensated. Switched on "
                           "for you when the plate looks like it needs it."));
-  m_blurAware = new QCheckBox(tr("Blur-aware matching"), this);
+  m_robustHint = new QLabel(tr("recommended for this shot"), page);
+  m_robustHint->setWordWrap(true);
+  m_robustHint->setVisible(false);
+  m_blurAware = new QCheckBox(tr("Blur-aware matching"), page);
   m_blurAware->setToolTip(tr("Blurs the pattern along the motion on frames where a feature moves more than a pixel or "
                              "two, so fast motion matches its own blur. Rolling shutter is not modelled."));
-  m_bestPicture = new QCheckBox(tr("Best picture per feature (slow)"), this);
+  m_bestPicture = new QCheckBox(tr("Best picture per feature (slow)"), page);
   m_bestPicture->setToolTip(tr("Heavy. Each new feature is tried on the normal picture, a band-pass and an edge picture, "
                                "and followed on the one it holds best on. Keeps three copies of the shot in memory "
                                "and adds a trial for every feature. Off unless you ask for it."));
-  layout->addWidget(m_robust);
-  layout->addWidget(m_blurAware);
-  layout->addWidget(m_bestPicture);
+  matching->body()->addWidget(m_robust);
+  matching->body()->addWidget(m_robustHint);
+  matching->body()->addWidget(m_blurAware);
+  matching->body()->addWidget(m_bestPicture);
   const auto matching_changed = [this] {
     emit matchingChanged(m_robust->isChecked(), m_blurAware->isChecked(), m_bestPicture->isChecked());
   };
@@ -186,20 +271,23 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   connect(m_robust, &QCheckBox::toggled, this, matching_changed);
   connect(m_blurAware, &QCheckBox::toggled, this, matching_changed);
 
-  // The picture the tracker works on, with levels, kept under Advanced: the tracker follows what is
-  // set up here, and the plate shows it while it is on.
-  layout->addSpacing(6);
-  layout->addWidget(heading(tr("Tracking image"), this));
-  layout->addWidget(m_image);
-  m_imageOn = new QCheckBox(tr("Track on this image  (F)"), this);
+  auto* picture = new CollapsibleSection(tr("Tracking image"), QStringLiteral("advanced_image"), false, page, true);
+  m_advanced->body()->addWidget(picture);
+  m_image = new QComboBox(page);
+  m_image->addItems({tr("Luma (Rec.709)"), tr("Red channel"), tr("Green channel"), tr("Blue channel"),
+                     tr("Band-pass (plate minus a blur)"), tr("Edges"), tr("Y (linear-light luminance)"),
+                     tr("Desaturated")});
+  m_image->setToolTip(tr("What the tracker sees. The plate shows it while \"Track on this image\" is on (F flips)."));
+  picture->body()->addWidget(m_image);
+  m_imageOn = new QCheckBox(tr("Track on this image  (F)"), page);
   m_imageOn->setToolTip(tr("Off: the tracker sees the normal picture. On: it sees this one, with the levels below, "
                            "and so does the plate."));
-  layout->addWidget(m_imageOn);
+  picture->body()->addWidget(m_imageOn);
   auto* levels = new QFormLayout();
   levels->setContentsMargins(0, 0, 0, 0);
-  const auto spin = [this, levels](QDoubleSpinBox*& box, const QString& name, double lo, double hi, double step,
-                                   double value, const QString& tip) {
-    box = new QDoubleSpinBox(this);
+  const auto spin = [this, page, levels](QDoubleSpinBox*& box, const QString& name, double lo, double hi, double step,
+                                         double value, const QString& tip) {
+    box = new QDoubleSpinBox(page);
     box->setRange(lo, hi);
     box->setDecimals(3);
     box->setSingleStep(step);
@@ -219,9 +307,9 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
           "Edges: the softening before the gradient."));
   spin(m_gain, tr("Display gain"), 0.1, 100.0, 0.5, 4.0,
        tr("Only brightens a band-pass or edge picture on screen. What is tracked is not changed by it."));
-  layout->addLayout(levels);
-  auto* reset = new QPushButton(tr("Reset levels"), this);
-  layout->addWidget(reset);
+  picture->body()->addLayout(levels);
+  auto* reset = new QPushButton(tr("Reset levels"), page);
+  picture->body()->addWidget(reset);
   connect(reset, &QPushButton::clicked, this, [this] {
     {
       const QSignalBlocker a(m_black), b(m_white), c(m_gamma), d(m_contrast), e(m_soften), f(m_blur), g(m_gain);
@@ -243,14 +331,33 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   connect(m_backVet, &QCheckBox::toggled, this, options_changed);
   connect(m_matte, &QPushButton::clicked, this, [this] { emit matteRequested(); });
   connect(run, &QPushButton::clicked, this, [this] { emit autotrackRequested(); });
-  connect(advanced, &QPushButton::clicked, this, [this] { emit advancedRequested(); });
   connect(m_target, &QSpinBox::editingFinished, this,
           [this] { emit autotrackSettingsChanged(m_target->value(), m_sensitivity->value() / 100.0); });
   connect(m_sensitivity, &QSlider::sliderReleased, this,
           [this] { emit autotrackSettingsChanged(m_target->value(), m_sensitivity->value() / 100.0); });
+  connect(m_spacing, &QDoubleSpinBox::valueChanged, this, [this](double v) { emit spacingChanged(v); });
+  connect(m_preview, &QCheckBox::toggled, this, [this](bool on) { emit previewToggled(on); });
   connect(m_type, &QComboBox::activated, this, [this](int i) { emit trackerTypeChosen(i); });
   connect(m_image, &QComboBox::activated, this, [this](int i) { emit trackingImageChosen(i); });
   setTrackerType(-1);
+}
+
+void WorkflowPanel::showAdvanced() {
+  m_advanced->setOpen(true);
+  m_scroll->ensureWidgetVisible(m_advanced);
+}
+
+bool WorkflowPanel::previewEnabled() const {
+  return m_preview->isChecked();
+}
+
+void WorkflowPanel::setPreviewText(const QString& text) {
+  m_previewLabel->setText(text);
+}
+
+void WorkflowPanel::setSpacing(double px) {
+  const QSignalBlocker block(m_spacing);
+  m_spacing->setValue(px);
 }
 
 void WorkflowPanel::setStep(Step step, bool done, const QString& detail) {
@@ -278,9 +385,11 @@ void WorkflowPanel::addTool(QAction* action, const QString& glyph) {
   ++m_toolCount;
 }
 
-void WorkflowPanel::setAutotrack(int target, double sensitivity) {
+void WorkflowPanel::setAutotrack(int target, double sensitivity, double spacing) {
   const QSignalBlocker a(m_target);
   const QSignalBlocker b(m_sensitivity);
+  const QSignalBlocker c(m_spacing);
+  m_spacing->setValue(spacing);
   m_target->setValue(target);
   m_sensitivity->setValue(static_cast<int>(sensitivity * 100.0 + 0.5));
 }
@@ -300,7 +409,7 @@ void WorkflowPanel::setMatching(bool robust, bool blurAware, bool bestPicture) {
 }
 
 void WorkflowPanel::setRobustRecommended(bool recommended) {
-  m_robust->setText(recommended ? tr("Robust matching (recommended for this shot)") : tr("Robust matching"));
+  m_robustHint->setVisible(recommended);
 }
 
 void WorkflowPanel::setImageOn(bool on) {

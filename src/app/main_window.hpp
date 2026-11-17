@@ -421,9 +421,6 @@ class MainWindow : public QMainWindow {
   int m_target = 100;          // points to keep alive (saved)
   double m_spacing = 0.0;      // minimum spacing in plate pixels; 0 is "from the image size" (saved)
   double m_sensitivity = 0.5;  // 0..1 (saved)
-  QDialog* m_autoDialog = nullptr;
-  QCheckBox* m_previewCheck = nullptr;
-  QLabel* m_previewLabel = nullptr;
   QTimer* m_previewTimer = nullptr;
   std::atomic<bool> m_cancel{false};
   QString m_projectPath;  ///< The project file in use; empty until it has been opened or saved.
