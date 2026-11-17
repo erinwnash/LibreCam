@@ -1116,3 +1116,173 @@ TEST_CASE("session: a point can be stepped one frame at a time, forward and back
 
   CHECK(session.undo_edit());  // the last step is undone
 }
+
+namespace {
+
+// A solved plate for the world and error tests.
+void solved_plate(librecam::Session& session, const fs::path& dir) {
+  write_plate(dir);
+  REQUIRE(session.open_sequence(dir).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+}
+
+const librecam::PointEntry* point_of(const librecam::Session& session, int track) {
+  for (const auto& p : session.project().points) {
+    if (p.track_id == track) {
+      return &p;
+    }
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+TEST_CASE("session: every point has an error on every frame it is seen on, and trim switches off frames over a curve",
+          "[session][errors]") {
+  Scratch scratch;
+  librecam::Session session;
+  solved_plate(session, scratch.path);
+  const int id = longest_track(session);
+  REQUIRE(id > 0);
+  const int frame = (session.first_frame() + session.last_frame()) / 2;
+
+  const auto clean = session.track_errors();
+  REQUIRE_FALSE(clean.empty());
+  double worst_clean = 0.0;
+  for (const auto& t : clean) {
+    for (const auto& [f, px] : t.by_frame) {
+      worst_clean = std::max(worst_clean, px);
+    }
+  }
+  CHECK(worst_clean < 3.0);
+
+  // One position knocked 8 px off on one frame is seen as an error there, and only there.
+  const librecam::Vec2 at = marker_of(session, frame, id);
+  REQUIRE(session.set_tracker_position(id, frame, at + librecam::Vec2(8.0, 0.0)).ok());
+  double bad = 0.0;
+  for (const auto& t : session.track_errors()) {
+    if (t.id == id) {
+      for (const auto& [f, px] : t.by_frame) {
+        if (f == frame) {
+          bad = px;
+        }
+      }
+    }
+  }
+  CHECK(bad > 4.0);
+
+  // Which points go over a flat limit of 4 px, and what a trim there removes.
+  const std::vector<std::pair<double, double>> limit = {{session.first_frame(), 4.0}, {session.last_frame(), 4.0}};
+  const auto over = session.tracks_over_error(limit);
+  CHECK(std::find(over.begin(), over.end(), id) != over.end());
+  const auto before = session.track_rows();
+  const auto report = session.trim_by_error(limit);
+  CHECK(report.tracks >= 1);
+  CHECK(report.frames >= 1);
+  int length_before = 0;
+  int length_after = 0;
+  for (const auto& r : before) {
+    if (r.id == id) {
+      length_before = r.length;
+    }
+  }
+  for (const auto& r : session.track_rows()) {
+    if (r.id == id) {
+      length_after = r.length;
+    }
+  }
+  CHECK(length_after < length_before);
+  CHECK(session.trim_by_error(limit).frames == 0);  // nothing left over it
+}
+
+TEST_CASE("session: the world can be moved, turned and scaled with camera and points together, and put back",
+          "[session][world]") {
+  Scratch scratch;
+  librecam::Session session;
+  solved_plate(session, scratch.path);
+  const auto& project = session.project();
+  const int id = project.points.front().track_id;
+  const librecam::Vec3 before = point_of(session, id)->position;
+  const librecam::Vec3 camera_before = session.scene().cameras.front().centre;
+  double rms_before = 0.0;
+  for (const auto& t : session.track_errors()) {
+    for (const auto& [f, px] : t.by_frame) {
+      rms_before = std::max(rms_before, px);
+    }
+  }
+
+  const librecam::Similarity move = librecam::Session::world_transform({1.0, 2.0, 3.0}, {0.0, 30.0, 0.0}, 2.0);
+  REQUIRE(session.transform_world(move).ok());
+  const librecam::Vec3 expected = move.scale * (move.rotation * before) + move.translation;
+  CHECK((point_of(session, id)->position - expected).norm() < 1e-9);
+  const librecam::Vec3 camera_expected = move.scale * (move.rotation * camera_before) + move.translation;
+  CHECK((session.scene().cameras.front().centre - camera_expected).norm() < 1e-6);
+  // Nothing about the picture changes: the points still land where they were seen.
+  double rms_after = 0.0;
+  for (const auto& t : session.track_errors()) {
+    for (const auto& [f, px] : t.by_frame) {
+      rms_after = std::max(rms_after, px);
+    }
+  }
+  CHECK(rms_after == Catch::Approx(rms_before).margin(1e-6));
+
+  CHECK(session.can_undo_world());
+  CHECK(session.undo_world());
+  CHECK((point_of(session, id)->position - before).norm() < 1e-9);
+  CHECK_FALSE(session.can_undo_world());
+}
+
+TEST_CASE("session: one point sets the origin, three points set the ground", "[session][world]") {
+  Scratch scratch;
+  librecam::Session session;
+  solved_plate(session, scratch.path);
+  std::vector<int> ids;
+  for (const auto& p : session.project().points) {
+    ids.push_back(p.track_id);
+  }
+  REQUIRE(ids.size() >= 3);
+
+  REQUIRE(session.set_origin_at_point(ids[0]).ok());
+  CHECK(point_of(session, ids[0])->position.norm() < 1e-9);
+  CHECK_FALSE(session.set_origin_at_point(987654).ok());
+
+  // Three points spread over the plate: they lie on y = 0 afterwards.
+  librecam::AlignmentSpec spec;
+  spec.ground_tracks = {ids[0], ids[ids.size() / 2], ids.back()};
+  REQUIRE(session.align_world(spec).ok());
+  for (const int id : spec.ground_tracks) {
+    CHECK(std::abs(point_of(session, id)->position.y()) < 1e-6);
+  }
+  librecam::AlignmentSpec few;
+  few.ground_tracks = {ids[0]};
+  CHECK_FALSE(session.align_world(few).ok());
+}
+
+TEST_CASE("session: proxy geometry is dropped on a point, kept in the project, and removed", "[session][world]") {
+  Scratch scratch;
+  librecam::Session session;
+  solved_plate(session, scratch.path);
+  const int id = session.project().points.front().track_id;
+  const librecam::Vec3 at = point_of(session, id)->position;
+
+  REQUIRE(session.add_dummy_at_point("box", id, librecam::Vec3(1.0, 2.0, 3.0)).ok());
+  REQUIRE(session.add_dummy_at_point("locator", id, librecam::Vec3::Ones()).ok());
+  const auto dummies = session.dummies();
+  REQUIRE(dummies.size() == 2);
+  CHECK(dummies[0].kind == "box");
+  CHECK((dummies[0].world_from_dummy.translation() - at).norm() < 1e-9);
+  CHECK(dummies[0].name != dummies[1].name);
+  CHECK(session.scene().dummies.size() == 2);
+
+  // A world move carries the proxy with the points.
+  const librecam::Similarity move = librecam::Session::world_transform({1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, 1.0);
+  REQUIRE(session.transform_world(move).ok());
+  CHECK((session.dummies()[0].world_from_dummy.translation() - (at + librecam::Vec3(1.0, 0.0, 0.0))).norm() < 1e-9);
+
+  CHECK_FALSE(session.add_dummy_at_point("box", 987654, librecam::Vec3::Ones()).ok());
+  CHECK_FALSE(session.add_dummy_at_point("teapot", id, librecam::Vec3::Ones()).ok());
+  REQUIRE(session.remove_dummy(dummies[0].name).ok());
+  CHECK(session.dummies().size() == 1);
+  CHECK_FALSE(session.remove_dummy("nothing").ok());
+}

@@ -348,6 +348,45 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawPoint(a);
   }
 
+  // Proxy geometry: a box, a plane (flat, on the ground axes) or a locator (three crossed lines).
+  for (const librecam::Dummy& d : m_scene.dummies) {
+    const auto at = [&](double x, double y, double z) {
+      return d.world_from_dummy * librecam::Vec3(x * d.size.x() * 0.5, y * d.size.y() * 0.5, z * d.size.z() * 0.5);
+    };
+    const auto line = [&](const librecam::Vec3& p0, const librecam::Vec3& p1) {
+      QPointF s0;
+      QPointF s1;
+      if (toScreen(p0, s0) && toScreen(p1, s1)) {
+        painter.drawLine(s0, s1);
+      }
+    };
+    painter.setPen(QPen(QColor(240, 190, 70), 1.6));
+    if (d.kind == "box") {
+      for (int i = 0; i < 8; ++i) {
+        for (int axis = 0; axis < 3; ++axis) {
+          if ((i >> axis) & 1) {
+            continue;
+          }
+          const int j = i | (1 << axis);
+          line(at((i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : -1), at((j & 1) ? 1 : -1, (j & 2) ? 1 : -1, (j & 4) ? 1 : -1));
+        }
+      }
+    } else if (d.kind == "plane") {
+      line(at(-1, 0, -1), at(1, 0, -1));
+      line(at(1, 0, -1), at(1, 0, 1));
+      line(at(1, 0, 1), at(-1, 0, 1));
+      line(at(-1, 0, 1), at(-1, 0, -1));
+    } else {
+      line(at(-1, 0, 0), at(1, 0, 0));
+      line(at(0, -1, 0), at(0, 1, 0));
+      line(at(0, 0, -1), at(0, 0, 1));
+    }
+    QPointF label;
+    if (toScreen(d.world_from_dummy.translation(), label)) {
+      painter.drawText(label + QPointF(6.0, -6.0), QString::fromStdString(d.name));
+    }
+  }
+
   painter.setPen(QPen(QColor(110, 150, 230), 1.5));
   for (std::size_t i = 1; i < m_scene.cameras.size(); ++i) {
     if (toScreen(m_scene.cameras[i - 1].centre, a) && toScreen(m_scene.cameras[i].centre, b)) {

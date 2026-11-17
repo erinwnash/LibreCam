@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "librecam/alignment.hpp"
 #include "librecam/image_source.hpp"
 #include "librecam/lens_stage.hpp"
 #include "librecam/pipeline.hpp"
@@ -184,6 +185,7 @@ struct SceneData {
   std::vector<Vec3> points;
   std::vector<bool> point_bad;  ///< Parallel to `points`.
   std::vector<int> point_track;  ///< The track each point was solved from, parallel to `points`.
+  std::vector<Dummy> dummies;    ///< Proxy geometry placed in the world.
 };
 
 class Session {
@@ -417,6 +419,51 @@ class Session {
   /// match was too weak) or the tracker has no position on `frame`. Undoable. Meant for stepping by
   /// hand: it reads only the two frames involved.
   [[nodiscard]] Result<Vec2> step_tracker(int id, int frame, bool forward);
+  // ----- The world: where the solved camera and points sit, and proxy geometry in it -----
+
+  /// x' = scale * R * x + t, with R from rotations about X, Y, then Z (degrees, applied in that order).
+  [[nodiscard]] static Similarity world_transform(const Vec3& translate, const Vec3& rotate_degrees, double scale);
+  /// Moves the camera, the points and the proxy geometry together by `move`. The picture is unchanged:
+  /// every point still lands where it was seen. Undoable (`undo_world`). Needs a solve.
+  [[nodiscard]] Status transform_world(const Similarity& move);
+  /// Aligns the world to the ground, origin, axis and scale a spec names (three or more ground points
+  /// make y = 0). Undoable. An error leaves everything as it was.
+  [[nodiscard]] Status align_world(const AlignmentSpec& spec);
+  /// One point sets the ground: the world moves so that the point is the origin (0, 0, 0). Undoable.
+  [[nodiscard]] Status set_origin_at_point(int track_id);
+  [[nodiscard]] bool undo_world();
+  [[nodiscard]] bool can_undo_world() const noexcept {
+    return !world_undo_.empty();
+  }
+
+  /// Proxy geometry ("locator", "plane" or "box") in the world, kept with the project.
+  [[nodiscard]] std::vector<Dummy> dummies() const;
+  /// Drops a proxy of `kind` of `size` on the solved 3D point of a track. Named after its kind.
+  [[nodiscard]] Status add_dummy_at_point(const std::string& kind, int track_id, const Vec3& size);
+  [[nodiscard]] Status remove_dummy(const std::string& name);
+
+  // ----- Errors: how far each point lands from where it was seen, per frame -----
+
+  struct TrackError {
+    int id = 0;
+    std::vector<std::pair<int, double>> by_frame;  ///< frame, reprojection error in pixels
+  };
+  /// Every solved point's error on every frame it is seen on, through the camera and the lens.
+  [[nodiscard]] std::vector<TrackError> track_errors() const;
+  /// A limit that can change along the shot: straight lines between (frame, pixels) points, flat
+  /// beyond the first and last.
+  using ErrorCurve = std::vector<std::pair<double, double>>;
+  [[nodiscard]] static double error_limit(const ErrorCurve& curve, double frame);
+  /// The points that go over the limit on some frame.
+  [[nodiscard]] std::vector<int> tracks_over_error(const ErrorCurve& curve) const;
+  struct TrimReport {
+    int tracks = 0;  ///< Points that lost frames.
+    int frames = 0;  ///< Frames switched off in all.
+  };
+  /// Switches off, in the solve, every frame of `ids` (all points when empty) whose error is over the
+  /// limit; solve again to use it. Undoable like any frame switch.
+  [[nodiscard]] TrimReport trim_by_error(const ErrorCurve& curve, const std::vector<int>& ids = {});
+
   /// Drops every key and result of the tracker after (`forward`) or before `frame`; the frame becomes
   /// a key to carry on from. The tracker must have a position on the frame. Undoable.
   [[nodiscard]] Status clear_tracker_range(int id, int frame, bool forward);
@@ -505,6 +552,13 @@ class Session {
   [[nodiscard]] Tracker* ensure_tracker(int id);
   void refresh_track(const Tracker& tracker);
   void remember(int id);
+  struct WorldUndo {
+    std::vector<FramePose> poses;
+    std::vector<PointEntry> points;
+    nlohmann::json extra;
+  };
+  std::vector<WorldUndo> world_undo_;
+  [[nodiscard]] std::optional<Vec2> project_through_lens(const Sophus::SE3d& pose, const Vec3& point) const;
   /// Gray images of frames `first`..`last` in `gray_`, reading what is not there yet.
   [[nodiscard]] Status load_gray(int first, int last, const Progress& progress, double from,
                                  double to, const std::atomic<bool>* cancel);

@@ -1,0 +1,59 @@
+#pragma once
+
+#include <QDialog>
+#include <functional>
+#include <vector>
+
+#include "session/session.hpp"
+
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
+class QLabel;
+class QListWidget;
+class QPushButton;
+
+namespace librecam::app {
+
+/// The world: set the ground and origin from the selected points, move / turn / scale the camera and all
+/// points together, and drop proxy geometry on solved points. A window that stays beside the plate, so
+/// points can be picked while it is open. Everything goes through the session and is undoable.
+class WorldPanel : public QDialog {
+  Q_OBJECT
+
+ public:
+  struct Hooks {
+    std::function<std::vector<int>()> selection;  ///< Track ids selected in the plate, list or 3D view.
+    std::function<void()> changed;                ///< Called after the world or the proxies changed.
+  };
+  WorldPanel(librecam::Session& session, Hooks hooks, QWidget* parent = nullptr);
+
+  /// Refreshes the proxy list and the undo button after something else changed the session.
+  void reload();
+
+ private:
+  void say(const QString& text);
+  void done(const librecam::Status& status, const QString& ok);
+  void originFromPoint();
+  void groundFromPoints();
+  void applyTransform();
+  void dropProxy();
+  void removeProxy();
+
+  librecam::Session& m_session;
+  Hooks m_hooks;
+  QCheckBox* m_originFirst = nullptr;
+  QCheckBox* m_axisToSecond = nullptr;
+  QCheckBox* m_scaleOn = nullptr;
+  QDoubleSpinBox* m_scaleDistance = nullptr;
+  QDoubleSpinBox* m_move[3] = {};
+  QDoubleSpinBox* m_turn[3] = {};
+  QDoubleSpinBox* m_scale = nullptr;
+  QComboBox* m_kind = nullptr;
+  QDoubleSpinBox* m_size[3] = {};
+  QListWidget* m_proxies = nullptr;
+  QPushButton* m_undo = nullptr;
+  QLabel* m_status = nullptr;
+};
+
+}  // namespace librecam::app

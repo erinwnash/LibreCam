@@ -205,6 +205,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_movingAction = calc->addAction(tr("Switch Off &Moving-Object Tracks"), this, [this] { findMovingObjects(); });
   m_movingAction->setToolTip(tr("Find tracks that slide against the rest of the scene and switch them off (kept, not deleted)."));
   m_movingAction->setEnabled(false);
+  calc->addSeparator();
+  calc->addAction(tr("&World: ground, orientation, proxy geometry..."), this, [this] { openWorldPanel(); });
+  calc->addAction(tr("&Error graph and trim..."), this, [this] { openErrorPanel(); });
+  calc->addSeparator();
   m_cancelAction = calc->addAction(tr("&Cancel"), QKeySequence(Qt::Key_Escape), this, [this] { cancelStep(); });
   m_cancelAction->setEnabled(false);
   addAction(m_cancelAction);
@@ -1066,6 +1070,40 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   updateWorkflow();
   m_shortcuts.collect(this);  // last: every command exists now; the saved key changes are applied
   syncShortLabels();
+}
+
+void MainWindow::openWorldPanel() {
+  if (m_worldPanel == nullptr) {
+    librecam::app::WorldPanel::Hooks hooks;
+    hooks.selection = [this] { return selection(); };
+    hooks.changed = [this] {
+      m_scene->setScene(m_session.scene());
+      m_statusLabel->setText(tr("the world changed; the 3D view shows it"));
+    };
+    m_worldPanel = new librecam::app::WorldPanel(m_session, std::move(hooks), this);
+  }
+  m_worldPanel->reload();
+  m_worldPanel->show();
+  m_worldPanel->raise();
+}
+
+void MainWindow::openErrorPanel() {
+  if (m_errorPanel == nullptr) {
+    librecam::app::ErrorPanel::Hooks hooks;
+    hooks.selection = [this] { return selection(); };
+    hooks.select = [this](const std::vector<int>& ids) {
+      m_tracks->setSelection(ids, ids.empty() ? -1 : ids.back());
+      m_statusLabel->setText(tr("%1 points selected").arg(ids.size()));
+    };
+    hooks.trimmed = [this](int frames, int tracks) {
+      m_statusLabel->setText(tr("%1 frames of %2 points are out of the solve; solve again (S)").arg(frames).arg(tracks));
+      refreshPanels();
+    };
+    m_errorPanel = new librecam::app::ErrorPanel(m_session, std::move(hooks), this);
+  }
+  m_errorPanel->reload();
+  m_errorPanel->show();
+  m_errorPanel->raise();
 }
 
 void MainWindow::openShortcutSettings() {
@@ -2780,6 +2818,12 @@ void MainWindow::refreshPanels() {
   m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_scene->setScene(m_session.scene());
   m_scene->setSelectedTracks(m_selectedSet);
+  if (m_errorPanel != nullptr && m_errorPanel->isVisible()) {
+    m_errorPanel->reload();
+  }
+  if (m_worldPanel != nullptr && m_worldPanel->isVisible()) {
+    m_worldPanel->reload();
+  }
   refreshHealth();
   updateWorkflow();
   updatePaths(m_slider->value());

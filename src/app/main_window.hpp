@@ -19,7 +19,9 @@
 #include <optional>
 #include <set>
 
+#include "error_panel.hpp"
 #include "shortcut_settings.hpp"
+#include "world_panel.hpp"
 #include <utility>
 #include <vector>
 
@@ -146,6 +148,8 @@ class MainWindow : public QMainWindow {
 
   void showFrame(int frame);
   void openShortcutSettings();
+  void openWorldPanel();
+  void openErrorPanel();
   void syncShortLabels();  ///< Tracking-bar button labels follow changed keys.
   void stepTrack(bool forward);  ///< Follows the selected points one frame and goes there.
   QImage plateImage(int frame, bool undistorted, QString* problem);
@@ -416,6 +420,8 @@ class MainWindow : public QMainWindow {
   QAction* m_deselectAction = nullptr;
   QAction* m_followAction = nullptr;
   librecam::app::ShortcutSettings m_shortcuts;
+  librecam::app::WorldPanel* m_worldPanel = nullptr;
+  librecam::app::ErrorPanel* m_errorPanel = nullptr;
   QAction* m_stepFwdAction = nullptr;
   QAction* m_stepBackAction = nullptr;
   QAction* m_watchAction = nullptr;  ///< Show a tracking run as it happens.

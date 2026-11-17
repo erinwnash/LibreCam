@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <ctime>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -1909,6 +1910,229 @@ Vec2 Session::undistort_point(const Vec2& uv) const {
   return Vec2(k.fx * ideal.x() + k.cx, k.fy * ideal.y() + k.cy);
 }
 
+std::optional<Vec2> Session::project_through_lens(const Sophus::SE3d& pose, const Vec3& point) const {
+  const Intrinsics k = camera_intrinsics(project_);
+  const auto lens = active_lens(project_);
+  const auto ideal = librecam::project(Pose{pose}, k, point);
+  if (!ideal.has_value()) {
+    return std::nullopt;
+  }
+  if (!lens) {
+    return ideal;
+  }
+  const Vec2 normalised((ideal->x() - k.cx) / k.fx, (ideal->y() - k.cy) / k.fy);
+  Vec2 distorted;
+  if (!lens->model->distort(lens->params.data(), normalised, distorted)) {
+    return std::nullopt;
+  }
+  return Vec2(k.fx * distorted.x() + k.cx, k.fy * distorted.y() + k.cy);
+}
+
+Similarity Session::world_transform(const Vec3& translate, const Vec3& rotate_degrees, double scale) {
+  constexpr double kRad = 3.14159265358979323846 / 180.0;
+  const Eigen::Matrix3d r = (Eigen::AngleAxisd(rotate_degrees.z() * kRad, Vec3::UnitZ()) *
+                             Eigen::AngleAxisd(rotate_degrees.y() * kRad, Vec3::UnitY()) *
+                             Eigen::AngleAxisd(rotate_degrees.x() * kRad, Vec3::UnitX()))
+                                .toRotationMatrix();
+  Similarity out;
+  out.scale = scale;
+  out.rotation = r;
+  out.translation = translate;
+  return out;
+}
+
+Status Session::transform_world(const Similarity& move) {
+  if (project_.poses.empty() || project_.points.empty()) {
+    return Error{"nothing is solved yet: solve the shot first"};
+  }
+  if (!(move.scale > 1e-9)) {
+    return Error{"the scale must be above zero"};
+  }
+  world_undo_.push_back(WorldUndo{project_.poses, project_.points, project_.extra});
+  std::vector<Dummy> moved = dummies_of(project_);
+  apply_alignment(project_, move);
+  for (Dummy& d : moved) {
+    d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(Eigen::Matrix3d(move.rotation * d.world_from_dummy.so3().matrix())),
+                                      move.scale * (move.rotation * d.world_from_dummy.translation()) + move.translation);
+    d.size *= move.scale;
+  }
+  set_dummies(project_, moved);
+  edited_ = true;
+  return ok_status();
+}
+
+Status Session::align_world(const AlignmentSpec& spec) {
+  const auto alignment = compute_alignment(project_, spec);
+  if (!alignment.ok()) {
+    return alignment.error();
+  }
+  return transform_world(alignment.value());
+}
+
+Status Session::set_origin_at_point(int track_id) {
+  for (const PointEntry& p : project_.points) {
+    if (p.track_id == track_id) {
+      Similarity move;
+      move.translation = -p.position;
+      return transform_world(move);
+    }
+  }
+  return Error{"point " + std::to_string(track_id) + " is not solved: pick a point that has a 3D position"};
+}
+
+bool Session::undo_world() {
+  if (world_undo_.empty()) {
+    return false;
+  }
+  WorldUndo& u = world_undo_.back();
+  project_.poses = std::move(u.poses);
+  project_.points = std::move(u.points);
+  project_.extra = std::move(u.extra);
+  world_undo_.pop_back();
+  edited_ = true;
+  return true;
+}
+
+std::vector<Dummy> Session::dummies() const {
+  return dummies_of(project_);
+}
+
+Status Session::add_dummy_at_point(const std::string& kind, int track_id, const Vec3& size) {
+  if (kind != "locator" && kind != "plane" && kind != "box") {
+    return Error{"proxy geometry is a locator, a plane or a box"};
+  }
+  const PointEntry* at = nullptr;
+  for (const PointEntry& p : project_.points) {
+    if (p.track_id == track_id) {
+      at = &p;
+    }
+  }
+  if (at == nullptr) {
+    return Error{"point " + std::to_string(track_id) + " is not solved: pick a point that has a 3D position"};
+  }
+  std::vector<Dummy> all = dummies_of(project_);
+  int n = 1;
+  std::string name;
+  do {
+    name = kind + " " + std::to_string(n++);
+  } while (std::any_of(all.begin(), all.end(), [&](const Dummy& d) { return d.name == name; }));
+  Dummy d;
+  d.name = name;
+  d.kind = kind;
+  d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(), at->position);
+  d.size = size;
+  all.push_back(std::move(d));
+  set_dummies(project_, all);
+  edited_ = true;
+  return ok_status();
+}
+
+Status Session::remove_dummy(const std::string& name) {
+  std::vector<Dummy> all = dummies_of(project_);
+  const auto it = std::remove_if(all.begin(), all.end(), [&](const Dummy& d) { return d.name == name; });
+  if (it == all.end()) {
+    return Error{"no proxy named " + name};
+  }
+  all.erase(it, all.end());
+  set_dummies(project_, all);
+  edited_ = true;
+  return ok_status();
+}
+
+std::vector<Session::TrackError> Session::track_errors() const {
+  std::map<int, Vec3> points;
+  for (const PointEntry& p : project_.points) {
+    points[p.track_id] = p.position;
+  }
+  std::map<int, Sophus::SE3d> poses;
+  for (const FramePose& p : project_.poses) {
+    poses[p.frame] = p.camera_from_world;
+  }
+  std::vector<TrackError> out;
+  for (const Track& t : project_.tracks) {
+    const auto point = points.find(t.id);
+    if (point == points.end()) {
+      continue;
+    }
+    TrackError e;
+    e.id = t.id;
+    for (const Observation& o : t.observations) {
+      const auto pose = poses.find(o.frame);
+      if (pose == poses.end()) {
+        continue;
+      }
+      if (const auto at = project_through_lens(pose->second, point->second)) {
+        e.by_frame.emplace_back(o.frame, (*at - o.uv).norm());
+      }
+    }
+    if (!e.by_frame.empty()) {
+      out.push_back(std::move(e));
+    }
+  }
+  return out;
+}
+
+double Session::error_limit(const ErrorCurve& curve, double frame) {
+  if (curve.empty()) {
+    return std::numeric_limits<double>::infinity();
+  }
+  if (frame <= curve.front().first) {
+    return curve.front().second;
+  }
+  for (std::size_t i = 1; i < curve.size(); ++i) {
+    if (frame <= curve[i].first) {
+      const double span = curve[i].first - curve[i - 1].first;
+      const double t = span > 0.0 ? (frame - curve[i - 1].first) / span : 1.0;
+      return curve[i - 1].second + t * (curve[i].second - curve[i - 1].second);
+    }
+  }
+  return curve.back().second;
+}
+
+std::vector<int> Session::tracks_over_error(const ErrorCurve& curve) const {
+  std::vector<int> out;
+  for (const TrackError& t : track_errors()) {
+    for (const auto& [frame, px] : t.by_frame) {
+      if (px > error_limit(curve, frame)) {
+        out.push_back(t.id);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+Session::TrimReport Session::trim_by_error(const ErrorCurve& curve, const std::vector<int>& ids) {
+  TrimReport report;
+  const std::set<int> only(ids.begin(), ids.end());
+  for (const TrackError& t : track_errors()) {
+    if (!only.empty() && !only.contains(t.id)) {
+      continue;
+    }
+    std::vector<FrameRange> runs;
+    for (const auto& [frame, px] : t.by_frame) {
+      if (px > error_limit(curve, frame)) {
+        if (!runs.empty() && runs.back().last + 1 == frame) {
+          runs.back().last = frame;
+        } else {
+          runs.push_back(FrameRange{frame, frame});
+        }
+      }
+    }
+    int off = 0;
+    for (const FrameRange& run : runs) {
+      if (set_frames_enabled(t.id, run, false).ok()) {
+        off += run.last - run.first + 1;
+      }
+    }
+    if (off > 0) {
+      ++report.tracks;
+      report.frames += off;
+    }
+  }
+  return report;
+}
+
 Result<int> Session::retrack_with_camera(const Progress& progress, const std::atomic<bool>* cancel) {
   if (!source_) {
     return no_sequence();
@@ -1934,21 +2158,7 @@ Result<int> Session::retrack_with_camera(const Progress& progress, const std::at
   const double scale = std::max(1.0, project_.camera.image_width / 1920.0);
   const double near_px = 2.5 * scale;  // how close to the prediction a recovered position must be
   // Where the camera says a point is on a frame: projected on the ideal plate, then through the lens.
-  const auto predict = [&](const Sophus::SE3d& pose, const Vec3& x) -> std::optional<Vec2> {
-    const auto ideal = librecam::project(Pose{pose}, k, x);
-    if (!ideal.has_value()) {
-      return std::nullopt;
-    }
-    if (!lens) {
-      return ideal;
-    }
-    const Vec2 normalised((ideal->x() - k.cx) / k.fx, (ideal->y() - k.cy) / k.fy);
-    Vec2 distorted;
-    if (!lens->model->distort(lens->params.data(), normalised, distorted)) {
-      return std::nullopt;
-    }
-    return Vec2(k.fx * distorted.x() + k.cx, k.fy * distorted.y() + k.cy);
-  };
+  const auto predict = [&](const Sophus::SE3d& pose, const Vec3& x) { return project_through_lens(pose, x); };
   std::vector<Tracker> work = project_.trackers;
   int recovered = 0;
   for (std::size_t n = 0; n < work.size(); ++n) {
@@ -2198,6 +2408,7 @@ SceneData Session::scene() const {
     out.point_bad.push_back(bad.contains(point.track_id));
     out.point_track.push_back(point.track_id);
   }
+  out.dummies = dummies_of(project_);
   return out;
 }
 
