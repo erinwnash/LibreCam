@@ -131,11 +131,11 @@ Result<Project> parse_project(std::string_view json_text) {
         return fail("track weight must be a finite number, 0 or more");
       }
       for (const json& o : jt.at("obs")) {
-        if (!o.is_array() || o.size() != 3) {
-          return fail("track observation must be [frame, u, v]");
+        if (!o.is_array() || (o.size() != 3 && o.size() != 4)) {
+          return fail("track observation must be [frame, u, v] or [frame, u, v, sigma]");
         }
-        tr.observations.push_back(
-            Observation{o[0].get<int>(), Vec2(o[1].get<double>(), o[2].get<double>())});
+        tr.observations.push_back(Observation{o[0].get<int>(), Vec2(o[1].get<double>(), o[2].get<double>()),
+                                              o.size() == 4 ? o[3].get<double>() : 0.0});
       }
       p.tracks.push_back(std::move(tr));
     }
@@ -229,7 +229,11 @@ std::string serialize_project(const Project& p) {
   for (const Track& tr : p.tracks) {
     json obs = json::array();
     for (const Observation& o : tr.observations) {
-      obs.push_back({o.frame, o.uv.x(), o.uv.y()});
+      if (o.sigma_px > 0.0) {
+        obs.push_back({o.frame, o.uv.x(), o.uv.y(), o.sigma_px});
+      } else {
+        obs.push_back({o.frame, o.uv.x(), o.uv.y()});
+      }
     }
     json jt = {{"id", tr.id}, {"obs", obs}};
     if (tr.weight != 1.0) {
@@ -272,7 +276,11 @@ Track to_track(const Tracker& tracker) {
   track.id = tracker.id;
   for (const auto& [frame, sample] : tracker.samples()) {
     if (tracker.usable(frame)) {
-      track.observations.push_back(Observation{frame, sample.position});
+      const auto sigma = tracker.sigma_px.find(frame);
+      // Only a position a run measured has an uncertainty; a key put by hand does not.
+      track.observations.push_back(Observation{
+          frame, sample.position,
+          sample.state == TrackerState::kTracked && sigma != tracker.sigma_px.end() ? sigma->second : 0.0});
     }
   }
   return track;

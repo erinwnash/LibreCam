@@ -162,6 +162,22 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   layout->addWidget(run);
   layout->addWidget(advanced);
 
+  // How the tracker matches: options that cost a little time and help on difficult plates.
+  layout->addSpacing(6);
+  layout->addWidget(heading(tr("Matching"), this));
+  m_robust = new QCheckBox(tr("Robust matching"), this);
+  m_robust->setToolTip(tr("Down-weights grain, flicker, passing highlights and a partly covered pattern, so they do not "
+                          "drag the result. Exposure changes (gain and offset) are always compensated. Switched on "
+                          "for you when the plate looks like it needs it."));
+  m_blurAware = new QCheckBox(tr("Blur-aware matching"), this);
+  m_blurAware->setToolTip(tr("Blurs the pattern along the motion on frames where a feature moves more than a pixel or "
+                             "two, so fast motion matches its own blur. Rolling shutter is not modelled."));
+  layout->addWidget(m_robust);
+  layout->addWidget(m_blurAware);
+  const auto matching_changed = [this] { emit matchingChanged(m_robust->isChecked(), m_blurAware->isChecked()); };
+  connect(m_robust, &QCheckBox::toggled, this, matching_changed);
+  connect(m_blurAware, &QCheckBox::toggled, this, matching_changed);
+
   // The picture the tracker works on, with levels, kept under Advanced: the tracker follows what is
   // set up here, and the plate shows it while it is on.
   layout->addSpacing(6);
@@ -264,6 +280,17 @@ void WorkflowPanel::setAutotrack(int target, double sensitivity) {
 WorkflowPanel::ImageLevels WorkflowPanel::imageLevels() const {
   return ImageLevels{m_black->value(),  m_white->value(), m_gamma->value(), m_contrast->value(),
                      m_soften->value(), m_blur->value(),  m_gain->value()};
+}
+
+void WorkflowPanel::setMatching(bool robust, bool blurAware) {
+  const QSignalBlocker a(m_robust);
+  const QSignalBlocker b(m_blurAware);
+  m_robust->setChecked(robust);
+  m_blurAware->setChecked(blurAware);
+}
+
+void WorkflowPanel::setRobustRecommended(bool recommended) {
+  m_robust->setText(recommended ? tr("Robust matching (recommended for this shot)") : tr("Robust matching"));
 }
 
 void WorkflowPanel::setImageOn(bool on) {

@@ -75,6 +75,9 @@ class Tracker {
   int point_group = 0;  ///< The point group (camera or object solve) the tracker belongs to.
   /// Per-frame quality score in [0, 1] (1 is best), for frames that have been scored.
   std::map<int, double> quality;
+  /// Per-frame one-sigma position uncertainty in pixels, for frames a tracking run measured. The
+  /// solve leans less on the frames that are less certain.
+  std::map<int, double> sigma_px;
 
   // --- User edits (anchors). Each invalidates only the neighbouring engine results. ---
 

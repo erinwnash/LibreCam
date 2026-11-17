@@ -46,6 +46,13 @@ struct PassPlan {
 
 using Positions = std::map<int, Vec2>;
 
+// What a pass saw of a frame it wrote: the match score and the position's uncertainty.
+struct FrameNote {
+  double score = 1.0;
+  double sigma_px = -1.0;
+};
+using Notes = std::map<int, FrameNote>;
+
 const GrayImage& image_at(std::span<const GrayImage> frames, int frame) {
   return frames[static_cast<std::size_t>(frame)];
 }
@@ -119,6 +126,9 @@ class Pass {
   [[nodiscard]] const Positions& positions() const {
     return positions_;
   }
+  [[nodiscard]] const Notes& notes() const {
+    return notes_;
+  }
 
  private:
   // The last frame this pass may write: the frame before an anchor, else the range end.
@@ -171,6 +181,7 @@ class Pass {
         return event(f.frame, *reason);
       }
       previous_score = f.score;
+      notes_[f.frame] = FrameNote{f.score, f.sigma_px};
       if (plan_.to_anchor && f.frame == plan_.to) {
         StopEvent stop = event(f.frame, StopReason::kReachedAnchor);
         stop.closure_px = (f.position - *plan_.to_anchor).norm();
@@ -243,6 +254,7 @@ class Pass {
   Anchor last_good_;
   Vec2 velocity_ = Vec2::Zero();
   Positions positions_;
+  Notes notes_;
 };
 
 bool is_anchor_state(TrackerState state) {
@@ -321,9 +333,17 @@ Result<DriverReport> run_tracker(Tracker& tracker, std::span<const GrayImage> fr
       }
     }
   };
+  Notes all_notes;
   const auto run = [&](const PassPlan& plan) {
     Pass pass(tracker, frames, options, plan);
     pass.run(report.stops);
+    for (const auto& [frame, note] : pass.notes()) {
+      // Where two passes saw a frame, the worse view is the one kept.
+      const auto have = all_notes.find(frame);
+      if (have == all_notes.end() || note.score < have->second.score) {
+        all_notes[frame] = note;
+      }
+    }
     return pass.positions();
   };
 
@@ -351,6 +371,15 @@ Result<DriverReport> run_tracker(Tracker& tracker, std::span<const GrayImage> fr
     const Positions ahead =
         run(PassPlan{.from = anchors.back(), .to = frame_count - 1, .to_anchor = {}});
     write(anchors.back().frame + 1, frame_count - 1, &anchors.back(), nullptr, ahead, {});
+  }
+  for (const auto& [frame, note] : all_notes) {
+    const auto sample = tracker.sample(frame);
+    if (sample.has_value() && sample->state == TrackerState::kTracked && tracker.usable(frame)) {
+      tracker.quality[frame] = std::clamp(note.score, 0.0, 1.0);
+      if (note.sigma_px > 0.0) {
+        tracker.sigma_px[frame] = note.sigma_px;
+      }
+    }
   }
   return report;
 }

@@ -15,6 +15,7 @@
 #include <functional>
 #include <librecam/version.hpp>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <utility>
@@ -143,6 +144,11 @@ class MainWindow : public QMainWindow {
   /// picture is shown, which is not cached.
   void startPrefetch();
   void updateCacheLabel();
+  /// Looks at the frames as they reach the cache: a plate whose brightness flickers from frame to
+  /// frame is recommended robust matching (and it is switched on, unless the person already chose).
+  void assessShot();
+  /// The session's tracking options from the panel's boxes and the saved ones.
+  void applyTrackingOptions();
   /// Shows the selected tracker's pattern and search boxes on the plate, or none.
   void refreshRegions();
   /// Changes how the selected tracker finds its feature, while it is being worked with.
@@ -319,6 +325,11 @@ class MainWindow : public QMainWindow {
   int m_altImage = 4;           // which alternative F switches to (see applyTrackingImage)
   bool m_altActive = false;     // the alternative is what the tracker sees now
   QAction* m_altToggle = nullptr;
+  mutable std::mutex m_lumaMutex;
+  mutable std::map<int, float> m_lumaOfFrame;  ///< Mean brightness of each frame as it was cached.
+  bool m_robust = false;
+  bool m_blurAware = false;
+  bool m_robustChosen = false;  ///< The person set it: the assessment leaves it alone.
   std::vector<QPointF> m_candidates;  // where auto-track would start features inside the region
   std::set<int> m_candidateSel;        // the ones picked to be taken out
   std::set<int> m_selectedSet;  // a marquee or lasso selection (the picked track is separate)

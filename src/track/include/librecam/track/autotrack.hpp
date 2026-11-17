@@ -71,6 +71,10 @@ struct AutotrackOptions {
   unsigned seed = 0;       ///< Orders equally strong candidates.
   DriverOptions tracking;  ///< How features are followed (direction is always forward).
   int first_id = 1;        ///< New trackers are numbered from here, skipping ids in use.
+  /// A feature whose forward and backward runs agree (within `vet_px`) takes the blend of the two as
+  /// its track, which spreads whatever drift the one way built up over the whole length. One whose
+  /// runs disagree by more than `vet_px` is not corrected: it is rejected (kept, switched off).
+  bool correct_drift = true;
   /// Called on the calling thread before each frame is processed: the frame, the frame count
   /// and the trackers held so far.
   std::function<void(int frame, int frame_count, int trackers)> progress;

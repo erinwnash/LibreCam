@@ -196,7 +196,28 @@ KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
         centred.dot(centred_pattern) / std::sqrt(variance * centred_pattern.squaredNorm()), -1.0,
         1.0);
 
-    const Vector dp = solver.solve(descent.transpose() * error);
+    Vector dp;
+    if (options.robust) {
+      // Huber weights from the robust spread (median absolute error) of this iteration.
+      std::vector<double> magnitude(static_cast<std::size_t>(n));
+      for (Eigen::Index i = 0; i < n; ++i) {
+        magnitude[static_cast<std::size_t>(i)] = std::abs(error(i));
+      }
+      std::nth_element(magnitude.begin(), magnitude.begin() + magnitude.size() / 2, magnitude.end());
+      const double spread = std::max(1.4826 * magnitude[magnitude.size() / 2], 1e-6);
+      const double limit = options.robust_k * spread;
+      Vector weight(n);
+      for (Eigen::Index i = 0; i < n; ++i) {
+        const double e = std::abs(error(i));
+        weight(i) = e <= limit ? 1.0 : limit / e;
+      }
+      const Eigen::MatrixXd weighted = descent.array().colwise() * weight.array();
+      const Eigen::LDLT<Eigen::MatrixXd> robust_solver(descent.transpose() * weighted);
+      dp = robust_solver.info() == Eigen::Success ? Vector(robust_solver.solve(weighted.transpose() * error))
+                                                  : Vector(solver.solve(descent.transpose() * error));
+    } else {
+      dp = solver.solve(descent.transpose() * error);
+    }
     if (!dp.allFinite()) {
       break;
     }
@@ -239,6 +260,13 @@ KltResult track_klt(const GrayImage& reference, const Vec2& reference_centre,
     if (moved < options.tolerance_px) {
       result.warp = PatternWarp::from_homography(h);
       result.converged = true;
+      // The position's spread: pixel noise (the residual, which also holds what the warp cannot
+      // explain, so it errs on the high side) through the inverse curvature of the match.
+      const Eigen::MatrixXd covariance = prepared.hessian.inverse();
+      const double translation_variance = 0.5 * (covariance(0, 0) + covariance(1, 1));
+      if (std::isfinite(translation_variance) && translation_variance > 0.0) {
+        result.position_sigma_px = result.residual_rms * std::sqrt(translation_variance);
+      }
       break;
     }
   }

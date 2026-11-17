@@ -48,6 +48,12 @@ struct SequenceOptions {
   /// Match each result back into the previous frame and report the distance to where it came
   /// from.
   bool forward_backward = true;
+  /// Robust (Huber) refinement: see KltOptions::robust.
+  bool robust = false;
+  /// Blur the pattern along the motion on frames where it moves more than `blur_above_px` per
+  /// frame, and not on the slow ones (`motion_blur` forces it on every frame).
+  bool blur_aware = false;
+  double blur_above_px = 1.5;
   /// Called with each frame the moment it has been matched (found or not), so a person can watch
   /// the track grow. Called on the tracking thread.
   std::function<void(const SequenceFrame&)> on_frame;
@@ -64,6 +70,9 @@ struct SequenceFrame {
   double forward_backward_px = -1.0;
   bool template_updated = false;
   bool warp_refined = false;  ///< Position comes from the warp refinement.
+  /// One-sigma uncertainty of the position in pixels; from the refinement's curvature when there
+  /// was one, else an estimate from the match score. -1 when the frame was not found.
+  double sigma_px = -1.0;
   /// Warp of the anchor pattern onto this frame, when refined (else the last one known).
   PatternWarp warp;
 };

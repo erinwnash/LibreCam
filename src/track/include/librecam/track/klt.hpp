@@ -37,6 +37,11 @@ struct KltOptions {
   WarpModel model = WarpModel::kAffine;
   /// Give up when the linear part's determinant leaves [1 / max_scale^2, max_scale^2].
   double max_scale = 4.0;
+  /// Iteratively re-weighted (Huber) fit: pixels whose error is far above the typical one, such as
+  /// grain, a passing highlight or a part of the pattern that is covered, count for less, so they
+  /// do not drag the result. Gain and offset (exposure, flicker) are compensated either way.
+  bool robust = false;
+  double robust_k = 1.345;  ///< Huber threshold in units of the robust spread of the error.
 };
 
 struct KltResult {
@@ -45,6 +50,9 @@ struct KltResult {
   int iterations = 0;
   double residual_rms = 0.0;  ///< After gain and offset compensation, in reference units.
   double score = -1.0;        ///< ZNCC of the pattern with the warped target window.
+  /// One-sigma uncertainty of the position, in pixels: the residual noise through the inverse of
+  /// the fit's Hessian (the curvature of the match surface). -1 when not converged.
+  double position_sigma_px = -1.0;
 };
 
 /// What the tracker computes once per pattern, before iterating: the zero-mean pattern, the

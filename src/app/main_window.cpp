@@ -2,6 +2,8 @@
 
 #include <librecam/version_up.hpp>
 
+#include <limits>
+
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -113,7 +115,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_cacheLabel->setToolTip(tr("Frames held in memory, ready to scrub and play"));
   statusBar()->addPermanentWidget(m_cacheLabel);
   m_prefetch = std::make_unique<FramePrefetcher>(m_store, this);
-  connect(m_prefetch.get(), &FramePrefetcher::frameReady, this, [this](int) { updateCacheLabel(); });
+  connect(m_prefetch.get(), &FramePrefetcher::frameReady, this, [this](int frame) {
+    updateCacheLabel();
+    if (frame % 6 == 0) {
+      assessShot();  // now and then as frames arrive, not on every one
+    }
+  });
   {
     QSettings saved;
     m_target = std::clamp(saved.value("autotrack/target", 100).toInt(), 5, 3000);
@@ -914,7 +921,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_workflow, &WorkflowPanel::advancedRequested, this, [this] { autotrackDialog(); });
   connect(m_workflow, &WorkflowPanel::matteRequested, this, [this] { chooseMatte(); });
   connect(m_workflow, &WorkflowPanel::trackingOptionsChanged, this, [this](bool reacquire, bool backAndVet) {
-    librecam::TrackingOptions o;
+    librecam::TrackingOptions o = m_session.tracking_options();
     o.reacquire = reacquire;
     o.backward_pass = backAndVet;
     o.vet = backAndVet;
@@ -925,11 +932,25 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   });
   {
     QSettings saved;
-    librecam::TrackingOptions o;
+    librecam::TrackingOptions o = m_session.tracking_options();
     o.reacquire = saved.value("tracking/reacquire", true).toBool();
     o.backward_pass = o.vet = saved.value("tracking/backAndVet", true).toBool();
     m_session.set_tracking_options(o);
     m_workflow->setTrackingOptions(o.reacquire, o.backward_pass);
+  }
+  connect(m_workflow, &WorkflowPanel::matchingChanged, this, [this](bool robust, bool blurAware) {
+    m_robust = robust;
+    m_blurAware = blurAware;
+    m_robustChosen = true;  // the person decided: the assessment no longer switches it
+    applyTrackingOptions();
+    QSettings saved;
+    saved.setValue("tracking/blurAware", blurAware);
+  });
+  {
+    QSettings saved;
+    m_blurAware = saved.value("tracking/blurAware", false).toBool();
+    m_workflow->setMatching(false, m_blurAware);
+    applyTrackingOptions();
   }
   connect(m_workflow, &WorkflowPanel::trackerTypeChosen, this, [this](int i) {
     const librecam::TrackerMode modes[3] = {librecam::TrackerMode::kPattern, librecam::TrackerMode::kMarker,
@@ -1138,6 +1159,18 @@ std::shared_ptr<const DisplayFrame> MainWindow::renderFrame(int frame, const Dis
     }
     out->width = image.value()->width;
     out->height = image.value()->height;
+    {
+      // Mean brightness of a sample of the frame, kept to look for flicker (see assessShot).
+      const std::vector<float>& px = image.value()->rgba;
+      double sum = 0.0;
+      std::size_t n = 0;
+      for (std::size_t i = 0; i + 3 < px.size(); i += 4 * 61) {
+        sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        ++n;
+      }
+      const std::lock_guard<std::mutex> lock(m_lumaMutex);
+      m_lumaOfFrame[frame] = n > 0 ? static_cast<float>(sum / static_cast<double>(n)) : 0.0F;
+    }
     return m_display.render(image.value()->rgba.data(), out->width, out->height, settings, out->rgba) ? out : nullptr;
   }
   const auto picture = m_session.tracking_view(frame);
@@ -1186,6 +1219,53 @@ void MainWindow::startPrefetch() {
   m_prefetch->configure(m_session.first_frame(), m_session.last_frame(), std::move(renderer),
                         m_slider->value());
   updateCacheLabel();
+}
+
+void MainWindow::assessShot() {
+  // Flicker: how far each frame's mean brightness sits off the line through its neighbours' (the
+  // second difference), against the brightness itself. A slow fade is not flicker; a jittering
+  // exposure is, and grain, flicker and passing highlights are what robust matching is for.
+  std::vector<float> means;
+  {
+    const std::lock_guard<std::mutex> lock(m_lumaMutex);
+    int previous = std::numeric_limits<int>::min();
+    for (const auto& [frame, mean] : m_lumaOfFrame) {
+      if (previous != std::numeric_limits<int>::min() && frame != previous + 1) {
+        break;  // only a run of neighbouring frames can be judged
+      }
+      means.push_back(mean);
+      previous = frame;
+    }
+  }
+  if (means.size() < 12) {
+    return;
+  }
+  std::vector<double> bumps;
+  double level = 0.0;
+  for (std::size_t i = 1; i + 1 < means.size(); ++i) {
+    bumps.push_back(std::abs(static_cast<double>(means[i - 1]) - 2.0 * means[i] + means[i + 1]));
+    level += means[i];
+  }
+  level /= static_cast<double>(bumps.size());
+  std::nth_element(bumps.begin(), bumps.begin() + static_cast<std::ptrdiff_t>(bumps.size() / 2), bumps.end());
+  const double flicker = level > 1e-6 ? bumps[bumps.size() / 2] / level : 0.0;
+  const bool recommended = flicker > 0.01;  // a one percent wobble of the exposure, frame to frame
+  m_workflow->setRobustRecommended(recommended);
+  if (recommended && !m_robustChosen && !m_robust) {
+    m_robust = true;
+    m_workflow->setMatching(m_robust, m_blurAware);
+    applyTrackingOptions();
+    m_statusLabel->setText(tr("this plate's brightness flickers (%1 % frame to frame): robust matching switched on, "
+                              "under Advanced")
+                               .arg(flicker * 100.0, 0, 'f', 1));
+  }
+}
+
+void MainWindow::applyTrackingOptions() {
+  librecam::TrackingOptions o = m_session.tracking_options();
+  o.robust = m_robust;
+  o.blur_aware = m_blurAware;
+  m_session.set_tracking_options(o);
 }
 
 void MainWindow::updateCacheLabel() {

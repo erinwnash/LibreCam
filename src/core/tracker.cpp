@@ -347,9 +347,14 @@ json Tracker::to_json() const {
   for (const auto& [frame, score] : quality) {
     scores.push_back({frame, score});
   }
+  json sigmas = json::array();
+  for (const auto& [frame, sigma] : sigma_px) {
+    sigmas.push_back({frame, sigma});
+  }
   return {{"id", id},
           {"name", name},
           {"quality", std::move(scores)},
+          {"sigma_px", std::move(sigmas)},
           {"pattern", region_to_json(pattern)},
           {"search", region_to_json(search)},
           {"channel", {{"rgb_weights", channel.rgb_weights}}},
@@ -414,6 +419,12 @@ Result<Tracker> Tracker::from_json(const json& j) {
       return fail("quality entries must be [frame, score]");
     }
     out.quality[q[0].get<int>()] = q[1].get<double>();
+  }
+  for (const json& q : j.value("sigma_px", json::array())) {
+    if (!q.is_array() || q.size() != 2 || !q[0].is_number_integer() || !q[1].is_number()) {
+      return fail("sigma_px entries must be [frame, sigma]");
+    }
+    out.sigma_px[q[0].get<int>()] = q[1].get<double>();
   }
   for (const json& r : j.value("disabled", json::array())) {
     if (!r.is_array() || r.size() != 2 || !r[0].is_number_integer() || !r[1].is_number_integer()) {

@@ -50,7 +50,20 @@ struct FramePose {
 struct Observation {
   int frame = 0;
   Vec2 uv = Vec2::Zero();
+  /// One-sigma position uncertainty in pixels from the tracker; 0 when not measured.
+  double sigma_px = 0.0;
 };
+
+/// How much the solve leans on one observation, next to the track's own weight: 1 for a position
+/// good to about a tenth of a pixel or when it was not measured, less as the uncertainty grows, never
+/// under a quarter. It only lowers a weight; a clean match is not trusted more than a normal one.
+[[nodiscard]] inline double observation_weight(double sigma_px) {
+  constexpr double kReference = 0.15;
+  if (!(sigma_px > kReference)) {
+    return 1.0;
+  }
+  return sigma_px >= 4.0 * kReference ? 0.25 : kReference / sigma_px;
+}
 
 struct Track {
   int id = 0;

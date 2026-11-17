@@ -247,6 +247,38 @@ AutotrackSettings autotrack_settings_for(int image_width, int image_height, int 
   return s;
 }
 
+namespace {
+
+// A feature is trackable when its texture runs in both directions (the weaker eigenvalue of the
+// structure tensor is a fair share of the stronger one) and its surroundings are not clipped.
+bool trackable(const GrayImage& image, const GrayImage& strength, int x, int y) {
+  double a = 0.0;
+  double b = 0.0;
+  double c = 0.0;
+  int clipped = 0;
+  int total = 0;
+  for (int j = -2; j <= 2; ++j) {
+    for (int i = -2; i <= 2; ++i) {
+      const double dx = 0.5 * (image.at(x + i + 1, y + j) - image.at(x + i - 1, y + j));
+      const double dy = 0.5 * (image.at(x + i, y + j + 1) - image.at(x + i, y + j - 1));
+      a += dx * dx;
+      b += dx * dy;
+      c += dy * dy;
+      const float v = image.at(x + i, y + j);
+      clipped += (v >= 0.995F || v <= 0.0F) ? 1 : 0;
+      ++total;
+    }
+  }
+  const double mean = 0.5 * (a + c);
+  const double spread = std::sqrt(0.25 * (a - c) * (a - c) + b * b);
+  const double weak = mean - spread;
+  const double strong = mean + spread;
+  static_cast<void>(strength);
+  return strong > 0.0 && weak / strong >= 0.08 && clipped * 3 < total;
+}
+
+}  // namespace
+
 std::vector<Feature> detect_features(const GrayImage& image, const AutotrackSettings& settings,
                                      unsigned seed) {
   const int factor = std::max(1, settings.image_scale);
@@ -276,6 +308,11 @@ std::vector<Feature> detect_features(const GrayImage& image, const AutotrackSett
         for (int i = -1; i <= 1 && peak; ++i) {
           peak = strength.at(x + i, y + j) <= s;
         }
+      }
+      // Edge-like (one direction of texture only: the aperture problem) and clipped (a blown
+      // highlight or reflection, which moves over the surface) spots are not worth following.
+      if (peak && (!trackable(source, strength, x, y))) {
+        peak = false;
       }
       if (peak) {
         candidates.push_back(
@@ -505,6 +542,12 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
             continue;  // behind an occluding matte
           }
           tracker.set_tracked(f, position);
+          if (const auto q = probe.quality.find(f); q != probe.quality.end()) {
+            tracker.quality[f] = q->second;
+          }
+          if (const auto s = probe.sigma_px.find(f); s != probe.sigma_px.end()) {
+            tracker.sigma_px[f] = s->second;
+          }
           ++length;
         }
         if (length < settings.min_track_length) {
@@ -574,6 +617,23 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
             check.set_end(last, check.sample(last)->position);
             const auto run = run_tracker(check, frames, both);
             out.rejected = run.ok() && run.value().max_pass_disagreement_px > options.vet_px;
+            if (run.ok() && !out.rejected && options.correct_drift) {
+              // The two directions agree: the blend of them is the better track (the closure error is
+              // spread along it instead of piling up at one end).
+              for (const auto& [frame, sample] : check.samples()) {
+                const auto mine = tracker.sample(frame);
+                if (sample.state == TrackerState::kTracked && mine.has_value() &&
+                    mine->state == TrackerState::kTracked) {
+                  tracker.set_tracked(frame, sample.position);
+                }
+              }
+              for (const auto& [frame, q] : check.quality) {
+                tracker.quality[frame] = q;
+              }
+              for (const auto& [frame, s] : check.sigma_px) {
+                tracker.sigma_px[frame] = s;
+              }
+            }
           }
         }
         done.fetch_add(1);

@@ -41,6 +41,10 @@ class WorkflowPanel : public QWidget {
   [[nodiscard]] ImageLevels imageLevels() const;
   /// The "track on this image" switch follows F.
   void setImageOn(bool on);
+  /// The two matching options under Advanced. `setRobust` sets the box without announcing it.
+  void setMatching(bool robust, bool blurAware);
+  /// Marks the robust option "(recommended for this shot)" while `recommended` is true.
+  void setRobustRecommended(bool recommended);
 
   /// What a step shows: a tick when done, and a line of detail under its name.
   void setStep(Step step, bool done, const QString& detail);
@@ -66,6 +70,8 @@ class WorkflowPanel : public QWidget {
   void advancedRequested();
   void trackerTypeChosen(int mode);
   void trackingImageChosen(int kind);
+  /// Robust matching or blur-aware matching was ticked or cleared.
+  void matchingChanged(bool robust, bool blurAware);
   /// The "track on this image" box was ticked or cleared.
   void trackingImageSwitched(bool on);
   /// A level, blur or gain was changed.
@@ -84,6 +90,8 @@ class WorkflowPanel : public QWidget {
   QComboBox* m_type = nullptr;
   QComboBox* m_image = nullptr;
   QCheckBox* m_imageOn = nullptr;
+  QCheckBox* m_robust = nullptr;
+  QCheckBox* m_blurAware = nullptr;
   QDoubleSpinBox* m_black = nullptr;
   QDoubleSpinBox* m_white = nullptr;
   QDoubleSpinBox* m_gamma = nullptr;

@@ -83,6 +83,7 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
   klt_options.half_height = hh;
   klt_options.model = options.warp;
   klt_options.max_iterations = options.warp_max_iterations;
+  klt_options.robust = options.robust;
   PatternWarp warp = out.front().warp;
 
   PatternSource latest = original;
@@ -96,7 +97,8 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
     }
     SequenceFrame result;
     result.frame = f;
-    const Vec2 blur = options.motion_blur ? Vec2(velocity * options.shutter) : Vec2(0.0, 0.0);
+    const bool blurred = options.motion_blur || (options.blur_aware && velocity.norm() > options.blur_above_px);
+    const Vec2 blur = blurred ? Vec2(velocity * options.shutter) : Vec2(0.0, 0.0);
     const GrayImage pattern = pattern_of(latest, blur);
     const ZnccMatch match = pattern.width == 0 ? ZnccMatch{}
                                                : match_zncc(pattern, pattern_centre, frame_at(f),
@@ -131,6 +133,7 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
         result.position = refined.warp.translation;
         result.score = refined.score;
         result.warp_refined = true;
+        result.sigma_px = refined.position_sigma_px;
       }
     }
     if (!match.refined && !result.warp_refined) {
@@ -193,6 +196,11 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
           back.found ? (back.position - previous).norm() : std::numeric_limits<double>::infinity();
     }
 
+    if (!(result.sigma_px > 0.0)) {
+      // No curvature to read it from (a plain correlation match): an estimate, from how well the
+      // pattern matched. A clean match is good to about a tenth of a pixel, a poor one far worse.
+      result.sigma_px = 0.12 + 2.5 * std::max(0.0, 1.0 - result.score);
+    }
     velocity = result.position - previous;
     previous = result.position;
     out.push_back(result);

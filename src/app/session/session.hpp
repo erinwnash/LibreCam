@@ -117,6 +117,10 @@ struct TrackingOptions {
   /// Each new feature is tracked both ways and compared with itself; one whose directions disagree
   /// is switched off (kept, never deleted).
   bool vet = true;
+  /// Matching that shrugs off flicker, grain and a partly covered pattern (Huber-weighted fit).
+  bool robust = false;
+  /// Blur the pattern along the motion on frames where the feature moves fast.
+  bool blur_aware = false;
 };
 
 /// What `deactivate_moving_tracks` found and switched off.

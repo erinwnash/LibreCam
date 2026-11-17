@@ -187,6 +187,8 @@ void Session::clear_live_marks() {
 }
 
 void Session::watch(track::DriverOptions& driver) {
+  driver.sequence.robust = tracking_options_.robust;
+  driver.sequence.blur_aware = tracking_options_.blur_aware;
   // One call per matched frame, from whichever thread is tracking: where it is, and how good the match.
   driver.on_sample = [this](int id, int frame, const Vec2& position, double score, double forward_backward) {
     const std::lock_guard<std::mutex> lock(live_mutex_);
