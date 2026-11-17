@@ -4,9 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <cstddef>
 #include <cstdint>
@@ -36,37 +34,77 @@ GrayImage reduce(const GrayImage& image, int factor) {
   return out;
 }
 
-// Smaller eigenvalue of the structure tensor summed over a 5 x 5 window, per pixel.
+// Runs `body(y_begin, y_end)` over bands of rows [first, last) on several threads.
+template <typename Body>
+void parallel_rows(int first, int last, const Body& body) {
+  const int rows = last - first;
+  if (rows <= 0) {
+    return;
+  }
+  const int hardware = static_cast<int>(std::max(1U, std::thread::hardware_concurrency()));
+  const int bands = std::max(1, std::min({hardware, 32, rows / 16}));
+  if (bands == 1) {
+    body(first, last);
+    return;
+  }
+  std::vector<std::thread> pool;
+  for (int k = 1; k < bands; ++k) {
+    pool.emplace_back([&, k] { body(first + rows * k / bands, first + rows * (k + 1) / bands); });
+  }
+  body(first, first + rows / bands);
+  for (std::thread& t : pool) {
+    t.join();
+  }
+}
+
+// Smaller eigenvalue of the structure tensor summed over a 5 x 5 window, per pixel. The window sums
+// are made in two passes of 5 (along the rows, then down the columns), bands of rows on separate threads.
 GrayImage corner_strength(const GrayImage& image) {
   const int w = image.width;
   const int h = image.height;
-  GrayImage gx(w, h);
-  GrayImage gy(w, h);
-  for (int y = 1; y + 1 < h; ++y) {
-    for (int x = 1; x + 1 < w; ++x) {
-      gx.at(x, y) = 0.5F * (image.at(x + 1, y) - image.at(x - 1, y));
-      gy.at(x, y) = 0.5F * (image.at(x, y + 1) - image.at(x, y - 1));
-    }
-  }
-  GrayImage strength(w, h);
-  for (int y = 3; y + 3 < h; ++y) {
-    for (int x = 3; x + 3 < w; ++x) {
-      double a = 0.0;
-      double b = 0.0;
-      double c = 0.0;
-      for (int j = -2; j <= 2; ++j) {
-        for (int i = -2; i <= 2; ++i) {
-          const double dx = gx.at(x + i, y + j);
-          const double dy = gy.at(x + i, y + j);
-          a += dx * dx;
-          b += dx * dy;
-          c += dy * dy;
-        }
+  const std::size_t n = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+  // Products of the gradient, summed along each row over 5 pixels.
+  std::vector<float> row_a(n, 0.0F);
+  std::vector<float> row_b(n, 0.0F);
+  std::vector<float> row_c(n, 0.0F);
+  parallel_rows(1, h - 1, [&](int y0, int y1) {
+    std::vector<float> ia(static_cast<std::size_t>(w), 0.0F);
+    std::vector<float> ib(static_cast<std::size_t>(w), 0.0F);
+    std::vector<float> ic(static_cast<std::size_t>(w), 0.0F);
+    for (int y = y0; y < y1; ++y) {
+      for (int x = 1; x + 1 < w; ++x) {
+        const float dx = 0.5F * (image.at(x + 1, y) - image.at(x - 1, y));
+        const float dy = 0.5F * (image.at(x, y + 1) - image.at(x, y - 1));
+        ia[static_cast<std::size_t>(x)] = dx * dx;
+        ib[static_cast<std::size_t>(x)] = dx * dy;
+        ic[static_cast<std::size_t>(x)] = dy * dy;
       }
-      strength.at(x, y) =
-          static_cast<float>(0.5 * (a + c) - std::sqrt(0.25 * (a - c) * (a - c) + b * b));
+      const std::size_t base = static_cast<std::size_t>(y) * static_cast<std::size_t>(w);
+      for (int x = 3; x + 3 < w; ++x) {
+        const std::size_t i = static_cast<std::size_t>(x);
+        row_a[base + i] = ia[i - 2] + ia[i - 1] + ia[i] + ia[i + 1] + ia[i + 2];
+        row_b[base + i] = ib[i - 2] + ib[i - 1] + ib[i] + ib[i + 1] + ib[i + 2];
+        row_c[base + i] = ic[i - 2] + ic[i - 1] + ic[i] + ic[i + 1] + ic[i + 2];
+      }
     }
-  }
+  });
+  GrayImage strength(w, h);
+  parallel_rows(3, h - 3, [&](int y0, int y1) {
+    const std::size_t stride = static_cast<std::size_t>(w);
+    for (int y = y0; y < y1; ++y) {
+      for (int x = 3; x + 3 < w; ++x) {
+        const std::size_t i = static_cast<std::size_t>(y) * stride + static_cast<std::size_t>(x);
+        const double a = static_cast<double>(row_a[i - 2 * stride]) + row_a[i - stride] + row_a[i] +
+                         row_a[i + stride] + row_a[i + 2 * stride];
+        const double b = static_cast<double>(row_b[i - 2 * stride]) + row_b[i - stride] + row_b[i] +
+                         row_b[i + stride] + row_b[i + 2 * stride];
+        const double c = static_cast<double>(row_c[i - 2 * stride]) + row_c[i - stride] + row_c[i] +
+                         row_c[i + stride] + row_c[i + 2 * stride];
+        strength.at(x, y) =
+            static_cast<float>(0.5 * (a + c) - std::sqrt(0.25 * (a - c) * (a - c) + b * b));
+      }
+    }
+  });
   return strength;
 }
 
@@ -334,6 +372,10 @@ Trial run_trial(const Tracker& probe, std::span<const GrayImage> frames, int fra
   return out;
 }
 
+bool outer_cancelled(const DriverOptions& options) {
+  return options.cancel != nullptr && options.cancel->load();
+}
+
 // A feature is trackable when its texture runs in both directions (the weaker eigenvalue of the
 // structure tensor is a fair share of the stronger one) and it is not mostly blown out.
 bool trackable(const GrayImage& image, const GrayImage& strength, int x, int y) {
@@ -547,7 +589,8 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
       // time goes. A feature that turns out too short leaves a gap the next search frame fills.
       const GrayImage& image = frames[static_cast<std::size_t>(frame)];
       std::vector<Vec2> chosen;
-      for (const Feature& feature : detect_features(image, settings, options.seed)) {
+      const std::vector<Feature> detected = detect_features(image, settings, options.seed);
+      for (const Feature& feature : detected) {
         if (active + static_cast<int>(chosen.size()) >= settings.max_active) {
           break;
         }
@@ -594,7 +637,9 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
           }
           std::size_t best = 0;
           const int length = settings.trial_frames;
-          if (length > 0 && static_cast<int>(reach.size()) - frame > length + 1) {
+          const bool trial_wanted = length > 0 && static_cast<int>(reach.size()) - frame > length + 1;
+          if (trial_wanted && stacks.size() > 1) {
+            // Several pictures: each is tried for a few frames and the one that holds best is followed.
             double best_value = -1.0;
             bool reflection = false;
             for (std::size_t s = 0; s < stacks.size(); ++s) {
@@ -614,8 +659,77 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
             }
           }
           picture_of[i] = static_cast<int>(best);
-          if (const auto run = run_tracker(probe, stacks[best], tracking); !run.ok()) {
+          // One picture: the real run is its own trial. It is judged on its first frames as it goes and
+          // stopped there when it does not hold, so a good feature never repeats those frames.
+          DriverOptions mine = tracking;
+          std::atomic<bool> stop_probe{false};
+          struct Watch {
+            int held = 0;
+            double score = 0.0;
+            std::vector<double> ratios;
+            bool judged = false;
+            bool drop = false;
+          } watch;
+          const auto judge = [&] {
+            watch.judged = true;
+            double swing = 0.0;
+            if (watch.ratios.size() >= 3) {
+              double mean = 0.0;
+              for (const double r : watch.ratios) {
+                mean += r;
+              }
+              mean /= static_cast<double>(watch.ratios.size());
+              double variance = 0.0;
+              for (const double r : watch.ratios) {
+                variance += (r - mean) * (r - mean);
+              }
+              swing = mean > 1e-6 ? std::sqrt(variance / static_cast<double>(watch.ratios.size())) / mean : 0.0;
+            }
+            const double mean_score = watch.held > 0 ? watch.score / watch.held : 0.0;
+            watch.drop = watch.held * 2 < length || mean_score < settings.trial_min_score || swing > 0.35;
+            if (watch.drop) {
+              stop_probe = true;
+            }
+          };
+          if (trial_wanted && stacks.size() == 1) {
+            mine.cancel = &stop_probe;
+            const auto live = tracking.on_sample;
+            const std::atomic<bool>* outer = tracking.cancel;
+            mine.on_sample = [&, live, outer](int id, int f, const Vec2& position, double score, double back) {
+              if (live) {
+                live(id, f, position, score, back);
+              }
+              if (outer != nullptr && outer->load()) {
+                stop_probe = true;
+                return;
+              }
+              if (watch.judged || f <= frame) {
+                return;
+              }
+              if (score > 0.0) {
+                ++watch.held;
+                watch.score += score;
+                const double r = local_ratio(reach[static_cast<std::size_t>(f)], position,
+                                             frame_brightness(reach[static_cast<std::size_t>(f)]));
+                if (r > 0.0) {
+                  watch.ratios.push_back(r);
+                }
+              }
+              if (f >= frame + length) {
+                judge();
+              }
+            };
+          }
+          if (const auto run = run_tracker(probe, stacks[best], mine); !run.ok()) {
             failures[i] = run.error().message;
+          }
+          if (trial_wanted && stacks.size() == 1) {
+            if (!watch.judged && !(outer_cancelled(tracking))) {
+              judge();  // it ended before the trial length: judged on what it did
+            }
+            if (watch.drop) {
+              dropped[i] = 1;
+            }
           }
         }
       };
