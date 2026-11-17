@@ -172,9 +172,17 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   m_blurAware = new QCheckBox(tr("Blur-aware matching"), this);
   m_blurAware->setToolTip(tr("Blurs the pattern along the motion on frames where a feature moves more than a pixel or "
                              "two, so fast motion matches its own blur. Rolling shutter is not modelled."));
+  m_bestPicture = new QCheckBox(tr("Best picture per feature (slow)"), this);
+  m_bestPicture->setToolTip(tr("Heavy. Each new feature is tried on the normal picture, a band-pass and an edge picture, "
+                               "and followed on the one it holds best on. Keeps three copies of the shot in memory "
+                               "and adds a trial for every feature. Off unless you ask for it."));
   layout->addWidget(m_robust);
   layout->addWidget(m_blurAware);
-  const auto matching_changed = [this] { emit matchingChanged(m_robust->isChecked(), m_blurAware->isChecked()); };
+  layout->addWidget(m_bestPicture);
+  const auto matching_changed = [this] {
+    emit matchingChanged(m_robust->isChecked(), m_blurAware->isChecked(), m_bestPicture->isChecked());
+  };
+  connect(m_bestPicture, &QCheckBox::toggled, this, matching_changed);
   connect(m_robust, &QCheckBox::toggled, this, matching_changed);
   connect(m_blurAware, &QCheckBox::toggled, this, matching_changed);
 
@@ -282,11 +290,13 @@ WorkflowPanel::ImageLevels WorkflowPanel::imageLevels() const {
                      m_soften->value(), m_blur->value(),  m_gain->value()};
 }
 
-void WorkflowPanel::setMatching(bool robust, bool blurAware) {
+void WorkflowPanel::setMatching(bool robust, bool blurAware, bool bestPicture) {
   const QSignalBlocker a(m_robust);
   const QSignalBlocker b(m_blurAware);
+  const QSignalBlocker c(m_bestPicture);
   m_robust->setChecked(robust);
   m_blurAware->setChecked(blurAware);
+  m_bestPicture->setChecked(bestPicture);
 }
 
 void WorkflowPanel::setRobustRecommended(bool recommended) {

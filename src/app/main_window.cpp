@@ -192,6 +192,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                 [this] { trackAndSolve(); });
   m_retrackAction = calc->addAction(tr("Track Selected Points &Both Ways  (Shift+T)"), QKeySequence(Qt::SHIFT | Qt::Key_T), this,
                                     [this] { retrackSelected(); });
+  m_recoverAction = calc->addAction(tr("Re-track with the solved &Camera (recover lost frames)"), this,
+                                    [this] { retrackWithCamera(); });
+  m_recoverAction->setToolTip(tr("After a solve: look for frames a point was lost or tracked badly on, where the "
+                                 "camera and the point's 3D position say it should be."));
+  m_recoverAction->setEnabled(false);
   m_extendAction = calc->addAction(tr("&Extend Tracks and Camera into New Frames"), this, [this] { extendTracks(); });
   m_extendAction->setEnabled(false);
   m_movingAction = calc->addAction(tr("Switch Off &Moving-Object Tracks"), this, [this] { findMovingObjects(); });
@@ -876,6 +881,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       what = tr("Extending tracks into the new frames");
     } else if (stage == QLatin1String("vetting")) {
       what = tr("Following new points back and checking them against themselves");
+    } else if (stage == QLatin1String("preparing")) {
+      what = tr("Preparing the band-pass and edge pictures (slow)");
+    } else if (stage == QLatin1String("recovering")) {
+      what = tr("Looking for lost frames where the camera says the points are");
     } else if (stage == QLatin1String("moving")) {
       what = tr("Looking for tracks that move by themselves");
     }
@@ -938,9 +947,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_session.set_tracking_options(o);
     m_workflow->setTrackingOptions(o.reacquire, o.backward_pass);
   }
-  connect(m_workflow, &WorkflowPanel::matchingChanged, this, [this](bool robust, bool blurAware) {
+  connect(m_workflow, &WorkflowPanel::matchingChanged, this, [this](bool robust, bool blurAware, bool bestPicture) {
     m_robust = robust;
     m_blurAware = blurAware;
+    m_bestPicture = bestPicture;
     m_robustChosen = true;  // the person decided: the assessment no longer switches it
     applyTrackingOptions();
     QSettings saved;
@@ -949,7 +959,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   {
     QSettings saved;
     m_blurAware = saved.value("tracking/blurAware", false).toBool();
-    m_workflow->setMatching(false, m_blurAware);
+    m_workflow->setMatching(false, m_blurAware, false);
     applyTrackingOptions();
   }
   connect(m_workflow, &WorkflowPanel::trackerTypeChosen, this, [this](int i) {
@@ -1253,7 +1263,7 @@ void MainWindow::assessShot() {
   m_workflow->setRobustRecommended(recommended);
   if (recommended && !m_robustChosen && !m_robust) {
     m_robust = true;
-    m_workflow->setMatching(m_robust, m_blurAware);
+    m_workflow->setMatching(m_robust, m_blurAware, m_bestPicture);
     applyTrackingOptions();
     m_statusLabel->setText(tr("this plate's brightness flickers (%1 % frame to frame): robust matching switched on, "
                               "under Advanced")
@@ -1265,6 +1275,7 @@ void MainWindow::applyTrackingOptions() {
   librecam::TrackingOptions o = m_session.tracking_options();
   o.robust = m_robust;
   o.blur_aware = m_blurAware;
+  o.best_picture = m_bestPicture;
   m_session.set_tracking_options(o);
 }
 
@@ -2156,6 +2167,7 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
     tracking->addAction(m_runAction);
     tracking->addAction(m_solveAction);
     tracking->addAction(m_extendAction);
+    tracking->addAction(m_recoverAction);
     tracking->addAction(m_movingAction);
     tracking->addAction(m_cancelAction);
     QMenu* range = menu.addMenu(tr("Work range"));
@@ -2920,6 +2932,7 @@ void MainWindow::buildTrackingBar() {
   shortText(m_cancelAction, tr("■ Stop  Esc"));
   shortText(m_trackAction, tr("Auto-track  T"));
   shortText(m_solveAction, tr("Solve  S"));
+  shortText(m_recoverAction, tr("Re-track with camera"));
   shortText(m_grabAction, tr("Grab  G"));
   shortText(m_clearFwdAction, tr("Clear after  Ctrl+Del"));
   shortText(m_clearBackAction, tr("Clear before  Ctrl+⌫"));
@@ -2952,7 +2965,7 @@ void MainWindow::buildTrackingBar() {
     tools->addAction(a);
   }
   tools->addSeparator();
-  for (QAction* a : {m_trackAction, m_solveAction}) {
+  for (QAction* a : {m_trackAction, m_solveAction, m_recoverAction}) {
     tools->addAction(a);
   }
 
@@ -3061,6 +3074,8 @@ void MainWindow::setBusy(bool busy) {
   m_solveAction->setEnabled(open && !busy && !m_session.project().tracks.empty());
   m_retrackAction->setEnabled(open && !busy && m_tracks->selectedId() >= 0);
   m_extendAction->setEnabled(open && !busy && !m_session.project().trackers.empty());
+  m_recoverAction->setEnabled(open && !busy && m_session.project().poses.size() >= 2 &&
+                              m_session.project().points.size() >= 4);
   m_movingAction->setEnabled(open && !busy && !m_session.project().tracks.empty());
   m_rangeAction->setEnabled(open && !busy);
   m_view->setEditable(!busy);
@@ -3095,6 +3110,15 @@ void MainWindow::startStep(bool track, bool solve) {
                                                                 : QString::fromStdString(tracked.error().message)};
       }
       message = tr("%1 tracks").arg(tracked.value().tracks);
+      if (tracked.value().discarded_trial > 0) {
+        message += tr(" (%1 candidates dropped in the short trial)").arg(tracked.value().discarded_trial);
+      }
+      if (tracked.value().on_other_picture > 0) {
+        message += tr(" (%1 followed on a band-pass or edge picture)").arg(tracked.value().on_other_picture);
+      }
+      if (tracked.value().moving > 0) {
+        message += tr(" (%1 on moving objects switched off, kept)").arg(tracked.value().moving);
+      }
       if (tracked.value().extended_back > 0 || tracked.value().rejected > 0) {
         message += tr(" (%1 frames added going back, %2 points switched off as unreliable)")
                        .arg(tracked.value().extended_back)
@@ -3308,6 +3332,20 @@ void MainWindow::rangeChanged() {
   startPrefetch();
   showFrame(frame);
   refreshPanels();
+}
+
+void MainWindow::retrackWithCamera() {
+  startJob([this](const librecam::Session::Progress& progress) -> JobResult {
+    const auto recovered = m_session.retrack_with_camera(progress, &m_cancel);
+    if (!recovered.ok()) {
+      return {false, librecam::is_cancelled(recovered.error()) ? cancelledText()
+                                                                : QString::fromStdString(recovered.error().message)};
+    }
+    return {true, recovered.value() > 0
+                      ? tr("%1 frames recovered from where the camera says the points are; solve again to use them")
+                            .arg(recovered.value())
+                      : tr("no lost frames could be recovered with the camera")};
+  });
 }
 
 void MainWindow::extendTracks() {

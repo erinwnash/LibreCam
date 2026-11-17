@@ -21,7 +21,9 @@
 #include "librecam/lens_model.hpp"
 #include "librecam/lens_stage.hpp"
 #include "librecam/lens_warp.hpp"
+#include "librecam/geometry.hpp"
 #include "librecam/moving_tracks.hpp"
+#include "librecam/track/zncc.hpp"
 #include "librecam/sfm.hpp"
 #include "librecam/track/driver.hpp"
 #include "librecam/track/modes.hpp"
@@ -571,6 +573,33 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
       progress("tracking", 0.3 + 0.7 * (frame + 1.0) / std::max(frame_count, 1));
     }
   };
+  // Other pictures of the frames, made from the grey ones already read, for the features to be tried on.
+  std::vector<std::vector<track::GrayImage>> alternatives;
+  if (tracking_options_.best_picture) {
+    if (progress) {
+      progress("preparing", -1.0);
+    }
+    const double scale = std::max(1.0, project_.camera.image_width / 1920.0);
+    for (int kind = 0; kind < 2; ++kind) {
+      std::vector<track::GrayImage> stack(frames.size());
+      for (std::size_t f = 0; f < frames.size(); ++f) {
+        if (frames[f].pixels.empty()) {
+          continue;
+        }
+        if (cancel != nullptr && cancel->load()) {
+          return cancelled_error();
+        }
+        track::GrayImage picture(frames[f].width, frames[f].height);
+        picture.pixels = kind == 0 ? band_pass_pixels(frames[f].pixels, frames[f].width, frames[f].height, 0.0, 4.0 * scale)
+                                   : edge_pixels(frames[f].pixels, frames[f].width, frames[f].height, 1.5 * scale);
+        stack[f] = std::move(picture);
+      }
+      alternatives.push_back(std::move(stack));
+    }
+    for (const auto& stack : alternatives) {
+      options.pictures.emplace_back(stack.data(), stack.size());
+    }
+  }
   auto tracked = track::autotrack(frames, options, project_.trackers);
   if (!tracked.ok()) {
     return tracked.error();
@@ -614,8 +643,16 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   edited_ = false;
   undo_.clear();
   moving_judged_.clear();  // a new set of tracks is judged afresh
+  int moving = 0;
+  if (tracking_options_.moving_check) {
+    if (const auto found = deactivate_moving_tracks(cancel); found.ok()) {
+      moving = found.value().whole + found.value().partial;
+    }
+    edited_ = false;  // nothing is solved yet: there is no solve to be out of date
+  }
   return TrackSummary{static_cast<int>(project_.tracks.size()), report.discarded_short, report.extended_back,
-                      static_cast<int>(report.rejected.size())};
+                      static_cast<int>(report.rejected.size()), report.discarded_trial, report.on_other_picture,
+                      moving};
 }
 
 Result<MovingReport> Session::deactivate_moving_tracks(const std::atomic<bool>* cancel) {
@@ -1782,6 +1819,131 @@ Vec2 Session::undistort_point(const Vec2& uv) const {
     return uv;
   }
   return Vec2(k.fx * ideal.x() + k.cx, k.fy * ideal.y() + k.cy);
+}
+
+Result<int> Session::retrack_with_camera(const Progress& progress, const std::atomic<bool>* cancel) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (project_.poses.size() < 2 || project_.points.size() < 4) {
+    return Error{"nothing is solved yet: solve the shot first, then the camera can say where each point should be"};
+  }
+  const int first = source_->first_frame();
+  const int last = source_->last_frame();
+  if (auto read = load_gray(first, last, progress, 0.0, 0.5, cancel); !read.ok()) {
+    return read.error();
+  }
+  std::map<int, Sophus::SE3d> poses;
+  for (const FramePose& p : project_.poses) {
+    poses[p.frame] = p.camera_from_world;
+  }
+  std::map<int, Vec3> points;
+  for (const PointEntry& p : project_.points) {
+    points[p.track_id] = p.position;
+  }
+  const Intrinsics k = camera_intrinsics(project_);
+  const auto lens = active_lens(project_);
+  const double scale = std::max(1.0, project_.camera.image_width / 1920.0);
+  const double near_px = 2.5 * scale;  // how close to the prediction a recovered position must be
+  // Where the camera says a point is on a frame: projected on the ideal plate, then through the lens.
+  const auto predict = [&](const Sophus::SE3d& pose, const Vec3& x) -> std::optional<Vec2> {
+    const auto ideal = librecam::project(Pose{pose}, k, x);
+    if (!ideal.has_value()) {
+      return std::nullopt;
+    }
+    if (!lens) {
+      return ideal;
+    }
+    const Vec2 normalised((ideal->x() - k.cx) / k.fx, (ideal->y() - k.cy) / k.fy);
+    Vec2 distorted;
+    if (!lens->model->distort(lens->params.data(), normalised, distorted)) {
+      return std::nullopt;
+    }
+    return Vec2(k.fx * distorted.x() + k.cx, k.fy * distorted.y() + k.cy);
+  };
+  std::vector<Tracker> work = project_.trackers;
+  int recovered = 0;
+  for (std::size_t n = 0; n < work.size(); ++n) {
+    if (cancel != nullptr && cancel->load()) {
+      return cancelled_error();
+    }
+    Tracker& t = work[n];
+    if (progress) {
+      progress("recovering", 0.5 + 0.5 * (static_cast<double>(n) + 1.0) / static_cast<double>(work.size()));
+    }
+    const auto point = points.find(t.id);
+    if (point == points.end() || t.mode != TrackerMode::kPattern) {
+      continue;
+    }
+    // Frames the tracker holds well: its keys, and frames it matched at a score of 0.9 or more.
+    std::vector<int> good;
+    for (const auto& [frame, sample] : t.samples()) {
+      const auto q = t.quality.find(frame);
+      const bool anchor = sample.state == TrackerState::kStart || sample.state == TrackerState::kUserKey ||
+                          sample.state == TrackerState::kEnd;
+      if (t.usable(frame) && (anchor || q == t.quality.end() || q->second >= 0.9) && frame >= first && frame <= last &&
+          !gray_[static_cast<std::size_t>(frame)].pixels.empty()) {
+        good.push_back(frame);
+      }
+    }
+    if (good.empty()) {
+      continue;
+    }
+    track::ZnccOptions z;
+    z.pattern_half_width = std::max(2, static_cast<int>(std::lround(t.pattern.half_width)));
+    z.pattern_half_height = std::max(2, static_cast<int>(std::lround(t.pattern.half_height)));
+    z.search_half_width = static_cast<int>(std::ceil(1.5 * near_px));
+    z.search_half_height = z.search_half_width;
+    z.min_score = 0.8;
+    for (const auto& [frame, pose] : poses) {
+      if (frame < first || frame > last || gray_[static_cast<std::size_t>(frame)].pixels.empty()) {
+        continue;
+      }
+      const auto predicted = predict(pose, point->second);
+      if (!predicted.has_value()) {
+        continue;
+      }
+      const auto here = t.sample(frame);
+      const auto q = t.quality.find(frame);
+      const bool held = here.has_value() && t.usable(frame);
+      const bool by_hand = here.has_value() && (here->state == TrackerState::kStart || here->state == TrackerState::kUserKey ||
+                                                here->state == TrackerState::kEnd);
+      if (by_hand) {
+        continue;  // what a person placed stays
+      }
+      const bool weak = held && ((here->position - *predicted).norm() > 1.5 * near_px ||
+                                 (q != t.quality.end() && q->second < 0.85));
+      if (held && !weak) {
+        continue;
+      }
+      // The reference is the nearest frame the tracker held well, so the pattern looks as alike as can be.
+      int reference = good.front();
+      for (const int g : good) {
+        if (std::abs(g - frame) < std::abs(reference - frame)) {
+          reference = g;
+        }
+      }
+      const auto ref_sample = t.sample(reference);
+      const track::ZnccMatch m = track::match_zncc(gray_[static_cast<std::size_t>(reference)], ref_sample->position,
+                                                   gray_[static_cast<std::size_t>(frame)], *predicted, z);
+      if (!m.found || m.score < 0.85 || (m.position - *predicted).norm() > near_px) {
+        continue;
+      }
+      t.set_tracked(frame, m.position);
+      t.quality[frame] = m.score;
+      t.sigma_px[frame] = 0.12 + 2.5 * (1.0 - m.score);
+      ++recovered;
+    }
+  }
+  project_.trackers = std::move(work);
+  for (const Tracker& tracker : project_.trackers) {
+    refresh_track(tracker);
+  }
+  if (recovered > 0) {
+    edited_ = true;  // the solve does not cover what was recovered
+  }
+  undo_.clear();
+  return recovered;
 }
 
 Result<ImageFrame> Session::redistort(const ImageFrame& render) const {

@@ -42,7 +42,7 @@ class WorkflowPanel : public QWidget {
   /// The "track on this image" switch follows F.
   void setImageOn(bool on);
   /// The two matching options under Advanced. `setRobust` sets the box without announcing it.
-  void setMatching(bool robust, bool blurAware);
+  void setMatching(bool robust, bool blurAware, bool bestPicture);
   /// Marks the robust option "(recommended for this shot)" while `recommended` is true.
   void setRobustRecommended(bool recommended);
 
@@ -71,7 +71,7 @@ class WorkflowPanel : public QWidget {
   void trackerTypeChosen(int mode);
   void trackingImageChosen(int kind);
   /// Robust matching or blur-aware matching was ticked or cleared.
-  void matchingChanged(bool robust, bool blurAware);
+  void matchingChanged(bool robust, bool blurAware, bool bestPicture);
   /// The "track on this image" box was ticked or cleared.
   void trackingImageSwitched(bool on);
   /// A level, blur or gain was changed.
@@ -92,6 +92,7 @@ class WorkflowPanel : public QWidget {
   QCheckBox* m_imageOn = nullptr;
   QCheckBox* m_robust = nullptr;
   QCheckBox* m_blurAware = nullptr;
+  QCheckBox* m_bestPicture = nullptr;
   QDoubleSpinBox* m_black = nullptr;
   QDoubleSpinBox* m_white = nullptr;
   QDoubleSpinBox* m_gamma = nullptr;

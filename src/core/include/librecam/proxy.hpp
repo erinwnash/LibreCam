@@ -74,6 +74,14 @@ struct ProxySpec {
   [[nodiscard]] std::string validate() const;
 };
 
+/// The plate minus a blurred copy of itself (`low_sigma_px` 0: no softening first), on a plain pixel
+/// array. For pictures made from an image already reduced to one channel.
+[[nodiscard]] std::vector<float> band_pass_pixels(const std::vector<float>& pixels, int width, int height,
+                                                  double low_sigma_px, double high_sigma_px);
+/// Gradient magnitude of the pixels blurred by `sigma_px`.
+[[nodiscard]] std::vector<float> edge_pixels(const std::vector<float>& pixels, int width, int height,
+                                             double sigma_px);
+
 struct ProxyImage {
   int width = 0;
   int height = 0;

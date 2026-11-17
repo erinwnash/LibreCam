@@ -249,6 +249,85 @@ AutotrackSettings autotrack_settings_for(int image_width, int image_height, int 
 
 namespace {
 
+// Mean of a small window, as a share of the frame's overall brightness: the number that stays put for
+// a mark on a surface and swings for a reflection sliding over it.
+double local_ratio(const GrayImage& image, const Vec2& p, double frame_mean) {
+  const int cx = static_cast<int>(std::lround(p.x()));
+  const int cy = static_cast<int>(std::lround(p.y()));
+  if (cx < 2 || cy < 2 || cx + 2 >= image.width || cy + 2 >= image.height || !(frame_mean > 1e-6)) {
+    return -1.0;
+  }
+  double sum = 0.0;
+  for (int j = -2; j <= 2; ++j) {
+    for (int i = -2; i <= 2; ++i) {
+      sum += image.at(cx + i, cy + j);
+    }
+  }
+  return sum / 25.0 / frame_mean;
+}
+
+double frame_brightness(const GrayImage& image) {
+  double sum = 0.0;
+  std::size_t n = 0;
+  for (std::size_t i = 0; i < image.pixels.size(); i += 97) {
+    sum += image.pixels[i];
+    ++n;
+  }
+  return n > 0 ? sum / static_cast<double>(n) : 0.0;
+}
+
+// What a short trial of a feature on one picture saw: how many frames held, their mean score, and how
+// much the feature's brightness (against its frame) wandered.
+struct Trial {
+  int held = 0;
+  double mean_score = 0.0;
+  double brightness_swing = 0.0;
+};
+
+Trial run_trial(const Tracker& probe, std::span<const GrayImage> frames, int frame, int length,
+                const DriverOptions& tracking) {
+  Trial out;
+  Tracker t = probe;
+  DriverOptions options = tracking;
+  options.on_frame = nullptr;
+  options.on_sample = nullptr;  // trials are not shown live
+  options.direction = TrackDirection::kForward;
+  const auto run = run_tracker(t, frames.first(static_cast<std::size_t>(frame + length + 1)), options);
+  if (!run.ok()) {
+    return out;
+  }
+  double score = 0.0;
+  std::vector<double> ratios;
+  for (int f = frame + 1; f <= frame + length; ++f) {
+    const auto sample = t.sample(f);
+    if (!sample.has_value() || sample->state != TrackerState::kTracked || !t.usable(f)) {
+      continue;
+    }
+    ++out.held;
+    const auto q = t.quality.find(f);
+    score += q != t.quality.end() ? q->second : 0.0;
+    const double r = local_ratio(frames[static_cast<std::size_t>(f)], sample->position,
+                                 frame_brightness(frames[static_cast<std::size_t>(f)]));
+    if (r > 0.0) {
+      ratios.push_back(r);
+    }
+  }
+  out.mean_score = out.held > 0 ? score / out.held : 0.0;
+  if (ratios.size() >= 3) {
+    double mean = 0.0;
+    for (const double r : ratios) {
+      mean += r;
+    }
+    mean /= static_cast<double>(ratios.size());
+    double variance = 0.0;
+    for (const double r : ratios) {
+      variance += (r - mean) * (r - mean);
+    }
+    out.brightness_swing = mean > 1e-6 ? std::sqrt(variance / static_cast<double>(ratios.size())) / mean : 0.0;
+  }
+  return out;
+}
+
 // A feature is trackable when its texture runs in both directions (the weaker eigenvalue of the
 // structure tensor is a fair share of the stronger one) and its surroundings are not clipped.
 bool trackable(const GrayImage& image, const GrayImage& strength, int x, int y) {
@@ -274,7 +353,28 @@ bool trackable(const GrayImage& image, const GrayImage& strength, int x, int y) 
   const double weak = mean - spread;
   const double strong = mean + spread;
   static_cast<void>(strength);
-  return strong > 0.0 && weak / strong >= 0.08 && clipped * 3 < total;
+  // A glint: a small spot far brighter than its surroundings is a reflection of a light, which
+  // slides over the surface as the camera moves.
+  double centre_mean = 0.0;
+  for (int j = -1; j <= 1; ++j) {
+    for (int i = -1; i <= 1; ++i) {
+      centre_mean += image.at(x + i, y + j);
+    }
+  }
+  centre_mean /= 9.0;
+  double surround = 0.0;
+  int count = 0;
+  for (int j = -7; j <= 7; j += 2) {
+    for (int i = -7; i <= 7; i += 2) {
+      if (x + i >= 0 && y + j >= 0 && x + i < image.width && y + j < image.height) {
+        surround += image.at(x + i, y + j);
+        ++count;
+      }
+    }
+  }
+  surround = count > 0 ? surround / count : 0.0;
+  const bool glint = centre_mean > 0.8 && centre_mean > 2.5 * std::max(surround, 0.02);
+  return strong > 0.0 && weak / strong >= 0.08 && clipped * 3 < total && !glint;
 }
 
 }  // namespace
@@ -477,6 +577,8 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
         chosen.push_back(p);
       }
       std::vector<Tracker> probes(chosen.size());
+      std::vector<char> dropped(chosen.size(), 0);   // did not hold up in the short trial
+      std::vector<int> picture_of(chosen.size(), 0);  // 0 the main picture, then the others
       const int probe_serial = next_probe_serial;
       next_probe_serial += static_cast<int>(chosen.size());
       std::vector<std::string> failures(chosen.size());
@@ -494,7 +596,37 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
                                        .half_height = settings.search_half};
           probe.id = probe_serial + static_cast<int>(i);  // its own number, so each shows live
           probe.set_start(frame, chosen[i]);
-          if (const auto run = run_tracker(probe, reach, tracking); !run.ok()) {
+          // The picture it is followed on: the main one, or (with other pictures given) the one it holds best
+          // on over the short trial.
+          std::vector<std::span<const GrayImage>> stacks{reach};
+          for (const auto& alternative : options.pictures) {
+            if (alternative.size() >= reach.size()) {
+              stacks.push_back(alternative.first(reach.size()));
+            }
+          }
+          std::size_t best = 0;
+          const int length = settings.trial_frames;
+          if (length > 0 && static_cast<int>(reach.size()) - frame > length + 1) {
+            double best_value = -1.0;
+            bool reflection = false;
+            for (std::size_t s = 0; s < stacks.size(); ++s) {
+              const Trial trial = run_trial(probe, stacks[s], frame, length, tracking);
+              const double value = trial.held >= length - 1 ? trial.mean_score : 0.0;
+              if (s == 0) {
+                reflection = trial.brightness_swing > 0.35;
+              }
+              if (value > best_value + 1e-9) {
+                best_value = value;
+                best = s;
+              }
+            }
+            if (best_value < settings.trial_min_score || reflection) {
+              dropped[i] = 1;
+              continue;
+            }
+          }
+          picture_of[i] = static_cast<int>(best);
+          if (const auto run = run_tracker(probe, stacks[best], tracking); !run.ok()) {
             failures[i] = run.error().message;
           }
         }
@@ -521,6 +653,11 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
         }
         const Vec2& p = chosen[i];
         const Tracker& probe = probes[i];
+        if (dropped[i] != 0) {
+          ++report.discarded_trial;
+          continue;
+        }
+        report.on_other_picture += picture_of[i] != 0 ? 1 : 0;
         // Keep the stretch that was tracked and stayed inside the region.
         Tracker tracker;
         tracker.pattern = probe.pattern;

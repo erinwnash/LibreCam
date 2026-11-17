@@ -149,6 +149,8 @@ class MainWindow : public QMainWindow {
   void assessShot();
   /// The session's tracking options from the panel's boxes and the saved ones.
   void applyTrackingOptions();
+  /// Looks for frames a tracker lost or tracked badly where the solved camera says the point is.
+  void retrackWithCamera();
   /// Shows the selected tracker's pattern and search boxes on the plate, or none.
   void refreshRegions();
   /// Changes how the selected tracker finds its feature, while it is being worked with.
@@ -329,6 +331,8 @@ class MainWindow : public QMainWindow {
   mutable std::map<int, float> m_lumaOfFrame;  ///< Mean brightness of each frame as it was cached.
   bool m_robust = false;
   bool m_blurAware = false;
+  bool m_bestPicture = false;
+  QAction* m_recoverAction = nullptr;  ///< Re-track with the solved camera.
   bool m_robustChosen = false;  ///< The person set it: the assessment leaves it alone.
   std::vector<QPointF> m_candidates;  // where auto-track would start features inside the region
   std::set<int> m_candidateSel;        // the ones picked to be taken out

@@ -104,6 +104,9 @@ struct TrackSummary {
   int discarded_short = 0;
   int extended_back = 0;  ///< Frames the backward pass added to features that began late.
   int rejected = 0;       ///< Features the vetting did not trust; they are kept, switched off.
+  int discarded_trial = 0;    ///< Candidates that did not hold up in the short trial.
+  int on_other_picture = 0;   ///< Features followed on a band-pass or edge picture instead of the main one.
+  int moving = 0;             ///< Tracks on things that move by themselves, switched off (kept).
 };
 
 /// How tracking behaves.
@@ -121,6 +124,12 @@ struct TrackingOptions {
   bool robust = false;
   /// Blur the pattern along the motion on frames where the feature moves fast.
   bool blur_aware = false;
+  /// Each new feature is tried on a band-pass and an edge picture as well as the main one, and followed
+  /// on the one it holds best on. Slow, and it holds three copies of the shot in memory.
+  bool best_picture = false;
+  /// After auto-tracking, tracks on things that move by themselves (people, cars) are switched off
+  /// (kept, never deleted), judged by how far they leave the geometry of the static scene.
+  bool moving_check = true;
 };
 
 /// What `deactivate_moving_tracks` found and switched off.
@@ -383,6 +392,11 @@ class Session {
   /// `cancel` like `track`.
   /// `direction` limits it to the frames after the anchors, before them, or both. Only frames inside
   /// the work range (when one is set) are read, so nothing runs past it.
+  /// With a solved camera: every point's position on every frame is predicted from its 3D point, the
+  /// camera and the lens, and frames the tracker lost or tracked badly are looked for there, from the
+  /// nearest frame it tracked well. Returns how many frames were recovered. Keys set by hand and
+  /// frames already tracked well are left alone; the solve is out of date afterwards.
+  [[nodiscard]] Result<int> retrack_with_camera(const Progress& progress, const std::atomic<bool>* cancel);
   [[nodiscard]] Result<int> retrack(int id, const Progress& progress = {},
                                     const std::atomic<bool>* cancel = nullptr,
                                     track::TrackDirection direction = track::TrackDirection::kBoth);

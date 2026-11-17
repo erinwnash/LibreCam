@@ -309,6 +309,27 @@ Result<ProxyMaker> ProxyMaker::create(const ProxySpec& spec) {
   return maker;
 }
 
+std::vector<float> band_pass_pixels(const std::vector<float>& pixels, int width, int height,
+                                    double low_sigma_px, double high_sigma_px) {
+  std::vector<float> out = pixels;
+  const std::vector<float> high = blur(pixels, width, height, high_sigma_px);
+  if (low_sigma_px > 0.0) {
+    const std::vector<float> low = blur(pixels, width, height, low_sigma_px);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+      out[i] = low[i] - high[i];
+    }
+  } else {
+    for (std::size_t i = 0; i < out.size(); ++i) {
+      out[i] -= high[i];
+    }
+  }
+  return out;
+}
+
+std::vector<float> edge_pixels(const std::vector<float>& pixels, int width, int height, double sigma_px) {
+  return sobel_magnitude(blur(pixels, width, height, sigma_px), width, height);
+}
+
 ProxyImage ProxyMaker::make(const ImageFrame& frame) const {
   const auto count = static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height);
   std::vector<float> rgb(3 * count);

@@ -27,6 +27,12 @@ struct AutotrackSettings {
   int image_scale = 1;        ///< Detect on the frame reduced by this whole factor.
   double pattern_half = 8.0;  ///< Pattern half size given to new trackers.
   double search_half = 8.0;   ///< Search half size given to new trackers.
+  /// A short trial before a feature is kept: it is followed for this many frames and dropped when
+  /// it does not hold (fewer frames than that matched, or a mean match score under `trial_min_score`),
+  /// or when it is brighter and darker against its surroundings than a real mark is (a reflection or
+  /// glint moving over the surface). 0 skips the trial.
+  int trial_frames = 8;
+  double trial_min_score = 0.85;
 };
 
 /// The settings for keeping about `target_points` features alive on an image of this size: the
@@ -75,6 +81,10 @@ struct AutotrackOptions {
   /// its track, which spreads whatever drift the one way built up over the whole length. One whose
   /// runs disagree by more than `vet_px` is not corrected: it is rejected (kept, switched off).
   bool correct_drift = true;
+  /// Other pictures of the same frames (a band-pass, edges), indexed like the frames, that each new
+  /// feature may be followed on instead: the trial runs on every picture and the one that holds
+  /// best is the one the feature is followed on. Heavy: each is a whole extra copy of the shot.
+  std::vector<std::span<const GrayImage>> pictures;
   /// Called on the calling thread before each frame is processed: the frame, the frame count
   /// and the trackers held so far.
   std::function<void(int frame, int frame_count, int trackers)> progress;
@@ -102,6 +112,8 @@ struct AutotrackReport {
   int manual = 0;           ///< How many of `trackers` were handed in.
   int created = 0;          ///< New trackers kept.
   int discarded_short = 0;  ///< New trackers thrown away for being under the minimum length.
+  int discarded_trial = 0;  ///< Candidates that did not hold up in the short trial.
+  int on_other_picture = 0; ///< Features followed on a picture other than the main one.
   int extended_back = 0;    ///< Frames added by the backward pass, over all new trackers.
   /// Ids of new trackers the vetting did not trust (forward and backward results disagree).
   std::vector<int> rejected;
