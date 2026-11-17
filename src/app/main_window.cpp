@@ -948,13 +948,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_session.set_tracking_options(o);
     QSettings saved;
     saved.setValue("tracking/reacquire", reacquire);
-    saved.setValue("tracking/backAndVet", backAndVet);
+    saved.setValue("tracking/backAndVetOptIn", backAndVet);
   });
   {
     QSettings saved;
     librecam::TrackingOptions o = m_session.tracking_options();
     o.reacquire = saved.value("tracking/reacquire", true).toBool();
-    o.backward_pass = o.vet = saved.value("tracking/backAndVet", true).toBool();
+    o.backward_pass = o.vet = saved.value("tracking/backAndVetOptIn", false).toBool();
     m_session.set_tracking_options(o);
     m_workflow->setTrackingOptions(o.reacquire, o.backward_pass);
   }

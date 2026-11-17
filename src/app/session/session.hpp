@@ -117,10 +117,10 @@ struct TrackingOptions {
   bool reacquire = true;
   /// Auto-track runs forward, then each feature that began along the way is followed back to the
   /// start of the shot.
-  bool backward_pass = true;
+  bool backward_pass = false;
   /// Each new feature is tracked both ways and compared with itself; one whose directions disagree
   /// is switched off (kept, never deleted).
-  bool vet = true;
+  bool vet = false;
   /// Matching that shrugs off flicker, grain and a partly covered pattern (Huber-weighted fit).
   bool robust = false;
   /// Blur the pattern along the motion on frames where the feature moves fast.

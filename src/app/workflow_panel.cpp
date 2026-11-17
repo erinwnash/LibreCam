@@ -204,11 +204,12 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   m_reacquire->setChecked(true);
   m_reacquire->setToolTip(tr("A feature hidden for a while (something crosses it) is looked for on the far side and "
                              "picked up again. The hidden frames get no result: nothing is interpolated."));
-  m_backVet = new QCheckBox(tr("Extend back and vet"), page);
-  m_backVet->setChecked(true);
-  m_backVet->setToolTip(tr("After the forward run, points that began along the way are followed back to the start, "
-                           "then every new point is tracked both ways and compared with itself. Points whose two "
-                           "directions disagree are switched off (kept, never deleted)."));
+  m_backVet = new QCheckBox(tr("Extend back and vet all points (slow)"), page);
+  m_backVet->setChecked(false);
+  m_backVet->setToolTip(tr("Slow: it roughly triples the tracking time. After the forward run, points that began "
+                           "along the way are followed back to the start, then every new point is tracked both ways "
+                           "and compared with itself. Points whose two directions disagree are switched off (kept, "
+                           "never deleted). Off by default: track first, then check."));
   settings->body()->addWidget(m_reacquire);
   settings->body()->addWidget(m_backVet);
   m_matte = new QPushButton(tr("Occluding matte..."), page);
