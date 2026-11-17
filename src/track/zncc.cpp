@@ -194,8 +194,9 @@ ZnccMatch match_zncc(const GrayImage& reference, const Vec2& reference_centre,
       const std::size_t b = a + static_cast<std::size_t>(h) * stride;
       return table[b + static_cast<std::size_t>(w)] - table[b] - table[a + static_cast<std::size_t>(w)] + table[a];
     };
-    for (int dy = -options.search_half_height; dy <= options.search_half_height; ++dy) {
-      for (int dx = -options.search_half_width; dx <= options.search_half_width; ++dx) {
+    const auto scan = [&](int half_w, int half_h) {
+    for (int dy = -half_h; dy <= half_h; ++dy) {
+      for (int dx = -half_w; dx <= half_w; ++dx) {
         const int cx = base_x + dx;
         const int cy = base_y + dy;
         if (cx - hw < 0 || cy - hh < 0 || cx + hw > target.width - 1 || cy + hh > target.height - 1) {
@@ -224,6 +225,21 @@ ZnccMatch match_zncc(const GrayImage& reference, const Vec2& reference_centre,
           best = Vec2(cx, cy);
         }
       }
+    }
+    };
+    // The prediction is usually within a pixel or two: look there first, and take the result when it
+    // is a clear match that sits inside that window (so it is a peak, not the edge of a slope). Only
+    // otherwise is the whole search window scanned.
+    constexpr int kNear = 3;
+    constexpr double kClear = 0.9;
+    const int near_w = std::min(kNear, options.search_half_width);
+    const int near_h = std::min(kNear, options.search_half_height);
+    scan(near_w, near_h);
+    const bool inside = std::abs(best.x() - base_x) < near_w && std::abs(best.y() - base_y) < near_h;
+    if (!(best_score >= kClear && inside) && (near_w < options.search_half_width || near_h < options.search_half_height)) {
+      best_score = -1.0;
+      best = Vec2(base_x, base_y);
+      scan(options.search_half_width, options.search_half_height);
     }
   }
   return refine_zncc_peak(reference, reference_centre, target, best, best_score, options);
