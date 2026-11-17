@@ -6,6 +6,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstddef>
 #include <cstdint>
 #include <set>
@@ -297,6 +299,7 @@ Trial run_trial(const Tracker& probe, std::span<const GrayImage> frames, int fra
     return out;
   }
   double score = 0.0;
+  int scored = 0;
   std::vector<double> ratios;
   for (int f = frame + 1; f <= frame + length; ++f) {
     const auto sample = t.sample(f);
@@ -305,14 +308,17 @@ Trial run_trial(const Tracker& probe, std::span<const GrayImage> frames, int fra
     }
     ++out.held;
     const auto q = t.quality.find(f);
-    score += q != t.quality.end() ? q->second : 0.0;
+    if (q != t.quality.end()) {  // a frame picked up again after a gap has no score of its own: not a failure
+      score += q->second;
+      ++scored;
+    }
     const double r = local_ratio(frames[static_cast<std::size_t>(f)], sample->position,
                                  frame_brightness(frames[static_cast<std::size_t>(f)]));
     if (r > 0.0) {
       ratios.push_back(r);
     }
   }
-  out.mean_score = out.held > 0 ? score / out.held : 0.0;
+  out.mean_score = scored > 0 ? score / scored : (out.held > 0 ? 1.0 : 0.0);
   if (ratios.size() >= 3) {
     double mean = 0.0;
     for (const double r : ratios) {
@@ -329,7 +335,7 @@ Trial run_trial(const Tracker& probe, std::span<const GrayImage> frames, int fra
 }
 
 // A feature is trackable when its texture runs in both directions (the weaker eigenvalue of the
-// structure tensor is a fair share of the stronger one) and its surroundings are not clipped.
+// structure tensor is a fair share of the stronger one) and it is not mostly blown out.
 bool trackable(const GrayImage& image, const GrayImage& strength, int x, int y) {
   double a = 0.0;
   double b = 0.0;
@@ -344,7 +350,7 @@ bool trackable(const GrayImage& image, const GrayImage& strength, int x, int y) 
       b += dx * dy;
       c += dy * dy;
       const float v = image.at(x + i, y + j);
-      clipped += (v >= 0.995F || v <= 0.0F) ? 1 : 0;
+      clipped += v >= 0.995F ? 1 : 0;
       ++total;
     }
   }
@@ -353,28 +359,9 @@ bool trackable(const GrayImage& image, const GrayImage& strength, int x, int y) 
   const double weak = mean - spread;
   const double strong = mean + spread;
   static_cast<void>(strength);
-  // A glint: a small spot far brighter than its surroundings is a reflection of a light, which
-  // slides over the surface as the camera moves.
-  double centre_mean = 0.0;
-  for (int j = -1; j <= 1; ++j) {
-    for (int i = -1; i <= 1; ++i) {
-      centre_mean += image.at(x + i, y + j);
-    }
-  }
-  centre_mean /= 9.0;
-  double surround = 0.0;
-  int count = 0;
-  for (int j = -7; j <= 7; j += 2) {
-    for (int i = -7; i <= 7; i += 2) {
-      if (x + i >= 0 && y + j >= 0 && x + i < image.width && y + j < image.height) {
-        surround += image.at(x + i, y + j);
-        ++count;
-      }
-    }
-  }
-  surround = count > 0 ? surround / count : 0.0;
-  const bool glint = centre_mean > 0.8 && centre_mean > 2.5 * std::max(surround, 0.02);
-  return strong > 0.0 && weak / strong >= 0.08 && clipped * 3 < total && !glint;
+  // Blown highlights only: a spot half lost to clipping has no detail left to follow. (Dark pixels are
+  // no sign of it: a band-pass or edge picture is mostly at or below zero.)
+  return strong > 0.0 && weak / strong >= 0.08 && clipped * 2 < total;
 }
 
 }  // namespace
@@ -521,7 +508,8 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
 
   for (int frame = 0; frame < frame_count; ++frame) {
     if (options.cancel != nullptr && options.cancel->load()) {
-      return cancelled_error();
+      report.cancelled = true;  // what is finished stays
+      break;
     }
     if (options.progress) {
       options.progress(frame, frame_count, static_cast<int>(report.trackers.size()));
@@ -611,7 +599,7 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
             bool reflection = false;
             for (std::size_t s = 0; s < stacks.size(); ++s) {
               const Trial trial = run_trial(probe, stacks[s], frame, length, tracking);
-              const double value = trial.held >= length - 1 ? trial.mean_score : 0.0;
+              const double value = trial.held * 2 >= length ? trial.mean_score : 0.0;
               if (s == 0) {
                 reflection = trial.brightness_swing > 0.35;
               }
@@ -645,7 +633,8 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
         }
       }
       if (options.cancel != nullptr && options.cancel->load()) {
-        return cancelled_error();
+        report.cancelled = true;  // the features being followed right now were cut short: left out
+        break;
       }
       for (std::size_t i = 0; i < chosen.size(); ++i) {
         if (!failures[i].empty()) {
@@ -711,7 +700,7 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
   // disagree is not to be trusted. Each feature is independent, so this runs on several cores.
   const std::size_t first_new = static_cast<std::size_t>(report.manual);
   const std::size_t total = report.trackers.size() - first_new;
-  if ((options.backward_pass || options.vet_px > 0.0) && total > 0) {
+  if ((options.backward_pass || options.vet_px > 0.0) && total > 0 && !report.cancelled) {
     struct Outcome {
       int added = 0;
       bool rejected = false;
@@ -783,11 +772,10 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
     for (std::size_t w = 0; w < workers; ++w) {
       pool.emplace_back(work);
     }
-    bool cancelled = false;
     while (static_cast<std::size_t>(done.load()) < total) {
       if (options.cancel != nullptr && options.cancel->load()) {
         stop = true;
-        cancelled = true;
+        report.cancelled = true;  // features already checked keep their result; the rest are left as tracked
         break;
       }
       if (options.vet_progress) {
@@ -798,10 +786,7 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
     for (std::thread& t : pool) {
       t.join();
     }
-    if (cancelled) {
-      return cancelled_error();
-    }
-    if (options.vet_progress) {
+    if (options.vet_progress && !report.cancelled) {
       options.vet_progress(static_cast<int>(total), static_cast<int>(total));
     }
     for (std::size_t i = 0; i < total; ++i) {

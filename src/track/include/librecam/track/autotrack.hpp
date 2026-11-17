@@ -28,7 +28,7 @@ struct AutotrackSettings {
   double pattern_half = 8.0;  ///< Pattern half size given to new trackers.
   double search_half = 8.0;   ///< Search half size given to new trackers.
   /// A short trial before a feature is kept: it is followed for this many frames and dropped when
-  /// it does not hold (fewer frames than that matched, or a mean match score under `trial_min_score`),
+  /// it does not hold (fewer than half of them matched, or a mean match score under `trial_min_score`),
   /// or when it is brighter and darker against its surroundings than a real mark is (a reflection or
   /// glint moving over the surface). 0 skips the trial.
   int trial_frames = 8;
@@ -113,6 +113,9 @@ struct AutotrackReport {
   int created = 0;          ///< New trackers kept.
   int discarded_short = 0;  ///< New trackers thrown away for being under the minimum length.
   int discarded_trial = 0;  ///< Candidates that did not hold up in the short trial.
+  /// Stopped by the person part-way: `trackers` holds what was finished up to that point (nothing
+  /// half-made), and the checks that come after the forward run were not carried out.
+  bool cancelled = false;
   int on_other_picture = 0; ///< Features followed on a picture other than the main one.
   int extended_back = 0;    ///< Frames added by the backward pass, over all new trackers.
   /// Ids of new trackers the vetting did not trust (forward and backward results disagree).

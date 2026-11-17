@@ -155,21 +155,74 @@ ZnccMatch match_zncc(const GrayImage& reference, const Vec2& reference_centre,
   const int base_y = static_cast<int>(std::lround(predicted.y()));
   Vec2 best(base_x, base_y);
   double best_score = -1.0;
-  for (int dy = -options.search_half_height; dy <= options.search_half_height; ++dy) {
-    for (int dx = -options.search_half_width; dx <= options.search_half_width; ++dx) {
-      const int cx = base_x + dx;
-      const int cy = base_y + dy;
-      if (cx - hw < 0 || cy - hh < 0 || cx + hw > target.width - 1 || cy + hh > target.height - 1) {
-        continue;
+  // The pattern has zero mean and unit length, so a window's score is the dot product of the
+  // pattern with the raw window divided by the window's spread about its own mean; no copy, no
+  // normalising pass per candidate. The spread comes from integral images of the pixels and their
+  // squares over the part of the frame the search reaches.
+  const int x_lo = std::max(0, base_x - options.search_half_width - hw);
+  const int x_hi = std::min(target.width - 1, base_x + options.search_half_width + hw);
+  const int y_lo = std::max(0, base_y - options.search_half_height - hh);
+  const int y_hi = std::min(target.height - 1, base_y + options.search_half_height + hh);
+  if (x_hi >= x_lo && y_hi >= y_lo) {
+    const int rw = x_hi - x_lo + 1;
+    const int rh = y_hi - y_lo + 1;
+    const std::size_t stride = static_cast<std::size_t>(rw) + 1;
+    std::vector<double> sum(stride * (static_cast<std::size_t>(rh) + 1), 0.0);
+    std::vector<double> sum_sq(sum.size(), 0.0);
+    for (int y = 0; y < rh; ++y) {
+      double row = 0.0;
+      double row_sq = 0.0;
+      for (int x = 0; x < rw; ++x) {
+        const double v = static_cast<double>(target.at(x_lo + x, y_lo + y));
+        row += v;
+        row_sq += v * v;
+        const std::size_t i = (static_cast<std::size_t>(y) + 1) * stride + static_cast<std::size_t>(x) + 1;
+        sum[i] = sum[i - stride] + row;
+        sum_sq[i] = sum_sq[i - stride] + row_sq;
       }
-      Eigen::VectorXd candidate = window_whole(target, cx, cy, hw, hh);
-      if (!normalise(candidate)) {
-        continue;
-      }
-      const double score = pattern.dot(candidate);
-      if (score > best_score) {
-        best_score = score;
-        best = Vec2(cx, cy);
+    }
+    const int w = 2 * hw + 1;
+    const int h = 2 * hh + 1;
+    const double n = static_cast<double>(w) * static_cast<double>(h);
+    std::vector<float> weights(static_cast<std::size_t>(pattern.size()));
+    for (Eigen::Index i = 0; i < pattern.size(); ++i) {
+      weights[static_cast<std::size_t>(i)] = static_cast<float>(pattern(i));
+    }
+    const auto box = [&](const std::vector<double>& table, int x0, int y0) {
+      // Sum over the w x h window whose top-left pixel is (x0, y0) in frame coordinates.
+      const std::size_t a = static_cast<std::size_t>(y0 - y_lo) * stride + static_cast<std::size_t>(x0 - x_lo);
+      const std::size_t b = a + static_cast<std::size_t>(h) * stride;
+      return table[b + static_cast<std::size_t>(w)] - table[b] - table[a + static_cast<std::size_t>(w)] + table[a];
+    };
+    for (int dy = -options.search_half_height; dy <= options.search_half_height; ++dy) {
+      for (int dx = -options.search_half_width; dx <= options.search_half_width; ++dx) {
+        const int cx = base_x + dx;
+        const int cy = base_y + dy;
+        if (cx - hw < 0 || cy - hh < 0 || cx + hw > target.width - 1 || cy + hh > target.height - 1) {
+          continue;
+        }
+        const double s = box(sum, cx - hw, cy - hh);
+        const double spread = box(sum_sq, cx - hw, cy - hh) - s * s / n;
+        if (!(spread > 1e-9)) {
+          continue;  // no contrast: nothing to match against
+        }
+        double dot = 0.0;
+        const float* w_row = weights.data();
+        for (int y = 0; y < h; ++y, w_row += w) {
+          const float* t_row = &target.pixels[static_cast<std::size_t>(cy - hh + y) *
+                                                  static_cast<std::size_t>(target.width) +
+                                              static_cast<std::size_t>(cx - hw)];
+          float row = 0.0F;
+          for (int x = 0; x < w; ++x) {
+            row += w_row[x] * t_row[x];
+          }
+          dot += static_cast<double>(row);
+        }
+        const double score = dot / std::sqrt(spread);
+        if (score > best_score) {
+          best_score = score;
+          best = Vec2(cx, cy);
+        }
       }
     }
   }
