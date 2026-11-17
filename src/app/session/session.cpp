@@ -91,6 +91,32 @@ Status Session::open_sequence(const std::filesystem::path& spec,
   return ok_status();
 }
 
+Status Session::attach_sequence(const std::filesystem::path& spec, std::optional<std::pair<int, int>> frame_range) {
+  ImageSourceOptions options;
+  options.frame_range = frame_range;
+  auto opened = open_image_source(spec, options);
+  if (!opened.ok()) {
+    return opened.error();
+  }
+  auto first = opened.value()->frame(opened.value()->first_frame());
+  if (!first.ok()) {
+    return first.error();
+  }
+  if (first.value()->width != project_.camera.image_width || first.value()->height != project_.camera.image_height) {
+    return Error{"the footage is " + std::to_string(first.value()->width) + " x " + std::to_string(first.value()->height) +
+                 " but the project was made on " + std::to_string(project_.camera.image_width) + " x " +
+                 std::to_string(project_.camera.image_height)};
+  }
+  source_ = std::move(opened.value());
+  spec_ = spec;
+  gray_.clear();
+  undo_.clear();
+  track_range_.reset();
+  region_outline_.clear();
+  matte_.clear();
+  return ok_status();
+}
+
 Result<std::pair<int, int>> Session::probe_range(const std::filesystem::path& spec) {
   auto opened = open_image_source(spec);
   if (!opened.ok()) {
@@ -1737,7 +1763,17 @@ std::vector<Marker> Session::markers_at_distorted(int frame) const {
 }
 
 Status Session::save(const std::filesystem::path& path) const {
-  return save_project(path, project_);
+  // Which footage the project was made on goes with it, so opening the project brings the footage back.
+  Project copy = project_;
+  if (source_) {
+    std::error_code ignored;
+    const std::filesystem::path absolute = std::filesystem::absolute(spec_, ignored);
+    copy.provenance["sequence"] = {{"spec", (ignored ? spec_ : absolute).generic_string()},
+                                   {"first", source_->first_frame()},
+                                   {"last", source_->last_frame()},
+                                   {"input_space", input_space_}};
+  }
+  return save_project(path, copy);
 }
 
 Status Session::load(const std::filesystem::path& path) {

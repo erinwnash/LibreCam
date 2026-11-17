@@ -73,7 +73,10 @@ class MainWindow : public QMainWindow {
   /// `inputSpace`, when it names one of the colour spaces offered, is what the plate is read as;
   /// otherwise it is guessed from the file type.
   bool openSequence(const QString& spec, std::optional<std::pair<int, int>> frameRange = std::nullopt,
-                    const QString& inputSpace = {});
+                    const QString& inputSpace = {}, bool keepProject = false);
+  /// Opens a saved project and, when its footage can be found, the footage with it. False, with the
+  /// reason in the status bar, when the project cannot be read.
+  bool openProject(const QString& path);
   /// Changes which frames of the opened run are used, keeping the tracks. With `extend` the tracks
   /// are carried into the frames that were added. False, with the reason in the status bar, on failure.
   bool setFrameRange(int first, int last, bool extend);

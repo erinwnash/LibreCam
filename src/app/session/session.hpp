@@ -199,6 +199,17 @@ class Session {
   /// keeps the whole run.
   [[nodiscard]] Status open_sequence(const std::filesystem::path& spec,
                                      std::optional<std::pair<int, int>> frame_range = std::nullopt);
+  /// Opens a run for the project that is already loaded, keeping it (trackers, tracks, solve). The
+  /// frames must be the size the project was made on. An error leaves everything as it was.
+  [[nodiscard]] Status attach_sequence(const std::filesystem::path& spec,
+                                       std::optional<std::pair<int, int>> frame_range = std::nullopt);
+  /// What the plate's pixel values are encoded as; saved with the project so it opens the same way.
+  void set_input_space(std::string name) {
+    input_space_ = std::move(name);
+  }
+  [[nodiscard]] const std::string& input_space() const noexcept {
+    return input_space_;
+  }
   /// First and last frame number of the whole run `spec` names, with no range applied (what a load
   /// dialog offers to choose from).
   [[nodiscard]] static Result<std::pair<int, int>> probe_range(const std::filesystem::path& spec);
@@ -493,6 +504,7 @@ class Session {
   std::filesystem::path spec_;
   std::vector<track::GrayImage> gray_; ///< Indexed by frame; empty where not read.
   std::vector<Vec2> region_outline_;    ///< Auto-track is limited to inside this (plate pixels).
+  std::string input_space_;  ///< Colour space the footage was opened as, for the saved project.
   std::vector<Vec2> region_blocked_;    ///< Candidates the person removed; cleared with the region.
   int region_frame_ = -1;               ///< The frame the outline was drawn on; features start there.
   std::optional<FrameRange> track_range_;  ///< The work range for tracking.

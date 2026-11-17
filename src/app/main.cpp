@@ -164,7 +164,12 @@ int main(int argc, char* argv[]) {
     frameRange = std::make_pair(parser.isSet(firstOpt) ? parser.value(firstOpt).toInt() : std::numeric_limits<int>::min(),
                                 parser.isSet(lastOpt) ? parser.value(lastOpt).toInt() : std::numeric_limits<int>::max());
   }
-  if (!args.isEmpty() && !window.openSequence(args.first(), frameRange)) {
+  if (!args.isEmpty() && args.first().endsWith(QLatin1String(".json"), Qt::CaseInsensitive)) {
+    if (!window.openProject(args.first())) {
+      std::cerr << "could not open project " << args.first().toStdString() << "\n";
+      return parser.isSet(autoOpt) ? 1 : app.exec();
+    }
+  } else if (!args.isEmpty() && !window.openSequence(args.first(), frameRange)) {
     std::cerr << "could not open " << args.first().toStdString() << "\n";
     return parser.isSet(autoOpt) ? 1 : app.exec();
   }

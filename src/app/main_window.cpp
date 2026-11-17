@@ -1090,12 +1090,13 @@ void MainWindow::displayChanged() {
 }
 
 bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, int>> frameRange,
-                              const QString& inputSpace) {
+                              const QString& inputSpace, bool keepProject) {
   if (m_busy) {
     return false;
   }
   m_prefetch->stop();  // the worker reads the session; settle it before the session changes
-  const auto opened = m_session.open_sequence(spec.toStdString(), frameRange);
+  const auto opened = keepProject ? m_session.attach_sequence(spec.toStdString(), frameRange)
+                                  : m_session.open_sequence(spec.toStdString(), frameRange);
   if (!opened.ok()) {
     m_statusLabel->setText(QString::fromStdString(opened.error().message));
     return false;
@@ -3386,21 +3387,51 @@ void MainWindow::extendTracks() {
 }
 
 void MainWindow::openProjectDialog() {
-  const QString path = QFileDialog::getOpenFileName(this, tr("Open project"), {}, "*.json");
-  if (path.isEmpty()) {
-    return;
+  const QString path = QFileDialog::getOpenFileName(this, tr("Open project"), m_projectPath, "*.json");
+  if (!path.isEmpty()) {
+    openProject(path);
   }
+}
+
+bool MainWindow::openProject(const QString& path) {
+  if (m_busy) {
+    return false;
+  }
+  m_prefetch->stop();
   const auto loaded = m_session.load(path.toStdString());
-  m_statusLabel->setText(loaded.ok() ? tr("project loaded; open its sequence to see the tracks")
-                                     : QString::fromStdString(loaded.error().message));
-  if (loaded.ok()) {
-    m_projectPath = path;
-    setWindowTitle(tr("LibreCam - %1").arg(QFileInfo(path).fileName()));
+  if (!loaded.ok()) {
+    m_statusLabel->setText(QString::fromStdString(loaded.error().message));
+    startPrefetch();
+    return false;
+  }
+  m_projectPath = path;
+  setWindowTitle(tr("LibreCam - %1").arg(QFileInfo(path).fileName()));
+  // The footage the project was saved with comes back with it.
+  const auto& note = m_session.project().provenance;
+  if (note.contains("sequence") && note["sequence"].is_object()) {
+    const auto& seq = note["sequence"];
+    const QString spec = QString::fromStdString(seq.value("spec", std::string()));
+    std::optional<std::pair<int, int>> range;
+    if (seq.contains("first") && seq.contains("last")) {
+      range = std::make_pair(seq.value("first", 0), seq.value("last", 0));
+    }
+    if (!spec.isEmpty() && openSequence(spec, range, QString::fromStdString(seq.value("input_space", std::string())), true)) {
+      m_statusLabel->setText(tr("opened %1 with its footage (%2)").arg(QFileInfo(path).fileName(), QDir::toNativeSeparators(spec)));
+      return true;
+    }
+    // openSequence said why in the status bar; the project itself is loaded.
+    m_statusLabel->setText(tr("project loaded, but its footage could not be opened (%1): %2")
+                               .arg(QDir::toNativeSeparators(spec), m_statusLabel->text()));
+  } else {
+    m_statusLabel->setText(tr("project loaded; it was saved without a footage note, so open its sequence (File > Open Sequence) "
+                              "to see the tracks"));
   }
   refreshPanels();
+  return true;
 }
 
 bool MainWindow::saveProjectTo(const QString& path) {
+  m_session.set_input_space(m_inputCombo->currentText().toStdString());
   const auto saved = m_session.save(path.toStdString());
   if (!saved.ok()) {
     m_statusLabel->setText(QString::fromStdString(saved.error().message));
