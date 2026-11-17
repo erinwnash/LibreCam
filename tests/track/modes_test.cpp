@@ -89,6 +89,7 @@ TEST_CASE("modes: marker mode shows no drift over 500 frames", "[track][modes]")
     const double s = frame / 499.0;
     const GrayImage image = render_spot(truth, 3.6, 0.2 + 0.15 * s, 0.85 - 0.2 * s, 0.004, rng);
     const FeatureLocation found = locate_marker(image, predicted, options);
+    CAPTURE(frame, truth.x(), truth.y(), predicted.x(), predicted.y(), found.score);
     REQUIRE(found.found);
     const double error = (found.position - truth).norm();
     worst = std::max(worst, error);

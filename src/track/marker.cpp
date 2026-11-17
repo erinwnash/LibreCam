@@ -109,7 +109,9 @@ FeatureLocation locate_marker(const GrayImage& image, const Vec2& predicted,
   std::vector<double> sorted;
   double contrast = 0.0;
   bool converged = false;
+  Vec2 before = centre;  // the centre one step ago
   for (int iteration = 0; iteration < options.max_iterations && !converged; ++iteration) {
+    before = centre;
     const int cx = static_cast<int>(std::lround(centre.x()));
     const int cy = static_cast<int>(std::lround(centre.y()));
     if (!inside(image, Vec2(cx, cy), hw, hh)) {
@@ -177,6 +179,13 @@ FeatureLocation locate_marker(const GrayImage& image, const Vec2& predicted,
     centre += step;
     out.iterations = iteration + 1;
     converged = step.norm() < options.tolerance_px;
+  }
+  // The window sits on whole pixels, so a spot centred on a half pixel can flip between two windows
+  // and never settle. Two answers that agree to a few hundredths of a pixel are one answer: take
+  // the middle.
+  if (!converged && (centre - before).norm() < 0.05) {
+    centre = 0.5 * (centre + before);
+    converged = true;
   }
   const bool in_search = std::abs(centre.x() - predicted.x()) <= options.search_half_width + 1.0 &&
                          std::abs(centre.y() - predicted.y()) <= options.search_half_height + 1.0;
