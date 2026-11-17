@@ -1299,6 +1299,45 @@ Result<int> Session::retrack(int id, const Progress& progress, const std::atomic
   return run.value().tracked;
 }
 
+Result<Vec2> Session::step_tracker(int id, int frame, bool forward) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (working_.load()) {
+    return Error{"tracking is running"};
+  }
+  Tracker* found = ensure_tracker(id);
+  if (found == nullptr || found->samples().empty()) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  const int target = frame + (forward ? 1 : -1);
+  if (!source_->has_frame(frame) || !source_->has_frame(target)) {
+    return Error{std::string("there is no frame to step ") + (forward ? "forward" : "back") + " to"};
+  }
+  if (const Status read = load_gray(std::min(frame, target), std::max(frame, target), {}, 0.0, 1.0, nullptr);
+      !read.ok()) {
+    return read.error();
+  }
+  track::DriverOptions driver;
+  driver.direction = forward ? track::TrackDirection::kForward : track::TrackDirection::kBackward;
+  const std::size_t count = static_cast<std::size_t>(std::max(frame, target)) + 1;
+  const auto stepped = track::step_tracker(*found, frame, forward, std::span<const track::GrayImage>(gray_).first(count), driver);
+  if (!stepped.ok()) {
+    return stepped.error();
+  }
+  if (!stepped.value().found) {
+    return Error{"point " + std::to_string(id) + " was not found on frame " + std::to_string(target) +
+                 " (match " + std::to_string(static_cast<int>(stepped.value().score * 100.0)) +
+                 "%); nudge it by hand and step on"};
+  }
+  remember(id);
+  found->set_tracked(target, stepped.value().position);
+  found->quality[target] = std::clamp(stepped.value().score, 0.0, 1.0);
+  refresh_track(*found);
+  edited_ = true;
+  return stepped.value().position;
+}
+
 Status Session::clear_tracker_range(int id, int frame, bool forward) {
   Tracker* t = ensure_tracker(id);
   if (t == nullptr) {

@@ -140,6 +140,9 @@ class PlateView : public QWidget {
   };
   /// Positions found a moment ago by a tracking run in progress, drawn bright.
   void setLiveMarks(std::vector<LiveDot> points);
+  /// Centres the view on an image position while it is zoomed in (a run being watched: the point
+  /// being tracked stays where the eye is). Does nothing at fit zoom or while the mouse drags.
+  void followPoint(const QPointF& imagePosition);
 
   /// Where a track's marker is drawn, in widget coordinates; empty when it has none on this frame.
   /// For scripted runs that send real mouse events.

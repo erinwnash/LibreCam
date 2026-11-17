@@ -1081,3 +1081,38 @@ TEST_CASE("session: a tracking run publishes the positions it finds, to be watch
   REQUIRE(again.size() >= 1);
   CHECK(std::any_of(again.begin(), again.end(), [id](const auto& m) { return m.id == id; }));
 }
+
+TEST_CASE("session: a point can be stepped one frame at a time, forward and back, and undone",
+          "[session][edit][step]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const int id = longest_track(session);
+  REQUIRE(id > 0);
+  const int frame = (session.first_frame() + session.last_frame()) / 2;
+  const librecam::Vec2 here = marker_of(session, frame, id);
+  const librecam::Vec2 next = marker_of(session, frame + 1, id);
+  const librecam::Vec2 before = marker_of(session, frame - 1, id);
+
+  // Forget what is after the frame, then step: the next frame is found again, only that one.
+  REQUIRE(session.clear_tracker_range(id, frame, true).ok());
+  const auto forward = session.step_tracker(id, frame, true);
+  REQUIRE(forward.ok());
+  CHECK((forward.value() - next).norm() < 0.5);
+  CHECK((marker_of(session, frame + 1, id) - next).norm() < 0.5);
+  CHECK(marker_of(session, frame + 2, id).x() < 0.0);  // nothing beyond the step
+
+  // And back from where it started.
+  const auto back = session.step_tracker(id, frame, false);
+  REQUIRE(back.ok());
+  CHECK((back.value() - before).norm() < 0.5);
+  CHECK((marker_of(session, frame, id) - here).norm() < 0.5);
+
+  // A step from a frame the point is not on, or off the end of the shot, is refused.
+  CHECK_FALSE(session.step_tracker(id, frame + 5, true).ok());
+  CHECK_FALSE(session.step_tracker(id, session.last_frame(), true).ok());
+
+  CHECK(session.undo_edit());  // the last step is undone
+}

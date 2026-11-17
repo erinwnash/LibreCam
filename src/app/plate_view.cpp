@@ -261,6 +261,14 @@ void PlateView::setLiveMarks(std::vector<LiveDot> points) {
   update();
 }
 
+void PlateView::followPoint(const QPointF& imagePosition) {
+  if (!m_xf.zoomed_in() || m_dragging || m_boxDragging || m_panning || m_image.isNull()) {
+    return;
+  }
+  m_xf.centre_on({imagePosition.x() + 0.5, imagePosition.y() + 0.5});
+  update();
+}
+
 void PlateView::clearRegions() {
   m_regions.valid = false;
   m_boxDragging = false;

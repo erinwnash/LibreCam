@@ -380,3 +380,48 @@ TEST_CASE("driver: a tracker with nothing to start from is refused", "[track][dr
   tracker.set_start(5, origin());
   CHECK_FALSE(run_tracker(tracker, shot.frames).ok());
 }
+
+TEST_CASE("driver: a step follows the point one frame, forward or back, and no further",
+          "[track][driver][step]") {
+  using librecam::track::step_tracker;
+  const Shot shot = render_shot(40, 8);
+  Tracker tracker = make_tracker();
+  tracker.set_start(10, shot.truth.at(10));
+
+  std::set<int> seen;
+  DriverOptions options;
+  options.on_sample = [&](int, int frame, const Vec2&, double, double) { seen.insert(frame); };
+
+  const auto forward = step_tracker(tracker, 10, true, shot.frames, options);
+  REQUIRE(forward.ok());
+  CHECK(forward.value().found);
+  CHECK((forward.value().position - shot.truth.at(11)).norm() < 0.15);
+  CHECK(forward.value().score > 0.9);
+  CHECK(seen == std::set<int>{11});  // one frame was matched, not the rest of the shot
+
+  seen.clear();
+  const auto back = step_tracker(tracker, 10, false, shot.frames, options);
+  REQUIRE(back.ok());
+  CHECK(back.value().found);
+  CHECK((back.value().position - shot.truth.at(9)).norm() < 0.15);
+  CHECK(seen == std::set<int>{9});
+
+  // The tracker given is only read: the caller decides what to keep.
+  CHECK(tracker.samples().size() == 1);
+
+  // Nothing to step to beyond the ends, or from a frame the tracker has no position on.
+  CHECK_FALSE(step_tracker(tracker, 10, true, std::span<const GrayImage>(shot.frames).first(11), options).ok());
+  CHECK_FALSE(step_tracker(tracker, 20, true, shot.frames, options).ok());
+}
+
+TEST_CASE("driver: a step onto a frame where the point is hidden says it was not found",
+          "[track][driver][step]") {
+  using librecam::track::step_tracker;
+  const Shot shot = render_shot(40, 9, {11}, 1.0);
+  Tracker tracker = make_tracker();
+  tracker.set_start(10, shot.truth.at(10));
+  const auto lost = step_tracker(tracker, 10, true, shot.frames, DriverOptions{});
+  REQUIRE(lost.ok());
+  CHECK_FALSE(lost.value().found);
+  CHECK(lost.value().score < 0.75);
+}

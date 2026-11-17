@@ -1,6 +1,7 @@
 #include "librecam/track/driver.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <map>
@@ -400,6 +401,54 @@ Tracker probe_like(const Tracker& tracker) {
 }
 
 }  // namespace
+
+Result<StepResult> step_tracker(const Tracker& tracker, int from, bool forward,
+                                std::span<const GrayImage> frames, const DriverOptions& options) {
+  const auto here = tracker.sample(from);
+  if (!here.has_value() || here->state == TrackerState::kInvalid) {
+    return Error{"tracker " + std::to_string(tracker.id) + " has no position on frame " +
+                 std::to_string(from) + " to step from"};
+  }
+  const int to = from + (forward ? 1 : -1);
+  if (from < 0 || from >= static_cast<int>(frames.size()) || to < 0 || to >= static_cast<int>(frames.size())) {
+    return Error{std::string("there is no frame to step ") + (forward ? "forward" : "back") + " to"};
+  }
+  Tracker probe = probe_like(tracker);
+  if (forward) {
+    probe.set_start(from, here->position);
+  } else {
+    probe.set_end(from, here->position);
+  }
+  // The pass is stopped by the flag as soon as the frame asked for has been matched, so frames that
+  // are read beyond it are not matched.
+  std::atomic<bool> done{false};
+  StepResult result;
+  DriverOptions step = options;
+  step.direction = forward ? TrackDirection::kForward : TrackDirection::kBackward;
+  step.reacquire = false;
+  step.cancel = &done;
+  step.on_sample = [&](int id, int frame, const Vec2& position, double score, double fb) {
+    if (options.on_sample) {
+      options.on_sample(id, frame, position, score, fb);
+    }
+    if (frame == to) {
+      result.score = score;
+      done = true;
+    }
+  };
+  auto run = run_tracker(probe, forward ? frames.first(static_cast<std::size_t>(to) + 1)
+                                        : frames.first(static_cast<std::size_t>(from) + 1),
+                         step);
+  if (!run.ok()) {
+    return run.error();
+  }
+  const auto found = probe.sample(to);
+  if (found.has_value() && found->state == TrackerState::kTracked) {
+    result.found = true;
+    result.position = found->position;
+  }
+  return result;
+}
 
 Result<int> extend_tracker_backward(Tracker& tracker, std::span<const GrayImage> frames,
                                     const DriverOptions& options) {

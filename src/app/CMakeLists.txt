@@ -127,6 +127,8 @@ add_executable(librecam_gui
   track_panel.hpp
   track_timeline.cpp
   track_timeline.hpp
+  shortcut_settings.cpp
+  shortcut_settings.hpp
   command_palette.cpp
   command_palette.hpp
   export_panel.cpp

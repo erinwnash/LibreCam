@@ -18,6 +18,8 @@
 #include <mutex>
 #include <optional>
 #include <set>
+
+#include "shortcut_settings.hpp"
 #include <utility>
 #include <vector>
 
@@ -143,6 +145,10 @@ class MainWindow : public QMainWindow {
   using Work = std::function<JobResult(const librecam::Session::Progress&)>;
 
   void showFrame(int frame);
+  void openShortcutSettings();
+  void syncShortLabels();  ///< Tracking-bar button labels follow changed keys.
+  void stepTrack(bool forward);  ///< Follows the selected points one frame and goes there.
+  QImage plateImage(int frame, bool undistorted, QString* problem);
   /// (Re)starts the background cache for the current colour settings; off while the undistorted
   /// picture is shown, which is not cached.
   void startPrefetch();
@@ -409,6 +415,9 @@ class MainWindow : public QMainWindow {
   QAction* m_deleteAction = nullptr;
   QAction* m_deselectAction = nullptr;
   QAction* m_followAction = nullptr;
+  librecam::app::ShortcutSettings m_shortcuts;
+  QAction* m_stepFwdAction = nullptr;
+  QAction* m_stepBackAction = nullptr;
   QAction* m_watchAction = nullptr;  ///< Show a tracking run as it happens.
   QTimer* m_liveTimer = nullptr;
   QAction* m_pathsAction = nullptr;

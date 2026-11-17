@@ -412,6 +412,11 @@ class Session {
   [[nodiscard]] Result<int> retrack(int id, const Progress& progress = {},
                                     const std::atomic<bool>* cancel = nullptr,
                                     track::TrackDirection direction = track::TrackDirection::kBoth);
+  /// Follows the tracker one frame from `frame` (its position there is the start), forward or back,
+  /// and keeps the result. Returns the new frame's position; an error when it was not found (the
+  /// match was too weak) or the tracker has no position on `frame`. Undoable. Meant for stepping by
+  /// hand: it reads only the two frames involved.
+  [[nodiscard]] Result<Vec2> step_tracker(int id, int frame, bool forward);
   /// Drops every key and result of the tracker after (`forward`) or before `frame`; the frame becomes
   /// a key to carry on from. The tracker must have a position on the frame. Undoable.
   [[nodiscard]] Status clear_tracker_range(int id, int frame, bool forward);

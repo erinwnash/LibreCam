@@ -310,6 +310,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_trackBackAction = pointAction(tr("Track &backward from here  (Alt+Left)"), QKeySequence(Qt::ALT | Qt::Key_Left),
                                   tr("Follow the selected points from their first key back to the start of the shot."),
                                   [this] { trackSelected(librecam::track::TrackDirection::kBackward); });
+  m_stepFwdAction = pointAction(tr("Track one frame forw&ard  (Shift+Right)"), QKeySequence(Qt::SHIFT | Qt::Key_Right),
+                                tr("Follow the selected points to the next frame and go there; hold the key to keep stepping."),
+                                [this] { stepTrack(true); });
+  m_stepBackAction = pointAction(tr("Track one frame bac&kward  (Shift+Left)"), QKeySequence(Qt::SHIFT | Qt::Key_Left),
+                                 tr("Follow the selected points to the previous frame and go there."),
+                                 [this] { stepTrack(false); });
   point->addAction(m_retrackAction);  // Track both ways (Shift+T)
   point->addSeparator();
   m_clearFwdAction = pointAction(tr("Clear keys and results &after this frame  (Ctrl+Delete)"),
@@ -790,21 +796,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_frameLabel->setMinimumWidth(110);
     m_frameLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     transport->addWidget(m_frameLabel);
-    const auto key = [this](const QKeySequence& sequence, std::function<void()> work) {
-      auto* a = new QAction(this);
+    const auto key = [this](const QString& name, const QKeySequence& sequence, std::function<void()> work) {
+      auto* a = new QAction(name, this);
       a->setShortcut(sequence);
       connect(a, &QAction::triggered, this, [work = std::move(work)] { work(); });
       addAction(a);
       return a;
     };
-    key(QKeySequence(Qt::Key_Left), [this] { stepFrames(-m_stepBox->value()); });
-    key(QKeySequence(Qt::Key_Right), [this] { stepFrames(m_stepBox->value()); });
-    key(QKeySequence(Qt::CTRL | Qt::Key_Left), [this] { stepFrames(-1); });
-    key(QKeySequence(Qt::CTRL | Qt::Key_Right), [this] { stepFrames(1); });
-    key(QKeySequence(Qt::Key_Home), [this] { stepFrames(-1000000); });
-    key(QKeySequence(Qt::Key_End), [this] { stepFrames(1000000); });
-    key(QKeySequence(Qt::Key_Up), [this] { m_tracks->stepSelection(-1); });
-    key(QKeySequence(Qt::Key_Down), [this] { m_tracks->stepSelection(1); });
+    key(tr("Step back by the step size"), QKeySequence(Qt::Key_Left), [this] { stepFrames(-m_stepBox->value()); });
+    key(tr("Step forward by the step size"), QKeySequence(Qt::Key_Right), [this] { stepFrames(m_stepBox->value()); });
+    key(tr("Step back one frame"), QKeySequence(Qt::CTRL | Qt::Key_Left), [this] { stepFrames(-1); });
+    key(tr("Step forward one frame"), QKeySequence(Qt::CTRL | Qt::Key_Right), [this] { stepFrames(1); });
+    key(tr("Go to the first frame"), QKeySequence(Qt::Key_Home), [this] { stepFrames(-1000000); });
+    key(tr("Go to the last frame"), QKeySequence(Qt::Key_End), [this] { stepFrames(1000000); });
+    key(tr("Previous point in the list"), QKeySequence(Qt::Key_Up), [this] { m_tracks->stepSelection(-1); });
+    key(tr("Next point in the list"), QKeySequence(Qt::Key_Down), [this] { m_tracks->stepSelection(1); });
     m_playTimer = new QTimer(this);
     m_playTimer->setInterval(1000 / 24);
     connect(m_playTimer, &QTimer::timeout, this, [this] { playTick(); });
@@ -1034,6 +1040,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   });
   windowMenu->addSeparator();
   windowMenu->addAction(tr("&Command search..."), QKeySequence(Qt::CTRL | Qt::Key_K), this, [this] { openCommandSearch(); });
+  windowMenu->addAction(tr("&Keyboard shortcuts..."), this, [this] { openShortcutSettings(); });
   windowMenu->addSeparator();
   windowMenu->addAction(tr("&Save layout as..."), this, [this] { saveLayoutAs(); });
   m_layoutMenu = windowMenu->addMenu(tr("Saved layouts"));
@@ -1057,6 +1064,33 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   applyWorkspace(0);
   m_defaultLayout = saveState();
   updateWorkflow();
+  m_shortcuts.collect(this);  // last: every command exists now; the saved key changes are applied
+  syncShortLabels();
+}
+
+void MainWindow::openShortcutSettings() {
+  librecam::app::ShortcutDialog dialog(m_shortcuts, this);
+  if (dialog.exec() == QDialog::Accepted) {
+    syncShortLabels();
+  }
+}
+
+// A toolbar button reads "Label  Key"; when the key was changed the label says the new one.
+void MainWindow::syncShortLabels() {
+  const auto& entries = m_shortcuts.entries();
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    if (m_shortcuts.isDefault(i)) {
+      continue;
+    }
+    QAction* a = entries[i].action;
+    const int split = a->iconText().lastIndexOf(QStringLiteral("  "));
+    if (split <= 0 || a->iconText() == a->text()) {
+      continue;
+    }
+    const QList<QKeySequence> keys = a->shortcuts();
+    const QString label = a->iconText().left(split);
+    a->setIconText(keys.isEmpty() ? label : label + QStringLiteral("  ") + keys.first().toString(QKeySequence::NativeText));
+  }
 }
 
 MainWindow::~MainWindow() {
@@ -1306,42 +1340,50 @@ void MainWindow::updateCacheLabel() {
   m_timeline->setCachedFrames(m_store.held_frames());
 }
 
+// The picture of a frame as the viewer shows it: from the cache when it is there, otherwise made now and
+// kept for the next visit. Null with `problem` set when it cannot be shown.
+QImage MainWindow::plateImage(int frame, bool undistorted, QString* problem) {
+  if (!undistorted) {
+    if (const auto cached = m_store.get(frame)) {
+      return image_of(cached);  // already decoded and colour managed
+    }
+    if (m_altActive) {
+      // What the tracker sees is not in the cache yet: make it now, and keep it for the next visit.
+      if (const auto made = renderFrame(frame, m_displaySettings, altView())) {
+        m_store.put(frame, m_store.generation(), made, frame);
+        return image_of(made);
+      }
+    }
+  }
+  const auto image = m_session.frame_view(frame, undistorted);
+  if (!image.ok()) {
+    *problem = QString::fromStdString(image.error().message);
+    return {};
+  }
+  auto made = std::make_shared<DisplayFrame>();
+  made->width = image.value()->width;
+  made->height = image.value()->height;
+  if (!m_display.render(image.value()->rgba.data(), made->width, made->height, m_displaySettings, made->rgba)) {
+    *problem = tr("cannot show the plate through %1: pick another input or display")
+                   .arg(QString::fromStdString(m_display.describe(m_displaySettings)));
+    return {};
+  }
+  if (!undistorted) {
+    m_store.put(frame, m_store.generation(), made, frame);  // the next visit to this frame is free
+  }
+  return image_of(made);
+}
+
 void MainWindow::showFrame(int frame) {
   if (!m_session.has_sequence()) {
     return;
   }
   const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
-  QImage shown;
-  if (!undistorted && shown.isNull()) {
-    if (const auto cached = m_store.get(frame)) {
-      shown = image_of(cached);  // already decoded and colour managed
-    }
-  }
-  if (shown.isNull() && !undistorted && m_altActive) {
-    // What the tracker sees is not in the cache yet: make it now, and keep it for the next visit.
-    if (const auto made = renderFrame(frame, m_displaySettings, altView())) {
-      m_store.put(frame, m_store.generation(), made, frame);
-      shown = image_of(made);
-    }
-  }
+  QString problem;
+  const QImage shown = plateImage(frame, undistorted, &problem);
   if (shown.isNull()) {
-    const auto image = m_session.frame_view(frame, undistorted);
-    if (!image.ok()) {
-      m_statusLabel->setText(QString::fromStdString(image.error().message));
-      return;
-    }
-    auto made = std::make_shared<DisplayFrame>();
-    made->width = image.value()->width;
-    made->height = image.value()->height;
-    if (!m_display.render(image.value()->rgba.data(), made->width, made->height, m_displaySettings, made->rgba)) {
-      m_statusLabel->setText(tr("cannot show the plate through %1: pick another input or display")
-                                 .arg(QString::fromStdString(m_display.describe(m_displaySettings))));
-      return;
-    }
-    if (!undistorted) {
-      m_store.put(frame, m_store.generation(), made, frame);  // the next visit to this frame is free
-    }
-    shown = image_of(made);
+    m_statusLabel->setText(problem);
+    return;
   }
   m_view->setImage(shown);
   m_view->setFrameLabel(frame);
@@ -1894,6 +1936,40 @@ void MainWindow::trackSelected(librecam::track::TrackDirection direction) {
     }
     return {true, tr("%1 point(s) followed through %2 frames").arg(ids.size()).arg(frames)};
   });
+}
+
+void MainWindow::stepTrack(bool forward) {
+  if (m_busy || !m_session.has_sequence()) {
+    return;
+  }
+  const std::vector<int> ids = selection();
+  if (ids.empty()) {
+    m_statusLabel->setText(tr("Select a point first (click it, or its row in the list)"));
+    return;
+  }
+  const int frame = m_slider->value();
+  int moved = 0;
+  QString problem;
+  {
+    QApplication::setOverrideCursor(Qt::WaitCursor);  // the first step onto a frame reads it from disk
+    for (const int id : ids) {
+      const auto stepped = m_session.step_tracker(id, frame, forward);
+      if (stepped.ok()) {
+        ++moved;
+      } else if (problem.isEmpty()) {
+        problem = QString::fromStdString(stepped.error().message);
+      }
+    }
+    QApplication::restoreOverrideCursor();
+  }
+  if (moved == 0) {
+    m_statusLabel->setText(problem);
+    return;
+  }
+  stepFrames(forward ? 1 : -1);  // the slider shows the new frame, and the view follows when asked to
+  refreshPanels();
+  m_statusLabel->setText(problem.isEmpty() ? tr("stepped to frame %1").arg(m_slider->value())
+                                           : tr("stepped to frame %1; %2").arg(m_slider->value()).arg(problem));
 }
 
 void MainWindow::clearSelectedRange(bool forward) {
@@ -2783,7 +2859,26 @@ void MainWindow::liveTick() {
   }
   const std::size_t middle = latest.size() == 1 ? 0 : latest.size() / 2;
   std::nth_element(latest.begin(), latest.begin() + static_cast<std::ptrdiff_t>(middle), latest.end());
-  const int frame = latest[middle];
+  // The point being watched: the selected one when it is in the run, else the only one there is. The
+  // plate follows it, so a track that goes off can be seen going off, and stopped.
+  const int selectedId = m_tracks->selectedId();
+  std::set<int> inRun;
+  for (const auto& mark : marks) {
+    inRun.insert(mark.id);
+  }
+  int watchedId = -1;
+  if (inRun.contains(selectedId)) {
+    watchedId = selectedId;
+  } else if (inRun.size() == 1) {
+    watchedId = *inRun.begin();
+  }
+  const librecam::Session::LiveMark* watched = nullptr;
+  for (const auto& mark : marks) {
+    if (mark.id == watchedId && (watched == nullptr || mark.frame > watched->frame)) {
+      watched = &mark;
+    }
+  }
+  const int frame = watched != nullptr ? watched->frame : latest[middle];
   m_slider->blockSignals(true);
   m_slider->setValue(frame);
   m_slider->blockSignals(false);
@@ -2793,6 +2888,15 @@ void MainWindow::liveTick() {
     m_view->setImage(image_of(cached));
     m_view->setFrameLabel(frame);
     m_view->setMarkers({});  // the saved markers belong to the frame the run started on
+  } else if (watched != nullptr) {
+    // One point being watched: show its frame now rather than wait for the cache, so the picture and the
+    // dot always agree.
+    QString problem;
+    if (const QImage made = plateImage(frame, false, &problem); !made.isNull()) {
+      m_view->setImage(made);
+      m_view->setFrameLabel(frame);
+      m_view->setMarkers({});
+    }
   } else if (m_prefetch) {
     m_prefetch->setCurrent(frame);  // fetch it; a later tick shows it
   }
@@ -2807,6 +2911,9 @@ void MainWindow::liveTick() {
     }
   }
   m_view->setLiveMarks(std::move(dots));
+  if (watched != nullptr) {
+    m_view->followPoint(QPointF(watched->position.x(), watched->position.y()));
+  }
   // And where each has been so far, the last stretch of its path up to this frame.
   if (m_pathsAction->isChecked()) {
     const int span = m_pathFrames != nullptr && m_pathFrames->value() > 0 ? std::max(5, m_pathFrames->value()) : 40;
@@ -2890,6 +2997,8 @@ void MainWindow::buildTrackingBar() {
   shortText(m_isolateAction, tr("Isolate  I"));
   shortText(m_trackBackAction, tr("◀ Track back  Alt+←"));
   shortText(m_trackFwdAction, tr("Track fwd ▶  Alt+→"));
+  shortText(m_stepBackAction, tr("◀ Step  ⇧←"));
+  shortText(m_stepFwdAction, tr("Step ▶  ⇧→"));
   shortText(m_retrackAction, tr("◀ Both ▶  ⇧T"));
   shortText(m_cancelAction, tr("■ Stop  Esc"));
   shortText(m_trackAction, tr("Auto-track  T"));
@@ -2918,7 +3027,7 @@ void MainWindow::buildTrackingBar() {
   tools->addAction(m_isolateAction);
   tools->addSeparator();
   tools->addWidget(new QLabel(tr(" Track "), tools));
-  for (QAction* a : {m_trackBackAction, m_trackFwdAction, m_retrackAction, m_cancelAction}) {
+  for (QAction* a : {m_trackBackAction, m_stepBackAction, m_stepFwdAction, m_trackFwdAction, m_retrackAction, m_cancelAction}) {
     tools->addAction(a);
   }
   tools->addSeparator();

@@ -78,6 +78,20 @@ struct DriverReport {
 [[nodiscard]] Result<DriverReport> run_tracker(Tracker& tracker, std::span<const GrayImage> frames,
                                                const DriverOptions& options = {});
 
+/// What one step found on the next (or previous) frame.
+struct StepResult {
+  bool found = false;  ///< The match was good enough to accept.
+  Vec2 position = Vec2::Zero();
+  double score = 0.0;  ///< The match score on that frame (1 is perfect), also when not accepted.
+};
+
+/// Follows `tracker` from its position on `from` to the next frame (`forward`) or the previous one,
+/// and no further. The tracker is only read; the caller keeps the result or not. An error when the
+/// tracker has no position on `from`, or there is no frame to step to in `frames`.
+[[nodiscard]] Result<StepResult> step_tracker(const Tracker& tracker, int from, bool forward,
+                                              std::span<const GrayImage> frames,
+                                              const DriverOptions& options = {});
+
 struct ExtendReport {
   int added_before = 0;  ///< Frames added before the tracker's start.
   int added_after = 0;   ///< Frames added after its last result.
