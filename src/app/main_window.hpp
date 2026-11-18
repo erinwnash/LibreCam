@@ -239,6 +239,12 @@ class MainWindow : public QMainWindow {
   void frameRangeDialog();
   /// The slider, timeline and cache follow the session's frame range after it changed.
   void rangeChanged();
+  enum class EditKind { kDeleteKeys, kSwitchOff, kSwitchOn };
+  /// The frames picked in the timeline strip: delete the keys on them, or switch them off or on, for
+  /// every selected point, as one undo step each.
+  void editPickedFrames(const std::vector<int>& frames, EditKind kind);
+  /// Track settings show one point's options or the auto-track and area options, by what is being done.
+  void updateTrackContext();
   void openProjectDialog();
   /// Save writes over the project file already in use (asks for a name the first time), Save As asks
   /// for one, Save Next Version raises the version number in the name and writes that.
@@ -255,6 +261,8 @@ class MainWindow : public QMainWindow {
   void markSaved();
   /// Every few seconds: writes the work into the project file in use when it changed.
   void autosaveTick();
+  void autosaveSettingsDialog();
+  void applyAutosaveInterval(int seconds);  ///< 0 or less stops it.
   /// The last 20 projects opened or saved, newest first, kept in the program's settings.
   void addRecent(const QString& path);
   void rebuildRecentMenu();

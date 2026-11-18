@@ -49,6 +49,10 @@ struct DriverOptions {
       on_sample;
   /// Polled once per frame; true stops every pass where it is, keeping the frames reached.
   const std::atomic<bool>* cancel = nullptr;
+  /// Called just before each frame is first looked at (on the tracking thread), so frames can be read
+  /// as the track reaches them: the first position then shows after one frame is read, not after all.
+  /// The anchors (start, keys, end) must already be in `frames`. Unset: every frame is there already.
+  std::function<void(int frame)> before_frame;
 };
 
 /// One stop of one pass. A pass that is picked up again after a stop reports each stop.

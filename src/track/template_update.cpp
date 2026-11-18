@@ -95,6 +95,9 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
     if (options.cancel != nullptr && options.cancel->load()) {
       break;
     }
+    if (options.before_frame) {
+      options.before_frame(f);
+    }
     SequenceFrame result;
     result.frame = f;
     const bool blurred = options.motion_blur || (options.blur_aware && velocity.norm() > options.blur_above_px);
@@ -119,7 +122,10 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
     // periodic updates the latest one's. The plain match is biased once the surface has scaled
     // or sheared, so the refined position is taken whenever it explains the frame at least as
     // well and has not wandered off the feature.
-    const bool periodic = options.update == TemplateUpdate::kPeriodic;
+    // The warp is measured against the latest pattern when the pattern is replaced on a schedule or
+    // where the match weakens, and against the first frame's otherwise.
+    const bool periodic =
+        options.update == TemplateUpdate::kPeriodic || options.update == TemplateUpdate::kOnWeakMatch;
     if (options.warp != WarpModel::kTranslation && blur.norm() <= 1.0) {
       const PatternSource& anchor = periodic ? latest : original;
       PatternWarp initial = warp;
@@ -154,6 +160,11 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
         break;
       case TemplateUpdate::kPeriodic:
         if (options.update_period > 0 && since_update >= options.update_period) {
+          result.template_updated = true;
+        }
+        break;
+      case TemplateUpdate::kOnWeakMatch:
+        if (result.score < options.regrab_below) {
           result.template_updated = true;
         }
         break;

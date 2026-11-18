@@ -44,9 +44,18 @@ class GroupTimeline : public QWidget {
   void setActiveGroups(std::set<int> ids);
   [[nodiscard]] QSize sizeHint() const override;
   [[nodiscard]] int frameAt(double x) const;
+  /// The frames picked in the selected track's strip (drag across them, Shift adds, Ctrl-click toggles one).
+  [[nodiscard]] std::vector<int> pickedFrames() const {
+    return {m_picked.begin(), m_picked.end()};
+  }
+  void setPickedFrames(std::set<int> frames);
 
  signals:
   void frameRequested(int frame);
+  /// Delete: the keys on these frames of every selected point.
+  void keysDeleteRequested(std::vector<int> frames);
+  /// Switch these frames off (false) or back on (true) for every selected point.
+  void framesEnableRequested(std::vector<int> frames, bool enabled);
   void groupVisibilityChanged(int groupId, bool visible);
   /// A group's name was clicked: select its tracks (Shift adds them to the selection).
   void groupClicked(int groupId, bool additive);
@@ -57,8 +66,11 @@ class GroupTimeline : public QWidget {
   void mouseMoveEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;
   void wheelEvent(QWheelEvent* event) override;
+  void keyPressEvent(QKeyEvent* event) override;
+  bool event(QEvent* event) override;
 
  private:
+  void showPickMenu(const QPoint& global);
   static constexpr int kListWidth = 236;
   static constexpr int kAxisHeight = 26;
   static constexpr int kRowHeight = 26;
@@ -80,6 +92,10 @@ class GroupTimeline : public QWidget {
   int m_current = 0;
   int m_scroll = 0;
   bool m_scrubbing = false;
+  std::set<int> m_picked;       ///< Frames picked in row 0.
+  std::set<int> m_pickedBase;   ///< What was picked before the drag in progress (kept when Shift is held).
+  int m_pickFrom = 0;
+  bool m_picking = false;
   int m_totalTracks = 0;
   std::optional<TimelineData> m_data;
   std::optional<std::pair<int, int>> m_work;

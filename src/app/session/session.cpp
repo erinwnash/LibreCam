@@ -82,7 +82,7 @@ Status Session::open_sequence(const std::filesystem::path& spec,
   spec_ = spec;
   project_ = std::move(fresh);
   health_.reset();
-  gray_.clear();
+  reset_gray();
   undo_.clear();
   track_range_.reset();  // a work range and a region belonged to the sequence that was open
   region_outline_.clear();
@@ -114,7 +114,7 @@ Status Session::attach_sequence(const std::filesystem::path& spec, std::optional
   }
   source_ = std::move(opened.value());
   spec_ = spec;
-  gray_.clear();
+  reset_gray();
   undo_.clear();
   // The work range, region and matte belong to the project and came back with it; only a range that
   // no longer fits the footage is dropped.
@@ -158,7 +158,7 @@ Status Session::set_frame_range(int first, int last) {
     return Error{"the new frames differ in size from the plate"};
   }
   source_ = std::move(opened.value());
-  gray_.clear();  // read again as needed, for the new range
+  reset_gray();  // read again as needed, for the new range
   track_range_.reset();
   return ok_status();
 }
@@ -231,6 +231,22 @@ void Session::clear_live_marks() {
 void Session::watch(track::DriverOptions& driver) {
   driver.sequence.robust = tracking_options_.robust;
   driver.sequence.blur_aware = tracking_options_.blur_aware;
+  switch (tracking_options_.pattern_update) {
+    case 1:
+      driver.sequence.update = track::TemplateUpdate::kNone;
+      break;
+    case 2:
+      driver.sequence.update = track::TemplateUpdate::kPeriodic;
+      break;
+    case 3:
+      driver.sequence.update = track::TemplateUpdate::kOnWeakMatch;
+      break;
+    default:
+      driver.sequence.update = track::TemplateUpdate::kDriftBounded;
+      break;
+  }
+  driver.sequence.update_period = std::max(1, tracking_options_.update_period);
+  driver.sequence.regrab_below = tracking_options_.regrab_below;
   // One call per matched frame, from whichever thread is tracking: where it is, and how good the match.
   driver.on_sample = [this](int id, int frame, const Vec2& position, double score, double forward_backward) {
     const std::lock_guard<std::mutex> lock(live_mutex_);
@@ -354,50 +370,125 @@ Result<std::shared_ptr<const ImageFrame>> Session::frame(int frame) const {
   if (!source_) {
     return no_sequence();
   }
-  return source_->frame(frame);
+  auto read = source_->frame(frame);
+  if (read.ok()) {
+    cache_gray(frame, *read.value());
+  }
+  return read;
+}
+
+track::GrayImage Session::gray_of(const ImageFrame& image) const {
+  if (proxy_maker_.has_value()) {
+    track::GrayImage seen(image.width, image.height);
+    seen.pixels = proxy_maker_->make(image).pixels;
+    return seen;
+  }
+  return to_gray(image);
+}
+
+void Session::reset_gray() {
+  const std::lock_guard<std::mutex> lock(gray_mutex_);
+  gray_.assign(source_ ? static_cast<std::size_t>(std::max(source_->last_frame(), 0)) + 1 : 0, track::GrayImage());
+}
+
+int Session::tracking_cache_frames() const {
+  const std::lock_guard<std::mutex> lock(gray_mutex_);
+  return static_cast<int>(
+      std::count_if(gray_.begin(), gray_.end(), [](const track::GrayImage& g) { return !g.pixels.empty(); }));
+}
+
+void Session::cache_gray(int f, const ImageFrame& image) const {
+  if (working_.load() || image.width != project_.camera.image_width || image.height != project_.camera.image_height) {
+    return;  // a job owns the grey frames while it runs
+  }
+  const std::size_t per_frame = static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height);
+  {
+    const std::lock_guard<std::mutex> lock(gray_mutex_);
+    if (f < 0 || static_cast<std::size_t>(f) >= gray_.size() || !gray_[static_cast<std::size_t>(f)].pixels.empty()) {
+      return;
+    }
+    std::size_t held = 0;
+    for (const track::GrayImage& g : gray_) {
+      held += g.pixels.size();
+    }
+    if (held + per_frame > gray_budget_floats_) {
+      return;  // full: what is held stays, and the rest is read when the tracker reaches it
+    }
+  }
+  track::GrayImage made = gray_of(image);  // the slow part, outside the lock
+  const std::lock_guard<std::mutex> lock(gray_mutex_);
+  if (static_cast<std::size_t>(f) < gray_.size() && gray_[static_cast<std::size_t>(f)].pixels.empty()) {
+    gray_[static_cast<std::size_t>(f)] = std::move(made);
+  }
+}
+
+Status Session::read_gray_frame(int f) {
+  {
+    const std::lock_guard<std::mutex> lock(gray_mutex_);
+    if (f < 0 || static_cast<std::size_t>(f) >= gray_.size()) {
+      return Error{"frame " + std::to_string(f) + " is not in the tracking range"};
+    }
+    if (!source_->has_frame(f) || !gray_[static_cast<std::size_t>(f)].pixels.empty()) {
+      return ok_status();
+    }
+  }
+  auto image = source_->frame(f);
+  if (!image.ok()) {
+    return image.error();
+  }
+  if (image.value()->width != project_.camera.image_width ||
+      image.value()->height != project_.camera.image_height) {
+    return Error{"frame " + std::to_string(f) + " differs in size from the first frame"};
+  }
+  track::GrayImage made = gray_of(*image.value());
+  const std::lock_guard<std::mutex> lock(gray_mutex_);
+  if (gray_[static_cast<std::size_t>(f)].pixels.empty()) {
+    gray_[static_cast<std::size_t>(f)] = std::move(made);
+  }
+  return ok_status();
 }
 
 Status Session::load_gray(int first, int last, const Progress& progress, double from, double to,
                           const std::atomic<bool>* cancel) {
-  // About a gigabyte of read frames is kept for the next track or retrack; past that the frames
-  // outside the wanted range are let go first.
-  constexpr std::size_t kBudgetFloats = std::size_t{256} * 1024 * 1024;
+  std::unique_lock<std::mutex> evict_lock(gray_mutex_);
   if (gray_.size() < static_cast<std::size_t>(last) + 1) {
     gray_.resize(static_cast<std::size_t>(last) + 1);
   }
+  // Read frames are kept for the next track or step: nothing is let go while it all fits in the budget,
+  // and past it only as much as the frames still to be read need, the ones farthest from the wanted
+  // range first. A short step never clears what a long track read.
   std::size_t held = 0;
-  for (const track::GrayImage& g : gray_) {
-    held += g.pixels.size();
-  }
+  std::size_t missing = 0;
   const std::size_t per_frame = static_cast<std::size_t>(project_.camera.image_width) *
                                 static_cast<std::size_t>(project_.camera.image_height);
-  const std::size_t wanted = per_frame * static_cast<std::size_t>(std::max(last - first + 1, 0));
-  for (int f = 0; held + wanted > kBudgetFloats && f < static_cast<int>(gray_.size()); ++f) {
-    if ((f < first || f > last) && !gray_[static_cast<std::size_t>(f)].pixels.empty()) {
-      held -= gray_[static_cast<std::size_t>(f)].pixels.size();
-      gray_[static_cast<std::size_t>(f)] = track::GrayImage();
+  for (std::size_t i = 0; i < gray_.size(); ++i) {
+    held += gray_[i].pixels.size();
+    if (static_cast<int>(i) >= first && static_cast<int>(i) <= last && gray_[i].pixels.empty()) {
+      missing += per_frame;
     }
   }
+  const int centre = (first + last) / 2;
+  while (held + missing > gray_budget_floats_) {
+    int farthest = -1;
+    for (int f = 0; f < static_cast<int>(gray_.size()); ++f) {
+      if ((f < first || f > last) && !gray_[static_cast<std::size_t>(f)].pixels.empty() &&
+          (farthest < 0 || std::abs(f - centre) > std::abs(farthest - centre))) {
+        farthest = f;
+      }
+    }
+    if (farthest < 0) {
+      break;  // only the wanted range is held: it is read anyway
+    }
+    held -= gray_[static_cast<std::size_t>(farthest)].pixels.size();
+    gray_[static_cast<std::size_t>(farthest)] = track::GrayImage();
+  }
+  evict_lock.unlock();
   for (int f = first; f <= last; ++f) {
     if (cancel != nullptr && cancel->load()) {
       return cancelled_error();
     }
-    if (source_->has_frame(f) && gray_[static_cast<std::size_t>(f)].pixels.empty()) {
-      auto image = source_->frame(f);
-      if (!image.ok()) {
-        return image.error();
-      }
-      if (image.value()->width != project_.camera.image_width ||
-          image.value()->height != project_.camera.image_height) {
-        return Error{"frame " + std::to_string(f) + " differs in size from the first frame"};
-      }
-      if (proxy_maker_.has_value()) {
-        track::GrayImage seen(image.value()->width, image.value()->height);
-        seen.pixels = proxy_maker_->make(*image.value()).pixels;
-        gray_[static_cast<std::size_t>(f)] = std::move(seen);
-      } else {
-        gray_[static_cast<std::size_t>(f)] = to_gray(*image.value());
-      }
+    if (auto read = read_gray_frame(f); !read.ok()) {
+      return read;
     }
     if (progress) {
       progress("reading", from + (to - from) * (f - first + 1.0) / (last - first + 1.0));
@@ -426,6 +517,54 @@ Status Session::remove_tracker_key(int id, int frame) {
   return ok_status();
 }
 
+Result<int> Session::remove_tracker_keys(int id, const std::vector<int>& frames) {
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  std::vector<int> keys;
+  for (const int f : frames) {
+    const auto here = t->sample(f);
+    if (here.has_value() && here->state == TrackerState::kUserKey) {
+      keys.push_back(f);
+    }
+  }
+  if (keys.empty()) {
+    return 0;
+  }
+  remember(id);
+  for (const int f : keys) {
+    t->remove_key(f);
+  }
+  refresh_track(*t);
+  edited_ = true;
+  return static_cast<int>(keys.size());
+}
+
+Status Session::set_frames_enabled_at(int id, const std::vector<int>& frames, bool enabled) {
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  if (frames.empty()) {
+    return ok_status();
+  }
+  remember(id);
+  for (const int f : frames) {
+    const FrameRange one{f, f};
+    if (enabled) {
+      t->enable(one);
+      t->force_enable(one);
+    } else {
+      t->disable(one);
+      t->force_disable(one);
+    }
+  }
+  refresh_track(*t);
+  edited_ = true;
+  return ok_status();
+}
+
 Status Session::set_tracking_image(const ProxySpec& spec) {
   std::optional<ProxyMaker> maker;
   if (spec.cache_key() != ProxySpec{}.cache_key()) {
@@ -437,7 +576,7 @@ Status Session::set_tracking_image(const ProxySpec& spec) {
   }
   proxy_spec_ = spec;
   proxy_maker_ = std::move(maker);
-  gray_.clear();  // what was read looked different; it is read again as needed
+  reset_gray();  // what was read looked different; it is read again as needed
   return ok_status();
 }
 
@@ -1279,19 +1418,47 @@ Result<int> Session::retrack(int id, const Progress& progress, const std::atomic
       last = std::min(last, std::max(track_range_->last, samples.rbegin()->first));
     }
   }
-  if (auto read = load_gray(first, last, progress, 0.0, 0.9, cancel); !read.ok()) {
-    return read.error();
+  // Frames are read as the track reaches them, not all before it starts: a long plate takes minutes to
+  // read, and the person watches the point from the first frame instead of waiting for the last.
+  {
+    const std::lock_guard<std::mutex> lock(gray_mutex_);
+    if (gray_.size() < static_cast<std::size_t>(last) + 1) {
+      gray_.resize(static_cast<std::size_t>(last) + 1);
+    }
+  }
+  for (const auto& [f, sample] : samples) {
+    if (sample.state == TrackerState::kStart || sample.state == TrackerState::kUserKey ||
+        sample.state == TrackerState::kEnd) {
+      if (auto read = read_gray_frame(f); !read.ok()) {
+        return read.error();
+      }
+    }
   }
   if (cancel != nullptr && cancel->load()) {
     return cancelled_error();
   }
+  std::optional<Error> read_failed;
   track::DriverOptions driver;
   driver.direction = direction;
   driver.reacquire = tracking_options_.reacquire;
   driver.cancel = cancel;
+  driver.before_frame = [&](int f) {
+    if (read_failed.has_value() || (cancel != nullptr && cancel->load())) {
+      return;
+    }
+    if (auto read = read_gray_frame(f); !read.ok()) {
+      read_failed = read.error();  // the frame stays empty and the track stops there
+    }
+    if (progress && last > first) {
+      progress("tracking", 0.95 * std::abs(f - first) / static_cast<double>(last - first));
+    }
+  };
   watch(driver);
   auto run = track::run_tracker(
       work, std::span<const track::GrayImage>(gray_).first(static_cast<std::size_t>(last) + 1), driver);
+  if (read_failed.has_value()) {
+    return *read_failed;
+  }
   if (!run.ok()) {
     return run.error();
   }
@@ -1887,7 +2054,8 @@ nlohmann::json Session::session_state() const {
   s["tracking_options"] = {{"reacquire", o.reacquire},   {"backward_pass", o.backward_pass},
                            {"vet", o.vet},               {"robust", o.robust},
                            {"blur_aware", o.blur_aware}, {"best_picture", o.best_picture},
-                           {"moving_check", o.moving_check}};
+                           {"moving_check", o.moving_check}, {"pattern_update", o.pattern_update},
+                           {"update_period", o.update_period}, {"regrab_below", o.regrab_below}};
   if (proxy_spec_.cache_key() != ProxySpec{}.cache_key()) {
     s["tracking_image"] = proxy_spec_.to_json();
   }
@@ -1954,6 +2122,9 @@ void Session::restore_session_state(const nlohmann::json& s) {
     t.blur_aware = o.value("blur_aware", t.blur_aware);
     t.best_picture = o.value("best_picture", t.best_picture);
     t.moving_check = o.value("moving_check", t.moving_check);
+    t.pattern_update = std::clamp(o.value("pattern_update", t.pattern_update), 0, 3);
+    t.update_period = std::max(1, o.value("update_period", t.update_period));
+    t.regrab_below = std::clamp(o.value("regrab_below", t.regrab_below), 0.0, 1.0);
     tracking_options_ = t;
   }
   if (s.contains("tracking_image")) {

@@ -1,5 +1,8 @@
 #include "group_timeline.hpp"
 
+#include <QAction>
+#include <QKeyEvent>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -35,7 +38,75 @@ void draw_eye(QPainter& p, const QPointF& centre, bool open, const QColor& colou
 
 GroupTimeline::GroupTimeline(QWidget* parent) : QWidget(parent) {
   setMinimumHeight(kAxisHeight + 3 * kRowHeight);
-  setFocusPolicy(Qt::NoFocus);
+  setFocusPolicy(Qt::ClickFocus);
+}
+
+void GroupTimeline::setPickedFrames(std::set<int> frames) {
+  m_picked = std::move(frames);
+  update();
+}
+
+bool GroupTimeline::event(QEvent* event) {
+  // Delete is also the key that deletes points: with frames picked here it belongs to the timeline.
+  if (event->type() == QEvent::ShortcutOverride && !m_picked.empty()) {
+    const int key = static_cast<QKeyEvent*>(event)->key();
+    if (key == Qt::Key_Delete || key == Qt::Key_Backspace || key == Qt::Key_Escape) {
+      event->accept();
+      return true;
+    }
+  }
+  return QWidget::event(event);
+}
+
+void GroupTimeline::keyPressEvent(QKeyEvent* event) {
+  if (!m_picked.empty() && (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace)) {
+    emit keysDeleteRequested(pickedFrames());
+    return;
+  }
+  if (event->key() == Qt::Key_Escape && !m_picked.empty()) {
+    m_picked.clear();
+    update();
+    return;
+  }
+  QWidget::keyPressEvent(event);
+}
+
+void GroupTimeline::showPickMenu(const QPoint& global) {
+  QMenu menu(this);
+  const bool any = !m_picked.empty();
+  QAction* all = menu.addAction(tr("Pick every key of the selected point"));
+  all->setEnabled(m_data.has_value());
+  menu.addSeparator();
+  QAction* del = menu.addAction(tr("Delete the keys on the picked frames  (Delete)"));
+  QAction* off = menu.addAction(tr("Switch the picked frames off"));
+  QAction* on = menu.addAction(tr("Switch the picked frames back on"));
+  QAction* clear = menu.addAction(tr("Clear the picked frames  (Esc)"));
+  for (QAction* a : {del, off, on, clear}) {
+    a->setEnabled(any);
+  }
+  QAction* chosen = menu.exec(global);
+  if (chosen == nullptr) {
+    return;
+  }
+  if (chosen == all && m_data.has_value()) {
+    m_picked.clear();
+    for (const auto& [frame, state] : m_data->states) {
+      if (state == librecam::TrackerState::kUserKey || state == librecam::TrackerState::kStart ||
+          state == librecam::TrackerState::kEnd) {
+        m_picked.insert(frame);
+      }
+    }
+    update();
+  } else if (chosen == del) {
+    emit keysDeleteRequested(pickedFrames());
+  } else if (chosen == off) {
+    emit framesEnableRequested(pickedFrames(), false);
+  } else if (chosen == on) {
+    emit framesEnableRequested(pickedFrames(), true);
+  } else if (chosen == clear) {
+    m_picked.clear();
+    update();
+  }
 }
 
 QSize GroupTimeline::sizeHint() const {
@@ -100,10 +171,36 @@ int GroupTimeline::rowAt(double y) const {
 }
 
 void GroupTimeline::mousePressEvent(QMouseEvent* event) {
+  const QPointF at = event->position();
+  if (event->button() == Qt::RightButton) {
+    if (at.x() >= kListWidth && rowAt(at.y()) == 0) {
+      showPickMenu(event->globalPosition().toPoint());
+    }
+    return;
+  }
   if (event->button() != Qt::LeftButton) {
     return;
   }
-  const QPointF at = event->position();
+  // The selected track's strip picks frames: drag across them (Shift keeps what was picked), Ctrl-click
+  // toggles one. The playhead goes to the frame under the press as well.
+  if (at.x() >= kListWidth && rowAt(at.y()) == 0 && m_data.has_value()) {
+    const int f = frameAt(at.x());
+    setFocus();
+    if (event->modifiers() & Qt::ControlModifier) {
+      if (!m_picked.erase(f)) {
+        m_picked.insert(f);
+      }
+    } else {
+      m_pickedBase = (event->modifiers() & Qt::ShiftModifier) ? m_picked : std::set<int>{};
+      m_pickFrom = f;
+      m_picking = true;
+      m_picked = m_pickedBase;
+      m_picked.insert(f);
+    }
+    update();
+    emit frameRequested(f);
+    return;
+  }
   if (at.x() < kListWidth) {
     const int row = rowAt(at.y());
     if (row >= 1) {
@@ -121,6 +218,15 @@ void GroupTimeline::mousePressEvent(QMouseEvent* event) {
 }
 
 void GroupTimeline::mouseMoveEvent(QMouseEvent* event) {
+  if (m_picking && (event->buttons() & Qt::LeftButton)) {
+    const int f = frameAt(event->position().x());
+    m_picked = m_pickedBase;
+    for (int i = std::min(m_pickFrom, f); i <= std::max(m_pickFrom, f); ++i) {
+      m_picked.insert(i);
+    }
+    update();
+    return;
+  }
   if (m_scrubbing && (event->buttons() & Qt::LeftButton)) {
     emit frameRequested(frameAt(event->position().x()));
   }
@@ -128,6 +234,7 @@ void GroupTimeline::mouseMoveEvent(QMouseEvent* event) {
 
 void GroupTimeline::mouseReleaseEvent(QMouseEvent* /*event*/) {
   m_scrubbing = false;
+  m_picking = false;
 }
 
 void GroupTimeline::wheelEvent(QWheelEvent* event) {
@@ -187,6 +294,15 @@ void GroupTimeline::paintEvent(QPaintEvent* /*event*/) {
             break;
         }
         p.fillRect(QRectF(x_of(frame), top + 6, std::max(1.0, cw - (cw > 4 ? 1.0 : 0.0)), kRowHeight - 12), c);
+      }
+      // The picked frames: a frame, an outline, so what is picked reads over any colour.
+      for (const int f : m_picked) {
+        if (f >= m_first && f <= m_last) {
+          p.fillRect(QRectF(x_of(f), top + 2, std::max(1.0, cw), kRowHeight - 4), QColor(255, 255, 255, 70));
+          p.setPen(QPen(QColor(255, 255, 255, 230), 1));
+          p.setBrush(Qt::NoBrush);
+          p.drawRect(QRectF(x_of(f), top + 2, std::max(1.0, cw) - 1.0, kRowHeight - 5));
+        }
       }
       for (const librecam::FrameRange& r : m_data->disabled) {
         const int a = std::max(r.first, m_first);

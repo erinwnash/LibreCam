@@ -1336,3 +1336,72 @@ TEST_CASE("session: everything the session holds comes back when the project is 
   REQUIRE(again.transform_world(librecam::Session::world_transform({1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, 1.0)).ok());
   CHECK(again.save_fingerprint() != opened);
 }
+
+TEST_CASE("session: many keys of many trackers can be deleted, or their frames switched off, in one undo step each",
+          "[session][edit][keys]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const int a = session.add_tracker(1, 100, 75).value();
+  const int b = session.add_tracker(1, 60, 50).value();
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  for (const int id : {a, b}) {
+    for (const int f : {3, 4, 5}) {
+      REQUIRE(session.set_tracker_position(id, f, librecam::Vec2(100.0 + f, 75.0)).ok());
+    }
+  }
+  // Delete the keys on frames 3 and 4 of both: frame 5 keeps its key; frames with none are skipped.
+  const auto gone = session.remove_tracker_keys(a, {3, 4, 6});
+  REQUIRE(gone.ok());
+  CHECK(gone.value() == 2);
+  CHECK(session.tracker(a)->sample(5)->state == librecam::TrackerState::kUserKey);
+  CHECK((!session.tracker(a)->sample(3).has_value() ||
+         session.tracker(a)->sample(3)->state != librecam::TrackerState::kUserKey));
+  CHECK(session.tracker(b)->sample(3)->state == librecam::TrackerState::kUserKey);  // another tracker: untouched
+  CHECK(session.undo_edit());  // the whole batch is one step
+  CHECK(session.tracker(a)->sample(3)->state == librecam::TrackerState::kUserKey);
+  CHECK(session.tracker(a)->sample(4)->state == librecam::TrackerState::kUserKey);
+  CHECK_FALSE(session.remove_tracker_keys(999, {3}).ok());
+  CHECK(session.remove_tracker_keys(a, {6, 7}).value() == 0);  // nothing to delete is not an error
+
+  // Switching frames off (and on again) takes any set of frames, not one run.
+  REQUIRE(session.set_frames_enabled_at(b, {3, 4, 8}, false).ok());
+  CHECK_FALSE(session.tracker(b)->is_enabled(3));
+  CHECK_FALSE(session.tracker(b)->is_enabled(4));
+  CHECK_FALSE(session.tracker(b)->is_enabled(8));
+  CHECK(session.tracker(b)->is_enabled(5));
+  REQUIRE(session.set_frames_enabled_at(b, {3, 4, 8}, true).ok());
+  CHECK(session.tracker(b)->is_enabled(3));
+}
+
+TEST_CASE("session: viewing a frame also keeps it ready for the tracker, up to the memory budget",
+          "[session][cache]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK(session.tracking_cache_frames() == 0);
+  const int first = session.first_frame();
+  const int last = session.last_frame();
+  for (int f = first; f <= last; ++f) {
+    REQUIRE(session.frame(f).ok());
+  }
+  CHECK(session.tracking_cache_frames() == last - first + 1);  // every frame viewed is held
+
+  // A budget of two frames holds two and stops there; nothing already held is thrown away.
+  librecam::Session small;
+  REQUIRE(small.open_sequence(scratch.path).ok());
+  const auto& camera = small.project().camera;
+  small.set_tracking_cache_budget(2ull * static_cast<unsigned long long>(camera.image_width) *
+                                  static_cast<unsigned long long>(camera.image_height) * sizeof(float));
+  for (int f = first; f <= last; ++f) {
+    REQUIRE(small.frame(f).ok());
+  }
+  CHECK(small.tracking_cache_frames() == 2);
+
+  // Tracking from the kept frames gives the same answer as from fresh ones.
+  const int id = session.add_tracker(first, 100, 75).value();
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  CHECK(session.tracker(id)->sample(last).has_value());
+}

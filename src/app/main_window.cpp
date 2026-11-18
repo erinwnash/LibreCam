@@ -138,6 +138,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_previewTimer->setInterval(250);
   connect(m_previewTimer, &QTimer::timeout, this, [this] { updateAutotrackPreview(); });
   // The user's cache size, when they have set one; otherwise half of this machine's memory.
+  // The frames the tracker reads are kept in memory too, so tracking runs from memory and not from disk:
+  // up to 40 % of the machine (the viewer's cache has its own share).
+  m_session.set_tracking_cache_budget(physical_memory_bytes() / 10 * 3);  // 30 %
   if (const double gb = QSettings().value("cache/budgetGB", 0.0).toDouble(); gb > 0.0) {
     m_store.set_budget(static_cast<std::uint64_t>(gb * 1024.0 * 1024.0 * 1024.0), 0);
   }
@@ -165,6 +168,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_writePlateAction->setEnabled(false);
   m_redistortAction->setEnabled(false);
   file->addSeparator();
+  file->addAction(tr("A&utosave interval..."), this, [this] { autosaveSettingsDialog(); });
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
   auto* edit = menuBar()->addMenu(tr("&Edit"));
@@ -699,6 +703,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       m_toolActions.push_back(a);
       connect(a, &QAction::triggered, this, [this, tool = item.tool, tip = QString(tr(item.tip))] {
         m_view->setTool(tool);
+        updateTrackContext();
         m_statusLabel->setText(tip);
       });
       const char* glyph = item.tool == PlateTool::kSelect          ? "select"
@@ -871,6 +876,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             refreshPanels();
           });
   connect(m_timeline, &GroupTimeline::frameRequested, this, [this](int f) { m_slider->setValue(f); });
+  connect(m_timeline, &GroupTimeline::keysDeleteRequested, this,
+          [this](std::vector<int> frames) { editPickedFrames(frames, EditKind::kDeleteKeys); });
+  connect(m_timeline, &GroupTimeline::framesEnableRequested, this, [this](std::vector<int> frames, bool enabled) {
+    editPickedFrames(frames, enabled ? EditKind::kSwitchOn : EditKind::kSwitchOff);
+  });
   connect(m_timeline, &GroupTimeline::groupVisibilityChanged, this, [this](int group, bool visible) {
     if (visible) {
       m_hiddenGroups.erase(group);
@@ -955,6 +965,26 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   });
   connect(m_workflow, &WorkflowPanel::previewToggled, this, [this](bool) { updateAutotrackPreview(); });
   connect(m_workflow, &WorkflowPanel::matteRequested, this, [this] { chooseMatte(); });
+  connect(m_workflow, &WorkflowPanel::patternUpdateChanged, this, [this](int kind, int period, double below) {
+    librecam::TrackingOptions o = m_session.tracking_options();
+    o.pattern_update = kind;
+    o.update_period = period;
+    o.regrab_below = below;
+    m_session.set_tracking_options(o);
+    QSettings saved;
+    saved.setValue("tracking/patternUpdate", kind);
+    saved.setValue("tracking/updatePeriod", period);
+    saved.setValue("tracking/regrabBelow", below);
+  });
+  {
+    QSettings saved;
+    librecam::TrackingOptions o = m_session.tracking_options();
+    o.pattern_update = saved.value("tracking/patternUpdate", 0).toInt();
+    o.update_period = saved.value("tracking/updatePeriod", 10).toInt();
+    o.regrab_below = saved.value("tracking/regrabBelow", 0.9).toDouble();
+    m_session.set_tracking_options(o);
+    m_workflow->setPatternUpdate(o.pattern_update, o.update_period, o.regrab_below);
+  }
   connect(m_workflow, &WorkflowPanel::trackingOptionsChanged, this, [this](bool reacquire, bool backAndVet) {
     librecam::TrackingOptions o = m_session.tracking_options();
     o.reacquire = reacquire;
@@ -1077,9 +1107,32 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   syncShortLabels();
   // Work is written into the project file in use every half minute when it changed.
   m_autosaveTimer = new QTimer(this);
-  m_autosaveTimer->setInterval(30000);
   connect(m_autosaveTimer, &QTimer::timeout, this, [this] { autosaveTick(); });
-  m_autosaveTimer->start();
+  applyAutosaveInterval(QSettings().value(QStringLiteral("autosave/seconds"), 30).toInt());
+}
+
+void MainWindow::applyAutosaveInterval(int seconds) {
+  if (seconds <= 0) {
+    m_autosaveTimer->stop();  // off: the title still shows * and quitting still asks
+    return;
+  }
+  m_autosaveTimer->start(seconds * 1000);
+}
+
+void MainWindow::autosaveSettingsDialog() {
+  bool accepted = false;
+  const int current = QSettings().value(QStringLiteral("autosave/seconds"), 30).toInt();
+  const int seconds = QInputDialog::getInt(
+      this, tr("Autosave"),
+      tr("Write unsaved work into the project file every this many seconds (0 turns autosave off). "
+         "The file as it was opened is kept once as a .bak beside it."),
+      current, 0, 3600, 5, &accepted);
+  if (!accepted) {
+    return;
+  }
+  QSettings().setValue(QStringLiteral("autosave/seconds"), seconds);
+  applyAutosaveInterval(seconds);
+  m_statusLabel->setText(seconds > 0 ? tr("autosave every %1 s").arg(seconds) : tr("autosave is off"));
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
@@ -2033,7 +2086,55 @@ void MainWindow::onTrackSelected(int id) {
   m_retrackAction->setEnabled(!m_busy && id >= 0);
 }
 
+void MainWindow::editPickedFrames(const std::vector<int>& frames, EditKind kind) {
+  const std::vector<int> ids = selection();
+  if (m_busy || ids.empty() || frames.empty()) {
+    m_statusLabel->setText(ids.empty() ? tr("Select the points to edit first") : tr("Pick frames in the strip first"));
+    return;
+  }
+  int changed = 0;
+  QString problem;
+  for (const int id : ids) {
+    if (kind == EditKind::kDeleteKeys) {
+      const auto done = m_session.remove_tracker_keys(id, frames);
+      if (done.ok()) {
+        changed += done.value();
+      } else if (problem.isEmpty()) {
+        problem = QString::fromStdString(done.error().message);
+      }
+    } else {
+      const auto done = m_session.set_frames_enabled_at(id, frames, kind == EditKind::kSwitchOn);
+      if (done.ok()) {
+        ++changed;
+      } else if (problem.isEmpty()) {
+        problem = QString::fromStdString(done.error().message);
+      }
+    }
+  }
+  refreshPanels();
+  showFrame(m_slider->value());
+  if (kind == EditKind::kDeleteKeys) {
+    m_statusLabel->setText(problem.isEmpty() ? tr("deleted %1 key(s) on %2 frame(s) of %3 point(s); Ctrl+Z undoes it, one point per press")
+                                                   .arg(changed).arg(frames.size()).arg(ids.size())
+                                             : problem);
+  } else {
+    m_statusLabel->setText(problem.isEmpty() ? tr("%1 %2 frame(s) of %3 point(s); Ctrl+Z undoes it, one point per press")
+                                                   .arg(kind == EditKind::kSwitchOn ? tr("switched on") : tr("switched off"))
+                                                   .arg(frames.size()).arg(ids.size())
+                                             : problem);
+  }
+}
+
+void MainWindow::updateTrackContext() {
+  const PlateTool tool = m_view->tool();
+  const bool areaTool = tool == PlateTool::kMarqueeRegion || tool == PlateTool::kLassoRegion;
+  // One point's settings while points are being placed or one is picked; auto-track and area settings
+  // for the region tools and when nothing is picked (T auto-tracks).
+  m_workflow->setContext(!areaTool && (tool == PlateTool::kAdd || !selection().empty()));
+}
+
 void MainWindow::updateTimeline() {
+  updateTrackContext();
   const int id = m_tracks->selectedId();
   if (id < 0) {
     m_timeline->setData(std::nullopt);
@@ -3702,6 +3803,16 @@ bool MainWindow::openProject(const QString& path) {
   m_projectPath = path;
   m_backedUp = false;
   addRecent(path);
+  {
+    // The tracking options came back with the project: the panel shows them.
+    const librecam::TrackingOptions& o = m_session.tracking_options();
+    m_workflow->setTrackingOptions(o.reacquire, o.backward_pass);
+    m_workflow->setPatternUpdate(o.pattern_update, o.update_period, o.regrab_below);
+    m_robust = o.robust;
+    m_blurAware = o.blur_aware;
+    m_bestPicture = o.best_picture;
+    m_workflow->setMatching(m_robust, m_blurAware, m_bestPicture);
+  }
   // The footage the project was saved with comes back with it.
   const auto& note = m_session.project().provenance;
   if (note.contains("sequence") && note["sequence"].is_object()) {

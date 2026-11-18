@@ -91,6 +91,17 @@ double worst_error(const Shot& shot, const std::vector<SequenceFrame>& track) {
   return worst;
 }
 
+// The worst error over the frames a track reached (a track that gave up early is judged on what it did).
+double worst_error_until_lost(const Shot& shot, const std::vector<SequenceFrame>& track) {
+  double worst = 0.0;
+  for (const SequenceFrame& frame : track) {
+    if (frame.found) {
+      worst = std::max(worst, (frame.position - shot.truth.at(static_cast<std::size_t>(frame.frame))).norm());
+    }
+  }
+  return worst;
+}
+
 }  // namespace
 
 TEST_CASE("template_update: pattern extraction is centred and blurs along the motion",
@@ -197,4 +208,38 @@ TEST_CASE("template_update: motion-blur-aware matching scores a blurred frame hi
     CHECK(b.at(i).score > a.at(i).score);
     CHECK((b.at(i).position - shot.truth.at(i)).norm() < 0.1);
   }
+}
+
+TEST_CASE("template_update: a new pattern is taken where the match weakens, and only there",
+          "[track][template_update][regrab]") {
+  const Shot shot = render_shot(200, 1.25, 0.005, 17);
+  const auto last = static_cast<int>(shot.frames.size()) - 1;
+
+  // Translation-only matching: a surface that scales and fades weakens the match as it goes.
+  SequenceOptions weak = options_for(TemplateUpdate::kOnWeakMatch, WarpModel::kTranslation);
+  weak.regrab_below = 0.97;
+  const auto regrabbed = track_sequence(shot.frames, 0, last, start(), weak);
+  REQUIRE(regrabbed.size() == 200);
+  int updates = 0;
+  for (const SequenceFrame& f : regrabbed) {
+    if (f.template_updated) {
+      ++updates;
+      CHECK(f.score < 0.97);  // a grab happens only on a frame whose match was weak
+    }
+  }
+  CHECK(updates >= 1);
+  CHECK(updates < 150);  // not every frame: far fewer than the default grabs
+
+  // A limit nothing falls under never grabs: the first frame's pattern is kept throughout.
+  weak.regrab_below = 0.0;
+  const auto kept = track_sequence(shot.frames, 0, last, start(), weak);
+  REQUIRE(kept.size() == 200);
+  CHECK(std::none_of(kept.begin(), kept.end(), [](const SequenceFrame& f) { return f.template_updated; }));
+
+  // Grabbing where the match weakens follows a changing surface better than holding the first pattern.
+  const double with_regrab = worst_error_until_lost(shot, regrabbed);
+  const double without = worst_error_until_lost(shot, kept);
+  CAPTURE(with_regrab, without, regrabbed.size(), kept.size());
+  CHECK(regrabbed.size() >= kept.size());
+  CHECK(with_regrab <= without + 1e-9);
 }

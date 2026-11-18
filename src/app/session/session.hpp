@@ -132,6 +132,12 @@ struct TrackingOptions {
   /// After auto-tracking, tracks on things that move by themselves (people, cars) are switched off
   /// (kept, never deleted), judged by how far they leave the geometry of the static scene.
   bool moving_check = true;
+  /// When a point takes a new pattern: 0 while the first frame's pattern still agrees (the default; in
+  /// practice nearly every frame), 1 never (always the first frame's), 2 every `update_period` frames,
+  /// 3 where the match weakens (score under `regrab_below`).
+  int pattern_update = 0;
+  int update_period = 10;
+  double regrab_below = 0.9;
 };
 
 /// What `deactivate_moving_tracks` found and switched off.
@@ -261,12 +267,24 @@ class Session {
   /// Tracking works only on frames first..last (a work range); nothing, or a backwards range, means
   /// the whole sequence. Nothing starts before it and nothing runs past it.
   void set_track_range(std::optional<FrameRange> range);
+  /// Frames the tracker has read and holds, ready to be tracked from memory.
+  [[nodiscard]] int tracking_cache_frames() const;
+  /// How much memory the frames the tracker has read may use (each is one 32-bit float per pixel).
+  /// Frames stay read between tracks and steps while they fit.
+  void set_tracking_cache_budget(std::uint64_t bytes) {
+    gray_budget_floats_ = static_cast<std::size_t>(bytes / sizeof(float));
+  }
   [[nodiscard]] std::optional<FrameRange> track_range() const noexcept {
     return track_range_;
   }
   /// Deletes the key a tracker has on `frame`. The start and end frames are not keys and a frame
   /// without a key is an error. Undoable.
   [[nodiscard]] Status remove_tracker_key(int id, int frame);
+  /// Deletes the user keys a tracker has on these frames (frames without one are skipped) as one
+  /// undoable step. Returns how many keys were deleted.
+  [[nodiscard]] Result<int> remove_tracker_keys(int id, const std::vector<int>& frames);
+  /// Switches the listed frames of a tracker off or on for the solve, as one undoable step.
+  [[nodiscard]] Status set_frames_enabled_at(int id, const std::vector<int>& frames, bool enabled);
   /// Limits the next auto-track to the inside of `outline` (plate pixels, at least three points: a
   /// marquee or lasso), drawn on `frame` (-1: the first frame). Features are then started only on
   /// that frame and only inside the outline, and each is followed both ways through the sequence.
@@ -569,13 +587,26 @@ class Session {
   std::vector<WorldUndo> world_undo_;
   [[nodiscard]] std::optional<Vec2> project_through_lens(const Sophus::SE3d& pose, const Vec3& point) const;
   /// Gray images of frames `first`..`last` in `gray_`, reading what is not there yet.
+  /// Keeps the grey copy of a frame somebody has just decoded, while it fits the budget: the plate is
+  /// read from disk once, for the viewer and for the tracker together.
+  void cache_gray(int f, const ImageFrame& image) const;
+  [[nodiscard]] track::GrayImage gray_of(const ImageFrame& image) const;
+  /// Empties the grey frames, sized for the open sequence.
+  void reset_gray();
+  /// Reads one frame into `gray_` when it is not there (no budget handling: the caller sized `gray_`).
+  [[nodiscard]] Status read_gray_frame(int f);
+  std::size_t gray_budget_floats_ = std::size_t{256} * 1024 * 1024;  ///< Cap on the tracker's read frames.
   [[nodiscard]] Status load_gray(int first, int last, const Progress& progress, double from,
                                  double to, const std::atomic<bool>* cancel);
 
   std::atomic<bool> working_{false};
   std::unique_ptr<ImageSource> source_;
   std::filesystem::path spec_;
-  std::vector<track::GrayImage> gray_; ///< Indexed by frame; empty where not read.
+  /// Indexed by frame, one entry for every frame number up to the last (empty where not read). The
+  /// vector is never resized while frames are in use; entries are filled once under `gray_mutex_` by
+  /// the tracker, or by whoever decoded the frame first (see `frame`), and let go only at the start of a job.
+  mutable std::vector<track::GrayImage> gray_;
+  mutable std::mutex gray_mutex_;
   std::vector<Vec2> region_outline_;    ///< Auto-track is limited to inside this (plate pixels).
   std::string input_space_;  ///< Colour space the footage was opened as, for the saved project.
   std::vector<Vec2> region_blocked_;    ///< Candidates the person removed; cleared with the region.

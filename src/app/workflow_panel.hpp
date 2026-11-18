@@ -70,6 +70,12 @@ class WorkflowPanel : public QWidget {
   void setTrackerType(int mode);
   /// Pick a feature up again after something crosses it; extend new features back and check them.
   void setTrackingOptions(bool reacquire, bool backAndVet);
+  /// The settings shown follow the work: true for one point (its type, when it takes a new pattern),
+  /// false for auto-track and area work (how many points, sensitivity, extend back and vet).
+  void setContext(bool point);
+  /// When a point takes a new pattern: 0 while the first frame agrees, 1 never, 2 every `period`
+  /// frames, 3 where the match score falls under `below`.
+  void setPatternUpdate(int kind, int period, double below);
   /// Whether an occluding matte is in use (the button then clears it).
   void setMatteActive(bool active);
 
@@ -88,6 +94,7 @@ class WorkflowPanel : public QWidget {
   /// A level, blur or gain was changed.
   void imageLevelsChanged();
   void trackingOptionsChanged(bool reacquire, bool backAndVet);
+  void patternUpdateChanged(int kind, int period, double below);
   /// The matte button was pressed: choose a matte sequence, or clear the one in use.
   void matteRequested();
 
@@ -117,6 +124,15 @@ class WorkflowPanel : public QWidget {
   QDoubleSpinBox* m_soften = nullptr;
   QDoubleSpinBox* m_blur = nullptr;
   QDoubleSpinBox* m_gain = nullptr;
+  void syncPatternRows();
+  QWidget* m_pointBox = nullptr;
+  QWidget* m_areaBox = nullptr;
+  QLabel* m_contextLabel = nullptr;
+  QComboBox* m_patternUpdate = nullptr;
+  QSpinBox* m_updatePeriod = nullptr;
+  QDoubleSpinBox* m_regrabBelow = nullptr;
+  QLabel* m_updatePeriodRow = nullptr;
+  QLabel* m_regrabRow = nullptr;
   QCheckBox* m_reacquire = nullptr;
   QCheckBox* m_backVet = nullptr;
   QPushButton* m_matte = nullptr;

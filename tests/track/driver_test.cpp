@@ -425,3 +425,34 @@ TEST_CASE("driver: a step onto a frame where the point is hidden says it was not
   CHECK_FALSE(lost.value().found);
   CHECK(lost.value().score < 0.75);
 }
+
+TEST_CASE("driver: frames can be supplied as the track reaches them, so the first result shows before the rest are read",
+          "[track][driver][lazy]") {
+  const Shot shot = render_shot(30, 9);
+  // Nothing but the start frame is there at first; each frame is filled in when the driver asks.
+  std::vector<GrayImage> lazy(shot.frames.size());
+  lazy[0] = shot.frames[0];
+  std::vector<int> asked;
+  int furthest_when_reported = -1;
+  int worst_ahead = 0;
+
+  Tracker tracker = make_tracker();
+  tracker.set_start(0, shot.truth.at(0));
+  DriverOptions options;
+  options.before_frame = [&](int f) {
+    asked.push_back(f);
+    lazy[static_cast<std::size_t>(f)] = shot.frames[static_cast<std::size_t>(f)];
+  };
+  options.on_sample = [&](int, int frame, const Vec2&, double, double) {
+    // When a frame is reported, the frames after it have not been read yet (at most the next one).
+    furthest_when_reported = asked.empty() ? -1 : asked.back();
+    worst_ahead = std::max(worst_ahead, furthest_when_reported - frame);
+  };
+  const auto report = run_tracker(tracker, lazy, options);
+  REQUIRE(report.ok());
+  CHECK(worst_error(tracker, shot, 0, 29) < 0.15);
+  REQUIRE_FALSE(asked.empty());
+  CHECK(asked.front() == 1);  // the first frame after the start is the first one read
+  CHECK(worst_ahead <= 0);    // never read ahead of the frame being reported
+  CHECK(static_cast<int>(asked.size()) >= 29);
+}

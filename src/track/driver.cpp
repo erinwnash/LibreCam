@@ -88,6 +88,7 @@ class Pass {
         step_(plan.to >= plan.from.frame ? 1 : -1),
         last_good_(plan.from) {
     sequence_ = options.sequence;
+    sequence_.before_frame = options.before_frame;
     const ModeOptions sizes = mode_options_for(tracker);
     sequence_.matcher.pattern_half_width = sizes.half_width;
     sequence_.matcher.pattern_half_height = sizes.half_height;
@@ -207,6 +208,9 @@ class Pass {
         return event(frame, StopReason::kLost);
       }
       const Vec2 predicted = last_good_.position + velocity_ * std::abs(frame - last_good_.frame);
+      if (options_.before_frame) {
+        options_.before_frame(frame);
+      }
       const FeatureLocation found = locate_feature(tracker_, image_at(frames_, frame), predicted);
       if (const auto reason =
               error_stop(found.found, found.score, -1.0, previous_score, options_)) {
@@ -233,6 +237,9 @@ class Pass {
         break;
       }
       const Vec2 predicted = last_good_.position + velocity_ * std::abs(frame - last_good_.frame);
+      if (options_.before_frame) {
+        options_.before_frame(frame);
+      }
       if (tracker_.mode == TrackerMode::kPattern) {
         const ZnccMatch match = match_zncc(image_at(frames_, last_good_.frame), last_good_.position,
                                            image_at(frames_, frame), predicted, matcher);

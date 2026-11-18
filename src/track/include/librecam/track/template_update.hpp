@@ -16,6 +16,8 @@ enum class TemplateUpdate {
   kNone,          ///< Always the pattern of the first frame: no drift, least tolerant of change.
   kPeriodic,      ///< Replaced every `update_period` frames: tolerant, drifts a little each time.
   kDriftBounded,  ///< Replaced only while the first frame's pattern confirms the position.
+  kOnWeakMatch,   ///< Replaced where the match weakens (below `regrab_below`): a new pattern at the point
+                  ///< the error starts to grow, and otherwise the same pattern is kept.
 };
 
 struct SequenceFrame;
@@ -24,6 +26,9 @@ struct SequenceOptions {
   ZnccOptions matcher;
   TemplateUpdate update = TemplateUpdate::kDriftBounded;
   int update_period = 10;
+  /// kOnWeakMatch: a frame matched with a score under this (still above the stopping limit) takes a
+  /// new pattern from the position found there.
+  double regrab_below = 0.9;
   /// Drift-bounded: the latest pattern's match is re-matched against the first frame's pattern
   /// within `confirm_search` pixels. When the two agree to within this bound the first-frame
   /// result is kept (so drift cannot build up) and the pattern is replaced; otherwise the
@@ -59,6 +64,10 @@ struct SequenceOptions {
   std::function<void(const SequenceFrame&)> on_frame;
   /// Polled once per frame; true ends the sequence at the frames reached so far.
   const std::atomic<bool>* cancel = nullptr;
+  /// Called on the tracking thread just before a frame is first matched against, so the frame can be
+  /// read then (and the track watched as it reads) rather than all of them up front. The frame must
+  /// be in `frames` when it returns, or the track stops there.
+  std::function<void(int frame)> before_frame;
 };
 
 struct SequenceFrame {

@@ -185,8 +185,23 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   // ---- Track settings
   auto* settings = new CollapsibleSection(tr("Track settings"), QStringLiteral("settings"), true, page);
   layout->addWidget(settings);
+  // What shows here follows what is being done: one point (select or add tool, or a point picked) or
+  // auto-track and area work (region tools, nothing picked).
+  m_contextLabel = new QLabel(page);
+  QFont contextFont = m_contextLabel->font();
+  contextFont.setItalic(true);
+  m_contextLabel->setFont(contextFont);
+  settings->body()->addWidget(m_contextLabel);
+  m_pointBox = new QWidget(page);
+  m_areaBox = new QWidget(page);
+  auto* pointLayout = new QVBoxLayout(m_pointBox);
+  auto* areaLayout = new QVBoxLayout(m_areaBox);
+  pointLayout->setContentsMargins(0, 0, 0, 0);
+  areaLayout->setContentsMargins(0, 0, 0, 0);
   auto* form = new QFormLayout();
   form->setContentsMargins(0, 0, 0, 0);
+  auto* pointForm = new QFormLayout();
+  pointForm->setContentsMargins(0, 0, 0, 0);
   m_target = new QSpinBox(page);
   m_target->setRange(5, 3000);
   m_target->setToolTip(tr("How many features auto-track keeps alive."));
@@ -198,8 +213,33 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   m_type->setToolTip(tr("How the selected point finds its feature (P, B, C)."));
   form->addRow(tr("Points"), m_target);
   form->addRow(tr("Sensitivity"), m_sensitivity);
-  form->addRow(tr("Point type"), m_type);
-  settings->body()->addLayout(form);
+  pointForm->addRow(tr("Point type"), m_type);
+  m_patternUpdate = new QComboBox(page);
+  m_patternUpdate->addItems({tr("While the first frame still agrees"), tr("Never (always the first frame)"),
+                             tr("Every few frames"), tr("Where the match weakens")});
+  m_patternUpdate->setToolTip(tr("When a point takes a new pattern from the frame it is on. The default grabs one nearly "
+                                 "every frame while the first frame's pattern confirms it. \"Where the match weakens\" keeps "
+                                 "the pattern until the match score falls under the limit below, and grabs there: where "
+                                 "the error starts to grow."));
+  m_updatePeriod = new QSpinBox(page);
+  m_updatePeriod->setRange(1, 500);
+  m_updatePeriod->setValue(10);
+  m_updatePeriod->setSuffix(tr(" frames"));
+  m_regrabBelow = new QDoubleSpinBox(page);
+  m_regrabBelow->setRange(0.5, 0.999);
+  m_regrabBelow->setDecimals(3);
+  m_regrabBelow->setSingleStep(0.01);
+  m_regrabBelow->setValue(0.9);
+  m_regrabBelow->setToolTip(tr("Match score (1 is perfect) under which a new pattern is grabbed. The track stops at 0.75."));
+  pointForm->addRow(tr("New pattern"), m_patternUpdate);
+  m_updatePeriodRow = new QLabel(tr("Every"), page);
+  m_regrabRow = new QLabel(tr("Grab under"), page);
+  pointForm->addRow(m_updatePeriodRow, m_updatePeriod);
+  pointForm->addRow(m_regrabRow, m_regrabBelow);
+  pointLayout->addLayout(pointForm);
+  areaLayout->addLayout(form);
+  settings->body()->addWidget(m_pointBox);
+  settings->body()->addWidget(m_areaBox);
   m_reacquire = new QCheckBox(tr("Pick up after occlusion"), page);
   m_reacquire->setChecked(true);
   m_reacquire->setToolTip(tr("A feature hidden for a while (something crosses it) is looked for on the far side and "
@@ -211,14 +251,15 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
                            "and compared with itself. Points whose two directions disagree are switched off (kept, "
                            "never deleted). Off by default: track first, then check."));
   settings->body()->addWidget(m_reacquire);
-  settings->body()->addWidget(m_backVet);
+  areaLayout->addWidget(m_backVet);
   m_matte = new QPushButton(tr("Occluding matte..."), page);
   m_matte->setToolTip(tr("A matte sequence for things that move in front of the scene (white = occluder). "
                          "Nothing is tracked under it, and existing tracks are switched off where it covers them."));
   settings->body()->addWidget(m_matte);
   auto* run = new QPushButton(tr("Auto-track  (T)"), page);
   run->setToolTip(tr("Find features and follow them through the shot. A region (Shift+M) limits it to one frame and area."));
-  settings->body()->addWidget(run);
+  areaLayout->addWidget(run);
+  setContext(false);
 
   // ---- Advanced: everything else, rolled up, in sub-sections
   m_advanced = new CollapsibleSection(tr("Advanced"), QStringLiteral("advanced"), false, page);
@@ -331,6 +372,13 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   connect(m_reacquire, &QCheckBox::toggled, this, options_changed);
   connect(m_backVet, &QCheckBox::toggled, this, options_changed);
   connect(m_matte, &QPushButton::clicked, this, [this] { emit matteRequested(); });
+  const auto update_changed = [this] {
+    syncPatternRows();
+    emit patternUpdateChanged(m_patternUpdate->currentIndex(), m_updatePeriod->value(), m_regrabBelow->value());
+  };
+  connect(m_patternUpdate, &QComboBox::activated, this, update_changed);
+  connect(m_updatePeriod, &QSpinBox::valueChanged, this, update_changed);
+  connect(m_regrabBelow, &QDoubleSpinBox::valueChanged, this, update_changed);
   connect(run, &QPushButton::clicked, this, [this] { emit autotrackRequested(); });
   connect(m_target, &QSpinBox::editingFinished, this,
           [this] { emit autotrackSettingsChanged(m_target->value(), m_sensitivity->value() / 100.0); });
@@ -428,6 +476,31 @@ void WorkflowPanel::setTrackingOptions(bool reacquire, bool backAndVet) {
   const QSignalBlocker b(m_backVet);
   m_reacquire->setChecked(reacquire);
   m_backVet->setChecked(backAndVet);
+}
+
+void WorkflowPanel::setContext(bool point) {
+  m_pointBox->setVisible(point);
+  m_areaBox->setVisible(!point);
+  m_contextLabel->setText(point ? tr("One point: its own settings") : tr("Auto-track and area: settings for the run"));
+  syncPatternRows();
+}
+
+void WorkflowPanel::syncPatternRows() {
+  const int kind = m_patternUpdate->currentIndex();
+  m_updatePeriod->setVisible(kind == 2);
+  m_updatePeriodRow->setVisible(kind == 2);
+  m_regrabBelow->setVisible(kind == 3);
+  m_regrabRow->setVisible(kind == 3);
+}
+
+void WorkflowPanel::setPatternUpdate(int kind, int period, double below) {
+  const QSignalBlocker a(m_patternUpdate);
+  const QSignalBlocker b(m_updatePeriod);
+  const QSignalBlocker c(m_regrabBelow);
+  m_patternUpdate->setCurrentIndex(std::clamp(kind, 0, 3));
+  m_updatePeriod->setValue(period);
+  m_regrabBelow->setValue(below);
+  syncPatternRows();
 }
 
 void WorkflowPanel::setMatteActive(bool active) {
