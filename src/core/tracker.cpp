@@ -83,7 +83,14 @@ void Tracker::invalidate_around(int frame) {
   }
 }
 
+bool Tracker::holds_result_at(int frame, const Vec2& position) const {
+  const auto it = samples_.find(frame);
+  return it != samples_.end() && it->second.state != TrackerState::kInvalid &&
+         (it->second.position - position).norm() < 1e-9;
+}
+
 void Tracker::set_start(int frame, const Vec2& position) {
+  const bool unchanged = holds_result_at(frame, position);
   samples_.erase(samples_.begin(), samples_.lower_bound(frame));
   for (auto& [f, s] : samples_) {
     if (s.state == TrackerState::kStart) {
@@ -91,10 +98,13 @@ void Tracker::set_start(int frame, const Vec2& position) {
     }
   }
   samples_[frame] = TrackerSample{.position = position, .state = TrackerState::kStart};
-  invalidate_around(frame);
+  if (!unchanged) {
+    invalidate_around(frame);  // a start where the track already was changes nothing beside it
+  }
 }
 
 void Tracker::set_end(int frame, const Vec2& position) {
+  const bool unchanged = holds_result_at(frame, position);
   samples_.erase(samples_.upper_bound(frame), samples_.end());
   for (auto& [f, s] : samples_) {
     if (s.state == TrackerState::kEnd) {
@@ -102,7 +112,9 @@ void Tracker::set_end(int frame, const Vec2& position) {
     }
   }
   samples_[frame] = TrackerSample{.position = position, .state = TrackerState::kEnd};
-  invalidate_around(frame);
+  if (!unchanged) {
+    invalidate_around(frame);  // an end where the track already was: what was tracked up to it stays good
+  }
 }
 
 void Tracker::set_key(int frame, const Vec2& position) {

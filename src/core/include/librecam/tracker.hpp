@@ -89,6 +89,12 @@ class Tracker {
   void set_key(int frame, const Vec2& position);
   /// Remove a user key (not a start or end). False when the frame holds none.
   bool remove_key(int frame);
+
+ private:
+  /// A usable sample already sits on `frame` at `position`: making it a start or end moves nothing.
+  [[nodiscard]] bool holds_result_at(int frame, const Vec2& position) const;
+
+ public:
   /// Drop everything after `frame`: keys, results and an end. The frame itself stays and becomes
   /// a key (a start stays a start), so tracking can carry on from it. False when it holds no sample.
   bool clear_after(int frame);

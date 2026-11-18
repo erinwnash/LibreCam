@@ -193,3 +193,31 @@ TEST_CASE("tracker: malformed tracker JSON is rejected clearly", "[core][tracker
   REQUIRE_FALSE(r.ok());
   CHECK_THAT(r.error().message, ContainsSubstring("wobbly"));
 }
+
+TEST_CASE("tracker: ending or starting on a frame where it already is leaves the results beside it valid",
+          "[core][tracker]") {
+  // Ending the track before it goes bad: the frame keeps its position, so what was tracked up to it is
+  // still good and still shown. Only what lay after it is dropped.
+  Tracker ended = make_tracked();
+  REQUIRE(state_at(ended, 12) == TrackerState::kTracked);
+  ended.set_end(12, position_at(ended, 12));
+  CHECK(state_at(ended, 12) == TrackerState::kEnd);
+  CHECK_FALSE(ended.sample(13).has_value());
+  for (int f = 11; f > 10; --f) {
+    CHECK(state_at(ended, f) == TrackerState::kTracked);  // up to the key at 10
+  }
+  CHECK(state_at(ended, 10) == TrackerState::kUserKey);
+
+  // The same for a start: what follows it stays valid, what lay before it is dropped.
+  Tracker started = make_tracked();
+  started.set_start(4, position_at(started, 4));
+  CHECK_FALSE(started.sample(3).has_value());
+  for (int f = 5; f < 10; ++f) {
+    CHECK(state_at(started, f) == TrackerState::kTracked);
+  }
+
+  // Moving the end to a new position does change what is between it and the key before it.
+  Tracker moved = make_tracked();
+  moved.set_end(12, Vec2(115.0, 56.0));
+  CHECK(state_at(moved, 11) == TrackerState::kInvalid);
+}
