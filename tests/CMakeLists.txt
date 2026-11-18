@@ -81,6 +81,7 @@ add_executable(librecam_tests
   core/line_constraint_test.cpp
   core/squeeze_test.cpp
   core/staging_test.cpp
+  core/passive_points_test.cpp
   core/track_edit_test.cpp
   core/track_export_test.cpp
   core/track_import_test.cpp

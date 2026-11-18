@@ -20,6 +20,7 @@
 #include "librecam/export/dcc.hpp"
 #include "librecam/export/exporter.hpp"
 #include "librecam/export/nuke.hpp"
+#include "librecam/passive_points.hpp"
 #include "librecam/export/usd.hpp"
 #include "librecam/filmback.hpp"
 #include "librecam/lens_inverse.hpp"
@@ -1107,6 +1108,19 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
       }
     }
     working_health.bad_tracks = std::move(bad);
+  }
+  // Tracks switched off (weight 0) are passive points: they did not touch the solve, but each gets
+  // a place in the scene, triangulated from the solved cameras.
+  if (!left_out.empty()) {
+    const PassiveResult passive = triangulate_passive(working, left_out);
+    for (const PassivePoint& p : passive.points) {
+      working.points.push_back(PointEntry{p.track_id, p.position});
+    }
+    if (!passive.points.empty() || !passive.skipped.empty()) {
+      report.notes.push_back(std::to_string(passive.points.size()) + " of " + std::to_string(left_out.size()) +
+                             " switched-off tracks were placed in the scene as passive points (" +
+                             std::to_string(passive.skipped.size()) + " could not be)");
+    }
   }
   for (Track& t : left_out) {
     working.tracks.push_back(std::move(t));

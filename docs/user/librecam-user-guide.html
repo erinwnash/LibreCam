@@ -408,6 +408,8 @@ submenus.</p>
 <tr><td>Solve again without bad tracks</td><td>After solving, leave out the tracks the solve judged bad and solve again. They are switched off, not deleted.</td></tr>
 <tr><td>Switch off moving-object tracks first</td><td>Before solving, find tracks that slide against the rest of the scene and switch them off.</td></tr>
 <tr><td>Shutter</td><td>Global shutter, or a rolling-shutter readout time (top row to bottom row, in frame periods).</td></tr>
+<tr><td>Switched-off tracks</td><td>A track with weight 0 takes no part in the solve, but after the solve it is placed in the scene from the solved cameras (a <b>passive point</b>) when its rays agree to within 3 px; the solve notes say how many were placed and how many could not be. Passive points never move the camera.</td></tr>
+<tr><td>Pixel aspect, Lens centre</td><td>For each: <b>Fixed</b> (as entered), <b>Fine adjust</b> (refined within about 2 % of the entered value) or <b>Unknown</b> (solved). They are refined in the final fit and the solved values are stored with the camera. Free them only when the shot has enough variety to tell them from the focal length.</td></tr>
 </table>
 <h3>Calc menu</h3>
 <table>
@@ -424,7 +426,7 @@ submenus.</p>
 <tr><td>Camera path curves (edit, smooth, filter)...</td><td></td><td>Opens the camera path as curves with the error per frame (<a href="#fix">Improving a solve</a>).</td></tr>
 <tr><td>Lens: grid, straight lines and handles...</td><td></td><td>Opens the Lens panel (<a href="#lens">Lens distortion</a>).</td></tr>
 <tr><td>Camera details...</td><td></td><td>The camera as the solve has it: image, focal length, pixel aspect, angles, film aspect, lens centre, filmback, lens model and terms, each marked given, solved or estimated.</td></tr>
-<tr><td>Lens and camera database...</td><td></td><td>Search cameras and lenses by maker and model; each record shows a confidence and what it is not (a design value, not your copy). <b>Use this camera's sensor size</b> puts a recording mode's sensor size in the Solve panel. Your own records go in the folder named there.</td></tr><tr><td>Cancel</td><td><kbd>Esc</kbd></td><td>Stops the running step at its next check; the project stays as it was.</td></tr>
+<tr><td>Lens and camera database...</td><td></td><td>Search cameras and lenses by maker and model; each record shows a confidence and what it is not (a design value, not your copy). <b>Use this camera's sensor size</b> puts a recording mode's sensor size in the Solve panel. <b>Use this lens as the starting lens</b> (a lens record with distortion data) asks for the focal length and starts the next solve from that lens's typical distortion, with its uncertainty widened by the record's confidence; the footage can move it, and it is labelled estimated. Your own records go in the folder named there.</td></tr><tr><td>Cancel</td><td><kbd>Esc</kbd></td><td>Stops the running step at its next check; the project stays as it was.</td></tr>
 <tr><td>Feature detection size</td><td></td><td>Full, 1/2, 1/4.</td></tr>
 <tr><td>Auto-track Settings</td><td></td><td>Opens the Advanced auto-track settings.</td></tr>
 <tr><td>Load Lens Profile...</td><td></td><td>Start the solve from a measured lens (<a href="#lens">Lens distortion</a>).</td></tr>
@@ -540,7 +542,10 @@ Each Apply builds on the last. <b>Undo last world change</b> steps back.</p>
 <p>If points were measured on set, <b>Add the selected point(s)</b> lists them (starting from where the solve puts them), then
 type each one's measured X, Y, Z and accuracy; the list is kept with the project. <b>Fit the world to the survey</b> (three or
 more) moves, turns and scales the camera and all points together so the surveyed points sit where they were measured,
-weighted by accuracy. The solve itself is not changed by the survey.</p>
+weighted by accuracy. With <b>Use the survey inside the solve</b> ticked (the default) the next solve also fits to the surveyed
+positions as part of the solve: the shot is first moved into your coordinates, then fitted with each survey point as a weighted
+constraint, and the solve notes say how closely each was met. With three or more points not in a line the result is already
+in your world's scale and orientation. A nodal shot has no depth, so it ignores the survey and says so.</p>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the World panel's survey table.</div><h3>Proxy geometry</h3>
 <p>Choose <b>Box</b>, <b>Plane</b> or <b>Locator</b>, set its size, and <b>Drop on the selected point(s)</b>. Proxies show in
 the 3D view and go out with exports, so you can check the solve against simple geometry. <b>Remove the
