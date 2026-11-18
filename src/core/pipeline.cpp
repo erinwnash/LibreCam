@@ -6,6 +6,7 @@
 #include <set>
 
 #include "librecam/camera_model.hpp"
+#include "librecam/metrics.hpp"
 #include "librecam/nodal.hpp"
 #include "librecam/problem.hpp"
 #include "librecam/path_check.hpp"
@@ -105,6 +106,9 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
 
   // ---- 2. Solve.
   if (mode == PipelineMode::kNodal) {
+    if (!options.constraints.empty()) {
+      health.notes.push_back("survey and other constraints are ignored in a nodal solve: there is no depth to constrain");
+    }
     NodalOptions nodal;
     nodal.refine_focal = options.self_calibrate || options.variable_focal;
     nodal.variable_focal = options.variable_focal;
@@ -345,6 +349,48 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
     health.notes.push_back("rolling shutter: readout " +
                            std::to_string(options.rolling_shutter_readout) + " frame periods");
   }
+  // Survey and other constraints: bring the solved shot into the survey's frame first (so the
+  // final fit starts near its answer), then fit with every constraint as a named residual.
+  const bool constrained = !options.constraints.empty();
+  std::size_t constraint_terms_start = sp.terms.size();
+  if (constrained) {
+    const ConstraintSet& cs = options.constraints;
+    if (cs.survey_points.size() >= 3) {
+      std::vector<Vec3> from;
+      std::vector<Vec3> to;
+      for (const SurveyPoint& s : cs.survey_points) {
+        for (std::size_t i = 0; i < sp.track_ids.size(); ++i) {
+          if (sp.track_ids[i] == s.track_id) {
+            from.push_back(sp.points[i]);
+            to.push_back(s.position);
+            break;
+          }
+        }
+      }
+      if (from.size() >= 3) {
+        const auto fit = align_similarity(from, to);
+        if (fit.ok()) {
+          const Similarity& m = fit.value();
+          const Sophus::SO3d rotation = Sophus::SO3d(m.rotation);
+          for (Vec3& x : sp.points) {
+            x = m.scale * (m.rotation * x) + m.translation;
+          }
+          for (Sophus::SE3d& cam : sp.cameras) {
+            const Sophus::SO3d r = cam.so3() * rotation.inverse();
+            cam = Sophus::SE3d(r, m.scale * cam.translation() - r.matrix() * m.translation);
+          }
+          health.notes.push_back("moved the solved shot into the survey's coordinates (scale " +
+                                 std::to_string(m.scale) + ") before the final fit");
+        }
+      }
+    }
+    constraint_terms_start = sp.terms.size();
+    add_constraints(sp, cs);
+    robust.gauge.kind = cs.pins_world() ? GaugeKind::kNone : GaugeKind::kFixFirstCamera;
+    robust.max_iterations = std::max(robust.max_iterations, 60);
+    health.notes.push_back("fitted with " + std::to_string(sp.terms.size() - constraint_terms_start) +
+                           " constraints" + (cs.pins_world() ? " that pin the world" : ""));
+  }
   if (path_jumps) {
     // Frames whose camera jumps are weakly placed (often a stretch that is nearly a pure turn,
     // where the position is not measured). Pull the path smooth, against the tracks, and keep
@@ -364,7 +410,18 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   }
   if (polished.ok()) {
     sp = polished.value().problem;
-    if (path_jumps || options.variable_focal || options.rolling_shutter_readout > 0.0) {
+    if (constrained) {
+      for (const TermSummary& t : polished.value().summary.terms) {
+        if (t.residual_blocks > 0) {
+          health.notes.push_back("constraint " + t.name + ": " + std::to_string(t.residual_blocks) +
+                                 " blocks, rms " + std::to_string(t.rms) + " sigma");
+        } else {
+          health.notes.push_back("constraint " + t.name + " matched nothing in this shot");
+        }
+      }
+    }
+    if (constrained || path_jumps || options.variable_focal ||
+        options.rolling_shutter_readout > 0.0) {
       out.project = apply_solution(out.project, polished.value());
       if (options.variable_focal) {
         health.zoom = zoom_curve_of(sp);

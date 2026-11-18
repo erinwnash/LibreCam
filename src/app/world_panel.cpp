@@ -140,6 +140,13 @@ WorldPanel::WorldPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
   surveyRow->addWidget(removeSurvey);
   surveyRow->addWidget(fitSurvey);
   sl->addLayout(surveyRow);
+  auto* inSolve = new QCheckBox(tr("Use the survey inside the solve"), survey);
+  inSolve->setChecked(m_session.survey_in_solve());
+  inSolve->setToolTip(tr("On: the next solve is fitted to these positions as well as the tracks, so the result "
+                         "is already in your world's scale and orientation (3 or more points not in a line). "
+                         "Off: the solve ignores them; use Fit the world to the survey afterwards."));
+  connect(inSolve, &QCheckBox::toggled, this, [this](bool on) { m_session.set_survey_in_solve(on); });
+  sl->addWidget(inSolve);
   root->addWidget(survey);
   connect(addSurvey, &QPushButton::clicked, this, [this] { addSurveyFromSelection(); });
   connect(removeSurvey, &QPushButton::clicked, this, [this] {

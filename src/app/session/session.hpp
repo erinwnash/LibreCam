@@ -505,6 +505,9 @@ class Session {
   /// Surveyed (measured) world positions of points, kept with the project as a list of
   /// {track_id, position: [x, y, z], sigma, label}. Calc > World fits the world to them.
   void set_survey_points(nlohmann::json list);
+  /// Whether Solve takes the survey points into the fit (default) or leaves them to Fit World.
+  void set_survey_in_solve(bool on) { survey_in_solve_ = on; }
+  [[nodiscard]] bool survey_in_solve() const { return survey_in_solve_; }
   [[nodiscard]] nlohmann::json survey_points() const;
 
   /// Proxy geometry ("locator", "plane" or "box") in the world, kept with the project.
@@ -658,6 +661,7 @@ class Session {
     nlohmann::json extra;
   };
   std::vector<WorldUndo> world_undo_;
+  bool survey_in_solve_ = true;
   [[nodiscard]] std::optional<Vec2> project_through_lens(const Sophus::SE3d& pose, const Vec3& point) const;
   /// Gray images of frames `first`..`last` in `gray_`, reading what is not there yet.
   /// Keeps the grey copy of a frame somebody has just decoded, while it fits the budget: the plate is

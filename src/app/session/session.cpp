@@ -1017,7 +1017,22 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   if (input.tracks.empty()) {
     return Error{"every track is switched off (weight 0)"};
   }
-  auto solved = solve_pipeline(input, options);
+  PipelineOptions pipeline_options = options;
+  if (survey_in_solve_ && pipeline_options.constraints.survey_points.empty()) {
+    for (const nlohmann::json& entry : survey_points()) {
+      if (!entry.is_object() || !entry.contains("track_id") || !entry.contains("position") ||
+          !entry.at("position").is_array() || entry.at("position").size() != 3) {
+        continue;
+      }
+      SurveyPoint s;
+      s.track_id = entry.at("track_id").get<int>();
+      s.position = Vec3(entry.at("position")[0].get<double>(), entry.at("position")[1].get<double>(),
+                        entry.at("position")[2].get<double>());
+      s.sigma = entry.value("sigma", 0.01);
+      pipeline_options.constraints.survey_points.push_back(s);
+    }
+  }
+  auto solved = solve_pipeline(input, pipeline_options);
   if (!solved.ok()) {
     return solved.error();
   }

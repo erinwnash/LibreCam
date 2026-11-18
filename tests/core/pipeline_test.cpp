@@ -56,6 +56,39 @@ TEST_CASE("pipeline: one call takes a general shot from tracks to a solved proje
   CHECK_FALSE(r.health.notes.empty());
 }
 
+TEST_CASE("pipeline: survey points put the solved shot in the survey's own coordinates",
+          "[pipeline][slow][constraints]") {
+  const Scene scene = make_scene(base_spec());
+  PipelineOptions options;
+  for (const int id : {2, 11, 23, 37, 51}) {
+    options.constraints.survey_points.push_back(
+        SurveyPoint{id, scene.truth.points.at(id), 0.005});
+  }
+  const auto solved = solve_pipeline(scene.project, options);
+  if (!solved.ok()) {
+    FAIL(solved.error().message);
+  }
+  const Project& out = solved.value().project;
+  // No alignment step: the points and cameras must already be in the truth's world frame.
+  double worst_point = 0.0;
+  for (const PointEntry& p : out.points) {
+    worst_point = std::max(worst_point, (p.position - scene.truth.points.at(p.track_id)).norm());
+  }
+  CHECK(worst_point < 0.1);
+  for (const FramePose& pose : out.poses) {
+    const Vec3 centre = pose.camera_from_world.inverse().translation();
+    const Vec3 truth = scene.truth.poses.at(pose.frame).inverse().translation();
+    CHECK((centre - truth).norm() < 0.1);
+  }
+  const auto& notes = solved.value().health.notes;
+  CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+    return n.find("pin the world") != std::string::npos;
+  }));
+  CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+    return n.find("constraint survey point") != std::string::npos;
+  }));
+}
+
 TEST_CASE("pipeline: a pure pan takes the nodal route and says so", "[pipeline][slow]") {
   SceneSpec spec = base_spec();
   spec.path = PathKind::kPan;

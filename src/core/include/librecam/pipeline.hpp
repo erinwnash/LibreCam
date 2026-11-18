@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "librecam/bad_tracks.hpp"
+#include "librecam/constraints.hpp"
 #include "librecam/degenerate.hpp"
 #include "librecam/global_sfm.hpp"
 #include "librecam/project.hpp"
@@ -38,6 +39,11 @@ struct PipelineOptions {
   /// Force a mode instead of classifying the shot.
   bool force_mode = false;
   PipelineMode mode = PipelineMode::kGeneral;
+  /// Survey points, known distances, planes, axes and camera constraints taken into the final fit
+  /// as named, weighted residuals. When they pin the world the result is in the survey's own
+  /// coordinates (scale, orientation, position); the health notes say how well each was met.
+  /// Ignored, with a note, for a nodal solve (no depth to constrain).
+  ConstraintSet constraints;
   /// Polled throughout; true stops the solve with a cancelled error and changes nothing.
   const std::atomic<bool>* cancel = nullptr;
   /// What the solve is doing and how far along it is (0..1); called from the solving thread.
