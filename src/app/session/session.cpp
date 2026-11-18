@@ -565,6 +565,31 @@ Status Session::set_frames_enabled_at(int id, const std::vector<int>& frames, bo
   return ok_status();
 }
 
+int Session::picture_kind(const ProxySpec& spec, bool* adjusted) {
+  if (adjusted != nullptr) {
+    *adjusted = spec.cache_key() != ProxySpec{}.cache_key();
+  }
+  if (spec.filter == FilterKind::kBandPass) {
+    return 4;
+  }
+  if (spec.filter == FilterKind::kEdge) {
+    return 5;
+  }
+  switch (spec.mix) {
+    case MixKind::kRed:
+      return 1;
+    case MixKind::kGreen:
+      return 2;
+    case MixKind::kBlue:
+      return 3;
+    case MixKind::kHslLightness:
+      return 7;
+    default:
+      break;
+  }
+  return !spec.input_space.empty() ? 6 : 0;
+}
+
 Status Session::set_tracking_image(const ProxySpec& spec) {
   std::optional<ProxyMaker> maker;
   if (spec.cache_key() != ProxySpec{}.cache_key()) {
@@ -2127,6 +2152,8 @@ void Session::restore_session_state(const nlohmann::json& s) {
     t.regrab_below = std::clamp(o.value("regrab_below", t.regrab_below), 0.0, 1.0);
     tracking_options_ = t;
   }
+  // A project saved on the normal picture puts the session back on it, whatever the last one was on.
+  static_cast<void>(set_tracking_image(ProxySpec{}));
   if (s.contains("tracking_image")) {
     if (auto spec = ProxySpec::from_json(s["tracking_image"]); spec.ok()) {
       static_cast<void>(set_tracking_image(spec.value()));
@@ -2257,6 +2284,7 @@ Status Session::load(const std::filesystem::path& path) {
     project_.extra.erase("session");  // held by the session now; save writes it again
     restore_session_state(state);
   } else {
+    static_cast<void>(set_tracking_image(ProxySpec{}));
     edited_ = false;
   }
   return ok_status();

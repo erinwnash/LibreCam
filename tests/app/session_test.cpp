@@ -1405,3 +1405,54 @@ TEST_CASE("session: viewing a frame also keeps it ready for the tracker, up to t
   REQUIRE(session.track({}, 0, nullptr).ok());
   CHECK(session.tracker(id)->sample(last).has_value());
 }
+
+TEST_CASE("session: the picture the tracker sees comes back with the project, and a project on the normal picture resets it",
+          "[session][save][picture]") {
+  using librecam::Session;
+  Scratch scratch;
+  write_plate(scratch.path);
+
+  // Every picture of the selector is told apart, and only a changed one counts as switched on.
+  bool adjusted = true;
+  CHECK(Session::picture_kind(librecam::ProxySpec{}, &adjusted) == 0);
+  CHECK_FALSE(adjusted);
+  librecam::ProxySpec red;
+  red.mix = librecam::MixKind::kRed;
+  CHECK(Session::picture_kind(red, &adjusted) == 1);
+  CHECK(adjusted);
+  librecam::ProxySpec band;
+  band.filter = librecam::FilterKind::kBandPass;
+  band.low_sigma_px = 1.0;
+  band.high_sigma_px = 6.0;
+  CHECK(Session::picture_kind(band) == 4);
+  librecam::ProxySpec edge;
+  edge.filter = librecam::FilterKind::kEdge;
+  edge.low_sigma_px = 1.5;
+  CHECK(Session::picture_kind(edge) == 5);
+  librecam::ProxySpec levels;
+  levels.gamma = 2.0;  // the normal picture with its levels moved
+  CHECK(Session::picture_kind(levels, &adjusted) == 0);
+  CHECK(adjusted);
+
+  Session on_band;
+  REQUIRE(on_band.open_sequence(scratch.path).ok());
+  REQUIRE(on_band.set_tracking_image(band).ok());
+  const fs::path file = scratch.path / "picture.json";
+  REQUIRE(on_band.save(file).ok());
+
+  Session other;  // was on red; opening the project puts it on the band-pass
+  REQUIRE(other.open_sequence(scratch.path).ok());
+  REQUIRE(other.set_tracking_image(red).ok());
+  REQUIRE(other.load(file).ok());
+  CHECK(Session::picture_kind(other.tracking_image()) == 4);
+  CHECK(other.tracking_image().high_sigma_px == Catch::Approx(6.0));
+
+  Session plain;  // a project saved on the normal picture
+  REQUIRE(plain.open_sequence(scratch.path).ok());
+  const fs::path normal = scratch.path / "normal.json";
+  REQUIRE(plain.save(normal).ok());
+  REQUIRE(other.load(normal).ok());
+  bool still = true;
+  CHECK(Session::picture_kind(other.tracking_image(), &still) == 0);
+  CHECK_FALSE(still);
+}

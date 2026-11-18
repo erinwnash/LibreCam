@@ -43,6 +43,8 @@ class WorkflowPanel : public QWidget {
 
   explicit WorkflowPanel(QWidget* parent = nullptr);
   [[nodiscard]] ImageLevels imageLevels() const;
+  /// Shows these levels without announcing a change.
+  void setImageLevels(const ImageLevels& levels);
   /// The "track on this image" switch follows F.
   void setImageOn(bool on);
   /// The two matching options under Advanced. `setRobust` sets the box without announcing it.

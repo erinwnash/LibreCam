@@ -3812,6 +3812,26 @@ bool MainWindow::openProject(const QString& path) {
     m_blurAware = o.blur_aware;
     m_bestPicture = o.best_picture;
     m_workflow->setMatching(m_robust, m_blurAware, m_bestPicture);
+    // And the picture the tracker sees: the selector, the switch and the levels show the session's.
+    const librecam::ProxySpec& spec = m_session.tracking_image();
+    bool adjusted = false;
+    const int kind = librecam::Session::picture_kind(spec, &adjusted);
+    const double scale = std::max(1.0, m_session.project().camera.image_width / 1920.0);
+    WorkflowPanel::ImageLevels levels = m_workflow->imageLevels();
+    levels.black = spec.black;
+    levels.white = spec.white;
+    levels.gamma = spec.gamma;
+    levels.contrast = spec.contrast;
+    if (kind == 4) {
+      levels.soften = spec.low_sigma_px / scale;
+      levels.blur = spec.high_sigma_px / scale;
+    } else if (kind == 5) {
+      levels.blur = spec.low_sigma_px / (0.375 * scale);
+    }
+    m_workflow->setImageLevels(levels);
+    m_altImage = kind;
+    m_altActive = adjusted;
+    syncImageUi();
   }
   // The footage the project was saved with comes back with it.
   const auto& note = m_session.project().provenance;

@@ -264,6 +264,10 @@ class Session {
   [[nodiscard]] const ProxySpec& tracking_image() const noexcept {
     return proxy_spec_;
   }
+  /// Which picture of the selector a spec is: 0 luma, 1 red, 2 green, 3 blue, 4 band-pass, 5 edges,
+  /// 6 linear-light luminance, 7 desaturated. `adjusted` is set when it is not the plain default (a
+  /// different picture, or levels moved), i.e. when "track on this image" is on.
+  [[nodiscard]] static int picture_kind(const ProxySpec& spec, bool* adjusted = nullptr);
   /// Tracking works only on frames first..last (a work range); nothing, or a backwards range, means
   /// the whole sequence. Nothing starts before it and nothing runs past it.
   void set_track_range(std::optional<FrameRange> range);

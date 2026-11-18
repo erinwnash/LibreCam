@@ -443,6 +443,17 @@ void WorkflowPanel::setAutotrack(int target, double sensitivity, double spacing)
   m_sensitivity->setValue(static_cast<int>(sensitivity * 100.0 + 0.5));
 }
 
+void WorkflowPanel::setImageLevels(const ImageLevels& v) {
+  const QSignalBlocker a(m_black), b(m_white), c(m_gamma), d(m_contrast), e(m_soften), f(m_blur), g(m_gain);
+  m_black->setValue(v.black);
+  m_white->setValue(v.white);
+  m_gamma->setValue(v.gamma);
+  m_contrast->setValue(v.contrast);
+  m_soften->setValue(v.soften);
+  m_blur->setValue(v.blur);
+  m_gain->setValue(v.gain);
+}
+
 WorkflowPanel::ImageLevels WorkflowPanel::imageLevels() const {
   return ImageLevels{m_black->value(),  m_white->value(), m_gamma->value(), m_contrast->value(),
                      m_soften->value(), m_blur->value(),  m_gain->value()};
