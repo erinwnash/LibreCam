@@ -43,8 +43,15 @@ nb::object vector_to_numpy(std::vector<double>&& values) {
 
 }  // namespace
 
+#ifdef LIBRECAM_PYTHON_SESSION
+void bind_session(nb::module_& m);  // session_bindings.cpp: the shot as a Python object
+#endif
+
 NB_MODULE(librecam, m) {
   m.doc() = "LibreCam: open source match-move tracker core bindings";
+#ifdef LIBRECAM_PYTHON_SESSION
+  bind_session(m);
+#endif
   m.def("version", []() { return std::string(librecam::version()); }, "Library version string.");
 
   m.def(

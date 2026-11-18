@@ -3,7 +3,11 @@
 #include <Eigen/Eigenvalues>
 
 #include "curve_window.hpp"
+#include <QDesktopServices>
+#include <QUrl>
+
 #include "extra_tools.hpp"
+#include "script_console.hpp"
 #include "lens/db_browser.hpp"
 #include "sensor_catalog.hpp"
 #include "lens_window.hpp"
@@ -1166,6 +1170,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_exportPanel, &ExportPanel::exportRequested, this,
           [this](const QString& id, const QString& dir) { exportTo(id, dir); });
 
+  m_scriptsMenu = menuBar()->addMenu(tr("&Scripts"));
+  connect(m_scriptsMenu, &QMenu::aboutToShow, this, [this] { fillScriptsMenu(); });
+  fillScriptsMenu();
+
   auto* windowMenu = menuBar()->addMenu(tr("&Window"));
   const QString workspaceNames[4] = {tr("Track"), tr("Solve"), tr("Refine"), tr("Export")};
   for (int i = 0; i < 4; ++i) {
@@ -1721,6 +1729,40 @@ void MainWindow::databaseDialog() {
   });
   refresh();
   dialog.exec();
+}
+
+void MainWindow::openScriptConsole() {
+  if (m_scriptConsole == nullptr) {
+    m_scriptConsole = new ScriptConsole(
+        [this](const QString& path) { return m_session.save(path.toStdString()).ok(); }, this);
+    connect(m_scriptConsole, &ScriptConsole::resultReady, this, [this](const QString& path) {
+      const QString keep = m_projectPath;
+      if (openProject(path)) {
+        m_projectPath = keep;  // the result is a temporary file: Save asks for a real one
+        m_statusLabel->setText(tr("opened the script's result; Save to keep it"));
+      }
+    });
+  }
+  m_scriptConsole->show();
+  m_scriptConsole->raise();
+}
+
+void MainWindow::fillScriptsMenu() {
+  m_scriptsMenu->clear();
+  m_scriptsMenu->addAction(tr("Script &console..."), this, [this] { openScriptConsole(); });
+  m_scriptsMenu->addAction(tr("Open the scripts &folder"), this, [] {
+    QDesktopServices::openUrl(QUrl::fromLocalFile(scriptsDirectory()));
+  });
+  const QStringList scripts = QDir(scriptsDirectory()).entryList({"*.py"}, QDir::Files, QDir::Name);
+  if (!scripts.isEmpty()) {
+    m_scriptsMenu->addSeparator();
+  }
+  for (const QString& name : scripts) {
+    m_scriptsMenu->addAction(name, this, [this, name] {
+      openScriptConsole();
+      m_scriptConsole->runFile(scriptsDirectory() + "/" + name);
+    });
+  }
 }
 
 void MainWindow::cameraDetailsDialog() {

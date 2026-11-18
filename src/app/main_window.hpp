@@ -67,6 +67,7 @@ namespace LibreCam {
 
 class CurveWindow;
 class LensWindow;
+class ScriptConsole;
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
@@ -169,6 +170,8 @@ class MainWindow : public QMainWindow {
   void writeStabilisedDialog();
   /// The camera as the solve has it: angles, aspect, centre, lens terms, and where each came from.
   void cameraDetailsDialog();
+  void openScriptConsole();
+  void fillScriptsMenu();
   /// Search the lens and camera database; a camera's sensor size goes to the Solve panel.
   void databaseDialog();
   /// Ellipsoids in the 3D view when View > Uncertainty ellipses is on.
@@ -430,6 +433,8 @@ class MainWindow : public QMainWindow {
   QAction* m_uncertaintyAction = nullptr;
   QDockWidget* m_lensDock = nullptr;
   LensWindow* m_lensWindow = nullptr;
+  ScriptConsole* m_scriptConsole = nullptr;
+  QMenu* m_scriptsMenu = nullptr;
   QAction* m_writePlateAction = nullptr;
   QAction* m_redistortAction = nullptr;
   QAction* m_trackFwdAction = nullptr;

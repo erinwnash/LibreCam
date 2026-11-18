@@ -48,12 +48,13 @@ if(LIBRECAM_BUILD_SPIKES)
   add_subdirectory(spikes/solver_scale)
 endif()
 
-if(LIBRECAM_BUILD_PYTHON)
-  add_subdirectory(src/python)
-endif()
-
 if(LIBRECAM_BUILD_GUI)
   add_subdirectory(src/app)
+endif()
+
+# After the application, so the module can bind its Session when the GUI configuration built it.
+if(LIBRECAM_BUILD_PYTHON)
+  add_subdirectory(src/python)
 endif()
 
 if(LIBRECAM_BUILD_TESTS)

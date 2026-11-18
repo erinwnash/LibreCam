@@ -13,6 +13,15 @@ find_package(nanobind CONFIG REQUIRED)
 
 nanobind_add_module(librecam_python module.cpp)
 target_link_libraries(librecam_python PRIVATE librecam::core)
+# The shot as a Python object (Session) needs the application's Qt-free session library, which is
+# built with the GUI configuration (-DLIBRECAM_BUILD_GUI=ON); without it the module has the
+# functions only.
+if(TARGET librecam_session)
+  target_sources(librecam_python PRIVATE session_bindings.cpp)
+  target_compile_definitions(librecam_python PRIVATE LIBRECAM_PYTHON_SESSION=1)
+  target_link_libraries(librecam_python PRIVATE librecam_session)
+  target_include_directories(librecam_python PRIVATE ${CMAKE_SOURCE_DIR}/src/app)
+endif()
 set_target_properties(librecam_python PROPERTIES OUTPUT_NAME librecam)
 
 # Type stubs travel with the module; tools/api/command_parity.py checks them against module.cpp.

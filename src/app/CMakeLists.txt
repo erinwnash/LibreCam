@@ -139,6 +139,8 @@ add_executable(librecam_gui
   curve_window.hpp
   lens_window.cpp
   lens_window.hpp
+  script_console.cpp
+  script_console.hpp
   extra_tools.cpp
   extra_tools.hpp
   export_panel.cpp

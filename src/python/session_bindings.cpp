@@ -1,0 +1,273 @@
+// Python bindings for the application Session: everything the window does to a shot (open,
+// track, solve, edit tracks, move the world, export, save) is a method here, so a shot can be
+// processed from a script with no window. The Session is the same object the GUI drives, so the
+// two cannot drift apart. Failed Results become Python exceptions; long steps release the GIL.
+
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+#include <nanobind/stl/array.h>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
+#include <nanobind/stl/string.h>
+#include <nanobind/stl/vector.h>
+
+#include <array>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "librecam/pipeline.hpp"
+#include "librecam/project.hpp"
+#include "librecam/track/autotrack.hpp"
+#include "session/session.hpp"
+
+namespace nb = nanobind;
+
+namespace {
+
+template <typename R>
+auto take(R&& result) {
+  if (!result.ok()) {
+    throw std::runtime_error(result.error().message);
+  }
+  return std::move(result.value());
+}
+
+void check(const librecam::Status& status) {
+  if (!status.ok()) {
+    throw std::runtime_error(status.error().message);
+  }
+}
+
+// n x 3 array that owns its values.
+nb::object rows_to_numpy(std::vector<double>&& values) {
+  auto* owner = new std::vector<double>(std::move(values));
+  nb::capsule capsule(owner, [](void* p) noexcept { delete static_cast<std::vector<double>*>(p); });
+  const std::size_t shape[2] = {owner->size() / 3, 3};
+  return nb::cast(nb::ndarray<nb::numpy, double, nb::ndim<2>>(owner->data(), 2, shape, capsule));
+}
+
+nb::dict report_dict(const librecam::SolveReport& r) {
+  nb::dict d;
+  d["frames"] = r.frames;
+  d["registered_frames"] = r.registered_frames;
+  d["points"] = r.points;
+  d["rms_px"] = r.rms_px;
+  d["lens"] = r.lens;
+  d["lens_profile_deviation"] = r.lens_profile_deviation;
+  d["notes"] = r.notes;
+  return d;
+}
+
+librecam::FrameRange range_of(int first, int last) {
+  librecam::FrameRange r;
+  r.first = first;
+  r.last = last;
+  return r;
+}
+
+}  // namespace
+
+void bind_session(nb::module_& m) {
+  using librecam::Session;
+  nb::class_<Session>(m, "Session", "A shot: sequence, trackers, solve, world and exports.")
+      .def(nb::init<>())
+      .def(
+          "open",
+          [](Session& s, const std::string& spec, std::optional<std::pair<int, int>> frames) {
+            check(s.open_sequence(std::filesystem::path(spec), frames));
+          },
+          nb::arg("spec"), nb::arg("frames") = nb::none(),
+          "Open a sequence (a folder, a pattern or one file of it), optionally only frames (first, last).")
+      .def(
+          "load", [](Session& s, const std::string& path) { check(s.load(std::filesystem::path(path))); },
+          nb::arg("path"), "Load a saved project.")
+      .def(
+          "save",
+          [](const Session& s, const std::string& path) { check(s.save(std::filesystem::path(path))); },
+          nb::arg("path"), "Save the project.")
+      .def_prop_ro("first_frame", [](const Session& s) { return s.first_frame(); })
+      .def_prop_ro("last_frame", [](const Session& s) { return s.last_frame(); })
+      .def(
+          "track",
+          [](Session& s, int target_points, unsigned seed) {
+            const auto& cam = s.project().camera;
+            const librecam::track::AutotrackSettings settings =
+                librecam::track::autotrack_settings_for(cam.image_width, cam.image_height, target_points);
+            librecam::Result<librecam::TrackSummary> out = librecam::Error{"not run"};
+            {
+              nb::gil_scoped_release release;
+              out = s.track(settings, seed, [](const std::string&, double) {});
+            }
+            const librecam::TrackSummary summary = take(std::move(out));
+            nb::dict d;
+            d["tracks"] = summary.tracks;
+            d["discarded_short"] = summary.discarded_short;
+            d["rejected"] = summary.rejected;
+            d["moving"] = summary.moving;
+            return d;
+          },
+          nb::arg("target_points") = 60, nb::arg("seed") = 1u,
+          "Auto-track the whole sequence, keeping about target_points features alive.")
+      .def(
+          "solve",
+          [](Session& s, bool self_calibrate, bool fit_lens, bool variable_focal, double rolling_shutter,
+             bool use_survey) {
+            librecam::PipelineOptions options;
+            options.self_calibrate = self_calibrate;
+            options.variable_focal = variable_focal;
+            options.rolling_shutter_readout = rolling_shutter;
+            s.set_survey_in_solve(use_survey);
+            librecam::Result<librecam::SolveReport> out = librecam::Error{"not run"};
+            {
+              nb::gil_scoped_release release;
+              out = s.solve(options, fit_lens);
+            }
+            return report_dict(take(std::move(out)));
+          },
+          nb::arg("self_calibrate") = true, nb::arg("fit_lens") = true, nb::arg("variable_focal") = false,
+          nb::arg("rolling_shutter") = 0.0, nb::arg("use_survey") = true,
+          "Solve the camera and points from the tracks. Returns the solve report as a dict.")
+      .def(
+          "tracks",
+          [](const Session& s) {
+            nb::list rows;
+            for (const librecam::TrackRow& r : s.track_rows()) {
+              nb::dict d;
+              d["id"] = r.id;
+              d["name"] = r.name;
+              d["length"] = r.length;
+              d["solved"] = r.solved;
+              d["manual"] = r.manual;
+              d["bad"] = r.bad;
+              d["rms_px"] = r.rms_px;
+              d["weight"] = r.weight;
+              d["first_frame"] = r.first_frame;
+              d["last_frame"] = r.last_frame;
+              rows.append(d);
+            }
+            return rows;
+          },
+          "One dict per track: id, name, length, solved, manual, bad, rms_px, weight, first and last frame.")
+      .def(
+          "add_tracker",
+          [](Session& s, int frame, double x, double y) { return take(s.add_tracker(frame, x, y)); },
+          nb::arg("frame"), nb::arg("x"), nb::arg("y"), "Place a manual tracker; returns its id.")
+      .def(
+          "remove_tracker", [](Session& s, int id) { check(s.remove_tracker(id)); }, nb::arg("id"))
+      .def(
+          "set_tracker_position",
+          [](Session& s, int id, int frame, double x, double y) {
+            check(s.set_tracker_position(id, frame, librecam::Vec2(x, y)));
+          },
+          nb::arg("id"), nb::arg("frame"), nb::arg("x"), nb::arg("y"),
+          "Move a tracker on a frame and make that frame a key.")
+      .def(
+          "set_track_weight", [](Session& s, int id, double w) { check(s.set_track_weight(id, w)); },
+          nb::arg("id"), nb::arg("weight"), "0 leaves a track out of the solve (a passive point).")
+      .def(
+          "merge_tracks", [](Session& s, const std::vector<int>& ids) { return take(s.merge_tracks(ids)); },
+          nb::arg("ids"))
+      .def(
+          "split_track",
+          [](Session& s, int id, int first, int last) { return take(s.split_track(id, range_of(first, last))); },
+          nb::arg("id"), nb::arg("first"), nb::arg("last"))
+      .def(
+          "swap_tracks", [](Session& s, int a, int b) { check(s.swap_tracks(a, b)); }, nb::arg("a"),
+          nb::arg("b"))
+      .def(
+          "shift_tracks",
+          [](Session& s, const std::vector<int>& ids, int delta) { check(s.shift_tracks(ids, delta)); },
+          nb::arg("ids"), nb::arg("delta"))
+      .def(
+          "fill_tracks",
+          [](Session& s, const std::vector<int>& ids, int first, int last) {
+            return take(s.fill_tracks(ids, range_of(first, last)));
+          },
+          nb::arg("ids"), nb::arg("first"), nb::arg("last"))
+      .def(
+          "clear_track_curve", [](Session& s, int id) { check(s.clear_track_curve(id)); }, nb::arg("id"))
+      .def("undo", [](Session& s) { return s.undo_edit(); }, "Undo the last edit step; False if none.")
+      .def("redo", [](Session& s) { return s.redo_edit(); }, "Redo; False if none.")
+      .def(
+          "transform_world",
+          [](Session& s, std::array<double, 3> translate, std::array<double, 3> rotate_degrees, double scale) {
+            const auto move = Session::world_transform(
+                librecam::Vec3(translate[0], translate[1], translate[2]),
+                librecam::Vec3(rotate_degrees[0], rotate_degrees[1], rotate_degrees[2]), scale);
+            check(s.transform_world(move));
+          },
+          nb::arg("translate") = std::array<double, 3>{0, 0, 0},
+          nb::arg("rotate_degrees") = std::array<double, 3>{0, 0, 0}, nb::arg("scale") = 1.0,
+          "Move, turn (degrees) and scale the camera and all points together.")
+      .def(
+          "set_survey_points",
+          [](Session& s, const std::string& json_text) {
+            s.set_survey_points(nlohmann::json::parse(json_text));
+          },
+          nb::arg("json"), "A JSON list of {track_id, position: [x, y, z], sigma}; used by the next solve.")
+      .def("survey_points", [](const Session& s) { return s.survey_points().dump(); })
+      .def(
+          "scene",
+          [](const Session& s) {
+            const librecam::SceneData scene = s.scene();
+            std::vector<double> centres;
+            std::vector<double> points;
+            std::vector<int> frames;
+            for (const auto& c : scene.cameras) {
+              centres.insert(centres.end(), {c.centre.x(), c.centre.y(), c.centre.z()});
+              frames.push_back(c.frame);
+            }
+            for (const librecam::Vec3& p : scene.points) {
+              points.insert(points.end(), {p.x(), p.y(), p.z()});
+            }
+            nb::dict d;
+            d["frames"] = frames;
+            d["camera_centres"] = rows_to_numpy(std::move(centres));
+            d["points"] = rows_to_numpy(std::move(points));
+            d["point_tracks"] = scene.point_track;
+            return d;
+          },
+          "The solved scene: frames, camera_centres (N x 3), points (M x 3) and the track of each point.")
+      .def(
+          "health",
+          [](const Session& s) {
+            nb::dict d;
+            if (const auto& h = s.health()) {
+              d["mode"] = librecam::to_string(h->mode);
+              d["rms_px"] = h->rms_px;
+              d["frames"] = h->frames;
+              d["registered_frames"] = h->registered_frames;
+              d["points"] = h->points;
+              d["notes"] = h->notes;
+              std::vector<int> ids;
+              for (const auto& v : h->bad_tracks) {
+                ids.push_back(v.track_id);
+              }
+              d["bad_tracks"] = ids;
+            }
+            return d;
+          },
+          "The last solve's health report (empty before a solve).")
+      .def(
+          "project_json",
+          [](const Session& s) { return librecam::serialize_project(s.project()); },
+          "The project as JSON.")
+      .def_static("exporters", []() { return Session::exporter_ids(); }, "Exporter ids.")
+      .def(
+          "export",
+          [](const Session& s, const std::string& exporter_id, const std::string& directory,
+             const std::string& settings_json) {
+            const auto written = take(s.export_to(exporter_id, std::filesystem::path(directory),
+                                                  nlohmann::json::parse(settings_json)));
+            std::vector<std::string> paths;
+            for (const auto& p : written) {
+              paths.push_back(p.string());
+            }
+            return paths;
+          },
+          nb::arg("exporter_id"), nb::arg("directory"), nb::arg("settings_json") = "{}",
+          "Write the shot with an exporter (see exporters()). Returns the files written.");
+}

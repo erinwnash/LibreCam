@@ -732,6 +732,16 @@ with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
 <tr><td>Where the solve puts each point</td><td></td></tr>
 <tr><td>Point names</td><td></td></tr>
 </table>
+<h3>Scripts</h3>
+<p><b>Script console...</b> opens a box to type Python. <code>s</code> is a <code>librecam.Session</code> already loaded with the
+project you have open: <code>print(len(s.tracks()))</code>, <code>s.solve()</code>, <code>s.export("json", "out")</code>. Call
+<code>keep()</code> to hand the session back, and the window offers to open the result. <b>Run</b> (<kbd>Ctrl+Enter</kbd>) and
+<b>Stop</b> control it; <b>Open script</b> and <b>Save script</b> read and write <code>.py</code> files. Every <code>.py</code> in the
+scripts folder (<b>Open the scripts folder</b>) is listed in the menu and runs the same way.</p>
+<p>Scripts run in a separate Python process on a copy of the project, so one that hangs or crashes cannot take the window
+down, and the project you have open changes only when you accept a result. The Python you name (default <code>python</code>) needs
+numpy and the <code>librecam</code> module, which is built with <code>-DLIBRECAM_BUILD_PYTHON=ON</code>.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Script console with code and output.</div>
 <h3>Window</h3>
 <p>See <a href="#custom">Workspaces, layouts and shortcuts</a>.</p>
 
