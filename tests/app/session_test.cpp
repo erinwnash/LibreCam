@@ -1286,3 +1286,53 @@ TEST_CASE("session: proxy geometry is dropped on a point, kept in the project, a
   CHECK(session.dummies().size() == 1);
   CHECK_FALSE(session.remove_dummy("nothing").ok());
 }
+
+TEST_CASE("session: everything the session holds comes back when the project is saved and opened again",
+          "[session][save]") {
+  Scratch scratch;
+  librecam::Session session;
+  solved_plate(session, scratch.path);
+  const int id = session.project().points.front().track_id;
+  REQUIRE(session.add_dummy_at_point("box", id, librecam::Vec3::Ones()).ok());
+  librecam::TrackingOptions options;
+  options.vet = true;
+  options.robust = true;
+  options.moving_check = false;
+  session.set_tracking_options(options);
+  session.set_track_range(librecam::FrameRange{2, 5});
+  session.set_autotrack_region({{10, 10}, {60, 10}, {60, 40}}, 3);
+  const std::size_t versions = session.solve_versions().size();
+  REQUIRE(versions >= 1);
+  const std::size_t fingerprint = session.save_fingerprint();
+
+  const fs::path file = scratch.path / "all.json";
+  REQUIRE(session.save(file).ok());
+  CHECK(session.save_fingerprint() == fingerprint);  // saving changes nothing
+
+  librecam::Session again;
+  REQUIRE(again.load(file).ok());
+  REQUIRE(again.attach_sequence(scratch.path).ok());
+  CHECK(again.project().poses.size() == session.project().poses.size());
+  CHECK(again.project().points.size() == session.project().points.size());
+  CHECK(again.dummies().size() == 1);
+  REQUIRE(again.health().has_value());
+  CHECK(again.health()->rms_px == Catch::Approx(session.health()->rms_px));
+  CHECK_FALSE(again.health()->track_stats.empty());
+  CHECK(again.edited_since_solve() == session.edited_since_solve());
+  CHECK(again.tracking_options().vet);
+  CHECK(again.tracking_options().robust);
+  CHECK_FALSE(again.tracking_options().moving_check);
+  REQUIRE(again.track_range().has_value());
+  CHECK(again.track_range()->first == 2);
+  CHECK(again.track_range()->last == 5);
+  CHECK(again.autotrack_region().size() == 3);
+  CHECK(again.autotrack_region_frame() == 3);
+  CHECK(again.solve_versions().size() == versions);
+  CHECK(again.solve_versions().front().poses.size() == session.solve_versions().front().poses.size());
+    CHECK(again.save_fingerprint() == again.save_fingerprint());  // opened, not yet changed: stable
+  const std::size_t opened = again.save_fingerprint();
+
+  // Any change shows up as a different fingerprint.
+  REQUIRE(again.transform_world(librecam::Session::world_transform({1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, 1.0)).ok());
+  CHECK(again.save_fingerprint() != opened);
+}

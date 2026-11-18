@@ -535,11 +535,20 @@ class Session {
   /// With `undistorted` the positions are those in the undistorted image.
   [[nodiscard]] std::vector<Marker> markers_at(int frame, bool undistorted = false) const;
 
+  /// Writes the project and everything the session holds besides it, so opening the file puts the
+  /// work back as it was: tracking options and picture, work range, auto-track region, matte, kept
+  /// solves, the solve's health summary and the lens profile.
   [[nodiscard]] Status save(const std::filesystem::path& path) const;
-  /// Loads a project file. The sequence is opened separately.
+  /// Loads a project file. The sequence is opened separately (attach_sequence keeps what this restored).
   [[nodiscard]] Status load(const std::filesystem::path& path);
+  /// A number that is the same for the same saved content and changes with anything `save` would
+  /// write differently: for "has this changed since it was saved".
+  [[nodiscard]] std::size_t save_fingerprint() const;
 
  private:
+  [[nodiscard]] Project project_for_save() const;
+  [[nodiscard]] nlohmann::json session_state() const;
+  void restore_session_state(const nlohmann::json& state);
   [[nodiscard]] std::vector<Marker> markers_at_distorted(int frame) const;
 
   /// Auto-track limited to the region: starts features inside it on its frame and follows each both ways.
@@ -585,6 +594,7 @@ class Session {
   std::map<int, LiveMark> live_;
   std::map<int, LiveTrail> live_trails_;
   std::vector<track::GrayImage> matte_;  ///< Occluding matte per frame number, reduced; empty: none.
+  std::filesystem::path matte_spec_;     ///< What the matte was read from; saved with the project.
   std::set<int> moving_judged_;          ///< Tracks already judged for moving by themselves.
   std::vector<Undo> undo_;
   bool edited_ = false;

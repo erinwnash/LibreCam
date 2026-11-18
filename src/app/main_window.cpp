@@ -8,11 +8,14 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QSpinBox>
 #include <QTimer>
@@ -148,6 +151,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_rangeAction = file->addAction(tr("Sequence &Frame Range..."), this, [this] { frameRangeDialog(); });
   m_rangeAction->setEnabled(false);
   file->addAction(tr("Open &Project..."), this, [this] { openProjectDialog(); });
+  m_recentMenu = file->addMenu(tr("Open &Recent"));
+  rebuildRecentMenu();
   file->addAction(tr("&Save Project"), QKeySequence::Save, this, [this] { saveProject(); });
   file->addAction(tr("Save Project &As..."), QKeySequence(QStringLiteral("Ctrl+Shift+S")), this,
                   [this] { saveProjectDialog(); });
@@ -1070,6 +1075,145 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   updateWorkflow();
   m_shortcuts.collect(this);  // last: every command exists now; the saved key changes are applied
   syncShortLabels();
+  // Work is written into the project file in use every half minute when it changed.
+  m_autosaveTimer = new QTimer(this);
+  m_autosaveTimer->setInterval(30000);
+  connect(m_autosaveTimer, &QTimer::timeout, this, [this] { autosaveTick(); });
+  m_autosaveTimer->start();
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+  if (m_busy) {
+    cancelStep();  // what a running step was doing is not kept; the rest is
+  }
+  if (!confirmLeave(tr("quit"))) {
+    event->ignore();
+    return;
+  }
+  QMainWindow::closeEvent(event);
+}
+
+bool MainWindow::hasUnsavedWork() {
+  if (!m_session.has_sequence()) {
+    return false;
+  }
+  m_session.set_input_space(m_inputCombo->currentText().toStdString());
+  return m_session.save_fingerprint() != m_savedFingerprint;
+}
+
+void MainWindow::updateTitle() {
+  const QString name = m_projectPath.isEmpty() ? tr("untitled") : QFileInfo(m_projectPath).fileName();
+  setWindowTitle(tr("LibreCam - %1%2").arg(name, hasUnsavedWork() ? QStringLiteral(" *") : QString()));
+}
+
+bool MainWindow::confirmLeave(const QString& what) {
+  if (!hasUnsavedWork()) {
+    return true;
+  }
+  QMessageBox box(this);
+  box.setIcon(QMessageBox::Question);
+  box.setWindowTitle(tr("Unsaved work"));
+  box.setText(tr("The work on %1 has changes that are not saved. Save them before you %2?")
+                  .arg(m_projectPath.isEmpty() ? tr("this shot") : QFileInfo(m_projectPath).fileName(), what));
+  box.setStandardButtons(QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+  box.setDefaultButton(QMessageBox::Save);
+  const int answer = box.exec();
+  if (answer == QMessageBox::Cancel) {
+    return false;
+  }
+  if (answer == QMessageBox::Save) {
+    if (m_projectPath.isEmpty()) {
+      saveProjectDialog();
+    } else {
+      saveProjectTo(m_projectPath);
+    }
+    return !hasUnsavedWork();  // a cancelled or failed save keeps the person where they were
+  }
+  return true;
+}
+
+void MainWindow::autosaveTick() {
+  if (m_busy || !m_session.has_sequence()) {
+    return;
+  }
+  if (!hasUnsavedWork()) {
+    return;
+  }
+  if (m_projectPath.isEmpty()) {
+    updateTitle();  // no file to write into yet: the title shows the star, closing asks
+    return;
+  }
+  // The file as it was when it was opened is kept once, beside it, before work is written over it.
+  if (!m_backedUp) {
+    const QString backup = m_projectPath + QStringLiteral(".bak");
+    QFile::remove(backup);
+    QFile::copy(m_projectPath, backup);
+    m_backedUp = true;
+  }
+  if (saveProjectTo(m_projectPath)) {
+    m_statusLabel->setText(tr("saved automatically to %1").arg(QDir::toNativeSeparators(m_projectPath)));
+  }
+}
+
+void MainWindow::addRecent(const QString& path) {
+  const QString clean = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+  QSettings settings;
+  QStringList list = settings.value(QStringLiteral("recent/projects")).toStringList();
+#ifdef Q_OS_WIN
+  const Qt::CaseSensitivity sensitivity = Qt::CaseInsensitive;  // Windows paths ignore case
+#else
+  const Qt::CaseSensitivity sensitivity = Qt::CaseSensitive;
+#endif
+  for (auto it = list.begin(); it != list.end();) {
+    it = it->compare(clean, sensitivity) == 0 ? list.erase(it) : it + 1;
+  }
+  list.prepend(clean);
+  while (list.size() > 20) {
+    list.removeLast();
+  }
+  settings.setValue(QStringLiteral("recent/projects"), list);
+  rebuildRecentMenu();
+}
+
+void MainWindow::rebuildRecentMenu() {
+  if (m_recentMenu == nullptr) {
+    return;
+  }
+  m_recentMenu->clear();
+  const QStringList list = QSettings().value(QStringLiteral("recent/projects")).toStringList();
+  int n = 0;
+  for (const QString& path : list) {
+    ++n;
+    const QFileInfo info(path);
+    const QString label = QStringLiteral("%1%2 %3   -   %4")
+                              .arg(n <= 9 ? QStringLiteral("&") : QString())
+                              .arg(n)
+                              .arg(info.fileName(), QDir::toNativeSeparators(info.absolutePath()));
+    QAction* action = m_recentMenu->addAction(label);
+    action->setToolTip(path);
+    action->setEnabled(info.exists());
+    connect(action, &QAction::triggered, this, [this, path] {
+      if (m_busy || !confirmLeave(tr("open another project"))) {
+        return;
+      }
+      if (!openProject(path)) {
+        QSettings settings;
+        QStringList kept = settings.value(QStringLiteral("recent/projects")).toStringList();
+        kept.removeAll(path);
+        settings.setValue(QStringLiteral("recent/projects"), kept);
+        rebuildRecentMenu();
+      }
+    });
+  }
+  if (list.isEmpty()) {
+    m_recentMenu->addAction(tr("(nothing opened yet)"))->setEnabled(false);
+  } else {
+    m_recentMenu->addSeparator();
+    m_recentMenu->addAction(tr("Clear the list"), this, [this] {
+      QSettings().remove(QStringLiteral("recent/projects"));
+      rebuildRecentMenu();
+    });
+  }
 }
 
 void MainWindow::openWorldPanel() {
@@ -1199,6 +1343,22 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
   m_in = m_out = -1;  // the range, region and selection belonged to the sequence that was open
   m_timeline->setWorkRange(std::nullopt);
   m_view->setRegionOutline({});
+  if (keepProject) {
+    // The project came back with its work range and auto-track region: show them.
+    if (const auto range = m_session.track_range()) {
+      m_in = range->first;
+      m_out = range->last;
+      m_timeline->setWorkRange(std::make_pair(range->first, range->last));
+    }
+    std::vector<QPointF> outline;
+    for (const librecam::Vec2& p : m_session.autotrack_region()) {
+      outline.emplace_back(p.x(), p.y());
+    }
+    m_view->setRegionOutline(outline);
+  } else {
+    m_projectPath.clear();  // a new shot is not the project that was open: Save asks for a name
+    m_backedUp = false;
+  }
   m_selectedSet.clear();
   m_view->setSelectedSet({});
   // Float image files hold linear light; everything else is sRGB encoded.
@@ -1220,6 +1380,9 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
                              .arg(m_session.project().camera.image_width)
                              .arg(m_session.project().camera.image_height)
                              .arg(QString::fromStdString(m_display.describe(m_displaySettings))));
+  if (!keepProject) {
+    markSaved();  // a shot just opened has nothing to save yet
+  }
   return true;
 }
 
@@ -3333,6 +3496,9 @@ void MainWindow::startJob(Work work, bool modal) {
 }
 
 void MainWindow::openSequenceDialog() {
+  if (m_busy) {
+    return;
+  }
   const QString path = QFileDialog::getOpenFileName(this, tr("Open image sequence (any frame)"));
   if (path.isEmpty()) {
     return;
@@ -3340,6 +3506,9 @@ void MainWindow::openSequenceDialog() {
   std::pair<int, int> range{0, 0};
   QString inputSpace;
   if (!rangeDialog(path, true, range, inputSpace, nullptr)) {
+    return;
+  }
+  if (!confirmLeave(tr("open another sequence"))) {
     return;
   }
   openSequence(path, range, inputSpace);
@@ -3510,6 +3679,9 @@ void MainWindow::extendTracks() {
 }
 
 void MainWindow::openProjectDialog() {
+  if (m_busy || !confirmLeave(tr("open another project"))) {
+    return;
+  }
   const QString path = QFileDialog::getOpenFileName(this, tr("Open project"), m_projectPath, "*.json");
   if (!path.isEmpty()) {
     openProject(path);
@@ -3528,7 +3700,8 @@ bool MainWindow::openProject(const QString& path) {
     return false;
   }
   m_projectPath = path;
-  setWindowTitle(tr("LibreCam - %1").arg(QFileInfo(path).fileName()));
+  m_backedUp = false;
+  addRecent(path);
   // The footage the project was saved with comes back with it.
   const auto& note = m_session.project().provenance;
   if (note.contains("sequence") && note["sequence"].is_object()) {
@@ -3540,6 +3713,7 @@ bool MainWindow::openProject(const QString& path) {
     }
     if (!spec.isEmpty() && openSequence(spec, range, QString::fromStdString(seq.value("input_space", std::string())), true)) {
       m_statusLabel->setText(tr("opened %1 with its footage (%2)").arg(QFileInfo(path).fileName(), QDir::toNativeSeparators(spec)));
+      markSaved();
       return true;
     }
     // openSequence said why in the status bar; the project itself is loaded.
@@ -3550,7 +3724,14 @@ bool MainWindow::openProject(const QString& path) {
                               "to see the tracks"));
   }
   refreshPanels();
+  markSaved();
   return true;
+}
+
+void MainWindow::markSaved() {
+  m_session.set_input_space(m_inputCombo->currentText().toStdString());
+  m_savedFingerprint = m_session.has_sequence() ? m_session.save_fingerprint() : 0;
+  updateTitle();
 }
 
 bool MainWindow::saveProjectTo(const QString& path) {
@@ -3560,8 +3741,12 @@ bool MainWindow::saveProjectTo(const QString& path) {
     m_statusLabel->setText(QString::fromStdString(saved.error().message));
     return false;
   }
+  if (path != m_projectPath) {
+    m_backedUp = false;
+  }
   m_projectPath = path;
-  setWindowTitle(tr("LibreCam - %1").arg(QFileInfo(path).fileName()));
+  addRecent(path);
+  markSaved();
   m_statusLabel->setText(tr("saved %1").arg(QDir::toNativeSeparators(path)));
   return true;
 }

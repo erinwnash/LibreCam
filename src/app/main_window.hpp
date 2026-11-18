@@ -41,6 +41,7 @@
 #include "viewer/display_transform.hpp"
 
 class QAction;
+class QCloseEvent;
 class QCheckBox;
 class QComboBox;
 class QDialog;
@@ -71,6 +72,11 @@ class MainWindow : public QMainWindow {
   explicit MainWindow(QWidget* parent = nullptr);
   ~MainWindow() override;
   [[nodiscard]] QString title() const;
+
+ protected:
+  void closeEvent(QCloseEvent* event) override;
+
+ public:
 
   /// Opens a sequence. False (and the reason in the status bar) on failure.
   /// `frameRange` keeps only frames first..last of the run (a slate or handles left out).
@@ -240,6 +246,18 @@ class MainWindow : public QMainWindow {
   void saveProjectDialog();
   void saveNextVersion();
   bool saveProjectTo(const QString& path);
+  /// The session has work that is not in the project file (or there is no file yet).
+  [[nodiscard]] bool hasUnsavedWork();
+  /// Asks to save when there is unsaved work; false when the person cancels (or the save fails).
+  [[nodiscard]] bool confirmLeave(const QString& what);
+  void updateTitle();
+  /// The session as it is now is what the project file holds.
+  void markSaved();
+  /// Every few seconds: writes the work into the project file in use when it changed.
+  void autosaveTick();
+  /// The last 20 projects opened or saved, newest first, kept in the program's settings.
+  void addRecent(const QString& path);
+  void rebuildRecentMenu();
   void lensProfileDialog();
   void exportDialog();
   void writePlateDialog();
@@ -439,6 +457,10 @@ class MainWindow : public QMainWindow {
   QTimer* m_previewTimer = nullptr;
   std::atomic<bool> m_cancel{false};
   QString m_projectPath;  ///< The project file in use; empty until it has been opened or saved.
+  std::size_t m_savedFingerprint = 0;  ///< The session's save fingerprint when it was last saved or opened.
+  bool m_backedUp = false;             ///< The file in use was copied to .bak before the first autosave over it.
+  QTimer* m_autosaveTimer = nullptr;
+  QMenu* m_recentMenu = nullptr;
   bool m_busy = false;
   bool m_modalJob = false;  ///< The running step froze the window behind m_modalDialog.
   QProgressDialog* m_modalDialog = nullptr;

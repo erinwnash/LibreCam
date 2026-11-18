@@ -86,7 +86,11 @@ Status Session::open_sequence(const std::filesystem::path& spec,
   undo_.clear();
   track_range_.reset();  // a work range and a region belonged to the sequence that was open
   region_outline_.clear();
+  region_blocked_.clear();
+  region_frame_ = -1;
   matte_.clear();
+  matte_spec_.clear();
+  versions_.clear();
   moving_judged_.clear();
   edited_ = false;
   return ok_status();
@@ -112,9 +116,18 @@ Status Session::attach_sequence(const std::filesystem::path& spec, std::optional
   spec_ = spec;
   gray_.clear();
   undo_.clear();
-  track_range_.reset();
-  region_outline_.clear();
-  matte_.clear();
+  // The work range, region and matte belong to the project and came back with it; only a range that
+  // no longer fits the footage is dropped.
+  if (track_range_.has_value() &&
+      (track_range_->last < source_->first_frame() || track_range_->first > source_->last_frame())) {
+    track_range_.reset();
+  }
+  if (!matte_spec_.empty()) {
+    matte_.clear();
+    if (!set_exclusion_matte(matte_spec_).ok()) {
+      matte_spec_.clear();  // the matte file is gone; the project goes on without it
+    }
+  }
   return ok_status();
 }
 
@@ -751,6 +764,7 @@ bool matte_covers(const std::vector<track::GrayImage>& matte, int frame, const V
 Status Session::set_exclusion_matte(const std::filesystem::path& spec) {
   if (spec.empty()) {
     matte_.clear();
+    matte_spec_.clear();
     return ok_status();
   }
   if (!source_) {
@@ -761,6 +775,9 @@ Status Session::set_exclusion_matte(const std::filesystem::path& spec) {
     return made.error();
   }
   matte_ = std::move(made.value());
+  std::error_code ignored;
+  const std::filesystem::path absolute = std::filesystem::absolute(spec, ignored);
+  matte_spec_ = ignored ? spec : absolute;
   return ok_status();
 }
 
@@ -1815,7 +1832,224 @@ std::vector<Marker> Session::markers_at_distorted(int frame) const {
   return out;
 }
 
-Status Session::save(const std::filesystem::path& path) const {
+namespace {
+
+using nlohmann::json;
+
+json vec2_list(const std::vector<Vec2>& points) {
+  json out = json::array();
+  for (const Vec2& p : points) {
+    out.push_back({p.x(), p.y()});
+  }
+  return out;
+}
+
+std::vector<Vec2> vec2_from(const json& list) {
+  std::vector<Vec2> out;
+  if (list.is_array()) {
+    for (const json& item : list) {
+      if (item.is_array() && item.size() == 2 && item[0].is_number() && item[1].is_number()) {
+        out.emplace_back(item[0].get<double>(), item[1].get<double>());
+      }
+    }
+  }
+  return out;
+}
+
+// A camera, its poses, points and lens as a project document, so a kept solve or a lens profile is
+// written with the same code (and the same schema) as the project itself.
+json solution_json(const CameraDef& camera, const std::vector<FramePose>& poses,
+                   const std::vector<PointEntry>& points, const std::optional<ProjectLens>& lens) {
+  Project p;
+  p.camera = camera;
+  p.poses = poses;
+  p.points = points;
+  p.lens = lens;
+  return json::parse(serialize_project(p), nullptr, false);
+}
+
+std::optional<Project> solution_from(const json& j) {
+  if (!j.is_object()) {
+    return std::nullopt;
+  }
+  auto parsed = parse_project(j.dump());
+  if (!parsed.ok()) {
+    return std::nullopt;
+  }
+  return std::move(parsed.value());
+}
+
+}  // namespace
+
+nlohmann::json Session::session_state() const {
+  json s = json::object();
+  const TrackingOptions& o = tracking_options_;
+  s["tracking_options"] = {{"reacquire", o.reacquire},   {"backward_pass", o.backward_pass},
+                           {"vet", o.vet},               {"robust", o.robust},
+                           {"blur_aware", o.blur_aware}, {"best_picture", o.best_picture},
+                           {"moving_check", o.moving_check}};
+  if (proxy_spec_.cache_key() != ProxySpec{}.cache_key()) {
+    s["tracking_image"] = proxy_spec_.to_json();
+  }
+  if (track_range_.has_value()) {
+    s["track_range"] = {track_range_->first, track_range_->last};
+  }
+  if (region_outline_.size() >= 3) {
+    s["region"] = {{"frame", region_frame_}, {"outline", vec2_list(region_outline_)},
+                   {"blocked", vec2_list(region_blocked_)}};
+  }
+  if (!matte_spec_.empty()) {
+    s["matte"] = matte_spec_.generic_string();
+  }
+  if (!moving_judged_.empty()) {
+    s["moving_judged"] = json(moving_judged_);
+  }
+  if (profile_) {
+    s["lens_profile"] = {{"solution", solution_json(project_.camera, {}, {}, profile_)},
+                         {"sigma", profile_sigma_}};
+  }
+  if (!versions_.empty()) {
+    json list = json::array();
+    for (const SolveVersion& v : versions_) {
+      list.push_back({{"label", v.label},
+                      {"time", v.time},
+                      {"frames", v.frames},
+                      {"registered_frames", v.registered_frames},
+                      {"points", v.points},
+                      {"rms_px", v.rms_px},
+                      {"lens", v.lens},
+                      {"solution", solution_json(v.camera, v.poses, v.solved_points, v.project_lens)}});
+    }
+    s["solve_versions"] = std::move(list);
+  }
+  if (health_) {
+    const HealthReport& h = *health_;
+    s["health"] = {{"mode", static_cast<int>(h.mode)},
+                   {"strategy", static_cast<int>(h.strategy)},
+                   {"classified_as", static_cast<int>(h.classified_as)},
+                   {"frames", h.frames},
+                   {"registered_frames", h.registered_frames},
+                   {"points", h.points},
+                   {"rms_px", h.rms_px},
+                   {"parallax", {h.parallax.minimum, h.parallax.median, h.parallax.p90, h.parallax.maximum}},
+                   {"depth_uncertainty", {h.depth_uncertainty_median, h.depth_uncertainty_p90}},
+                   {"tracks_removed", h.tracks_removed},
+                   {"notes", h.notes}};
+  }
+  s["edited_since_solve"] = edited_;
+  return s;
+}
+
+void Session::restore_session_state(const nlohmann::json& s) {
+  if (!s.is_object()) {
+    return;
+  }
+  if (s.contains("tracking_options") && s["tracking_options"].is_object()) {
+    const json& o = s["tracking_options"];
+    TrackingOptions t;
+    t.reacquire = o.value("reacquire", t.reacquire);
+    t.backward_pass = o.value("backward_pass", t.backward_pass);
+    t.vet = o.value("vet", t.vet);
+    t.robust = o.value("robust", t.robust);
+    t.blur_aware = o.value("blur_aware", t.blur_aware);
+    t.best_picture = o.value("best_picture", t.best_picture);
+    t.moving_check = o.value("moving_check", t.moving_check);
+    tracking_options_ = t;
+  }
+  if (s.contains("tracking_image")) {
+    if (auto spec = ProxySpec::from_json(s["tracking_image"]); spec.ok()) {
+      static_cast<void>(set_tracking_image(spec.value()));
+    }
+  }
+  track_range_.reset();
+  if (s.contains("track_range") && s["track_range"].is_array() && s["track_range"].size() == 2) {
+    set_track_range(FrameRange{s["track_range"][0].get<int>(), s["track_range"][1].get<int>()});
+  }
+  region_outline_.clear();
+  region_blocked_.clear();
+  region_frame_ = -1;
+  if (s.contains("region") && s["region"].is_object()) {
+    std::vector<Vec2> outline = vec2_from(s["region"].value("outline", json::array()));
+    set_autotrack_region(std::move(outline), s["region"].value("frame", -1));
+    region_blocked_ = vec2_from(s["region"].value("blocked", json::array()));
+  }
+  matte_spec_ = s.contains("matte") && s["matte"].is_string() ? std::filesystem::path(s["matte"].get<std::string>())
+                                                               : std::filesystem::path();
+  moving_judged_.clear();
+  if (s.contains("moving_judged") && s["moving_judged"].is_array()) {
+    for (const json& id : s["moving_judged"]) {
+      if (id.is_number_integer()) {
+        moving_judged_.insert(id.get<int>());
+      }
+    }
+  }
+  profile_.reset();
+  profile_sigma_.clear();
+  if (s.contains("lens_profile") && s["lens_profile"].is_object()) {
+    if (const auto p = solution_from(s["lens_profile"].value("solution", json())); p && p->lens) {
+      profile_ = p->lens;
+      profile_sigma_ = s["lens_profile"].value("sigma", std::vector<double>());
+    }
+  }
+  versions_.clear();
+  if (s.contains("solve_versions") && s["solve_versions"].is_array()) {
+    for (const json& item : s["solve_versions"]) {
+      const auto p = solution_from(item.value("solution", json()));
+      if (!p) {
+        continue;
+      }
+      SolveVersion v;
+      v.label = item.value("label", std::string());
+      v.time = item.value("time", std::string());
+      v.frames = item.value("frames", 0);
+      v.registered_frames = item.value("registered_frames", 0);
+      v.points = item.value("points", 0);
+      v.rms_px = item.value("rms_px", 0.0);
+      v.lens = item.value("lens", std::string("none"));
+      v.camera = p->camera;
+      v.poses = p->poses;
+      v.solved_points = p->points;
+      v.project_lens = p->lens;
+      versions_.push_back(std::move(v));
+    }
+  }
+  health_.reset();
+  if (s.contains("health") && s["health"].is_object() && !project_.points.empty()) {
+    const json& h = s["health"];
+    HealthReport report;
+    report.mode = static_cast<PipelineMode>(h.value("mode", 0));
+    report.strategy = static_cast<SolveStrategy>(h.value("strategy", 0));
+    report.classified_as = static_cast<ShotKind>(h.value("classified_as", 0));
+    report.frames = h.value("frames", 0);
+    report.registered_frames = h.value("registered_frames", 0);
+    report.points = h.value("points", 0);
+    report.rms_px = h.value("rms_px", 0.0);
+    const auto par = h.value("parallax", std::vector<double>());
+    if (par.size() == 4) {
+      report.parallax = {par[0], par[1], par[2], par[3]};
+    }
+    const auto depth = h.value("depth_uncertainty", std::vector<double>());
+    if (depth.size() == 2) {
+      report.depth_uncertainty_median = depth[0];
+      report.depth_uncertainty_p90 = depth[1];
+    }
+    report.tracks_removed = h.value("tracks_removed", 0);
+    report.notes = h.value("notes", std::vector<std::string>());
+    // The error of every track is read off the solution again rather than written twice.
+    if (const auto measured = measure_tracks(project_); measured.ok()) {
+      report.track_stats = measured.value();
+      for (const TrackVerdict& v : measured.value()) {
+        if (v.bad) {
+          report.bad_tracks.push_back(v);
+        }
+      }
+    }
+    health_ = std::move(report);
+  }
+  edited_ = s.value("edited_since_solve", false);
+}
+
+Project Session::project_for_save() const {
   // Which footage the project was made on goes with it, so opening the project brings the footage back.
   Project copy = project_;
   if (source_) {
@@ -1826,7 +2060,16 @@ Status Session::save(const std::filesystem::path& path) const {
                                    {"last", source_->last_frame()},
                                    {"input_space", input_space_}};
   }
-  return save_project(path, copy);
+  copy.extra["session"] = session_state();
+  return copy;
+}
+
+Status Session::save(const std::filesystem::path& path) const {
+  return save_project(path, project_for_save());
+}
+
+std::size_t Session::save_fingerprint() const {
+  return std::hash<std::string>{}(serialize_project(project_for_save()));
 }
 
 Status Session::load(const std::filesystem::path& path) {
@@ -1835,7 +2078,16 @@ Status Session::load(const std::filesystem::path& path) {
     return loaded.error();
   }
   project_ = std::move(loaded.value());
+  world_undo_.clear();
+  undo_.clear();
   health_.reset();
+  if (project_.extra.contains("session")) {
+    const json state = project_.extra["session"];
+    project_.extra.erase("session");  // held by the session now; save writes it again
+    restore_session_state(state);
+  } else {
+    edited_ = false;
+  }
   return ok_status();
 }
 
