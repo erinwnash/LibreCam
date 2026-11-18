@@ -180,6 +180,37 @@ bool Tracker::clear_start() {
   return false;
 }
 
+void Tracker::assign_samples(std::map<int, TrackerSample> samples) {
+  samples_ = std::move(samples);
+  if (samples_.empty()) {
+    return;
+  }
+  const int first = samples_.begin()->first;
+  const int last = samples_.rbegin()->first;
+  for (auto& [f, s] : samples_) {
+    if ((s.state == TrackerState::kStart && f != first) || (s.state == TrackerState::kEnd && f != last)) {
+      s.state = TrackerState::kUserKey;
+    }
+  }
+}
+
+void Tracker::assign_ranges(const std::vector<FrameRange>& disabled,
+                            const std::vector<FrameRange>& forced_disabled,
+                            const std::vector<FrameRange>& forced_enabled) {
+  disabled_.clear();
+  forced_disabled_.clear();
+  forced_enabled_.clear();
+  for (const FrameRange& r : disabled) {
+    disable(r);
+  }
+  for (const FrameRange& r : forced_disabled) {
+    force_disable(r);
+  }
+  for (const FrameRange& r : forced_enabled) {
+    force_enable(r);
+  }
+}
+
 bool Tracker::set_result(int frame, const Vec2& position, TrackerState state) {
   if (!samples_.empty()) {
     const auto& [first_frame, first] = *samples_.begin();

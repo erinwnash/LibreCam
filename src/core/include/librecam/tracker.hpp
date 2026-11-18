@@ -105,6 +105,15 @@ class Tracker {
   /// Turn the start into an ordinary key so tracking can run before it. False when there is no start.
   bool clear_start();
 
+  // --- Whole-curve edits (merge, split, shift in time). Nothing is replayed or invalidated. ---
+
+  /// Replaces every sample as given. Only the first frame may be a start and only the last an end;
+  /// a start or end anywhere else becomes a key.
+  void assign_samples(std::map<int, TrackerSample> samples);
+  /// Replaces the switched-off ranges and the human decisions about them.
+  void assign_ranges(const std::vector<FrameRange>& disabled, const std::vector<FrameRange>& forced_disabled,
+                     const std::vector<FrameRange>& forced_enabled);
+
   // --- Engine results. False (and no change) on an anchor or outside start..end. ---
 
   bool set_tracked(int frame, const Vec2& position);
