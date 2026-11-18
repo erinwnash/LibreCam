@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LibreCam User Guide</title>
+<style>
+  body { font-family: sans-serif; line-height: 1.5; max-width: 60em; margin: 0 auto; padding: 1em 16px; color: #222; background: #fff; }
+  h1, h2, h3 { line-height: 1.2; }
+  h2 { border-bottom: 1px solid #ccc; padding-bottom: .2em; margin-top: 2em; }
+  code, kbd { font-family: monospace; background: #f2f2f2; padding: 0 .25em; border-radius: 3px; }
+  kbd { border: 1px solid #bbb; }
+  table { border-collapse: collapse; width: 100%; margin: .8em 0; }
+  th, td { border: 1px solid #ccc; padding: .3em .5em; text-align: left; vertical-align: top; }
+  th { background: #f2f2f2; }
+  .placeholder { border: 2px dashed #999; background: #fafafa; color: #555; padding: 1.5em 1em; margin: 1em 0; text-align: center; font-style: italic; }
+  nav ol { columns: 2; }
+  @media (max-width: 40em) { nav ol { columns: 1; } }
+  @media (prefers-color-scheme: dark) {
+    body { color: #ddd; background: #1e1e1e; }
+    code, kbd, th { background: #2c2c2c; }
+    th, td { border-color: #444; }
+    .placeholder { background: #252525; color: #aaa; border-color: #666; }
+  }
+</style>
+</head>
+<body>
+
+<h1>LibreCam User Guide</h1>
+<p>For LibreCam as built from <code>main</code> on 2026-11-18. This guide describes what the program
+does today. To see what is still missing compared with established professional trackers, read
+<code>docs/parity/full-parity-gap.md</code>.</p>
+<p>Images are not included yet. Dashed boxes mark where screenshots will go.</p>
+
+<nav>
+<h2>Contents</h2>
+<ol>
+  <li><a href="#intro">What LibreCam does</a></li>
+  <li><a href="#window">The window</a></li>
+  <li><a href="#quick">Quick start: footage to camera</a></li>
+  <li><a href="#open">Opening footage</a></li>
+  <li><a href="#view">Viewing the plate</a></li>
+  <li><a href="#play">Playback and moving through the shot</a></li>
+  <li><a href="#tools">Tools</a></li>
+  <li><a href="#auto">Auto-tracking</a></li>
+  <li><a href="#manual">Placing and tracking points by hand</a></li>
+  <li><a href="#timage">The tracking image</a></li>
+  <li><a href="#inspector">The Point inspector</a></li>
+  <li><a href="#timeline">The Tracks timeline</a></li>
+  <li><a href="#pointmenu">Point actions</a></li>
+  <li><a href="#solve">Solving the camera</a></li>
+  <li><a href="#result">Reading the result</a></li>
+  <li><a href="#fix">Improving a solve</a></li>
+  <li><a href="#lens">Lens distortion</a></li>
+  <li><a href="#world">Setting up the world</a></li>
+  <li><a href="#scene">The 3D view</a></li>
+  <li><a href="#export">Exporting</a></li>
+  <li><a href="#project">Projects, saving and autosave</a></li>
+  <li><a href="#custom">Workspaces, layouts and shortcuts</a></li>
+  <li><a href="#cli">Command line and batch runs</a></li>
+  <li><a href="#menus">Menu reference</a></li>
+  <li><a href="#keys">Keyboard and mouse reference</a></li>
+  <li><a href="#limits">Not available yet</a></li>
+  <li><a href="#glossary">Glossary</a></li>
+</ol>
+</nav>
+
+<!-- ================================================================== -->
+<h2 id="intro">1. What LibreCam does</h2>
+<p>LibreCam is an open-source match-move tracker. From a filmed image sequence it works out the
+moving camera that shot it (position, rotation, focal length and lens distortion for every frame)
+and the 3D positions of the features it followed. You then export that camera and those points to a
+3D or compositing program so computer graphics line up with the footage.</p>
+<p>The work has four steps, which match the four workspaces at the top of the window:</p>
+<ol>
+  <li><b>Track</b>: follow features (points) through the frames, automatically or by hand.</li>
+  <li><b>Solve</b>: compute the camera and the 3D points from those tracks.</li>
+  <li><b>Refine</b>: find and fix the tracks that disagree with the solve, set up the world (ground,
+      origin, scale), and check the result.</li>
+  <li><b>Export</b>: write the camera, points and lens for your pipeline.</li>
+</ol>
+<p>Two principles run through the program:</p>
+<ul>
+  <li><b>Nothing is removed for you.</b> Tracks that look bad are reported or switched off with a
+      reason; you decide whether to delete them.</li>
+  <li><b>Guesses are labelled.</b> Any value LibreCam had to guess (a sensor size, a lens fitted
+      from the tracks, a scale nobody gave) is marked <i>estimated</i> in the window and in every export.
+      A value you supplied is marked <i>measured</i>.</li>
+</ul>
+
+<!-- ================================================================== -->
+<h2 id="window">2. The window</h2>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the whole window with a solved shot, with callouts for each area listed below.</div>
+<table>
+<tr><th>Area</th><th>Where</th><th>What it is for</th></tr>
+<tr><td>Menu bar</td><td>Top</td><td>File, Edit, Calc, Tracker, Point, View, Window. See <a href="#menus">Menu reference</a>.</td></tr>
+<tr><td>Workspaces bar</td><td>Under the menu</td><td>Tabs <b>Track</b>, <b>Solve</b>, <b>Refine</b>, <b>Export</b> (<kbd>Alt+1</kbd>..<kbd>Alt+4</kbd>). Each brings the right panels forward. They are views of the same project, not steps of a wizard; use any at any time.</td></tr>
+<tr><td>Display toolbar</td><td>Under the workspaces</td><td>Colour: Input (what the pixel values are encoded as), Display, View, Exposure (stops) and Channel (colour, luma, R, G, B). Changes only what you see, not what is tracked.</td></tr>
+<tr><td>Overlays toolbar</td><td>Toolbar row</td><td>Motion paths, path length (± frames), paths of all points, the <b>Show</b> point filter, Follow and Watch live.</td></tr>
+<tr><td>Viewer (the plate)</td><td>Centre</td><td>The current frame with markers, tracker boxes, paths, regions and the loupe.</td></tr>
+<tr><td>Quality strip</td><td>Under the plate</td><td>How well the tracker matches its pattern as it works: green good, red near the point where the track stops.</td></tr>
+<tr><td>Transport</td><td>Under the plate</td><td>First, previous, play, next, last; work range In <kbd>[</kbd>, Out <kbd>]</kbd>, Clear; the Jump step; the frame number.</td></tr>
+<tr><td>Workflow panel</td><td>Left dock</td><td>The step list (Import, Track, Solve, Review, Export), the tools, Track settings, the tracking image and the Advanced auto-track settings.</td></tr>
+<tr><td>Solve panel</td><td>Right dock</td><td>Camera and lens settings, strategy, the Solve button, the solve health and the list of solve versions.</td></tr>
+<tr><td>Point inspector</td><td>Right dock (tab beside Solve)</td><td>Everything about the selected point, and its editable settings. Comes forward when you pick a point.</td></tr>
+<tr><td>3D view</td><td>Right dock, under Solve</td><td>The solved points, camera path and proxy geometry. Can be detached to its own window.</td></tr>
+<tr><td>Tracks</td><td>Bottom dock</td><td>The tracks, by group, over time, with the selected track's frames.</td></tr>
+<tr><td>Export</td><td>Bottom dock, beside Tracks</td><td>Format, folder and the Export button.</td></tr>
+<tr><td>Status bar</td><td>Bottom</td><td>What is running and how far along, hints, cache use, a progress bar and Cancel.</td></tr>
+</table>
+
+<!-- ================================================================== -->
+<h2 id="quick">3. Quick start: footage to camera</h2>
+<ol>
+  <li><b>File &gt; Open Sequence</b> (<kbd>Ctrl+O</kbd>) and pick any frame of an image sequence.
+      In the load dialog, leave out a slate or handles with First/Last frame and choose the colour space.</li>
+  <li>Optional: <b>Calc &gt; Load Lens Profile</b> if you measured the lens (see <a href="#lens">Lens distortion</a>).</li>
+  <li>Optional: in the Solve panel, choose the camera (sensor) and focal length if you know them.</li>
+  <li><b>Calc &gt; Track and Solve</b> (<kbd>R</kbd>). Progress shows in the status bar; <kbd>Esc</kbd> cancels and leaves the project as it was.</li>
+  <li>Read the solve health in the Solve panel: the reprojection error in pixels, frames solved, focal length, distortion.</li>
+  <li>If needed, fix tracks (<a href="#fix">Improving a solve</a>) and press <kbd>S</kbd> to solve again.</li>
+  <li><b>Calc &gt; World</b>: pick ground points, an origin and a scale.</li>
+  <li><b>File &gt; Save Project</b> (<kbd>Ctrl+S</kbd>), then export from the Export panel or <b>File &gt; Export Camera</b>.</li>
+</ol>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: a shot just after Track and Solve, green markers on the plate, solve health showing the error.</div>
+
+<!-- ================================================================== -->
+<h2 id="open">4. Opening footage</h2>
+<h3>Open Sequence</h3>
+<p><b>File &gt; Open Sequence</b> (<kbd>Ctrl+O</kbd>), or the <b>Import</b> step in the Workflow panel. Pick any one
+frame of a numbered image sequence; LibreCam finds the rest of the run.</p>
+<p>Supported image files: EXR, DPX, Cineon, TIFF, PNG, JPEG, TGA, BMP, HDR, SGI, JPEG 2000.
+Movie files (MOV, MP4 and so on) are recognised but not decoded yet; convert them to frames first.</p>
+<h3>The load dialog</h3>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Load sequence dialog with First frame, Last frame and Colour space.</div>
+<table>
+<tr><th>Field</th><th>Meaning</th></tr>
+<tr><td>First frame / Last frame</td><td>The part of the run to work on. Use it to leave out a slate or handles. The dialog says which frames exist.</td></tr>
+<tr><td>Colour space</td><td>What the files' pixel values are encoded as. sRGB-encoded files and linear float files (EXR, HDR) get a sensible default; camera log spaces and Cineon are in the list.</td></tr>
+</table>
+<p><b>File &gt; Sequence Frame Range...</b> changes the range later. When the range grows, use
+<b>Calc &gt; Extend Tracks and Camera into New Frames</b> to carry the existing work into the new frames;
+the earlier camera guides the extension so solved frames stay put.</p>
+<h3>Frame cache</h3>
+<p>Frames are read in the background ahead of the play head and kept in memory, so scrubbing and
+playback are fast. <b>View &gt; Cache size...</b> sets how much memory the cache may use (by default
+half of the machine's memory). The tracker keeps its own copy of the frames it has read.</p>
+
+<!-- ================================================================== -->
+<h2 id="view">5. Viewing the plate</h2>
+<h3>Zoom and pan</h3>
+<table>
+<tr><th>Action</th><th>How</th></tr>
+<tr><td>Zoom</td><td>Mouse wheel; <kbd>Ctrl +</kbd> / <kbd>Ctrl -</kbd>; View &gt; Zoom in / Zoom out</td></tr>
+<tr><td>Fit the plate</td><td><kbd>Ctrl+0</kbd>; View &gt; Fit plate</td></tr>
+<tr><td>Pixels 1:1</td><td><kbd>Ctrl+1</kbd>; View &gt; 100%</td></tr>
+<tr><td>Pan</td><td>Middle-drag, or hold <kbd>Space</kbd> and drag</td></tr>
+<tr><td>Follow the selected track while zoomed</td><td><kbd>Shift+F</kbd> (off by default: the view holds still)</td></tr>
+</table>
+<h3>Colour</h3>
+<p>The Display toolbar shows the plate through OpenColorIO: pick the <b>Input</b> encoding, the
+<b>Display</b> and the <b>View</b>. <i>Un-tone-mapped</i> shows the plate as it is, which is usually right for
+tracking. <b>Exposure</b> is in stops, in linear light. <b>Channel</b> shows colour, luma, or one channel.
+None of this changes what the tracker reads; for that, see <a href="#timage">The tracking image</a>.</p>
+<h3>What is drawn over the plate</h3>
+<table>
+<tr><th>Item</th><th>Control</th></tr>
+<tr><td>Markers</td><td>Green: the point has a solved 3D position. Yellow: not solved yet. Dashed red: lost on this frame. Dimmed: switched off.</td></tr>
+<tr><td>Marker colours</td><td><kbd>Shift+C</kbd> (View &gt; Cycle marker colours) rotates through colour pairs that stand out on different footage. Remembered.</td></tr>
+<tr><td>Pattern and search boxes</td><td>Drawn on the selected tracker; drag edges and corners to resize.</td></tr>
+<tr><td>Motion paths</td><td><kbd>Shift+P</kbd>: where the selected points have been (blue) and are going (pink). Path length in the Overlays toolbar (0 = whole shot). "Paths of all points" draws every point's path.</td></tr>
+<tr><td>Loupe</td><td>View &gt; Loupe: a magnifier at the top right showing the pixels around the selected point with a cross at the exact sub-pixel position. Drag its title bar to move it.</td></tr>
+<tr><td>Live tracking</td><td>View &gt; Watch tracking live: while tracking, positions appear as they are found and the frame follows.</td></tr>
+<tr><td>Undistorted view</td><td>View &gt; Undistorted: the plate and markers with the solved lens removed (after a solve). Editing is off in this view.</td></tr>
+<tr><td>Show filter</td><td>Overlays toolbar <b>Show</b>: All points, Active, Switched off, Rejected by the check, Moving objects, Bad in the solve, Placed by hand. Applies to the plate and the lists.</td></tr>
+<tr><td>Isolate</td><td><kbd>I</kbd>: show only the selected points.</td></tr>
+<tr><td>Where the solve puts each point</td><td>View menu (on by default): after a solve, a small orange cross marks where the solved camera puts each point on this frame, joined to the marker by a line. A long line is a point that disagrees with the solve here. It goes through the lens, and follows the Undistorted view.</td></tr>
+<tr><td>Point names</td><td>View &gt; Point names: each point's name beside its marker.</td></tr>
+<tr><td>Proxy geometry on the plate</td><td>View menu (on by default): the proxies placed in Calc &gt; World, drawn through the solved camera and lens in amber. When the solve is right they stay put on the plate as it plays.</td></tr>
+</table>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: a zoomed plate with a selected tracker, its pattern and search boxes, motion path and the loupe.</div>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: solved markers with their orange solve crosses and error lines, and point names shown.</div>
+
+<!-- ================================================================== -->
+<h2 id="play">6. Playback and moving through the shot</h2>
+<table>
+<tr><th>Action</th><th>Key / control</th></tr>
+<tr><td>Play / pause</td><td><kbd>Space</kbd> (also <kbd>Return</kbd>), or the play button</td></tr>
+<tr><td>Step one frame</td><td><kbd>Ctrl+Left</kbd> / <kbd>Ctrl+Right</kbd>, or the transport buttons</td></tr>
+<tr><td>Jump by the step size</td><td><kbd>Left</kbd> / <kbd>Right</kbd>. Set the step in the <b>Jump</b> box on the transport (1 to 100).</td></tr>
+<tr><td>First / last frame</td><td><kbd>Home</kbd> / <kbd>End</kbd></td></tr>
+<tr><td>Previous / next key of the selected point</td><td><kbd>Page Up</kbd> / <kbd>Page Down</kbd></td></tr>
+<tr><td>Scrub</td><td>Drag the frame slider, or click/drag in the Tracks timeline</td></tr>
+<tr><td>Work range</td><td><kbd>[</kbd> sets In, <kbd>]</kbd> sets Out at the current frame; <b>Clear</b> removes it. Tracking only works between In and Out.</td></tr>
+</table>
+
+<!-- ================================================================== -->
+<h2 id="tools">7. Tools</h2>
+<p>The tools are in the Workflow panel (and on a hidden Tools toolbar, Window menu). Only the Add tool
+places points; Select never adds.</p>
+<table>
+<tr><th>Tool</th><th>Key</th><th>What it does</th></tr>
+<tr><td>Select</td><td><kbd>V</kbd></td><td>Click a marker to pick it; <kbd>Shift</kbd>-click adds or removes. Clicking empty plate deselects.</td></tr>
+<tr><td>Add tracker</td><td><kbd>A</kbd></td><td>Click the plate to place a tracker on the current frame.</td></tr>
+<tr><td>Marquee select</td><td><kbd>M</kbd></td><td>Drag a rectangle; the markers inside are selected. <kbd>Shift</kbd> adds.</td></tr>
+<tr><td>Lasso select</td><td><kbd>L</kbd></td><td>Draw an outline; the markers inside are selected. <kbd>Shift</kbd> adds.</td></tr>
+<tr><td>Marquee region</td><td><kbd>Shift+M</kbd></td><td>Drag a rectangle; auto-track places features only inside it, on this frame.</td></tr>
+<tr><td>Lasso region</td><td><kbd>Shift+L</kbd></td><td>Draw an outline; auto-track places features only inside it, on this frame.</td></tr>
+<tr><td>Isolate</td><td><kbd>I</kbd></td><td>Show only the selected points.</td></tr>
+<tr><td>Clear region</td><td></td><td>Auto-track works over the whole plate again.</td></tr>
+</table>
+<p>While a region is shown, the start points auto-track would use can be picked (click, <kbd>Shift</kbd>-click)
+and removed with <kbd>Delete</kbd> before running.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Workflow panel with the tool buttons, and a lasso region drawn on the plate with its start points.</div>
+
+<!-- ================================================================== -->
+<h2 id="auto">8. Auto-tracking</h2>
+<p>Auto-track finds features and follows them through the shot. Run it with <b>Auto-track (T)</b> in the
+Workflow panel, <b>Calc &gt; Track</b> (<kbd>T</kbd>), or <b>Calc &gt; Track and Solve</b> (<kbd>R</kbd>). The status bar
+says what is running and how far along; <kbd>Esc</kbd> cancels.</p>
+<h3>Track settings (Workflow panel)</h3>
+<p>The Track settings section follows what is selected: with one point selected it shows that
+point's own settings; otherwise it shows the settings for an auto-track or region run.</p>
+<table>
+<tr><th>Setting</th><th>Meaning</th></tr>
+<tr><td>Points</td><td>How many features auto-track keeps alive.</td></tr>
+<tr><td>Sensitivity</td><td>Low takes only the strongest corners; high takes nearly anything with texture.</td></tr>
+<tr><td>Point type</td><td>Pattern, Blob / marker, or Corner: how a point finds its feature (<kbd>P</kbd>, <kbd>B</kbd>, <kbd>C</kbd>).</td></tr>
+<tr><td>New pattern</td><td>When a point takes a fresh pattern from the frame it is on: never (always the first frame), while the first frame still agrees, every few frames, or where the match weakens.</td></tr>
+<tr><td>Grab under</td><td>The match score (1 is perfect) under which a new pattern is grabbed. The track stops at a lower score.</td></tr>
+<tr><td>Pick up after occlusion</td><td>A feature hidden for a while (something passes in front) is looked for on the far side and continued.</td></tr>
+<tr><td>Extend back and vet all points (slow)</td><td>After the forward run, points are followed backward too and checked against themselves; points that disagree are switched off with a reason. Roughly triples tracking time.</td></tr>
+<tr><td>Occluding matte...</td><td>An image sequence of things that move in front of the scene (white = occluder). Features under the matte are not used. Click again to clear it.</td></tr>
+</table>
+<h3>Advanced</h3>
+<table>
+<tr><th>Setting</th><th>Meaning</th></tr>
+<tr><td>Min spacing</td><td>How close two features may be: the density. Auto takes it from the plate size.</td></tr>
+<tr><td>Top up under</td><td>New features are looked for when fewer than this many are being followed (never more than Points). Auto: when the count falls 15 % short of Points.</td></tr>
+<tr><td>Min track length</td><td>Features followed for fewer frames than this are not kept.</td></tr>
+<tr><td>Look for new features every N frames</td><td>How often to look; larger is faster but fills gaps later.</td></tr>
+<tr><td>Show where features start</td><td>Marks on the current frame where auto-track would start features with these settings, so you can judge count and density before running.</td></tr>
+<tr><td>Robust matching</td><td>Down-weights grain, flicker, passing highlights and partly covered patterns. The panel says when it is recommended for the shot.</td></tr>
+<tr><td>Blur-aware matching</td><td>On frames with motion blur, blurs the pattern along the motion before matching.</td></tr>
+<tr><td>Best picture per feature (slow)</td><td>Each new feature is tried on the normal picture, a band-pass and an edge picture, and tracked on the one that works best.</td></tr>
+</table>
+<p><b>Calc &gt; Feature detection size</b>: full, 1/2 or 1/4 size. Smaller is faster and ignores film grain on large scans.</p>
+<p><b>Calc &gt; Auto-track Settings</b> opens the Advanced section.</p>
+<h3>Regions</h3>
+<p>Draw a <b>Marquee region</b> or <b>Lasso region</b> to start features only inside an area, on the frame
+you drew it. Running auto-track then seeds that area and follows the new points through the shot.</p>
+<h3>Switched-off points</h3>
+<p>Auto-track never deletes. Points that fail the forward-backward check or that move by
+themselves (a person, a car) are switched off and say why in the Point inspector. Use the Show filter
+to see them, and <b>Point &gt; Accept</b> to switch one back on for good.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: auto-track running with Watch live on, the status bar progress and the quality strip.</div>
+
+<!-- ================================================================== -->
+<h2 id="manual">9. Placing and tracking points by hand</h2>
+<h3>Placing</h3>
+<p>Choose the Add tool (<kbd>A</kbd>) and click the feature, or right-click the plate &gt; <b>Add a point here</b>.
+The new point is a key on this frame.</p>
+<h3>Tracker type</h3>
+<table>
+<tr><th>Type</th><th>Key</th><th>Use for</th></tr>
+<tr><td>Pattern</td><td><kbd>P</kbd></td><td>Any textured feature. The pattern may warp (move, rotate, scale) as it is followed.</td></tr>
+<tr><td>Blob / marker</td><td><kbd>B</kbd></td><td>A round, even spot on a plain background, such as a tracking marker.</td></tr>
+<tr><td>Corner</td><td><kbd>C</kbd></td><td>Where two straight edges meet.</td></tr>
+</table>
+<p>Change the type at any moment from the <b>Tracker</b> menu. <b>Grab</b> (<kbd>G</kbd>) re-locks the point onto the
+feature as it is on the current frame: blob and corner trackers snap to the feature's centre and the
+frame becomes a key; a pattern tracker takes a fresh pattern where it is.</p>
+<h3>Pattern and search boxes</h3>
+<p>The inner box is the pattern being followed; the outer box is where to look for it on the next
+frame. Drag any edge or corner of either box on the plate to resize it, or type the half sizes in the
+Point inspector. The new sizes are used the next time the point is tracked.</p>
+<h3>Tracking a point</h3>
+<table>
+<tr><th>Action</th><th>Key</th></tr>
+<tr><td>Track forward from here to the end</td><td><kbd>Alt+Right</kbd></td></tr>
+<tr><td>Track backward from here to the start</td><td><kbd>Alt+Left</kbd></td></tr>
+<tr><td>Track one frame forward / backward (hold to keep stepping)</td><td><kbd>Shift+Right</kbd> / <kbd>Shift+Left</kbd></td></tr>
+<tr><td>Track the selected points both ways from their keys</td><td><kbd>Shift+T</kbd></td></tr>
+</table>
+<h3>Moving a point</h3>
+<p>Select the point first, then on the current frame:</p>
+<table>
+<tr><th>Input</th><th>Effect</th></tr>
+<tr><td><kbd>Alt</kbd> + drag</td><td>Move in whole pixels of the plate</td></tr>
+<tr><td><kbd>Ctrl+Alt</kbd> + drag</td><td>Move in hundredths of a pixel</td></tr>
+<tr><td>Numpad <kbd>1</kbd>..<kbd>9</kbd> (not 5)</td><td>Nudge one pixel in that direction; with <kbd>Ctrl</kbd>, a tenth of a pixel</td></tr>
+<tr><td><kbd>Ctrl+Z</kbd> or <kbd>U</kbd></td><td>Undo the last tracker edit</td></tr>
+</table>
+<p>An edit makes that frame a <b>key</b>, which tracking never overwrites. The frames between it and the
+neighbouring keys are shifted with it and shown as filled in until you track again (<kbd>Shift+T</kbd>).
+If the matcher refuses a frame, it stays lost and is shown as such; nothing is guessed.</p>
+<p>Where your window manager uses <kbd>Alt</kbd>+drag to move windows, change that in the window manager.</p>
+<h3>Keys, start and end</h3>
+<table>
+<tr><th>Action</th><th>Key</th></tr>
+<tr><td>Delete the key on this frame</td><td><kbd>Backspace</kbd></td></tr>
+<tr><td>Set or clear the end of the point here</td><td><kbd>E</kbd></td></tr>
+<tr><td>Set or clear the start of the point here</td><td><kbd>Shift+E</kbd></td></tr>
+<tr><td>Clear keys and results after this frame (this frame becomes a key)</td><td><kbd>Ctrl+Delete</kbd></td></tr>
+<tr><td>Clear keys and results before this frame</td><td><kbd>Ctrl+Backspace</kbd></td></tr>
+<tr><td>Delete the selected points</td><td><kbd>Delete</kbd></td></tr>
+</table>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: a hand-placed blob tracker before and after Grab, with the loupe showing the snapped centre.</div>
+
+<!-- ================================================================== -->
+<h2 id="timage">10. The tracking image</h2>
+<p>The tracking image is the picture the tracker reads. Choose it under <b>Tracker &gt; Tracking image</b> or in
+the Workflow panel; <kbd>F</kbd> flips between the normal picture and the chosen one at any moment,
+including in the middle of a track. While it is on, the plate shows it so you see what the tracker sees.</p>
+<table>
+<tr><th>Picture</th><th>Good for</th></tr>
+<tr><td>Luma (Rec.709)</td><td>The default grey picture</td></tr>
+<tr><td>Red / Green / Blue channel only</td><td>Features that show up in one channel; skipping a noisy blue channel</td></tr>
+<tr><td>Band-pass (plate minus a blur of itself)</td><td>Uneven light, flicker, soft gradients; Soften takes out grain</td></tr>
+<tr><td>Edges (gradient)</td><td>Low-texture surfaces with clear edges</td></tr>
+<tr><td>Y (linear-light luminance)</td><td>Linear EXR plates</td></tr>
+<tr><td>Desaturated</td><td>Colour noise</td></tr>
+</table>
+<p>Levels: <b>Black point</b>, <b>White point</b>, gamma (above 1 brightens mid-tones), <b>Contrast</b> (about middle grey),
+<b>Soften</b> and the band-pass radius, and <b>Display gain</b> (brightens a band-pass or edge picture on screen only).
+<b>Reset levels</b> puts them back. The choice and levels are saved with the project.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the same frame as normal picture and as band-pass, side by side.</div>
+
+<!-- ================================================================== -->
+<h2 id="inspector">11. The Point inspector</h2>
+<p>Pick a point (on the plate, in the Tracks timeline or in the 3D view) to see everything known about it:</p>
+<ul>
+  <li>usable frames and their runs, the frames you decided (keys),</li>
+  <li>how many frames were matched, filled in, lost and switched off,</li>
+  <li>the error at the last solve (RMS, worst frame, biggest jump) in pixels,</li>
+  <li>the average match quality (1 is best),</li>
+  <li>if switched off, why (failed the check, moving object, judged bad by the solve).</li>
+</ul>
+<p>Editable: <b>name</b>, <b>type</b> (pattern, marker, corner), <b>pattern</b> and <b>search</b> half sizes, and <b>weight</b>.
+The weight is how hard the solve leans on the point: 1 normal, 0.5 doubtful, 0 leaves it out of the solve
+while keeping it in the project. A weight typed with several points selected applies to all of them.
+Buttons: <b>Track again</b> (<kbd>Shift+T</kbd>) and <b>Delete</b>.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Point inspector for a solved point.</div>
+
+<!-- ================================================================== -->
+<h2 id="timeline">12. The Tracks timeline</h2>
+<p>The bottom dock lists the tracks by group, with a row for the selected track showing its frames:
+yellow keys, green matched, blue filled in, red lost, hatched switched off. The current frame and the
+cache are marked.</p>
+<table>
+<tr><th>Action</th><th>How</th></tr>
+<tr><td>Move the current frame</td><td>Click or drag in the timeline</td></tr>
+<tr><td>Select a group's points</td><td>Click the group; <kbd>Shift</kbd>-click adds</td></tr>
+<tr><td>Show or hide a group on the plate</td><td>The group's visibility control</td></tr>
+<tr><td>Pick frames of the selected track</td><td><kbd>Ctrl</kbd>+drag; <kbd>Shift</kbd> adds to the picked frames</td></tr>
+<tr><td>Delete the keys on the picked frames</td><td><kbd>Delete</kbd>, or right-click</td></tr>
+<tr><td>Switch the picked frames off / back on for the solve</td><td>Right-click</td></tr>
+<tr><td>Pick every key of the selected point</td><td>Right-click</td></tr>
+<tr><td>Fill the picked frames from the keys (smooth curve)</td><td>Right-click</td></tr>
+<tr><td>Split the picked stretch into a new point</td><td>Right-click</td></tr>
+<tr><td>Clear the picked frames</td><td><kbd>Esc</kbd></td></tr>
+</table>
+<p>Put points in a named, coloured group with <b>Point &gt; Group selected points</b> (<kbd>Ctrl+G</kbd>), or
+right-click &gt; Group &gt; New group / Move to / Take out of its group.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Tracks timeline with two groups, a selected track and picked frames.</div>
+
+<!-- ================================================================== -->
+<h2 id="pointmenu">13. Point actions</h2>
+<p>Everything you can do to the selected points is in the <b>Point</b> menu and in the right-click menu on
+the plate or the track list.</p>
+<table>
+<tr><th>Action</th><th>Key</th><th>Effect</th></tr>
+<tr><td>Switch off / on in the solve</td><td><kbd>X</kbd></td><td>Leave the points out of the solve (kept in the project), or put them back.</td></tr>
+<tr><td>Deactivate from this frame on</td><td><kbd>D</kbd></td><td>From this frame on, the point is off in the solve.</td></tr>
+<tr><td>Reactivate from this frame on</td><td><kbd>Shift+D</kbd></td><td>From this frame on, the point is on again.</td></tr>
+<tr><td>Accept: switch back on for good</td><td></td><td>Undo a rejection: weight back, every frame on, and the checks will not judge it again.</td></tr>
+<tr><td>Frames in the solve</td><td></td><td>Switch this frame off; off from this frame on; off up to this frame; every frame back on.</td></tr>
+<tr><td>Previous / next key</td><td><kbd>Page Up</kbd> / <kbd>Page Down</kbd></td><td>Go to the selected point's keys.</td></tr>
+</table>
+<h3>Curves: editing whole points</h3>
+<p><b>Point &gt; Curves</b> (also in the right-click menu) works on the whole curve of the selected points.
+Each action is one step for <b>Undo</b> and <b>Redo</b>.</p>
+<table>
+<tr><th>Action</th><th>Key</th><th>Effect</th></tr>
+<tr><td>Merge the selected points into one</td><td><kbd>Ctrl+M</kbd></td><td>Joins their curves into the point picked last; the others are deleted. On frames more than one covers, a key beats a tracked result.</td></tr>
+<tr><td>Split off from this frame on into a new point</td><td></td><td>Everything from the current frame to the end becomes a new point. To split off just a stretch, pick its frames in the Tracks timeline and choose <b>Split the picked stretch</b>.</td></tr>
+<tr><td>Swap the curves of the two selected points</td><td></td><td>Exchanges their positions; each keeps its name and settings.</td></tr>
+<tr><td>Shift the curves in time...</td><td></td><td>Moves the positions earlier or later by a number of frames; what lands outside the shot is dropped.</td></tr>
+<tr><td>Fill between keys (smooth curve)</td><td></td><td>Replaces the frames between keys with a smooth curve through the keys (inside the work range, or the whole shot). From the timeline, <b>Fill the picked frames</b> does it for the picked frames only.</td></tr>
+<tr><td>Clear the curve, keep the point</td><td></td><td>Removes every position but keeps the point, its name and settings, ready for new keys.</td></tr>
+</table>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Point &gt; Curves menu, and the timeline's picked-frames menu with Fill and Split.</div>
+<p>The right-click menu also has the tools, Track actions (Track, Track and Solve, Solve, Extend,
+Re-track with the camera, Switch off moving objects, Cancel), Work range, Tracking image and Show
+submenus.</p>
+
+<!-- ================================================================== -->
+<h2 id="solve">14. Solving the camera</h2>
+<p>Press <kbd>S</kbd> (<b>Calc &gt; Solve</b>) or <b>Solve</b> in the Solve panel. <kbd>Esc</kbd> cancels.</p>
+<h3>Solve panel settings</h3>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Solve panel with the Camera, Strategy and Shutter sections.</div>
+<table>
+<tr><th>Setting</th><th>Choices and meaning</th></tr>
+<tr><td>Camera (sensor)</td><td>Pick the camera and recording mode from the sensor database, or <b>Custom size</b> and type the sensor width (x) and height (y) in mm. Unknown is allowed; the value is then estimated and marked so.</td></tr>
+<tr><td>Focal length</td><td><b>Solve it from the shot</b>; <b>Hold the value below</b> (type the lens focal length in mm); or <b>Variable (a zoom)</b> for a focal length that changes over the shot. The focal in pixels is shown, derived from lens and sensor; you can type it directly if that is all you know.</td></tr>
+<tr><td>Strategy</td><td><b>Automatic</b> (looks at the tracks and checks its choice against them), <b>Free camera</b> (it moves: jib, dolly, handheld), <b>Planar scene</b> (the points lie on one plane), <b>Nodal</b> (the camera only rotates, a tripod pan). The last three force the choice.</td></tr>
+<tr><td>Estimate lens distortion</td><td>Fit a lens from the tracks when it clearly explains them better than none. A lens fitted this way is marked estimated.</td></tr>
+<tr><td>Solve again without bad tracks</td><td>After solving, leave out the tracks the solve judged bad and solve again. They are switched off, not deleted.</td></tr>
+<tr><td>Switch off moving-object tracks first</td><td>Before solving, find tracks that slide against the rest of the scene and switch them off.</td></tr>
+<tr><td>Shutter</td><td>Global shutter, or a rolling-shutter readout time (top row to bottom row, in frame periods).</td></tr>
+</table>
+<h3>Calc menu</h3>
+<table>
+<tr><th>Item</th><th>Key</th><th>What it does</th></tr>
+<tr><td>Track</td><td><kbd>T</kbd></td><td>Auto-track (or track the selected points, depending on the Track settings mode).</td></tr>
+<tr><td>Solve</td><td><kbd>S</kbd></td><td>Solve the camera and points from the tracks.</td></tr>
+<tr><td>Track and Solve</td><td><kbd>R</kbd></td><td>Both in one go.</td></tr>
+<tr><td>Track Selected Points Both Ways</td><td><kbd>Shift+T</kbd></td><td>Follow the selected points from their keys forward and backward.</td></tr>
+<tr><td>Re-track with the solved Camera</td><td></td><td>After a solve: look for frames where a point was lost or tracked badly, at the place the camera and the point's 3D position say it should be.</td></tr>
+<tr><td>Extend Tracks and Camera into New Frames</td><td></td><td>After widening the frame range: carry tracks and the camera into the new frames, guided by the existing solve.</td></tr>
+<tr><td>Switch Off Moving-Object Tracks</td><td></td><td>Find tracks that move by themselves and switch them off (kept).</td></tr>
+<tr><td>World: ground, orientation, proxy geometry...</td><td></td><td>Opens the World panel (<a href="#world">Setting up the world</a>).</td></tr>
+<tr><td>Error graph and trim...</td><td></td><td>Opens the Error graph (<a href="#fix">Improving a solve</a>).</td></tr>
+<tr><td>Camera path curves (edit, smooth, filter)...</td><td></td><td>Opens the camera path as curves with the error per frame (<a href="#fix">Improving a solve</a>).</td></tr>
+<tr><td>Cancel</td><td><kbd>Esc</kbd></td><td>Stops the running step at its next check; the project stays as it was.</td></tr>
+<tr><td>Feature detection size</td><td></td><td>Full, 1/2, 1/4.</td></tr>
+<tr><td>Auto-track Settings</td><td></td><td>Opens the Advanced auto-track settings.</td></tr>
+<tr><td>Load Lens Profile...</td><td></td><td>Start the solve from a measured lens (<a href="#lens">Lens distortion</a>).</td></tr>
+</table>
+
+<!-- ================================================================== -->
+<h2 id="result">15. Reading the result</h2>
+<h3>Solve health</h3>
+<p>The Solve panel shows the <b>reprojection error</b> (how far, in pixels, the solved points land from
+where they were tracked; lower is better; well under 1 px is a good camera track), <b>frames solved</b>,
+<b>focal length</b> and <b>distortion</b>. The diagnosis below it gives the parallax of the shot, warnings
+such as low parallax or a shot that cannot fix the focal length, and plain-language advice. It also
+says when tracks have changed since the last solve. Estimated values are marked ESTIMATED.</p>
+<h3>Versions</h3>
+<p>Each solve is kept as a version in the Solve panel. <b>Go back to this</b> restores a version;
+<b>Compare with current</b> shows error, frames solved, points, focal length and lens side by side.</p>
+<h3>On the plate and in 3D</h3>
+<p>Green markers have a solved 3D point; the 3D view shows the points and the camera path.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Solve panel's health and versions after two solves, with the Compare dialog open.</div>
+
+<!-- ================================================================== -->
+<h2 id="fix">16. Improving a solve</h2>
+<ol>
+  <li>In the track list, sort by <b>Error</b>; look at the worst points and the frames where they jump.</li>
+  <li>Fix a key by hand, re-track, or set the weight to 0.5 or 0.</li>
+  <li>Use <b>Calc &gt; Error graph and trim</b> for many points at once.</li>
+  <li>Use <b>Calc &gt; Re-track with the solved Camera</b> to recover lost frames.</li>
+  <li>Press <kbd>S</kbd> to solve again, and compare with the previous version.</li>
+</ol>
+<h3>Error graph and trim</h3>
+<p>Each line is one point's error over the shot. A <b>limit</b> (red) runs across it: drag its handles or
+segments, double-click to add a handle, or set a <b>Flat limit</b>. <b>Select points over the limit</b> selects
+them everywhere; <b>Trim</b> switches off the frames over the limit for those points (or only the
+selected points, if ticked). Undo a trim from <b>Point &gt; Frames in the solve</b>, then solve again.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Error graph with a limit line and a few points going over it.</div>
+<h3>Camera path curves</h3>
+<p><b>Calc &gt; Camera path curves</b> opens the solved camera path as six curves over time (position X, Y, Z
+and rotation X, Y, Z), each scaled to fit, with the solve's <b>error per frame</b> as bars underneath (red
+where a frame is over twice the mean). The text under it gives the mean error and the worst frame.</p>
+<table>
+<tr><th>Action</th><th>How</th></tr>
+<tr><td>Show or hide a curve; choose the one to work on</td><td>Tick it in the list; click its name to make it the one picked and dragged (its range is marked on the left)</td></tr>
+<tr><td>Pick points</td><td>Click a point (<kbd>Shift</kbd> adds); drag across empty space to pick many</td></tr>
+<tr><td>Move picked points</td><td>Drag them up or down</td></tr>
+<tr><td>Smooth, Filter</td><td>The picked points, or every shown curve when none is picked. Window and Strength set how much. Filter is the postfilter: it takes out jitter, and too much takes out real motion.</td></tr>
+<tr><td>Remove spikes</td><td>Replaces single-frame jumps on the shown curves with their neighbours' value</td></tr>
+<tr><td>Undo, Redo</td><td>Curve edits in this window</td></tr>
+<tr><td>Move the current frame; zoom; pan</td><td><kbd>Ctrl</kbd>+click; wheel; middle-drag. Fit shows everything.</td></tr>
+<tr><td>Reload from the solve</td><td>Drops edits not applied</td></tr>
+<tr><td>Apply to the camera</td><td>Puts the edited path on the camera. <b>Calc &gt; World &gt; Undo last world change</b> takes it back; solving again replaces it.</td></tr>
+</table>
+<p>The rotation curves are the axis-angle components of the camera rotation, in degrees, not pan, tilt and roll.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Camera path curves panel with the position curves, picked points and the error bars underneath.</div>
+
+<!-- ================================================================== -->
+<h2 id="lens">17. Lens distortion</h2>
+<h3>Without a measurement</h3>
+<p>With <b>Estimate lens distortion</b> on, the solve fits a lens only when it clearly explains the tracks
+better than none. It is marked estimated in the window and in exports.</p>
+<h3>With a measured lens</h3>
+<p>Shoot a flat checkerboard through the lens at several angles, reaching the corners of the frame, then run:</p>
+<p><code>librecam-grid-check &lt;folder of grid images&gt; --scan --profile-out lens.json</code></p>
+<p>Load the profile with <b>Calc &gt; Load Lens Profile</b> before solving. The profile is a starting point and
+a soft prior: the shot may correct it (a lens re-mounts slightly differently). The status line says how
+far it moved, in units of how well the calibration knew each value: under 1 the shot agrees; well over 1
+the profile does not fit this shot (another zoom or focus setting, or a re-mounted lens).</p>
+<h3>Using the straight picture</h3>
+<table>
+<tr><th>Item</th><th>What it does</th></tr>
+<tr><td>View &gt; Undistorted</td><td>Shows the plate and markers with the solved lens removed.</td></tr>
+<tr><td>File &gt; Write Undistorted Plate...</td><td>Writes float EXR frames with the lens removed, for rendering CG against.</td></tr>
+<tr><td>File &gt; Redistort a Render...</td><td>Puts the lens back on a render made at the plate's size on the undistorted plate. It refuses to write into the render's own folder and to redistort a render of a different size.</td></tr>
+<tr><td>Lens export</td><td>The lens parameters and STMaps (EXR) for compositors.</td></tr>
+<tr><td>OFX plugin "LibreCam Lens Warp"</td><td>Undistorts or redistorts inside an OFX host, the same way as the application.</td></tr>
+</table>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the same frame distorted and undistorted.</div>
+
+<!-- ================================================================== -->
+<h2 id="world">18. Setting up the world</h2>
+<p>A solve has no idea where the ground is, which way is up, or how big things are. <b>Calc &gt; World</b> sets
+that. Select points first, on the plate, in the lists or in the 3D view.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the World panel beside the 3D view, with ground points selected.</div>
+<h3>Ground and origin</h3>
+<table>
+<tr><th>Action</th><th>Needs</th><th>Effect</th></tr>
+<tr><td>Make the selected point the origin</td><td>1 point</td><td>Moves camera and points so it sits at 0, 0, 0; orientation kept.</td></tr>
+<tr><td>They are the ground (y = 0)</td><td>3 or more points</td><td>Levels the world so the points lie on the ground plane. Options: origin at the first selected point (else their middle); +X from the first to the second selected point; scale: the first two selected points are a given distance apart.</td></tr>
+</table>
+<h3>Move the camera and all points together</h3>
+<p>Type a <b>Position</b>, <b>Orientation</b> (degrees, X then Y then Z about the origin) and <b>Scale</b>, then Apply.
+Each Apply builds on the last. <b>Undo last world change</b> steps back.</p>
+<h3>Proxy geometry</h3>
+<p>Choose <b>Box</b>, <b>Plane</b> or <b>Locator</b>, set its size, and <b>Drop on the selected point(s)</b>. Proxies show in
+the 3D view and go out with exports, so you can check the solve against simple geometry. <b>Remove the
+chosen proxy</b> deletes one.</p>
+
+<!-- ================================================================== -->
+<h2 id="scene">19. The 3D view</h2>
+<table>
+<tr><th>Action</th><th>How</th></tr>
+<tr><td>Orbit</td><td>Drag</td></tr>
+<tr><td>Zoom</td><td>Mouse wheel</td></tr>
+<tr><td>Front / Back view</td><td>Numpad <kbd>1</kbd> / <kbd>Ctrl</kbd>+numpad <kbd>1</kbd></td></tr>
+<tr><td>Right / Left view</td><td>Numpad <kbd>3</kbd> / <kbd>Ctrl</kbd>+numpad <kbd>3</kbd></td></tr>
+<tr><td>Top / Bottom view</td><td>Numpad <kbd>7</kbd> / <kbd>Ctrl</kbd>+numpad <kbd>7</kbd></td></tr>
+<tr><td>Look through the camera at the current frame</td><td>Numpad <kbd>0</kbd></td></tr>
+<tr><td>Perspective / orthographic</td><td>Numpad <kbd>5</kbd></td></tr>
+<tr><td>Frame everything</td><td><kbd>Home</kbd> (button All)</td></tr>
+<tr><td>Frame the camera path</td><td>Button Path</td></tr>
+<tr><td>Select points</td><td>Click; <kbd>Shift</kbd> or <kbd>Ctrl</kbd> to add or toggle</td></tr>
+<tr><td>Select all / none</td><td><kbd>A</kbd> / <kbd>Alt+A</kbd></td></tr>
+<tr><td>Frame the selection</td><td><kbd>.</kbd></td></tr>
+<tr><td>Switch off the selected tracks</td><td>Right-click</td></tr>
+<tr><td>Delete the selected tracks</td><td><kbd>Delete</kbd> (asks after a solve)</td></tr>
+</table>
+<p>Points picked in 3D are selected everywhere. <b>Window &gt; Detach the 3D view</b> (or <b>View 3D Scene</b> in the
+Solve panel) puts it in its own window, for example on a second display.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the 3D view with the point cloud, camera path, frustum and a box proxy.</div>
+
+<!-- ================================================================== -->
+<h2 id="export">20. Exporting</h2>
+<p>Use the <b>Export</b> panel (format, folder, <b>Export...</b>) or <b>File &gt; Export Camera...</b>. Solve the shot first.
+The panel also sets the <b>frame rate</b> written into USD, Alembic and compositor scripts, the <b>scale</b> of the
+3D-package scripts (one world unit becomes this many units there), the <b>rotation order</b> of a chan file, and
+<b>only the work range</b>.</p>
+<table>
+<tr><th>Format id</th><th>Writes</th></tr>
+<tr><td><code>json</code>, <code>csv</code>, <code>chan</code></td><td>Camera path, points and lens as plain data, for scripts and other tools</td></tr>
+<tr><td><code>blender</code>, <code>maya</code>, <code>houdini</code></td><td>A script that builds the camera and points when run in that program</td></tr>
+<tr><td><code>nuke</code></td><td>A compositor script with the camera and lens</td></tr>
+<tr><td><code>usd</code></td><td>A USD stage with the camera and points</td></tr>
+<tr><td><code>alembic</code></td><td>An Alembic archive with the camera and points</td></tr>
+</table>
+<p>Every export also writes <code>export_report.json</code>: what was written, the filmback and lens used, and
+whether each value was measured or estimated. A guessed filmback is a candidate from the image size,
+not a measurement; give the real one for work that needs it.</p>
+<h3>2D tracks and 3D points</h3>
+<p><b>File &gt; Export 2D Tracks or 3D Points...</b> writes the tracks themselves or the solved points:</p>
+<table>
+<tr><th>Choice</th><th>Writes</th></tr>
+<tr><td>2D tracks: CSV / TSV</td><td>One row per point and frame: track, name, frame, x, y, state, quality</td></tr>
+<tr><td>2D tracks: CSV, one row per frame</td><td>A frame column, then an x and a y column per point</td></tr>
+<tr><td>2D tracks: JSON</td><td>The points with their samples and the convention used</td></tr>
+<tr><td>2D tracks: text, one file per point</td><td>"frame x y" lines</td></tr>
+<tr><td>2D tracks: compositor text</td><td>All points in one file as "# track name" blocks, bottom-left origin</td></tr>
+<tr><td>3D points: CSV, JSON, PLY, XYZ, OBJ</td><td>The solved point positions</td></tr>
+</table>
+<p>Options: where 2D positions are measured from (the centre of the top-left pixel as in LibreCam, the
+top-left corner, or the bottom-left corner with y up as compositors use), only the selected points,
+lost and switched-off frames included or not, and only the work range.</p>
+<p><b>File &gt; Import 2D Tracks...</b> reads any of the 2D formats above, and the plain layouts other tools
+write (rows with track, frame, x and y columns; frame plus <code>id_x</code>/<code>id_y</code> columns;
+"frame x y" lines with <code>#&nbsp;track&nbsp;name</code> separating points). A file that states its convention is read
+that way; otherwise you choose it. Each imported track becomes a new point that starts and ends where the
+file's positions do and can be tracked again. One <b>Undo</b> takes the whole import back.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Export tracks or points dialog.</div>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Export panel with a format chosen.</div>
+
+<!-- ================================================================== -->
+<h2 id="project">21. Projects, saving and autosave</h2>
+<table>
+<tr><th>Item</th><th>Key</th><th>What it does</th></tr>
+<tr><td>Open Project...</td><td></td><td>Opens a saved project; the plate, tracks, settings and solve come back.</td></tr>
+<tr><td>Open Recent</td><td></td><td>The last 20 projects; Clear the list.</td></tr>
+<tr><td>Save Project</td><td><kbd>Ctrl+S</kbd></td><td>Saves into the project file in use.</td></tr>
+<tr><td>Save Project As...</td><td><kbd>Ctrl+Shift+S</kbd></td><td>Saves under a new name.</td></tr>
+<tr><td>Save Next Version</td><td><kbd>Ctrl+Alt+S</kbd></td><td>Saves as the next free version number beside the current file.</td></tr>
+<tr><td>Autosave interval...</td><td></td><td>Unsaved work is written into the project file every so many seconds (default 30; 0 turns it off). The file as it was opened is kept once as a <code>.bak</code>.</td></tr>
+</table>
+<p>The project file holds all the work: tracks and keys, tracking options and the tracking image, the
+work range, the auto-track region and matte, solve versions and health, the lens profile, the world
+transform and proxies. The window title shows <code>*</code> when there is unsaved work; quitting or opening
+another project asks first.</p>
+
+<!-- ================================================================== -->
+<h2 id="custom">22. Workspaces, layouts and shortcuts</h2>
+<table>
+<tr><th>Item</th><th>Where</th></tr>
+<tr><td>Track / Solve / Refine / Export workspace</td><td>Workspaces bar, or <kbd>Alt+1</kbd>..<kbd>Alt+4</kbd></td></tr>
+<tr><td>Show or hide a panel or toolbar</td><td>Window menu (Workflow, Solve, Point inspector, 3D view, Tracks, Export; Display, Tools, Overlays, Transport toolbars)</td></tr>
+<tr><td>Detach the 3D view</td><td>Window &gt; Detach the 3D view</td></tr>
+<tr><td>Command search</td><td><kbd>Ctrl+K</kbd>: type part of a command's name and run it</td></tr>
+<tr><td>Keyboard shortcuts...</td><td>Window menu: change any command's key; changes are remembered</td></tr>
+<tr><td>Save layout as / Saved layouts / Reset layout</td><td>Window menu</td></tr>
+</table>
+<p>Panels can be dragged, docked, tabbed and floated like any docking window.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Keyboard shortcuts dialog and the Command search box.</div>
+
+<!-- ================================================================== -->
+<h2 id="cli">23. Command line and batch runs</h2>
+<h3>The desktop program without a user</h3>
+<p><code>librecam_gui &lt;sequence&gt; --auto</code> tracks and solves, prints the outcome and exits. It runs offscreen
+with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
+<table>
+<tr><th>Option</th><th>Meaning</th></tr>
+<tr><td><code>--first N</code>, <code>--last N</code></td><td>Open only part of the run</td></tr>
+<tr><td><code>--lens-profile FILE</code></td><td>Start from a measured lens</td></tr>
+<tr><td><code>--export DIR</code>, <code>--exporter ID</code></td><td>Export after solving (default <code>json</code>)</td></tr>
+<tr><td><code>--write-undistorted DIR</code></td><td>Write the undistorted plate</td></tr>
+<tr><td><code>--redistort-render SPEC --redistort-out DIR</code></td><td>Redistort a render</td></tr>
+<tr><td><code>--undistorted</code></td><td>Show the plate undistorted</td></tr>
+<tr><td><code>--screenshot FILE</code>, <code>--workspace N</code>, <code>--scene-key KEY</code></td><td>Save a picture of the window</td></tr>
+<tr><td><code>--select ID</code> with <code>--nudge</code>, <code>--drag</code>, <code>--numpad</code></td><td>Exercise tracker editing (for testing)</td></tr>
+</table>
+<h3>The <code>librecam</code> command</h3>
+<table>
+<tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>librecam track &lt;sequence&gt; -o out.json</code></td><td>Auto-track a plate. Options include <code>--first/--last</code>, <code>--min-active/--max-active</code>, <code>--min-distance</code>, <code>--min-length</code>, <code>--sensitivity</code>, <code>--search-interval</code>, <code>--image-scale</code>, <code>--pattern/--search</code>, <code>--robust</code>, <code>--back-pass</code>, <code>--vet</code>, <code>--moving</code>, <code>--matte</code>, <code>--seed</code>.</td></tr>
+<tr><td><code>librecam run &lt;sequence&gt;</code></td><td>Track and solve. Adds camera options (<code>--focal-px</code>, <code>--focal-mm</code>, <code>--sensor-mm</code>, <code>--lens-profile</code>, <code>--no-lens</code>, <code>--remove-bad</code>).</td></tr>
+<tr><td><code>librecam solve &lt;project.json&gt; -o solved.json</code></td><td>Solve a project. <code>--loss none|huber|cauchy|tukey</code>, <code>--loss-scale</code>, <code>--max-iterations</code>, <code>--threads</code>, <code>--fix-intrinsics</code>, <code>--log</code>.</td></tr>
+<tr><td><code>librecam pipeline</code></td><td>The full pipeline on a project.</td></tr>
+<tr><td><code>librecam batch &lt;runfile&gt;</code></td><td>Track and solve many plates from one JSON or XML run file; see <code>docs/batch.md</code>.</td></tr>
+<tr><td><code>librecam gpu</code></td><td>GPU checks and benchmarks.</td></tr>
+<tr><td><code>librecam version</code></td><td>Prints the version.</td></tr>
+<tr><td><code>librecam-grid-check</code></td><td>Lens calibration from checkerboard images.</td></tr>
+</table>
+<p>Exit codes: 0 success, 1 solver did not converge, 2 usage error.</p>
+<p>A Python batch helper with a folder crawler and a three-step wizard is in <code>tools/batch</code>.</p>
+
+<!-- ================================================================== -->
+<h2 id="menus">24. Menu reference</h2>
+<h3>File</h3>
+<table>
+<tr><th>Item</th><th>Key</th></tr>
+<tr><td>Open Sequence...</td><td><kbd>Ctrl+O</kbd></td></tr>
+<tr><td>Sequence Frame Range...</td><td></td></tr>
+<tr><td>Open Project...</td><td></td></tr>
+<tr><td>Open Recent</td><td></td></tr>
+<tr><td>Save Project</td><td><kbd>Ctrl+S</kbd></td></tr>
+<tr><td>Save Project As...</td><td><kbd>Ctrl+Shift+S</kbd></td></tr>
+<tr><td>Save Next Version</td><td><kbd>Ctrl+Alt+S</kbd></td></tr>
+<tr><td>Export Camera...</td><td></td></tr>
+<tr><td>Export 2D Tracks or 3D Points...</td><td></td></tr>
+<tr><td>Import 2D Tracks...</td><td></td></tr>
+<tr><td>Write Undistorted Plate...</td><td></td></tr>
+<tr><td>Redistort a Render...</td><td></td></tr>
+<tr><td>Autosave interval...</td><td></td></tr>
+<tr><td>Quit</td><td><kbd>Ctrl+Q</kbd></td></tr>
+</table>
+<h3>Edit</h3>
+<table>
+<tr><th>Item</th><th>Key</th></tr>
+<tr><td>Undo point edit</td><td><kbd>Ctrl+Z</kbd>, <kbd>U</kbd></td></tr>
+<tr><td>Redo point edit</td><td><kbd>Ctrl+Shift+Z</kbd>, <kbd>Ctrl+Y</kbd></td></tr>
+<tr><td>Delete selected points (undoable)</td><td><kbd>Delete</kbd></td></tr>
+<tr><td>Select all points</td><td><kbd>Ctrl+A</kbd></td></tr>
+<tr><td>Deselect</td><td><kbd>Esc</kbd>, or click empty plate</td></tr>
+</table>
+<h3>Calc</h3>
+<p>See the table in <a href="#solve">Solving the camera</a>.</p>
+<h3>Tracker</h3>
+<table>
+<tr><th>Item</th><th>Key</th></tr>
+<tr><td>Pattern / Blob-marker / Corner</td><td><kbd>P</kbd> / <kbd>B</kbd> / <kbd>C</kbd></td></tr>
+<tr><td>Grab: re-lock on the feature here</td><td><kbd>G</kbd></td></tr>
+<tr><td>Tracking image &gt; Luma, Red, Green, Blue, Band-pass, Edges, Y, Desaturated</td><td></td></tr>
+<tr><td>Track on the alternative image</td><td><kbd>F</kbd></td></tr>
+</table>
+<h3>Point</h3>
+<p>See <a href="#manual">Placing and tracking points by hand</a> and <a href="#pointmenu">Point actions</a>.</p>
+<h3>View</h3>
+<table>
+<tr><th>Item</th><th>Key</th></tr>
+<tr><td>Undistorted</td><td></td></tr>
+<tr><td>Cache size...</td><td></td></tr>
+<tr><td>Cycle marker colours</td><td><kbd>Shift+C</kbd></td></tr>
+<tr><td>Loupe</td><td></td></tr>
+<tr><td>Zoom in / Zoom out / Fit plate / 100%</td><td>wheel, <kbd>Ctrl +</kbd>, <kbd>Ctrl -</kbd>, <kbd>Ctrl+0</kbd>, <kbd>Ctrl+1</kbd></td></tr>
+<tr><td>Follow selected track when zoomed</td><td><kbd>Shift+F</kbd></td></tr>
+<tr><td>Watch tracking live</td><td></td></tr>
+<tr><td>Motion paths</td><td><kbd>Shift+P</kbd></td></tr>
+<tr><td>Paths of all points</td><td></td></tr>
+<tr><td>Where the solve puts each point</td><td></td></tr>
+<tr><td>Point names</td><td></td></tr>
+</table>
+<h3>Window</h3>
+<p>See <a href="#custom">Workspaces, layouts and shortcuts</a>.</p>
+
+<!-- ================================================================== -->
+<h2 id="keys">25. Keyboard and mouse reference</h2>
+<p>All keys can be changed in <b>Window &gt; Keyboard shortcuts</b>. These are the defaults.</p>
+<table>
+<tr><th>Key</th><th>Action</th></tr>
+<tr><td><kbd>Space</kbd> / <kbd>Return</kbd></td><td>Play / pause</td></tr>
+<tr><td><kbd>Left</kbd> / <kbd>Right</kbd></td><td>Jump back / forward by the step size</td></tr>
+<tr><td><kbd>Ctrl+Left</kbd> / <kbd>Ctrl+Right</kbd></td><td>One frame back / forward</td></tr>
+<tr><td><kbd>Home</kbd> / <kbd>End</kbd></td><td>First / last frame (in the 3D view: Home frames everything)</td></tr>
+<tr><td><kbd>Up</kbd> / <kbd>Down</kbd></td><td>Previous / next point in the list</td></tr>
+<tr><td><kbd>Page Up</kbd> / <kbd>Page Down</kbd></td><td>Previous / next key of the selected point</td></tr>
+<tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>Work range in / out</td></tr>
+<tr><td><kbd>T</kbd> / <kbd>S</kbd> / <kbd>R</kbd></td><td>Track / Solve / Track and Solve</td></tr>
+<tr><td><kbd>Shift+T</kbd></td><td>Track the selected points both ways</td></tr>
+<tr><td><kbd>Alt+Right</kbd> / <kbd>Alt+Left</kbd></td><td>Track forward / backward from here</td></tr>
+<tr><td><kbd>Shift+Right</kbd> / <kbd>Shift+Left</kbd></td><td>Track one frame forward / backward</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>Cancel the running step; otherwise deselect</td></tr>
+<tr><td><kbd>V</kbd> <kbd>A</kbd> <kbd>M</kbd> <kbd>L</kbd></td><td>Select, Add, Marquee select, Lasso select tools</td></tr>
+<tr><td><kbd>Shift+M</kbd> / <kbd>Shift+L</kbd></td><td>Marquee / Lasso region tools</td></tr>
+<tr><td><kbd>I</kbd></td><td>Isolate the selected points</td></tr>
+<tr><td><kbd>P</kbd> / <kbd>B</kbd> / <kbd>C</kbd></td><td>Tracker type: pattern / blob / corner</td></tr>
+<tr><td><kbd>G</kbd></td><td>Grab: re-lock on the feature</td></tr>
+<tr><td><kbd>F</kbd></td><td>Toggle the tracking image</td></tr>
+<tr><td><kbd>E</kbd> / <kbd>Shift+E</kbd></td><td>Set or clear end / start here</td></tr>
+<tr><td><kbd>X</kbd></td><td>Switch the selected points off / on in the solve</td></tr>
+<tr><td><kbd>D</kbd> / <kbd>Shift+D</kbd></td><td>Deactivate / reactivate from this frame on</td></tr>
+<tr><td><kbd>Backspace</kbd></td><td>Delete the key on this frame</td></tr>
+<tr><td><kbd>Ctrl+Delete</kbd> / <kbd>Ctrl+Backspace</kbd></td><td>Clear keys and results after / before this frame</td></tr>
+<tr><td><kbd>Delete</kbd></td><td>Delete the selected points (or picked timeline keys, or picked region points)</td></tr>
+<tr><td><kbd>Ctrl+G</kbd></td><td>Group the selected points</td></tr>
+<tr><td><kbd>Ctrl+Z</kbd> / <kbd>U</kbd></td><td>Undo a point edit</td></tr>
+<tr><td><kbd>Ctrl+Shift+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>Redo a point edit</td></tr>
+<tr><td><kbd>Ctrl+M</kbd></td><td>Merge the selected points into one</td></tr>
+<tr><td><kbd>Ctrl+A</kbd></td><td>Select all points</td></tr>
+<tr><td><kbd>Shift+C</kbd></td><td>Cycle marker colours</td></tr>
+<tr><td><kbd>Shift+F</kbd></td><td>Follow the selected track</td></tr>
+<tr><td><kbd>Shift+P</kbd></td><td>Motion paths</td></tr>
+<tr><td><kbd>Ctrl+0</kbd> / <kbd>Ctrl+1</kbd> / <kbd>Ctrl +</kbd> / <kbd>Ctrl -</kbd></td><td>Fit / 100% / zoom in / zoom out</td></tr>
+<tr><td>Numpad <kbd>1</kbd>..<kbd>9</kbd></td><td>Plate: nudge the selected point (with <kbd>Ctrl</kbd>, a tenth of a pixel). 3D view: views (1, 3, 7, 5, 0)</td></tr>
+<tr><td><kbd>Alt+1</kbd>..<kbd>Alt+4</kbd></td><td>Workspaces</td></tr>
+<tr><td><kbd>Ctrl+K</kbd></td><td>Command search</td></tr>
+<tr><td><kbd>Ctrl+O</kbd> / <kbd>Ctrl+S</kbd> / <kbd>Ctrl+Shift+S</kbd> / <kbd>Ctrl+Alt+S</kbd> / <kbd>Ctrl+Q</kbd></td><td>Open sequence / save / save as / save next version / quit</td></tr>
+</table>
+<table>
+<tr><th>Mouse</th><th>Action</th></tr>
+<tr><td>Click (Select tool)</td><td>Pick a marker; empty plate deselects</td></tr>
+<tr><td><kbd>Shift</kbd>+click</td><td>Add or remove from the selection</td></tr>
+<tr><td>Click (Add tool)</td><td>Place a tracker</td></tr>
+<tr><td><kbd>Alt</kbd>+drag / <kbd>Ctrl+Alt</kbd>+drag</td><td>Move the selected point (whole / fine)</td></tr>
+<tr><td>Drag a box edge or corner</td><td>Resize the pattern or search box</td></tr>
+<tr><td>Middle-drag, or <kbd>Space</kbd>+drag</td><td>Pan the plate</td></tr>
+<tr><td>Wheel</td><td>Zoom the plate or the 3D view</td></tr>
+<tr><td>Right-click</td><td>Context menu (plate, track list, timeline, 3D view)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+drag in the timeline</td><td>Pick frames of the selected track</td></tr>
+</table>
+
+<!-- ================================================================== -->
+<h2 id="limits">26. Not available yet</h2>
+<p>The full list, with plans, is in <code>docs/parity/full-parity-gap.md</code>. The main items:</p>
+<ul>
+  <li>Several sequences, still reference photos and several cameras in one project.</li>
+  <li>Object tracking (moving rigid objects) and non-rigid / motion-capture points.</li>
+  <li>Curve editors for focal length and distortion over time, tangent editing, and a filter re-applied after every solve
+      (the camera path curves are available).</li>
+  <li>Interactive lens-grid editing in the viewer; per-parameter camera controls (pixel aspect, lens
+      centre, squeeze) with fixed / approximate / unknown states.</li>
+  <li>Survey points with measured positions; movement constraints (on a plane, a line; no roll).</li>
+  <li>Python scripting beyond the version number; a script console and a Scripts menu.</li>
+  <li>Tracking boxes that change size from key to key; a separate "outdated" state for frames tracked from a moved key.</li>
+  <li>Animated (keyframed) spline mattes and several prioritised auto-track regions.</li>
+  <li>Preview renders with proxy geometry; image plane, uncertainty ellipsoids and transform handles in the 3D view.</li>
+  <li>New Project; loop and real-time playback at the shot's frame rate; movie-file input; interlaced footage.</li>
+  <li>Overscan / render-size options and up-axis choice in exports.</li>
+</ul>
+
+<!-- ================================================================== -->
+<h2 id="glossary">27. Glossary</h2>
+<table>
+<tr><th>Term</th><th>Meaning</th></tr>
+<tr><td>Plate</td><td>The filmed footage you are tracking.</td></tr>
+<tr><td>Point / track / tracker</td><td>One feature followed through the frames, and its 2D positions.</td></tr>
+<tr><td>Key</td><td>A frame where you decided the position. Tracking never overwrites keys.</td></tr>
+<tr><td>Matched / filled in / lost</td><td>Found by the tracker / interpolated between keys / not found on that frame.</td></tr>
+<tr><td>Switched off</td><td>Kept in the project but left out of the solve, on some or all frames, with a reason.</td></tr>
+<tr><td>Weight</td><td>How strongly the solve trusts a point (0 to 1).</td></tr>
+<tr><td>Pattern / search box</td><td>The patch followed, and the area searched for it on the next frame.</td></tr>
+<tr><td>Solve</td><td>Computing the camera and 3D points from the tracks.</td></tr>
+<tr><td>Reprojection error</td><td>Distance in pixels between where a point was tracked and where the solved camera puts its 3D position.</td></tr>
+<tr><td>Parallax</td><td>How much the view of the scene changes as the camera moves; a solve needs enough of it to tell depth.</td></tr>
+<tr><td>Nodal</td><td>A camera that only rotates (on a tripod head), so depth cannot be measured.</td></tr>
+<tr><td>Work range</td><td>The In/Out frames tracking is limited to.</td></tr>
+<tr><td>Tracking image</td><td>The picture the tracker reads, which can differ from what you see.</td></tr>
+<tr><td>Proxy</td><td>Simple geometry (box, plane, locator) placed on solved points to check the solve.</td></tr>
+<tr><td>Estimated / measured</td><td>Whether a value was guessed by LibreCam or supplied by you.</td></tr>
+<tr><td>Undistorted plate / redistort</td><td>The plate with the lens removed, and putting the lens back on a render.</td></tr>
+<tr><td>STMap</td><td>An image that stores, per pixel, where to sample from: a portable way to apply a lens warp in a compositor.</td></tr>
+</table>
+
+</body>
+</html>
