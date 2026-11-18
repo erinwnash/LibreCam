@@ -432,6 +432,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     }
     updateCacheLabel();
   });
+  QAction* markerColours = view->addAction(tr("Cycle marker &colours  (Shift+C)"));
+  markerColours->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_C));
+  markerColours->setToolTip(tr("Rotate the colours of the point markers through a few pairs that stand out on different footage."));
+  connect(markerColours, &QAction::triggered, this, [this] { cycleMarkerColours(1); });
+  addAction(markerColours);  // the key works whichever panel is showing
   QAction* loupe = view->addAction(tr("&Loupe (magnifier for the selected track)"));
   loupe->setCheckable(true);
   loupe->setChecked(true);
@@ -1106,6 +1111,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_shortcuts.collect(this);  // last: every command exists now; the saved key changes are applied
   syncShortLabels();
   // Work is written into the project file in use every half minute when it changed.
+  m_markerColours = QSettings().value("view/markerColours", 0).toInt();
+  cycleMarkerColours(0);  // the colours chosen last time
+  m_statusLabel->clear();
   m_autosaveTimer = new QTimer(this);
   connect(m_autosaveTimer, &QTimer::timeout, this, [this] { autosaveTick(); });
   applyAutosaveInterval(QSettings().value(QStringLiteral("autosave/seconds"), 30).toInt());
@@ -2123,6 +2131,26 @@ void MainWindow::editPickedFrames(const std::vector<int>& frames, EditKind kind)
                                                    .arg(frames.size()).arg(ids.size())
                                              : problem);
   }
+}
+
+void MainWindow::cycleMarkerColours(int step) {
+  struct Pair {
+    const char* name;
+    QColor tracked;
+    QColor solved;
+  };
+  static const Pair pairs[] = {{"blue and green", QColor(140, 195, 255), QColor(110, 225, 170)},
+                               {"yellow and orange", QColor(255, 235, 60), QColor(255, 150, 40)},
+                               {"magenta and yellow", QColor(255, 80, 220), QColor(255, 235, 60)},
+                               {"red and white", QColor(255, 70, 70), QColor(255, 255, 255)},
+                               {"cyan and lime", QColor(60, 235, 255), QColor(160, 255, 60)},
+                               {"white and orange", QColor(255, 255, 255), QColor(255, 150, 40)}};
+  constexpr int kCount = static_cast<int>(sizeof(pairs) / sizeof(pairs[0]));
+  m_markerColours = ((m_markerColours + step) % kCount + kCount) % kCount;
+  const Pair& p = pairs[m_markerColours];
+  m_view->setMarkerColours(p.tracked, p.solved);
+  QSettings().setValue("view/markerColours", m_markerColours);
+  m_statusLabel->setText(tr("marker colours: %1 (tracked, then solved); Shift+C for the next").arg(tr(p.name)));
 }
 
 void MainWindow::updateTrackContext() {

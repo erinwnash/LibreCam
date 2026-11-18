@@ -245,6 +245,9 @@ class MainWindow : public QMainWindow {
   void editPickedFrames(const std::vector<int>& frames, EditKind kind);
   /// Track settings show one point's options or the auto-track and area options, by what is being done.
   void updateTrackContext();
+  /// Moves the point markers to the next (or previous) pair of colours, so they can be made to stand out.
+  void cycleMarkerColours(int step);
+  int m_markerColours = 0;
   void openProjectDialog();
   /// Save writes over the project file already in use (asks for a name the first time), Save As asks
   /// for one, Save Next Version raises the version number in the name and writes that.

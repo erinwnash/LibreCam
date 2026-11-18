@@ -76,6 +76,9 @@ class PlateView : public QWidget {
   void setSelectedSet(std::set<int> ids);
   /// Show only the selected markers.
   void setIsolate(bool isolate);
+  /// The colours of the point markers: before a solve placed them, and after. Each has a dark halo, so
+  /// whichever colour is chosen reads over bright and dark footage alike.
+  void setMarkerColours(const QColor& tracked, const QColor& solved);
   /// Markers of these tracks are not drawn and cannot be picked (a group whose eye is closed).
   void setHiddenTracks(std::set<int> ids);
   /// Text in the top corners of the picture, e.g. what is being shown and the size.
@@ -208,6 +211,8 @@ class PlateView : public QWidget {
 
   ViewTransform m_xf;
   PlateTool m_tool = PlateTool::kSelect;
+  QColor m_trackedColour = QColor(140, 195, 255);
+  QColor m_solvedColour = QColor(110, 225, 170);
   std::set<int> m_selectedSet;
   bool m_isolate = false;
   std::vector<QPointF> m_regionOutline;  // plate pixels

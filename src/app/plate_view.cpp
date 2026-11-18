@@ -225,6 +225,12 @@ void PlateView::setIsolate(bool isolate) {
   update();
 }
 
+void PlateView::setMarkerColours(const QColor& tracked, const QColor& solved) {
+  m_trackedColour = tracked;
+  m_solvedColour = solved;
+  update();
+}
+
 void PlateView::setRegionOutline(std::vector<QPointF> outline) {
   m_regionOutline = std::move(outline);
   update();
@@ -894,8 +900,11 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
       painter.drawLine(QPointF(c.x() - 5.0, c.y() + 5.0), QPointF(c.x() + 5.0, c.y() - 5.0));
       continue;
     }
-    // A small square: pale blue while the point is only tracked, green once a solve placed it.
-    painter.setPen(QPen(m.solved ? QColor(110, 225, 170) : QColor(140, 195, 255), 1.4));
+    // A small square in the marker colour (tracked, or solved), with a dark halo under it so it reads
+    // over any footage.
+    painter.setPen(QPen(QColor(0, 0, 0, 190), 3.4));
+    painter.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7.0, 7.0));
+    painter.setPen(QPen(m.solved ? m_solvedColour : m_trackedColour, 1.4));
     painter.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7.0, 7.0));
   }
 
