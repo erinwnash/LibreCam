@@ -153,6 +153,18 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   form->addRow(tr("Sensor y (height)"), m_sensorHeightMm);
   form->addRow(tr("Focal in pixels (derived)"), m_known);
   form->addRow(tr("Shutter"), m_shutter);
+  const auto stateCombo = [this](const QString& tip) {
+    auto* box = new QComboBox(this);
+    box->addItems({tr("Fixed (as entered)"), tr("Fine adjust (near the entered value)"), tr("Unknown (solve it)")});
+    box->setToolTip(tip);
+    return box;
+  };
+  m_aspectState = stateCombo(tr("Pixel aspect: held, refined within about 2 %, or left free. Use Unknown only "
+                                "when the shot has enough variety to tell it from the focal length."));
+  m_centreState = stateCombo(tr("Lens centre (principal point): held at the middle, refined within about 2 % of "
+                                "the image size, or left free."));
+  form->addRow(tr("Pixel aspect"), m_aspectState);
+  form->addRow(tr("Lens centre"), m_centreState);
   form->addRow(m_lens);
   form->addRow(m_moving);
   form->addRow(m_bad);
@@ -224,6 +236,8 @@ SolveChoices SolvePanel::choices() const {
   c.remove_bad = m_bad->isChecked();
   c.deactivate_moving = m_moving->isChecked();
   c.rolling_shutter = m_shutter->value();
+  c.pixel_aspect_state = m_aspectState->currentIndex();
+  c.lens_centre_state = m_centreState->currentIndex();
   return c;
 }
 

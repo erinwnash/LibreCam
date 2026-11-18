@@ -1617,8 +1617,13 @@ void MainWindow::databaseDialog() {
   auto* buttons = new QHBoxLayout();
   auto* useSensor = new QPushButton(tr("Use this camera's sensor size"), &dialog);
   useSensor->setToolTip(tr("Puts the sensor size of a recording mode in the Solve panel (as a custom size)."));
+  auto* useLens = new QPushButton(tr("Use this lens as the starting lens"), &dialog);
+  useLens->setToolTip(tr("The next solve starts from this lens's typical distortion at the focal length you give, "
+                         "and the footage can move it: a database lens is a design value, not your copy."));
+  useLens->setEnabled(false);
   auto* close = new QPushButton(tr("Close"), &dialog);
   buttons->addWidget(useSensor);
+  buttons->addWidget(useLens);
   buttons->addStretch(1);
   buttons->addWidget(close);
   layout->addLayout(buttons);
@@ -1649,8 +1654,33 @@ void MainWindow::databaseDialog() {
   connect(list, &QListWidget::currentRowChanged, &dialog, [&](int i) {
     if (i >= 0 && i < static_cast<int>(rows.size())) {
       caveat->setText(QString::fromStdString(rows[static_cast<std::size_t>(i)].confidence.caveat));
-      useSensor->setEnabled(rows[static_cast<std::size_t>(i)].kind != "lens");
+      const librecam::BrowserRow& selected = rows[static_cast<std::size_t>(i)];
+      useSensor->setEnabled(selected.kind != "lens");
+      useLens->setEnabled(selected.kind == "lens" && selected.can_apply && m_session.has_sequence());
     }
+  });
+  connect(useLens, &QPushButton::clicked, &dialog, [&] {
+    const int i = list->currentRow();
+    if (i < 0 || i >= static_cast<int>(rows.size())) {
+      return;
+    }
+    bool ok = true;
+    const double focal = QInputDialog::getDouble(&dialog, tr("Focal length"), tr("Focal length of the lens in this shot (mm):"),
+                                                 35.0, 1.0, 2000.0, 1, &ok);
+    if (!ok) {
+      return;
+    }
+    const auto lens = db.lens_from_record(rows[static_cast<std::size_t>(i)].id, focal);
+    if (!lens.ok()) {
+      caveat->setText(QString::fromStdString(lens.error().message));
+      return;
+    }
+    const auto& l = lens.value();
+    m_session.set_lens_profile(librecam::ProjectLens{l.model, l.version, l.parameters, librecam::ParamSource::kEstimated},
+                               l.sigma);
+    caveat->setText(tr("The next solve starts from this lens (confidence %1 %); the footage can move it.")
+                        .arg(static_cast<int>(l.confidence * 100)));
+    m_statusLabel->setText(tr("lens profile set from the database (estimated); solve again to use it"));
   });
   connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
   connect(useSensor, &QPushButton::clicked, &dialog, [&] {
@@ -3419,6 +3449,13 @@ librecam::PipelineOptions MainWindow::pipelineOptionsFor(const SolveChoices& c) 
   o.variable_focal = c.focal == 2;
   o.remove_bad_tracks = c.remove_bad;
   o.rolling_shutter_readout = c.rolling_shutter;
+  const auto preset = [](int i) {
+    return i == 1 ? librecam::ParamPreset::kFineAdjust
+           : i == 2 ? librecam::ParamPreset::kUnknown
+                    : librecam::ParamPreset::kFixed;
+  };
+  o.camera.pixel_aspect = preset(c.pixel_aspect_state);
+  o.camera.lens_centre = preset(c.lens_centre_state);
   if (c.mode > 0) {
     o.force_mode = true;
     o.mode = c.mode == 1 ? librecam::PipelineMode::kGeneral

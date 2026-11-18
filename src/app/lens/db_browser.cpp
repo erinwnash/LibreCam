@@ -243,6 +243,33 @@ Result<Prior> DbBrowserModel::lens_prior(const std::string& record_id, double fo
   return prior;
 }
 
+Result<DbBrowserModel::LensFromRecord> DbBrowserModel::lens_from_record(const std::string& record_id,
+                                                                        double focal_mm) const {
+  auto prior = lens_prior(record_id, focal_mm);
+  if (!prior.ok()) {
+    return Error{prior.error().message};
+  }
+  auto record = find_record("lens", record_id);
+  if (!record.ok()) {
+    return Error{record.error().message};
+  }
+  const nlohmann::json& model = record.value().data["distortion"].value("model", nlohmann::json::object());
+  LensFromRecord out;
+  out.model = model.value("id", std::string());
+  out.version = model.value("version", 1);
+  if (out.model.empty()) {
+    return Error{"'" + record_id + "' does not name its distortion model."};
+  }
+  const Prior& p = prior.value();
+  out.confidence = p.confidence;
+  const double widen = 1.0 / std::sqrt(std::max(p.confidence, 1e-3));
+  for (Eigen::Index i = 0; i < p.value.size(); ++i) {
+    out.parameters.push_back(p.value[i]);
+    out.sigma.push_back(std::sqrt(p.covariance(i, i)) * widen);
+  }
+  return out;
+}
+
 Result<FilmbackChoice> DbBrowserModel::custom_filmback(double width_mm, double height_mm,
                                                        int width_px, int height_px) {
   if (!(width_mm > 0.0) || !(height_mm > 0.0) || !std::isfinite(width_mm) ||

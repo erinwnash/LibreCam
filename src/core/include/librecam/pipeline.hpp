@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include "librecam/constraints.hpp"
 #include "librecam/degenerate.hpp"
 #include "librecam/global_sfm.hpp"
+#include "librecam/param_state.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
 #include "librecam/zoom.hpp"
@@ -25,7 +27,24 @@ enum class PipelineMode { kGeneral, kPlanar, kNodal };
 
 [[nodiscard]] const char* to_string(PipelineMode mode);
 
+/// What the solver may change about the camera, parameter by parameter. Fixed holds the value as
+/// entered, fine-adjust refines it near the entered value (a 2 % prior), unknown frees it with only
+/// a very weak prior. Anything left unset keeps the pipeline's own behaviour.
+struct CameraStates {
+  /// Focal length. Unset: `self_calibrate` decides. Fixed: held. Fine-adjust: refined in the final
+  /// fit. Unknown: self-calibrated.
+  std::optional<ParamPreset> focal;
+  ParamPreset pixel_aspect = ParamPreset::kFixed;  ///< fy against fx.
+  ParamPreset lens_centre = ParamPreset::kFixed;   ///< Principal point.
+
+  [[nodiscard]] bool refines_in_final_fit() const {
+    return pixel_aspect != ParamPreset::kFixed || lens_centre != ParamPreset::kFixed ||
+           (focal && *focal == ParamPreset::kFineAdjust);
+  }
+};
+
 struct PipelineOptions {
+  CameraStates camera;             ///< Per-parameter camera states (see CameraStates).
   StrategyOptions strategy;        ///< Incremental / global / auto for the general case.
   bool self_calibrate = true;      ///< Solve the focal length when the shot can tell.
   bool remove_bad_tracks = false;  ///< Opt in: re-solve without the tracks judged bad.

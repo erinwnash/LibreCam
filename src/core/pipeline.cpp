@@ -75,6 +75,9 @@ const char* to_string(PipelineMode mode) {
 Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptions& options) {
   PipelineResult out;
   HealthReport& health = out.health;
+  // The focal state, when the user set one, decides whether the focal length is solved.
+  const bool self_calibrate =
+      options.camera.focal ? *options.camera.focal != ParamPreset::kFixed : options.self_calibrate;
   std::set<int> frames;
   for (const Track& t : tracks.tracks) {
     for (const Observation& o : t.observations) {
@@ -110,7 +113,7 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
       health.notes.push_back("survey and other constraints are ignored in a nodal solve: there is no depth to constrain");
     }
     NodalOptions nodal;
-    nodal.refine_focal = options.self_calibrate || options.variable_focal;
+    nodal.refine_focal = self_calibrate || options.variable_focal;
     nodal.variable_focal = options.variable_focal;
     nodal.min_shared_tracks = 6;
     const auto solved = solve_nodal(tracks, nodal);
@@ -175,9 +178,9 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   }
   const auto stopped = [&options] { return options.cancel != nullptr && options.cancel->load(); };
   bool calibrated = false;
-  if (options.self_calibrate && solved.value().rms_px <= 0.5) {
+  if (self_calibrate && solved.value().rms_px <= 0.5) {
     health.notes.push_back("the tracks already fit to within half a pixel; focal length held");
-  } else if (options.self_calibrate) {
+  } else if (self_calibrate) {
     StrategyOptions free_focal = options.strategy;
     free_focal.sfm.refine_intrinsics = true;
     free_focal.sfm.cancel = options.cancel;
@@ -325,6 +328,28 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   for (int i = 0; i < 4; ++i) {
     sp.intrinsics.fix(i);
   }
+  // Camera parameters the user left to the solver: aspect (fy), lens centre, a fine-adjusted focal.
+  const CameraStates& states = options.camera;
+  if (states.refines_in_final_fit()) {
+    const double width = static_cast<double>(out.project.camera.image_width);
+    const double height = static_cast<double>(out.project.camera.image_height);
+    std::vector<double>& k = sp.intrinsics.values;
+    if (states.focal && *states.focal == ParamPreset::kFineAdjust) {
+      apply_preset(sp.intrinsics, 0, ParamPreset::kFineAdjust, k[0], k[0]);
+      apply_preset(sp.intrinsics, 1, ParamPreset::kFineAdjust, k[1], k[1]);
+    }
+    if (states.pixel_aspect != ParamPreset::kFixed) {
+      apply_preset(sp.intrinsics, 1, states.pixel_aspect, k[1], k[1]);
+    }
+    if (states.lens_centre != ParamPreset::kFixed) {
+      apply_preset(sp.intrinsics, 2, states.lens_centre, k[2], width);
+      apply_preset(sp.intrinsics, 3, states.lens_centre, k[3], height);
+    }
+    health.notes.push_back("camera parameters left to the solver in the final fit:" +
+                           std::string(states.pixel_aspect != ParamPreset::kFixed ? " pixel aspect" : "") +
+                           (states.lens_centre != ParamPreset::kFixed ? " lens centre" : "") +
+                           (states.focal && *states.focal == ParamPreset::kFineAdjust ? " focal (fine adjust)" : ""));
+  }
   SolverOptions robust;
   robust.loss = LossConfig{LossKind::kCauchy, 2.0};
   robust.max_iterations = 20;
@@ -420,7 +445,7 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
         }
       }
     }
-    if (constrained || path_jumps || options.variable_focal ||
+    if (constrained || states.refines_in_final_fit() || path_jumps || options.variable_focal ||
         options.rolling_shutter_readout > 0.0) {
       out.project = apply_solution(out.project, polished.value());
       if (options.variable_focal) {

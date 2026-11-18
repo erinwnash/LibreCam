@@ -25,6 +25,8 @@ struct SolveChoices {
   bool remove_bad = false;      ///< solve again without the tracks judged bad
   bool deactivate_moving = true;  ///< first switch off tracks that move by themselves
   double rolling_shutter = 0.0; ///< readout in frame periods; 0 is a global shutter
+  int pixel_aspect_state = 0;   ///< 0 fixed, 1 fine adjust, 2 unknown
+  int lens_centre_state = 0;    ///< 0 fixed, 1 fine adjust, 2 unknown
 };
 
 /// The Solve workspace: how the camera is solved (the strategy is the user's to choose), what the
@@ -91,6 +93,8 @@ class SolvePanel : public QWidget {
   QCheckBox* m_bad = nullptr;
   QCheckBox* m_moving = nullptr;
   QDoubleSpinBox* m_shutter = nullptr;
+  QComboBox* m_aspectState = nullptr;
+  QComboBox* m_centreState = nullptr;
   QPushButton* m_solve = nullptr;
   QPlainTextEdit* m_diagnosis = nullptr;
   QListWidget* m_versions = nullptr;

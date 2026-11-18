@@ -1375,7 +1375,7 @@ void Session::drop_last_undo() {
 }
 
 void Session::clear_undo() {
-  clear_undo();
+  undo_.clear();
   redo_.clear();
 }
 

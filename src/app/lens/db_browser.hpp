@@ -82,6 +82,19 @@ class DbBrowserModel {
   /// provenance, and the record's confidence as the prior's weight.
   [[nodiscard]] Result<Prior> lens_prior(const std::string& record_id, double focal_mm) const;
 
+  /// The same record as a lens the solve can start from: its model, the sample nearest `focal_mm`
+  /// and the per-parameter sigma, already widened by the distance to that sample and by the
+  /// record's confidence (a record is a design value, never this copy). Always `estimated`.
+  struct LensFromRecord {
+    std::string model;
+    int version = 1;
+    std::vector<double> parameters;
+    std::vector<double> sigma;
+    double confidence = 0.0;
+  };
+  [[nodiscard]] Result<LensFromRecord> lens_from_record(const std::string& record_id,
+                                                        double focal_mm) const;
+
   /// The modes of a sensor record, then the custom choice. With an empty id only the custom choice.
   [[nodiscard]] Result<std::vector<FilmbackChoice>> filmback_choices(
       const std::string& sensor_id) const;

@@ -216,6 +216,20 @@ TEST_CASE("db_browser: applying a lens record gives a soft prior", "[db_browser]
   CHECK_FALSE(browser.lens_prior("acme-zoom", -1.0).ok());
 }
 
+TEST_CASE("db_browser: a lens record becomes a starting lens with widened sigma", "[db_browser]") {
+  const Fixture f;
+  const DbBrowserModel browser = f.open();
+  const auto lens = browser.lens_from_record("acme-zoom", 24.0);
+  REQUIRE(lens.ok());
+  CHECK(lens.value().model == "brown_conrady");
+  REQUIRE(lens.value().parameters.size() == 4);
+  CHECK(lens.value().parameters[0] == Approx(-0.10));
+  // Confidence is below 1, so the sigma is wider than the record's own 0.02.
+  CHECK(lens.value().sigma[0] > 0.02);
+  CHECK(lens.value().confidence <= kMaxRecordConfidence);
+  CHECK_FALSE(browser.lens_from_record("acme-generic", 50.0).ok());
+}
+
 TEST_CASE("db_browser: sensor modes keep estimated filmbacks estimated", "[db_browser]") {
   const Fixture f;
   const DbBrowserModel browser = f.open();

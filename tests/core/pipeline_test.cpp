@@ -89,6 +89,30 @@ TEST_CASE("pipeline: survey points put the solved shot in the survey's own coord
   }));
 }
 
+TEST_CASE("pipeline: a lens centre or pixel aspect left to the solver is recovered",
+          "[pipeline][slow][camera-states]") {
+  const Scene scene = make_scene(base_spec());
+  Project given = scene.project;
+  const double true_cx = given.camera.cx;
+  const double true_fy = given.camera.fy;
+  given.camera.cx += 14.0;  // a wrong lens centre entered
+  given.camera.fy *= 1.02;  // and a wrong pixel aspect
+
+  const auto held = solve_pipeline(given);
+  REQUIRE(held.ok());
+
+  PipelineOptions options;
+  options.camera.lens_centre = ParamPreset::kUnknown;
+  options.camera.pixel_aspect = ParamPreset::kFineAdjust;
+  const auto freed = solve_pipeline(given, options);
+  REQUIRE(freed.ok());
+  CHECK(freed.value().health.rms_px < held.value().health.rms_px);
+  CHECK(std::abs(freed.value().project.camera.cx - true_cx) < 3.0);
+  CHECK(std::abs(freed.value().project.camera.fy - true_fy) < 0.01 * true_fy);
+  // Held means held: the entered values come back unchanged.
+  CHECK(held.value().project.camera.cx == given.camera.cx);
+}
+
 TEST_CASE("pipeline: a pure pan takes the nodal route and says so", "[pipeline][slow]") {
   SceneSpec spec = base_spec();
   spec.path = PathKind::kPan;
