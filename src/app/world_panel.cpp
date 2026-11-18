@@ -9,7 +9,10 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QTableWidget>
 #include <QVBoxLayout>
+
+#include "view3d/alignment_tools.hpp"
 
 namespace librecam::app {
 
@@ -117,6 +120,41 @@ WorldPanel::WorldPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
   pl->addWidget(remove);
   root->addWidget(proxy);
 
+  // ---- Survey points ----
+  auto* survey = new QGroupBox(tr("Survey points (measured positions)"), this);
+  auto* sl = new QVBoxLayout(survey);
+  m_survey = new QTableWidget(0, 5, survey);
+  m_survey->setHorizontalHeaderLabels({tr("Point"), tr("X"), tr("Y"), tr("Z"), tr("Accuracy")});
+  m_survey->setToolTip(tr("Where points really are, measured on set (in your world units), and how accurately. "
+                          "Type the values; they are kept with the project."));
+  m_survey->setMaximumHeight(140);
+  sl->addWidget(m_survey);
+  auto* surveyRow = new QHBoxLayout();
+  auto* addSurvey = new QPushButton(tr("Add the selected point(s)"), survey);
+  addSurvey->setToolTip(tr("Starts each from where the solve puts it; then type the measured position."));
+  auto* removeSurvey = new QPushButton(tr("Remove the row"), survey);
+  auto* fitSurvey = new QPushButton(tr("Fit the world to the survey"), survey);
+  fitSurvey->setToolTip(tr("Moves, turns and scales the camera and all points together so the surveyed points sit "
+                           "where they were measured (3 or more, weighted by accuracy). The solve itself is unchanged."));
+  surveyRow->addWidget(addSurvey);
+  surveyRow->addWidget(removeSurvey);
+  surveyRow->addWidget(fitSurvey);
+  sl->addLayout(surveyRow);
+  root->addWidget(survey);
+  connect(addSurvey, &QPushButton::clicked, this, [this] { addSurveyFromSelection(); });
+  connect(removeSurvey, &QPushButton::clicked, this, [this] {
+    if (m_survey->currentRow() >= 0) {
+      m_survey->removeRow(m_survey->currentRow());
+      storeSurvey();
+    }
+  });
+  connect(fitSurvey, &QPushButton::clicked, this, [this] { fitToSurvey(); });
+  connect(m_survey, &QTableWidget::itemChanged, this, [this] {
+    if (!m_loadingSurvey) {
+      storeSurvey();
+    }
+  });
+
   m_status = new QLabel(this);
   m_status->setWordWrap(true);
   root->addWidget(m_status);
@@ -129,6 +167,114 @@ void WorldPanel::reload() {
   for (const librecam::Dummy& d : m_session.dummies()) {
     m_proxies->addItem(QString::fromStdString(d.name));
   }
+  loadSurvey();
+}
+
+void WorldPanel::loadSurvey() {
+  m_loadingSurvey = true;
+  m_survey->setRowCount(0);
+  for (const nlohmann::json& j : m_session.survey_points()) {
+    if (!j.contains("track_id") || !j.contains("position") || j.at("position").size() != 3) {
+      continue;
+    }
+    const int row = m_survey->rowCount();
+    m_survey->insertRow(row);
+    auto* id = new QTableWidgetItem(QString::number(j.at("track_id").get<int>()));
+    id->setFlags(id->flags() & ~Qt::ItemIsEditable);
+    m_survey->setItem(row, 0, id);
+    for (int c = 0; c < 3; ++c) {
+      m_survey->setItem(row, c + 1, new QTableWidgetItem(QString::number(j.at("position")[c].get<double>(), 'g', 10)));
+    }
+    m_survey->setItem(row, 4, new QTableWidgetItem(QString::number(j.value("sigma", 0.01), 'g', 6)));
+  }
+  m_loadingSurvey = false;
+}
+
+void WorldPanel::storeSurvey() {
+  nlohmann::json list = nlohmann::json::array();
+  for (int row = 0; row < m_survey->rowCount(); ++row) {
+    const auto text = [&](int c) { return m_survey->item(row, c) != nullptr ? m_survey->item(row, c)->text() : QString(); };
+    bool ok[5] = {};
+    const int id = text(0).toInt(&ok[0]);
+    const double x = text(1).toDouble(&ok[1]);
+    const double y = text(2).toDouble(&ok[2]);
+    const double z = text(3).toDouble(&ok[3]);
+    const double sigma = text(4).toDouble(&ok[4]);
+    if (!(ok[0] && ok[1] && ok[2] && ok[3])) {
+      continue;
+    }
+    list.push_back({{"track_id", id},
+                    {"position", {x, y, z}},
+                    {"sigma", ok[4] && sigma > 0.0 ? sigma : 0.01},
+                    {"label", "Survey #" + std::to_string(id)}});
+  }
+  m_session.set_survey_points(std::move(list));
+  if (m_hooks.changed) {
+    m_hooks.changed();
+  }
+}
+
+void WorldPanel::addSurveyFromSelection() {
+  const std::vector<int> ids = m_hooks.selection ? m_hooks.selection() : std::vector<int>{};
+  if (ids.empty()) {
+    say(tr("Select the surveyed points first."));
+    return;
+  }
+  m_loadingSurvey = true;
+  for (const int id : ids) {
+    librecam::Vec3 at = librecam::Vec3::Zero();
+    for (const librecam::PointEntry& p : m_session.project().points) {
+      if (p.track_id == id) {
+        at = p.position;
+      }
+    }
+    bool listed = false;
+    for (int row = 0; row < m_survey->rowCount(); ++row) {
+      listed = listed || (m_survey->item(row, 0) != nullptr && m_survey->item(row, 0)->text().toInt() == id);
+    }
+    if (listed) {
+      continue;
+    }
+    const int row = m_survey->rowCount();
+    m_survey->insertRow(row);
+    auto* item = new QTableWidgetItem(QString::number(id));
+    item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+    m_survey->setItem(row, 0, item);
+    for (int c = 0; c < 3; ++c) {
+      m_survey->setItem(row, c + 1, new QTableWidgetItem(QString::number(at(c), 'g', 10)));
+    }
+    m_survey->setItem(row, 4, new QTableWidgetItem(QStringLiteral("0.01")));
+  }
+  m_loadingSurvey = false;
+  storeSurvey();
+  say(tr("%1 point(s) added: type each one's measured position and accuracy.").arg(m_survey->rowCount()));
+}
+
+void WorldPanel::fitToSurvey() {
+  storeSurvey();
+  librecam::Project copy = m_session.project();
+  librecam::AlignmentTools tools(copy);
+  std::vector<librecam::SurveyPointEntry> entries;
+  for (const nlohmann::json& j : m_session.survey_points()) {
+    librecam::SurveyPointEntry e;
+    e.track_id = j.at("track_id").get<int>();
+    e.position = librecam::Vec3(j.at("position")[0].get<double>(), j.at("position")[1].get<double>(),
+                                j.at("position")[2].get<double>());
+    e.sigma = j.value("sigma", 0.01);
+    e.label = j.value("label", std::string());
+    entries.push_back(e);
+  }
+  if (const auto set = tools.set_survey_points(entries); !set.ok()) {
+    say(QString::fromStdString(set.error().message));
+    return;
+  }
+  const auto alignment = tools.compute_alignment_from_survey();
+  if (!alignment.ok()) {
+    say(QString::fromStdString(alignment.error().message));
+    return;
+  }
+  done(m_session.transform_world(alignment.value()),
+       tr("the world is fitted to %1 surveyed point(s) (undo with Undo last world change)").arg(m_survey->rowCount()));
 }
 
 void WorldPanel::say(const QString& text) {

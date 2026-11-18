@@ -444,6 +444,14 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
       return;
     }
   }
+  if (m_capture) {
+    // A tool outside the view (straight lines for the lens) takes the clicks on the plate.
+    if (target.contains(p)) {
+      const QPointF image = toImage(p);
+      emit pointCaptured(image.x(), image.y());
+    }
+    return;
+  }
   if (!target.contains(p)) {
     if (m_tool != PlateTool::kAdd) {
       emit selectionCleared();  // a click on the black around the plate deselects too
@@ -858,6 +866,14 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
       painter.drawEllipse(widget_of(p), chosen ? 2.4 : 1.6, chosen ? 2.4 : 1.6);
     }
     painter.setBrush(Qt::NoBrush);
+  }
+  // Overlays of other tools (the lens grid, straight lines, uncertainty ellipses), each in its colour.
+  for (const OverlayLayer& layer : m_layers) {
+    painter.setPen(QPen(layer.colour, layer.width));
+    for (const auto& [a, b] : layer.lines) {
+      painter.drawLine(QPointF(target.left() + (a.x() + 0.5) * scale, target.top() + (a.y() + 0.5) * scale),
+                       QPointF(target.left() + (b.x() + 0.5) * scale, target.top() + (b.y() + 0.5) * scale));
+    }
   }
   // Proxy geometry through the solved camera: it should sit on the plate if the solve is right.
   if (!m_proxyLines.empty()) {

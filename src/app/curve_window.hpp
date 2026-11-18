@@ -41,6 +41,13 @@ class CurveWindow : public QWidget {
 
  private:
   void rebuildList();
+  /// The path of `edited` in place of the curves (their undo history starts again); visibility and
+  /// the active curve are kept.
+  void replacePath(const librecam::Project& edited, const QString& note);
+  /// The project with the curves as edited.
+  [[nodiscard]] librecam::Project editedProject() const;
+  /// Frames to work on: those with picked points, else every frame.
+  [[nodiscard]] std::vector<int> workFrames() const;
   void updateButtons();
   void applyToCamera();
   /// Every visible channel, or the active one when `onlyActive`.
@@ -55,6 +62,9 @@ class CurveWindow : public QWidget {
   QLabel* m_info = nullptr;
   QSpinBox* m_window = nullptr;
   QDoubleSpinBox* m_strength = nullptr;
+  QDoubleSpinBox* m_posFilter = nullptr;
+  QDoubleSpinBox* m_rotFilter = nullptr;
+  QString m_note;
   QPushButton* m_undo = nullptr;
   QPushButton* m_redo = nullptr;
   QPushButton* m_apply = nullptr;

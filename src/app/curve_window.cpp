@@ -16,6 +16,10 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
+
+#include "librecam/path_edit.hpp"
+#include "librecam/path_filter.hpp"
 
 namespace LibreCam {
 
@@ -105,6 +109,40 @@ CurveWindow::CurveWindow(librecam::Session& session, QWidget* parent)
   m_apply = button(tr("Apply to the camera"), tr("Put the edited path on the camera. Calc > World > Undo, or solving again, takes it back."));
   layout->addLayout(tools);
 
+  // Consistency and the postfilter work on whole frames of the path, not on single curves.
+  auto* pathTools = new QHBoxLayout();
+  const auto pathButton = [this, pathTools](const QString& text, const QString& tip) {
+    auto* b = new QPushButton(text, this);
+    b->setToolTip(tip);
+    pathTools->addWidget(b);
+    return b;
+  };
+  QPushButton* rotAgree = pathButton(tr("Make rotation agree"),
+                                     tr("After moving positions: solve each frame's rotation again (position held) so the "
+                                        "points land where they were tracked. The picked frames, or every frame."));
+  QPushButton* posAgree = pathButton(tr("Make position agree"),
+                                     tr("After turning rotations: solve each frame's position again (rotation held)."));
+  pathTools->addSpacing(12);
+  pathTools->addWidget(new QLabel(tr("Postfilter: position"), this));
+  m_posFilter = new QDoubleSpinBox(this);
+  m_posFilter->setRange(0.0, 1.0);
+  m_posFilter->setSingleStep(0.05);
+  m_posFilter->setValue(0.2);
+  m_posFilter->setToolTip(tr("0 leaves position alone; 1 keeps only the slowest drift."));
+  pathTools->addWidget(m_posFilter);
+  pathTools->addWidget(new QLabel(tr("rotation"), this));
+  m_rotFilter = new QDoubleSpinBox(this);
+  m_rotFilter->setRange(0.0, 1.0);
+  m_rotFilter->setSingleStep(0.05);
+  m_rotFilter->setValue(0.0);
+  m_rotFilter->setToolTip(tr("0 leaves rotation alone. Filter position first, then rotation if needed."));
+  pathTools->addWidget(m_rotFilter);
+  QPushButton* postfilter = pathButton(tr("Postfilter the path"),
+                                       tr("A low-pass of the whole path, position and rotation separately; it says how far "
+                                          "the path moved and warns when that is over-smoothing."));
+  pathTools->addStretch(1);
+  layout->addLayout(pathTools);
+
   auto* split = new QSplitter(Qt::Horizontal, this);
   m_list = new QListWidget(split);
   m_list->setToolTip(tr("Tick the curves to show; the highlighted one is the one picked and dragged."));
@@ -179,12 +217,44 @@ CurveWindow::CurveWindow(librecam::Session& session, QWidget* parent)
   });
   connect(m_undo, &QPushButton::clicked, this, [this, edit] { edit(m_stack.undo(m_project)); });
   connect(m_redo, &QPushButton::clicked, this, [this, edit] { edit(m_stack.redo(m_project)); });
+  const auto agree = [this](bool rotation) {
+    librecam::PathEditor editor(editedProject());
+    int done = 0;
+    for (const int f : workFrames()) {
+      done += (rotation ? editor.restore_rotation(f) : editor.restore_position(f)) ? 1 : 0;
+    }
+    replacePath(editor.project(), rotation ? tr("rotation solved again on %1 frame(s)").arg(done)
+                                           : tr("position solved again on %1 frame(s)").arg(done));
+  };
+  connect(rotAgree, &QPushButton::clicked, this, [agree] { agree(true); });
+  connect(posAgree, &QPushButton::clicked, this, [agree] { agree(false); });
+  connect(postfilter, &QPushButton::clicked, this, [this] {
+    librecam::Project p = editedProject();
+    std::sort(p.poses.begin(), p.poses.end(), [](const auto& a, const auto& b) { return a.frame < b.frame; });
+    std::vector<int> frames;
+    std::vector<Sophus::SE3d> cameras;
+    for (const librecam::FramePose& pose : p.poses) {
+      frames.push_back(pose.frame);
+      cameras.push_back(pose.camera_from_world);
+    }
+    const librecam::FilteredPath filtered =
+        librecam::filter_path(frames, cameras, {}, {m_posFilter->value(), m_rotFilter->value(), 0.0});
+    for (std::size_t i = 0; i < p.poses.size() && i < filtered.cameras.size(); ++i) {
+      p.poses[i].camera_from_world = filtered.cameras[i];
+    }
+    replacePath(p, tr("postfiltered: the path moved %1 units at most and turned %2 degrees at most%3")
+                       .arg(filtered.deviation.position_max, 0, 'g', 3)
+                       .arg(filtered.deviation.rotation_max_degrees, 0, 'f', 3)
+                       .arg(filtered.oversmoothed ? tr("; that is more than real jitter: OVER-SMOOTHED, lower the strength")
+                                                  : QString()));
+  });
   connect(reloadButton, &QPushButton::clicked, this, [this] { reload(); });
   connect(m_apply, &QPushButton::clicked, this, [this] { applyToCamera(); });
   reload();
 }
 
 void CurveWindow::reload() {
+  m_note.clear();
   m_project = m_session.project();
   m_stack.clear();
   m_editor.set_project(&m_project);
@@ -229,6 +299,63 @@ void CurveWindow::reload() {
   updateButtons();
 }
 
+librecam::Project CurveWindow::editedProject() const {
+  librecam::Project edited = m_project;
+  m_editor.sync_to_project(edited);
+  return edited;
+}
+
+std::vector<int> CurveWindow::workFrames() const {
+  std::set<int> picked;
+  for (const librecam::SelectedPointRef& r : m_editor.selected_points()) {
+    picked.insert(r.frame);
+  }
+  if (picked.empty()) {
+    for (const librecam::FramePose& p : m_project.poses) {
+      picked.insert(p.frame);
+    }
+  }
+  return {picked.begin(), picked.end()};
+}
+
+void CurveWindow::replacePath(const librecam::Project& edited, const QString& note) {
+  std::map<librecam::CurveKind, bool> visible;
+  std::optional<librecam::CurveKind> active;
+  for (const librecam::CurveChannel& ch : m_editor.channels()) {
+    visible[ch.kind] = ch.visible;
+    if (m_editor.active_channel_id() == ch.id) {
+      active = ch.kind;
+    }
+  }
+  const librecam::DeviationOverlay overlay = m_editor.deviation_overlay();
+  m_project.poses = edited.poses;
+  m_stack.clear();
+  m_editor.load_from_project(m_project);
+  std::vector<int> drop;
+  for (const librecam::CurveChannel& ch : m_editor.channels()) {
+    if (!is_path(ch.kind)) {
+      drop.push_back(ch.id);
+    }
+  }
+  for (const int id : drop) {
+    m_editor.remove_channel(id);
+  }
+  for (const librecam::CurveChannel& ch : m_editor.channels()) {
+    if (const auto it = visible.find(ch.kind); it != visible.end()) {
+      m_editor.set_channel_visible(ch.id, it->second);
+    }
+    if (active == ch.kind) {
+      m_editor.set_active_channel(ch.id);
+    }
+  }
+  m_editor.set_deviation_overlay(overlay);
+  m_dirty = true;
+  m_note = note;
+  rebuildList();
+  updateButtons();
+  m_plot->update();
+}
+
 void CurveWindow::rebuildList() {
   const QSignalBlocker block(m_list);
   m_list->clear();
@@ -271,6 +398,9 @@ void CurveWindow::updateButtons() {
   }
   text += tr("Click a point to pick it (Shift adds), drag across empty space to pick many, drag picked points up "
              "or down. Ctrl+click moves the current frame; the wheel zooms, the middle button pans.");
+  if (!m_note.isEmpty()) {
+    text = m_note + QStringLiteral(". ") + text;
+  }
   if (m_dirty) {
     text += tr("  Edited: Apply to the camera to use it.");
   }

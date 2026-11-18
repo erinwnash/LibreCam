@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QFrame>
 #include <QImage>
 #include <QPointF>
@@ -98,6 +99,22 @@ class PlateView : public QWidget {
     m_proxyLines = std::move(lines);
     update();
   }
+  /// A named layer of line segments in plate pixels drawn over the picture (lens grid, lines,
+  /// ellipses); an empty list removes the layer.
+  void setOverlayLayer(const QString& name, std::vector<std::pair<QPointF, QPointF>> lines, const QColor& colour,
+                       double width = 1.0) {
+    std::erase_if(m_layers, [&](const OverlayLayer& l) { return l.name == name; });
+    if (!lines.empty()) {
+      m_layers.push_back(OverlayLayer{name, std::move(lines), colour, width});
+    }
+    update();
+  }
+  /// While on, a left click on the plate only reports where it was (pointCaptured); nothing is
+  /// selected or placed.
+  void setPointCapture(bool on) {
+    m_capture = on;
+    setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+  }
   /// Point names drawn beside the markers, when shown.
   void setNames(std::map<int, QString> names, bool show) {
     m_names = std::move(names);
@@ -176,6 +193,8 @@ class PlateView : public QWidget {
  signals:
   /// A click on empty plate, in image pixels.
   void clicked(double x, double y);
+  /// A click while point capture is on, in plate pixels.
+  void pointCaptured(double x, double y);
   void markerPicked(int trackId);
   /// A preview point (a candidate auto-track would start) was clicked with the Select tool.
   void previewPicked(int index, bool additive);
@@ -244,6 +263,14 @@ class PlateView : public QWidget {
   bool m_showNames = false;
   std::map<int, QString> m_names;
   std::vector<std::pair<QPointF, QPointF>> m_proxyLines;
+  struct OverlayLayer {
+    QString name;
+    std::vector<std::pair<QPointF, QPointF>> lines;
+    QColor colour;
+    double width = 1.0;
+  };
+  std::vector<OverlayLayer> m_layers;
+  bool m_capture = false;
   QString m_badgeLeft;
   QString m_badgeRight;
   bool m_follow = false;

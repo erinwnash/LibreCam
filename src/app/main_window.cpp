@@ -1,6 +1,10 @@
 #include "main_window.hpp"
 
+#include <Eigen/Eigenvalues>
+
 #include "curve_window.hpp"
+#include "extra_tools.hpp"
+#include "lens_window.hpp"
 
 #include <librecam/version_up.hpp>
 
@@ -14,6 +18,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QFile>
@@ -171,6 +176,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_redistortAction = file->addAction(tr("&Redistort a Render..."), this, [this] { redistortDialog(); });
   m_writePlateAction->setEnabled(false);
   m_redistortAction->setEnabled(false);
+  file->addAction(tr("Write &Preview (proxies and grid through the camera)..."), this, [this] { writePreviewDialog(); });
   file->addSeparator();
   file->addAction(tr("A&utosave interval..."), this, [this] { autosaveSettingsDialog(); });
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
@@ -218,6 +224,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   calc->addAction(tr("&World: ground, orientation, proxy geometry..."), this, [this] { openWorldPanel(); });
   calc->addAction(tr("&Error graph and trim..."), this, [this] { openErrorPanel(); });
   calc->addAction(tr("Camera &path curves (edit, smooth, filter)..."), this, [this] { openCurveWindow(); });
+  calc->addAction(tr("Le&ns: grid, straight lines and handles..."), this, [this] { openLensWindow(); });
+  calc->addAction(tr("Camera &details..."), this, [this] { cameraDetailsDialog(); });
   calc->addSeparator();
   m_cancelAction = calc->addAction(tr("&Cancel"), QKeySequence(Qt::Key_Escape), this, [this] { cancelStep(); });
   m_cancelAction->setEnabled(false);
@@ -530,6 +538,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_proxiesAction, &QAction::toggled, this, [this](bool on) {
     QSettings().setValue("view/proxies", on);
     showFrame(m_slider->value());
+  });
+  m_uncertaintyAction = view->addAction(tr("Uncertainty &ellipses (2 sigma)"));
+  m_uncertaintyAction->setCheckable(true);
+  m_uncertaintyAction->setChecked(false);
+  m_uncertaintyAction->setToolTip(tr("How well the solve pins each point: blue ellipses on the plate and ellipsoids in the "
+                                     "3D view, two standard deviations, from the rays the point was seen along and its own "
+                                     "error. The camera's own uncertainty is not included. Not a measured error."));
+  connect(m_uncertaintyAction, &QAction::toggled, this, [this] {
+    showFrame(m_slider->value());
+    updateUncertainty3D();
   });
   m_namesAction = view->addAction(tr("Point &names"));
   m_namesAction->setCheckable(true);
@@ -1397,6 +1415,128 @@ void MainWindow::openCurveWindow() {
   m_curvesDock->raise();
 }
 
+void MainWindow::openLensWindow() {
+  if (!m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Open a sequence first"));
+    return;
+  }
+  if (m_lensWindow == nullptr) {
+    m_lensWindow = new LensWindow(m_session, m_view, [this] { return m_slider->value(); }, this);
+    m_lensDock = new QDockWidget(tr("Lens"), this);
+    m_lensDock->setObjectName(QStringLiteral("lens"));
+    m_lensDock->setWidget(m_lensWindow);
+    addDockWidget(Qt::RightDockWidgetArea, m_lensDock);
+    tabifyDockWidget(m_solveDock, m_lensDock);
+    connect(m_lensDock, &QDockWidget::visibilityChanged, m_lensWindow, [this](bool visible) {
+      m_lensWindow->setActive(visible);
+    });
+    connect(m_lensWindow, &LensWindow::message, this, [this](const QString& text) { m_statusLabel->setText(text); });
+    connect(m_lensWindow, &LensWindow::profileReady, this, [this](const QString& path) {
+      if (loadLensProfile(path)) {
+        refreshPanels();
+      }
+    });
+  } else {
+    m_lensWindow->reset();
+  }
+  m_lensDock->show();
+  m_lensDock->raise();
+  m_lensWindow->setActive(true);
+}
+
+void MainWindow::updateUncertainty3D() {
+  if (m_scene == nullptr) {
+    return;
+  }
+  std::vector<std::pair<librecam::Vec3, librecam::Vec3>> lines;
+  if (m_uncertaintyAction != nullptr && m_uncertaintyAction->isChecked()) {
+    // Each point's 2-sigma ellipsoid as three rings in its principal planes.
+    for (const librecam::Session::PointCovariance& pc : m_session.point_covariances()) {
+      const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(pc.covariance);
+      if (es.info() != Eigen::Success) {
+        continue;
+      }
+      const Eigen::Vector3d r = 2.0 * es.eigenvalues().cwiseMax(0.0).cwiseSqrt();
+      const Eigen::Matrix3d v = es.eigenvectors();
+      constexpr int kSegments = 16;
+      for (int plane = 0; plane < 3; ++plane) {
+        const int a = plane;
+        const int b = (plane + 1) % 3;
+        librecam::Vec3 last = pc.position + r(a) * v.col(a);
+        for (int i = 1; i <= kSegments; ++i) {
+          const double t = 2.0 * 3.14159265358979323846 * i / kSegments;
+          const librecam::Vec3 next = pc.position + r(a) * std::cos(t) * v.col(a) + r(b) * std::sin(t) * v.col(b);
+          lines.emplace_back(last, next);
+          last = next;
+        }
+      }
+    }
+  }
+  m_scene->setExtraLines(std::move(lines));
+}
+
+void MainWindow::writePreviewDialog() {
+  if (m_session.project().poses.empty()) {
+    m_statusLabel->setText(tr("Solve the shot first: the preview is drawn through the solved camera"));
+    return;
+  }
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Write preview"));
+  auto* form = new QFormLayout(&dialog);
+  auto* grid = new QCheckBox(tr("Ground grid (y = 0)"), &dialog);
+  grid->setChecked(true);
+  form->addRow(grid);
+  auto* extent = new QDoubleSpinBox(&dialog);
+  extent->setRange(0.1, 1e6);
+  extent->setValue(10.0);
+  form->addRow(tr("Grid extent"), extent);
+  auto* spacing = new QDoubleSpinBox(&dialog);
+  spacing->setRange(0.001, 1e5);
+  spacing->setDecimals(3);
+  spacing->setValue(1.0);
+  form->addRow(tr("Grid spacing"), spacing);
+  auto* points = new QCheckBox(tr("Solved points"), &dialog);
+  form->addRow(points);
+  auto* range = new QCheckBox(tr("Only the work range"), &dialog);
+  range->setEnabled(m_in >= 0 || m_out >= 0);
+  form->addRow(range);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  form->addRow(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  const QString dir = QFileDialog::getExistingDirectory(this, tr("Write the preview frames to folder"));
+  if (dir.isEmpty()) {
+    return;
+  }
+  PreviewChoices choices;
+  choices.grid = grid->isChecked();
+  choices.grid_extent = extent->value();
+  choices.grid_spacing = spacing->value();
+  choices.points = points->isChecked();
+  choices.first = range->isChecked() && m_in >= 0 ? m_in : m_session.first_frame();
+  choices.last = range->isChecked() && m_out >= 0 ? m_out : m_session.last_frame();
+  startJob([this, dir, choices](const librecam::Session::Progress& progress) -> JobResult {
+    const auto written = write_preview_frames(m_session, dir.toStdString(), choices, progress, &m_cancel);
+    if (!written.ok()) {
+      return {false, QString::fromStdString(written.error().message)};
+    }
+    return {true, tr("%1 preview frames written to %2").arg(written.value()).arg(dir)};
+  });
+}
+
+void MainWindow::cameraDetailsDialog() {
+  if (!m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Open a sequence first"));
+    return;
+  }
+  QMessageBox box(QMessageBox::Information, tr("Camera details"), camera_details_html(m_session), QMessageBox::Ok, this);
+  box.setTextFormat(Qt::RichText);
+  box.exec();
+}
+
 void MainWindow::openErrorPanel() {
   if (m_errorPanel == nullptr) {
     librecam::app::ErrorPanel::Hooks hooks;
@@ -1775,6 +1915,13 @@ void MainWindow::showFrame(int frame) {
     }
   }
   m_view->setProxyLines(std::move(proxyLines));
+  std::vector<std::pair<QPointF, QPointF>> ellipses;
+  if (m_uncertaintyAction != nullptr && m_uncertaintyAction->isChecked()) {
+    for (const auto& [a, b] : m_session.uncertainty_lines_at(frame, undistorted, 2.0)) {
+      ellipses.emplace_back(QPointF(a.x(), a.y()), QPointF(b.x(), b.y()));
+    }
+  }
+  m_view->setOverlayLayer(QStringLiteral("uncertainty"), std::move(ellipses), QColor(90, 160, 255, 200), 1.0);
   showCandidates(frame);
   m_view->setEditable(!m_busy && !undistorted);
   m_scene->setCurrentFrame(frame);
@@ -3503,6 +3650,7 @@ void MainWindow::refreshPanels() {
   m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_scene->setScene(m_session.scene());
   m_scene->setSelectedTracks(m_selectedSet);
+  updateUncertainty3D();
   if (m_errorPanel != nullptr && m_errorPanel->isVisible()) {
     m_errorPanel->reload();
   }

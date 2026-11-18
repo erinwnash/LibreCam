@@ -66,6 +66,7 @@ class QThread;
 namespace LibreCam {
 
 class CurveWindow;
+class LensWindow;
 
 class MainWindow : public QMainWindow {
   Q_OBJECT
@@ -160,6 +161,14 @@ class MainWindow : public QMainWindow {
   void openErrorPanel();
   /// The camera path as curves, with the error per frame; edits are applied to the camera from there.
   void openCurveWindow();
+  /// Lens distortion by grid, lines or handles, drawn on the plate.
+  void openLensWindow();
+  /// Writes every solved frame with the proxies and the ground grid drawn through the camera.
+  void writePreviewDialog();
+  /// The camera as the solve has it: angles, aspect, centre, lens terms, and where each came from.
+  void cameraDetailsDialog();
+  /// Ellipsoids in the 3D view when View > Uncertainty ellipses is on.
+  void updateUncertainty3D();
   void syncShortLabels();  ///< Tracking-bar button labels follow changed keys.
   void stepTrack(bool forward);  ///< Follows the selected points one frame and goes there.
   QImage plateImage(int frame, bool undistorted, QString* problem);
@@ -414,6 +423,9 @@ class MainWindow : public QMainWindow {
   QMenu* m_curvesMenu = nullptr;
   QAction* m_namesAction = nullptr;
   QAction* m_proxiesAction = nullptr;
+  QAction* m_uncertaintyAction = nullptr;
+  QDockWidget* m_lensDock = nullptr;
+  LensWindow* m_lensWindow = nullptr;
   QAction* m_writePlateAction = nullptr;
   QAction* m_redistortAction = nullptr;
   QAction* m_trackFwdAction = nullptr;

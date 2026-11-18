@@ -348,6 +348,17 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawPoint(a);
   }
 
+  // Uncertainty ellipsoids of the solved points, when asked for.
+  if (!m_extraLines.empty()) {
+    painter.setPen(QPen(QColor(90, 160, 255, 140), 1.0));
+    for (const auto& [p0, p1] : m_extraLines) {
+      QPointF s0;
+      QPointF s1;
+      if (toScreen(p0, s0) && toScreen(p1, s1)) {
+        painter.drawLine(s0, s1);
+      }
+    }
+  }
   // Proxy geometry: a box, a plane (flat, on the ground axes) or a locator (three crossed lines).
   for (const librecam::Dummy& d : m_scene.dummies) {
     const auto at = [&](double x, double y, double z) {

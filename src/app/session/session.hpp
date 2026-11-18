@@ -502,6 +502,11 @@ class Session {
     return !world_undo_.empty();
   }
 
+  /// Surveyed (measured) world positions of points, kept with the project as a list of
+  /// {track_id, position: [x, y, z], sigma, label}. Calc > World fits the world to them.
+  void set_survey_points(nlohmann::json list);
+  [[nodiscard]] nlohmann::json survey_points() const;
+
   /// Proxy geometry ("locator", "plane" or "box") in the world, kept with the project.
   [[nodiscard]] std::vector<Dummy> dummies() const;
   /// Drops a proxy of `kind` of `size` on the solved 3D point of a track. Named after its kind.
@@ -511,6 +516,20 @@ class Session {
   /// the lens removed when `undistorted`): plate-pixel line segments, curved edges split into short
   /// pieces. Empty when the frame is not solved.
   [[nodiscard]] std::vector<std::pair<Vec2, Vec2>> proxy_lines_at(int frame, bool undistorted) const;
+
+  /// How well each solved point is pinned: a first-order covariance of its 3D position given the
+  /// solved cameras (the rays it was triangulated from), scaled by its own error at the solve (at
+  /// least a tenth of a pixel). The camera's own uncertainty is not included. World units squared.
+  struct PointCovariance {
+    int track_id = 0;
+    Vec3 position = Vec3::Zero();
+    Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
+  };
+  [[nodiscard]] std::vector<PointCovariance> point_covariances() const;
+  /// The same, carried into the picture of `frame`: the outline of each point's `sigmas`-sigma
+  /// ellipse around where the solve puts it, as plate-pixel segments.
+  [[nodiscard]] std::vector<std::pair<Vec2, Vec2>> uncertainty_lines_at(int frame, bool undistorted,
+                                                                        double sigmas = 2.0) const;
 
   // ----- Errors: how far each point lands from where it was seen, per frame -----
 

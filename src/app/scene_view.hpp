@@ -33,6 +33,11 @@ class SceneView : public QWidget {
   explicit SceneView(QWidget* parent = nullptr);
   void setScene(librecam::SceneData scene);
   void setCurrentFrame(int frame);
+  /// Extra 3D line segments drawn in the scene (uncertainty ellipsoids); empty draws none.
+  void setExtraLines(std::vector<std::pair<librecam::Vec3, librecam::Vec3>> lines) {
+    m_extraLines = std::move(lines);
+    update();
+  }
   /// Tracks selected elsewhere (the track list, the plate): their points are highlighted here.
   void setSelectedTracks(const std::set<int>& ids);
 
@@ -92,6 +97,7 @@ class SceneView : public QWidget {
   void addButton(const QString& text, const QString& tip, std::function<void()> action);
 
   librecam::SceneData m_scene;
+  std::vector<std::pair<librecam::Vec3, librecam::Vec3>> m_extraLines;
   int m_frame = 0;
   std::set<int> m_selected;  ///< Indices of selected points.
   Mat3 m_rot = Mat3::Identity();  ///< Rows: screen right, screen down, away from the viewer.

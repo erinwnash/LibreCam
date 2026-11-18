@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <Eigen/Eigenvalues>
+#include <Eigen/SVD>
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -2806,6 +2808,126 @@ std::vector<std::pair<Vec2, Vec2>> Session::proxy_lines_at(int frame, bool undis
       edge(at(-1, 0, 0), at(1, 0, 0));
       edge(at(0, -1, 0), at(0, 1, 0));
       edge(at(0, 0, -1), at(0, 0, 1));
+    }
+  }
+  return out;
+}
+
+void Session::set_survey_points(nlohmann::json list) {
+  if (!project_.extra.is_object()) {
+    project_.extra = nlohmann::json::object();
+  }
+  if (!list.is_array() || list.empty()) {
+    project_.extra.erase("survey_points");
+  } else {
+    project_.extra["survey_points"] = std::move(list);
+  }
+}
+
+nlohmann::json Session::survey_points() const {
+  if (project_.extra.is_object() && project_.extra.contains("survey_points") &&
+      project_.extra.at("survey_points").is_array()) {
+    return project_.extra.at("survey_points");
+  }
+  return nlohmann::json::array();
+}
+
+std::vector<Session::PointCovariance> Session::point_covariances() const {
+  std::vector<PointCovariance> out;
+  if (project_.poses.empty() || project_.points.empty() || !(project_.camera.fx > 0.0)) {
+    return out;
+  }
+  std::map<int, Sophus::SE3d> poses;
+  for (const FramePose& p : project_.poses) {
+    poses[p.frame] = p.camera_from_world;
+  }
+  std::map<int, double> rms;
+  for (const TrackError& e : track_errors()) {
+    double sum = 0.0;
+    for (const auto& [frame, error] : e.by_frame) {
+      sum += error * error;
+    }
+    rms[e.id] = e.by_frame.empty() ? 0.0 : std::sqrt(sum / static_cast<double>(e.by_frame.size()));
+  }
+  const double fx = project_.camera.fx;
+  const double fy = project_.camera.fy > 0.0 ? project_.camera.fy : fx;
+  for (const PointEntry& point : project_.points) {
+    const auto track = std::find_if(project_.tracks.begin(), project_.tracks.end(),
+                                    [&](const Track& t) { return t.id == point.track_id; });
+    if (track == project_.tracks.end()) {
+      continue;
+    }
+    // Information of the position from each ray: J^T J, J the pinhole projection Jacobian.
+    Eigen::Matrix3d info = Eigen::Matrix3d::Zero();
+    int rays = 0;
+    for (const Observation& o : track->observations) {
+      const auto pose = poses.find(o.frame);
+      if (pose == poses.end()) {
+        continue;
+      }
+      const Vec3 c = pose->second * point.position;
+      if (!(c.z() > 1e-9)) {
+        continue;
+      }
+      Eigen::Matrix<double, 2, 3> dproj;
+      dproj << fx / c.z(), 0.0, -fx * c.x() / (c.z() * c.z()), 0.0, fy / c.z(), -fy * c.y() / (c.z() * c.z());
+      const Eigen::Matrix<double, 2, 3> j = dproj * pose->second.rotationMatrix();
+      info += j.transpose() * j;
+      ++rays;
+    }
+    if (rays < 2) {
+      continue;
+    }
+    const double sigma = std::max(0.1, rms.count(point.track_id) != 0 ? rms[point.track_id] : 0.5);
+    const Eigen::JacobiSVD<Eigen::Matrix3d> svd(info, Eigen::ComputeFullU | Eigen::ComputeFullV);
+    const Eigen::Vector3d s = svd.singularValues();
+    if (!(s(2) > s(0) * 1e-12)) {
+      continue;  // a direction no ray pins: not a finite ellipsoid
+    }
+    const Eigen::Matrix3d inverse = svd.matrixV() * s.cwiseInverse().asDiagonal() * svd.matrixU().transpose();
+    out.push_back(PointCovariance{point.track_id, point.position, sigma * sigma * inverse});
+  }
+  return out;
+}
+
+std::vector<std::pair<Vec2, Vec2>> Session::uncertainty_lines_at(int frame, bool undistorted, double sigmas) const {
+  std::vector<std::pair<Vec2, Vec2>> out;
+  const auto pose = std::find_if(project_.poses.begin(), project_.poses.end(),
+                                 [&](const FramePose& p) { return p.frame == frame; });
+  if (pose == project_.poses.end()) {
+    return out;
+  }
+  const double fx = project_.camera.fx;
+  const double fy = project_.camera.fy > 0.0 ? project_.camera.fy : fx;
+  for (const PointCovariance& pc : point_covariances()) {
+    auto centre = project_through_lens(pose->camera_from_world, pc.position);
+    const Vec3 c = pose->camera_from_world * pc.position;
+    if (!centre || !(c.z() > 1e-9)) {
+      continue;
+    }
+    if (undistorted) {
+      centre = undistort_point(*centre);
+    }
+    Eigen::Matrix<double, 2, 3> dproj;
+    dproj << fx / c.z(), 0.0, -fx * c.x() / (c.z() * c.z()), 0.0, fy / c.z(), -fy * c.y() / (c.z() * c.z());
+    const Eigen::Matrix<double, 2, 3> j = dproj * pose->camera_from_world.rotationMatrix();
+    const Eigen::Matrix2d cov = j * pc.covariance * j.transpose();
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> es(cov);
+    if (es.info() != Eigen::Success) {
+      continue;
+    }
+    const Eigen::Vector2d radii = sigmas * es.eigenvalues().cwiseMax(0.0).cwiseSqrt();
+    if (radii.maxCoeff() < 0.05 || radii.maxCoeff() > 5000.0) {
+      continue;
+    }
+    constexpr int kSegments = 24;
+    Vec2 last = *centre + radii(0) * es.eigenvectors().col(0);
+    for (int i = 1; i <= kSegments; ++i) {
+      const double a = 2.0 * 3.14159265358979323846 * i / kSegments;
+      const Vec2 next = *centre + radii(0) * std::cos(a) * es.eigenvectors().col(0) +
+                        radii(1) * std::sin(a) * es.eigenvectors().col(1);
+      out.emplace_back(last, next);
+      last = next;
     }
   }
   return out;

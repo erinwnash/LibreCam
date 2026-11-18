@@ -137,6 +137,10 @@ add_executable(librecam_gui
   command_palette.hpp
   curve_window.cpp
   curve_window.hpp
+  lens_window.cpp
+  lens_window.hpp
+  extra_tools.cpp
+  extra_tools.hpp
   export_panel.cpp
   export_panel.hpp
   group_timeline.cpp
@@ -177,6 +181,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::curves
   librecam::view3d
   librecam::session
+  librecam::lens
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets

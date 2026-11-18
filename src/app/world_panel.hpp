@@ -12,6 +12,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
+class QTableWidget;
 
 namespace librecam::app {
 
@@ -39,6 +40,11 @@ class WorldPanel : public QDialog {
   void applyTransform();
   void dropProxy();
   void removeProxy();
+  // Survey points: measured world positions of points; the world is fitted to them.
+  void loadSurvey();
+  void storeSurvey();
+  void addSurveyFromSelection();
+  void fitToSurvey();
 
   librecam::Session& m_session;
   Hooks m_hooks;
@@ -52,6 +58,8 @@ class WorldPanel : public QDialog {
   QComboBox* m_kind = nullptr;
   QDoubleSpinBox* m_size[3] = {};
   QListWidget* m_proxies = nullptr;
+  QTableWidget* m_survey = nullptr;
+  bool m_loadingSurvey = false;
   QPushButton* m_undo = nullptr;
   QLabel* m_status = nullptr;
 };
