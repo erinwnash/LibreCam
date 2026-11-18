@@ -6,6 +6,7 @@
 #include <string>
 
 #include "camera/camera_panel.hpp"
+#include "graph/stabilise_panel.hpp"
 #include "librecam/lens_model.hpp"
 #include "view3d/preview.hpp"
 
@@ -62,6 +63,55 @@ librecam::Result<int> write_preview_frames(const librecam::Session& session, con
     ++written;
     if (progress) {
       progress("writing the preview", static_cast<double>(f - choices.first + 1) / total);
+    }
+  }
+  return written;
+}
+
+librecam::Result<int> write_stabilised_frames(const librecam::Session& session, const std::filesystem::path& directory,
+                                              const StabiliseChoices& choices,
+                                              const librecam::Session::Progress& progress,
+                                              const std::atomic<bool>* cancel, std::string* note) {
+  auto model = librecam::StabilisePanelModel::create(session.project(), {choices.position, choices.rotation, 0.0},
+                                                     choices.points);
+  if (!model.ok()) {
+    return model.error();
+  }
+  if (note != nullptr) {
+    *note = std::to_string(model.value().stabilising_ids().size()) + " point(s) held steady" +
+            (model.value().oversmoothed() ? "; the smoothed path moves far from the solved one (over-smoothed)" : "");
+  }
+  std::error_code ec;
+  std::filesystem::create_directories(directory, ec);
+  int written = 0;
+  const int total = std::max(1, choices.last - choices.first + 1);
+  for (int f = choices.first; f <= choices.last; ++f) {
+    if (cancel != nullptr && cancel->load()) {
+      return librecam::Error{"cancelled after " + std::to_string(written) + " stabilised frames"};
+    }
+    if (!model.value().params_for_frame(f).valid) {
+      continue;  // not on the solved path
+    }
+    const auto plate = session.frame(f);
+    if (!plate.ok()) {
+      continue;
+    }
+    const auto steady = model.value().preview(*plate.value(), f);
+    if (!steady.ok()) {
+      return steady.error();
+    }
+    const std::filesystem::path source = session.frame_path(f);
+    const std::filesystem::path name = source.empty() ? std::filesystem::path("stabilised." + std::to_string(f) + ".exr")
+                                                      : source.filename();
+    if (directory / name == source) {
+      return librecam::Error{"refusing to write over the plate itself; choose another folder"};
+    }
+    if (const auto saved = librecam::write_preview_image(directory / name, steady.value()); !saved.ok()) {
+      return saved.error();
+    }
+    ++written;
+    if (progress) {
+      progress("stabilising", static_cast<double>(f - choices.first + 1) / total);
     }
   }
   return written;

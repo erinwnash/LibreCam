@@ -52,6 +52,8 @@ class SolvePanel : public QWidget {
   /// The sensors to choose from, grouped by maker (see loadSensorPresets). A custom size can
   /// always be typed instead.
   void setSensorPresets(const QList<SensorPreset>& presets);
+  /// Puts a sensor size (mm) in the boxes, as a custom size (from the database browser).
+  void setSensorMm(double width, double height);
   /// The sensor size in the boxes now, in millimetres (0 when not given).
   [[nodiscard]] double sensorWidthMm() const;
   [[nodiscard]] double sensorHeightMm() const;

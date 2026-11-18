@@ -2,6 +2,8 @@
 
 #include <QList>
 #include <QString>
+#include <filesystem>
+#include <vector>
 
 namespace LibreCam {
 
@@ -18,5 +20,8 @@ struct SensorPreset {
 /// "Standard formats" group of nominal sizes that need no database. Never fails: with no database
 /// the standard formats still come back.
 [[nodiscard]] QList<SensorPreset> loadSensorPresets();
+/// Folders the lens and sensor database is read from: the shipped sensors (and lenses, when present)
+/// and the user's own folder (created if needed), whose records sit beside the shipped ones.
+[[nodiscard]] std::vector<std::filesystem::path> databaseDirs();
 
 }  // namespace LibreCam

@@ -6,6 +6,8 @@
 #include <QString>
 #include <atomic>
 #include <filesystem>
+#include <string>
+#include <vector>
 
 #include "session/session.hpp"
 
@@ -28,6 +30,23 @@ struct PreviewChoices {
                                                         const PreviewChoices& choices,
                                                         const librecam::Session::Progress& progress,
                                                         const std::atomic<bool>* cancel);
+
+struct StabiliseChoices {
+  double position = 0.5;  ///< Path filter strengths: how much of the camera's motion is smoothed away.
+  double rotation = 0.5;
+  std::vector<int> points;  ///< Points to hold steady; empty picks them automatically.
+  int first = 0;
+  int last = 0;
+};
+
+/// Writes first..last of the plate stabilised: each frame moved and rolled so the stabilising points
+/// follow the smoothed camera path instead of the solved one (the graph's stabilize node), named like
+/// the plate's own files. `note` tells how many points were used and whether it over-smooths.
+[[nodiscard]] librecam::Result<int> write_stabilised_frames(const librecam::Session& session,
+                                                           const std::filesystem::path& directory,
+                                                           const StabiliseChoices& choices,
+                                                           const librecam::Session::Progress& progress,
+                                                           const std::atomic<bool>* cancel, std::string* note);
 
 /// The camera as the solve has it, as an HTML table: image, focal, pixel aspect, angles, film
 /// aspect, lens centre, filmback, lens model and terms, with where each value came from.

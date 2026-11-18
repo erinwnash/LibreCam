@@ -339,7 +339,7 @@ std::vector<std::string> DbBrowserModel::anonymisation_preview(const Calibration
 
 Result<fs::path> DbBrowserModel::export_for_submission(const CalibrationProfile& profile,
                                                        const fs::path& directory,
-                                                       const ExportOptions& options) {
+                                                       const SubmissionOptions& options) {
   std::error_code ec;
   fs::create_directories(directory, ec);
   if (ec) {

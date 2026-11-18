@@ -269,6 +269,15 @@ double SolvePanel::sensorWidthMm() const {
   return m_sensorMm->value();
 }
 
+void SolvePanel::setSensorMm(double width, double height) {
+  const int custom = m_sensorPreset->findText(tr("Custom size"), Qt::MatchContains);
+  if (custom >= 0) {
+    m_sensorPreset->setCurrentIndex(custom);
+  }
+  m_sensorMm->setValue(width);
+  m_sensorHeightMm->setValue(height);
+}
+
 double SolvePanel::sensorHeightMm() const {
   return m_sensorHeightMm->value();
 }

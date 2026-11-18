@@ -56,6 +56,21 @@ std::filesystem::path find_sensor_dir() {
 
 }  // namespace
 
+std::vector<std::filesystem::path> databaseDirs() {
+  std::vector<std::filesystem::path> dirs;
+  const std::filesystem::path sensors = find_sensor_dir();
+  if (!sensors.empty()) {
+    dirs.push_back(sensors);
+    if (const auto lenses = sensors.parent_path() / "lenses"; std::filesystem::is_directory(lenses)) {
+      dirs.push_back(lenses);
+    }
+  }
+  const QString own = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/database");
+  QDir().mkpath(own);
+  dirs.emplace_back(own.toStdWString());
+  return dirs;
+}
+
 QList<SensorPreset> loadSensorPresets() {
   QList<SensorPreset> presets;
   const std::filesystem::path sensors = find_sensor_dir();

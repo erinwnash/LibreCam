@@ -182,6 +182,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::view3d
   librecam::session
   librecam::lens
+  librecam::graph
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets

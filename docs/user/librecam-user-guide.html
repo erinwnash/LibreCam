@@ -175,7 +175,7 @@ None of this changes what the tracker reads; for that, see <a href="#timage">The
 <tr><td>Show filter</td><td>Overlays toolbar <b>Show</b>: All points, Active, Switched off, Rejected by the check, Moving objects, Bad in the solve, Placed by hand. Applies to the plate and the lists.</td></tr>
 <tr><td>Isolate</td><td><kbd>I</kbd>: show only the selected points.</td></tr>
 <tr><td>Where the solve puts each point</td><td>View menu (on by default): after a solve, a small orange cross marks where the solved camera puts each point on this frame, joined to the marker by a line. A long line is a point that disagrees with the solve here. It goes through the lens, and follows the Undistorted view.</td></tr>
-<tr><td>Point names</td><td>View &gt; Point names: each point's name beside its marker.</td></tr>
+<tr><td>Uncertainty ellipses (2 sigma)</td><td>View menu (off by default): how well the solve pins each point, as blue ellipses on the plate and ellipsoids in the 3D view, from the rays the point was seen along and its own error. The camera's own uncertainty is not included; it is not a measured error.</td></tr><tr><td>Point names</td><td>View &gt; Point names: each point's name beside its marker.</td></tr>
 <tr><td>Proxy geometry on the plate</td><td>View menu (on by default): the proxies placed in Calc &gt; World, drawn through the solved camera and lens in amber. When the solve is right they stay put on the plate as it plays.</td></tr>
 </table>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: a zoomed plate with a selected tracker, its pattern and search boxes, motion path and the loupe.</div>
@@ -422,7 +422,9 @@ submenus.</p>
 <tr><td>World: ground, orientation, proxy geometry...</td><td></td><td>Opens the World panel (<a href="#world">Setting up the world</a>).</td></tr>
 <tr><td>Error graph and trim...</td><td></td><td>Opens the Error graph (<a href="#fix">Improving a solve</a>).</td></tr>
 <tr><td>Camera path curves (edit, smooth, filter)...</td><td></td><td>Opens the camera path as curves with the error per frame (<a href="#fix">Improving a solve</a>).</td></tr>
-<tr><td>Cancel</td><td><kbd>Esc</kbd></td><td>Stops the running step at its next check; the project stays as it was.</td></tr>
+<tr><td>Lens: grid, straight lines and handles...</td><td></td><td>Opens the Lens panel (<a href="#lens">Lens distortion</a>).</td></tr>
+<tr><td>Camera details...</td><td></td><td>The camera as the solve has it: image, focal length, pixel aspect, angles, film aspect, lens centre, filmback, lens model and terms, each marked given, solved or estimated.</td></tr>
+<tr><td>Lens and camera database...</td><td></td><td>Search cameras and lenses by maker and model; each record shows a confidence and what it is not (a design value, not your copy). <b>Use this camera's sensor size</b> puts a recording mode's sensor size in the Solve panel. Your own records go in the folder named there.</td></tr><tr><td>Cancel</td><td><kbd>Esc</kbd></td><td>Stops the running step at its next check; the project stays as it was.</td></tr>
 <tr><td>Feature detection size</td><td></td><td>Full, 1/2, 1/4.</td></tr>
 <tr><td>Auto-track Settings</td><td></td><td>Opens the Advanced auto-track settings.</td></tr>
 <tr><td>Load Lens Profile...</td><td></td><td>Start the solve from a measured lens (<a href="#lens">Lens distortion</a>).</td></tr>
@@ -471,7 +473,8 @@ where a frame is over twice the mean). The text under it gives the mean error an
 <tr><td>Remove spikes</td><td>Replaces single-frame jumps on the shown curves with their neighbours' value</td></tr>
 <tr><td>Undo, Redo</td><td>Curve edits in this window</td></tr>
 <tr><td>Move the current frame; zoom; pan</td><td><kbd>Ctrl</kbd>+click; wheel; middle-drag. Fit shows everything.</td></tr>
-<tr><td>Reload from the solve</td><td>Drops edits not applied</td></tr>
+<tr><td>Make rotation agree / Make position agree</td><td>After moving positions (or turning rotations): solve the other half of each picked frame's pose (or every frame) so the points land where they were tracked</td></tr>
+<tr><td>Postfilter the path</td><td>A low-pass of the whole path, position and rotation strengths separately (0 to 1); it reports how far the path moved and warns when that is over-smoothing</td></tr><tr><td>Reload from the solve</td><td>Drops edits not applied</td></tr>
 <tr><td>Apply to the camera</td><td>Puts the edited path on the camera. <b>Calc &gt; World &gt; Undo last world change</b> takes it back; solving again replaces it.</td></tr>
 </table>
 <p>The rotation curves are the axis-angle components of the camera rotation, in degrees, not pan, tilt and roll.</p>
@@ -489,14 +492,33 @@ better than none. It is marked estimated in the window and in exports.</p>
 a soft prior: the shot may correct it (a lens re-mounts slightly differently). The status line says how
 far it moved, in units of how well the calibration knew each value: under 1 the shot agrees; well over 1
 the profile does not fit this shot (another zoom or focus setting, or a re-mounted lens).</p>
-<h3>Using the straight picture</h3>
+<h3>Lens window: grid, straight lines and handles</h3>
+<p><b>Calc &gt; Lens: grid, straight lines and handles</b> opens a panel beside Solve. While it is open, the plate shows a
+virtual grid (cyan) drawn through the lens as it stands, the grid corners found on frames (green), and the straight lines
+you drew (magenta).</p>
+<table>
+<tr><th>Part</th><th>What it does</th></tr>
+<tr><td>Model, Target, Columns x rows</td><td>The distortion family to fit, and the calibration target (checkerboard inner corners, ChArUco or dots).</td></tr>
+<tr><td>Handles</td><td>Lens centre x/y, focal length in pixels, and every term of the model. Typing a value redraws the grid. The starting values are a guess (estimated).</td></tr>
+<tr><td>Find the grid on this frame</td><td>Looks for the target on the current frame and adds it as a view. Shoot the target at several angles reaching the frame corners.</td></tr>
+<tr><td>Fit the virtual grid to the view</td><td>Moves, turns and scales the drawn grid onto the found one for the current lens.</td></tr>
+<tr><td>Calibrate from the grid views</td><td>Fits the lens to every view found.</td></tr>
+<tr><td>Draw a straight line / Finish the line</td><td>Click along an edge that is straight in the scene (three points or more, away from the centre), then finish it. Remove the last line takes one back.</td></tr>
+<tr><td>Calibrate from the lines</td><td>Fits the lens so the lines come out straight.</td></tr>
+<tr><td>Refine the handles on the view</td><td>Starts from the handles and fits them to the active view.</td></tr>
+<tr><td>Use as the shot's lens profile</td><td>The next solve starts from this lens and may adjust it, as with Calc &gt; Load Lens Profile.</td></tr>
+<tr><td>Save the profile...</td><td>Writes the lens as a calibration profile file.</td></tr>
+</table>
+<p>The status line gives the grid residual and how far the lines are from straight, in pixels.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Lens panel with a found grid, the virtual grid over it, and two drawn straight lines.</div><h3>Using the straight picture</h3>
 <table>
 <tr><th>Item</th><th>What it does</th></tr>
 <tr><td>View &gt; Undistorted</td><td>Shows the plate and markers with the solved lens removed.</td></tr>
 <tr><td>File &gt; Write Undistorted Plate...</td><td>Writes float EXR frames with the lens removed, for rendering CG against.</td></tr>
 <tr><td>File &gt; Redistort a Render...</td><td>Puts the lens back on a render made at the plate's size on the undistorted plate. It refuses to write into the render's own folder and to redistort a render of a different size.</td></tr>
 <tr><td>Lens export</td><td>The lens parameters and STMaps (EXR) for compositors.</td></tr>
-<tr><td>OFX plugin "LibreCam Lens Warp"</td><td>Undistorts or redistorts inside an OFX host, the same way as the application.</td></tr>
+<tr><td>File &gt; Write Preview...</td><td>Writes every solved frame (or the work range) as PNG with the proxies, a ground grid (extent and spacing chosen) and, if asked, the solved points drawn through the camera and lens: a check render.</td></tr>
+<tr><td>File &gt; Write Stabilised Plate...</td><td>Writes the plate moved and rolled so chosen points (the selected ones, or picked automatically) follow a smoothed camera path. Position and rotation smoothing from 0 (none) to 1; the result says if it over-smooths. Never writes over the plate.</td></tr><tr><td>OFX plugin "LibreCam Lens Warp"</td><td>Undistorts or redistorts inside an OFX host, the same way as the application.</td></tr>
 </table>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the same frame distorted and undistorted.</div>
 
@@ -514,7 +536,12 @@ that. Select points first, on the plate, in the lists or in the 3D view.</p>
 <h3>Move the camera and all points together</h3>
 <p>Type a <b>Position</b>, <b>Orientation</b> (degrees, X then Y then Z about the origin) and <b>Scale</b>, then Apply.
 Each Apply builds on the last. <b>Undo last world change</b> steps back.</p>
-<h3>Proxy geometry</h3>
+<h3>Survey points</h3>
+<p>If points were measured on set, <b>Add the selected point(s)</b> lists them (starting from where the solve puts them), then
+type each one's measured X, Y, Z and accuracy; the list is kept with the project. <b>Fit the world to the survey</b> (three or
+more) moves, turns and scales the camera and all points together so the surveyed points sit where they were measured,
+weighted by accuracy. The solve itself is not changed by the survey.</p>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the World panel's survey table.</div><h3>Proxy geometry</h3>
 <p>Choose <b>Box</b>, <b>Plane</b> or <b>Locator</b>, set its size, and <b>Drop on the selected point(s)</b>. Proxies show in
 the 3D view and go out with exports, so you can check the solve against simple geometry. <b>Remove the
 chosen proxy</b> deletes one.</p>
@@ -659,6 +686,8 @@ with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
 <tr><td>Import 2D Tracks...</td><td></td></tr>
 <tr><td>Write Undistorted Plate...</td><td></td></tr>
 <tr><td>Redistort a Render...</td><td></td></tr>
+<tr><td>Write Preview...</td><td></td></tr>
+<tr><td>Write Stabilised Plate...</td><td></td></tr>
 <tr><td>Autosave interval...</td><td></td></tr>
 <tr><td>Quit</td><td><kbd>Ctrl+Q</kbd></td></tr>
 </table>
@@ -765,13 +794,13 @@ with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
   <li>Object tracking (moving rigid objects) and non-rigid / motion-capture points.</li>
   <li>Curve editors for focal length and distortion over time, tangent editing, and a filter re-applied after every solve
       (the camera path curves are available).</li>
-  <li>Interactive lens-grid editing in the viewer; per-parameter camera controls (pixel aspect, lens
-      centre, squeeze) with fixed / approximate / unknown states.</li>
-  <li>Survey points with measured positions; movement constraints (on a plane, a line; no roll).</li>
+  <li>Dragging the lens grid and handles directly on the plate; per-parameter camera controls (pixel aspect, lens
+      centre, squeeze) with fixed / approximate / unknown states in the solve.</li>
+  <li>Survey points used inside the solve (they place the world today); movement constraints (on a plane, a line; no roll).</li>
   <li>Python scripting beyond the version number; a script console and a Scripts menu.</li>
   <li>Tracking boxes that change size from key to key; a separate "outdated" state for frames tracked from a moved key.</li>
   <li>Animated (keyframed) spline mattes and several prioritised auto-track regions.</li>
-  <li>Preview renders with proxy geometry; image plane, uncertainty ellipsoids and transform handles in the 3D view.</li>
+  <li>An image plane and transform handles in the 3D view.</li>
   <li>New Project; loop and real-time playback at the shot's frame rate; movie-file input; interlaced footage.</li>
   <li>Overscan / render-size options and up-axis choice in exports.</li>
 </ul>

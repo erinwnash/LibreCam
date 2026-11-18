@@ -4,6 +4,8 @@
 
 #include "curve_window.hpp"
 #include "extra_tools.hpp"
+#include "lens/db_browser.hpp"
+#include "sensor_catalog.hpp"
 #include "lens_window.hpp"
 
 #include <librecam/version_up.hpp>
@@ -29,7 +31,10 @@
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
+#include <QHBoxLayout>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QStandardPaths>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -177,6 +182,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_writePlateAction->setEnabled(false);
   m_redistortAction->setEnabled(false);
   file->addAction(tr("Write &Preview (proxies and grid through the camera)..."), this, [this] { writePreviewDialog(); });
+  file->addAction(tr("Write S&tabilised Plate..."), this, [this] { writeStabilisedDialog(); });
   file->addSeparator();
   file->addAction(tr("A&utosave interval..."), this, [this] { autosaveSettingsDialog(); });
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
@@ -226,6 +232,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   calc->addAction(tr("Camera &path curves (edit, smooth, filter)..."), this, [this] { openCurveWindow(); });
   calc->addAction(tr("Le&ns: grid, straight lines and handles..."), this, [this] { openLensWindow(); });
   calc->addAction(tr("Camera &details..."), this, [this] { cameraDetailsDialog(); });
+  calc->addAction(tr("Lens and camera &database..."), this, [this] { databaseDialog(); });
   calc->addSeparator();
   m_cancelAction = calc->addAction(tr("&Cancel"), QKeySequence(Qt::Key_Escape), this, [this] { cancelStep(); });
   m_cancelAction->setEnabled(false);
@@ -1525,6 +1532,165 @@ void MainWindow::writePreviewDialog() {
     }
     return {true, tr("%1 preview frames written to %2").arg(written.value()).arg(dir)};
   });
+}
+
+void MainWindow::writeStabilisedDialog() {
+  if (m_session.project().poses.empty()) {
+    m_statusLabel->setText(tr("Solve the shot first: stabilising follows the solved camera"));
+    return;
+  }
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Write stabilised plate"));
+  auto* form = new QFormLayout(&dialog);
+  auto* position = new QDoubleSpinBox(&dialog);
+  position->setRange(0.0, 1.0);
+  position->setSingleStep(0.05);
+  position->setValue(0.5);
+  position->setToolTip(tr("How much of the camera's movement is smoothed away: 0 none, 1 all but the slowest drift."));
+  form->addRow(tr("Smooth position"), position);
+  auto* rotation = new QDoubleSpinBox(&dialog);
+  rotation->setRange(0.0, 1.0);
+  rotation->setSingleStep(0.05);
+  rotation->setValue(0.5);
+  form->addRow(tr("Smooth rotation"), rotation);
+  auto* selected = new QCheckBox(tr("Hold the selected points steady (else chosen automatically)"), &dialog);
+  selected->setEnabled(!selection().empty());
+  form->addRow(selected);
+  auto* range = new QCheckBox(tr("Only the work range"), &dialog);
+  range->setEnabled(m_in >= 0 || m_out >= 0);
+  form->addRow(range);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  form->addRow(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  const QString dir = QFileDialog::getExistingDirectory(this, tr("Write the stabilised frames to folder"));
+  if (dir.isEmpty()) {
+    return;
+  }
+  StabiliseChoices choices;
+  choices.position = position->value();
+  choices.rotation = rotation->value();
+  if (selected->isChecked()) {
+    choices.points = selection();
+  }
+  choices.first = range->isChecked() && m_in >= 0 ? m_in : m_session.first_frame();
+  choices.last = range->isChecked() && m_out >= 0 ? m_out : m_session.last_frame();
+  startJob([this, dir, choices](const librecam::Session::Progress& progress) -> JobResult {
+    std::string note;
+    const auto written = write_stabilised_frames(m_session, dir.toStdString(), choices, progress, &m_cancel, &note);
+    if (!written.ok()) {
+      return {false, QString::fromStdString(written.error().message)};
+    }
+    return {true, tr("%1 stabilised frames written to %2 (%3)").arg(written.value()).arg(dir).arg(QString::fromStdString(note))};
+  });
+}
+
+void MainWindow::databaseDialog() {
+  const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+  QDir().mkpath(cache);
+  auto opened = librecam::DbBrowserModel::open(std::filesystem::path(cache.toStdWString()) / "browser.sqlite", databaseDirs());
+  if (!opened.ok()) {
+    m_statusLabel->setText(QString::fromStdString(opened.error().message));
+    return;
+  }
+  const librecam::DbBrowserModel& db = opened.value();
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Lens and camera database"));
+  dialog.resize(720, 460);
+  auto* layout = new QVBoxLayout(&dialog);
+  auto* row = new QHBoxLayout();
+  auto* search = new QLineEdit(&dialog);
+  search->setPlaceholderText(tr("Maker and model words, e.g. arri alexa"));
+  auto* kind = new QComboBox(&dialog);
+  kind->addItems({tr("Everything"), tr("Cameras and sensors"), tr("Lenses")});
+  row->addWidget(search, 1);
+  row->addWidget(kind);
+  layout->addLayout(row);
+  auto* list = new QListWidget(&dialog);
+  layout->addWidget(list, 1);
+  auto* caveat = new QLabel(&dialog);
+  caveat->setWordWrap(true);
+  layout->addWidget(caveat);
+  auto* buttons = new QHBoxLayout();
+  auto* useSensor = new QPushButton(tr("Use this camera's sensor size"), &dialog);
+  useSensor->setToolTip(tr("Puts the sensor size of a recording mode in the Solve panel (as a custom size)."));
+  auto* close = new QPushButton(tr("Close"), &dialog);
+  buttons->addWidget(useSensor);
+  buttons->addStretch(1);
+  buttons->addWidget(close);
+  layout->addLayout(buttons);
+  auto* note = new QLabel(tr("Your own records go in %1 (YAML, as in data/sensors).")
+                              .arg(QString::fromStdWString(databaseDirs().back().wstring())),
+                          &dialog);
+  note->setWordWrap(true);
+  note->setProperty("role", "caption");
+  layout->addWidget(note);
+  std::vector<librecam::BrowserRow> rows;
+  const auto refresh = [&] {
+    librecam::DbQuery query;
+    query.kind = kind->currentIndex() == 1 ? "sensor" : kind->currentIndex() == 2 ? "lens" : "";
+    query.name = search->text().toStdString();
+    const auto found = db.search(query);
+    rows = found.ok() ? found.value() : std::vector<librecam::BrowserRow>{};
+    list->clear();
+    for (const librecam::BrowserRow& r : rows) {
+      list->addItem(QStringLiteral("%1   %2 %3   %4   [%5]")
+                        .arg(r.kind == "lens" ? tr("lens") : tr("camera"))
+                        .arg(QString::fromStdString(r.maker), QString::fromStdString(r.model),
+                             QString::fromStdString(r.summary), QString::fromStdString(r.confidence.label)));
+    }
+    caveat->setText(found.ok() ? tr("%1 record(s).").arg(rows.size()) : QString::fromStdString(found.error().message));
+  };
+  connect(search, &QLineEdit::textChanged, &dialog, refresh);
+  connect(kind, &QComboBox::activated, &dialog, refresh);
+  connect(list, &QListWidget::currentRowChanged, &dialog, [&](int i) {
+    if (i >= 0 && i < static_cast<int>(rows.size())) {
+      caveat->setText(QString::fromStdString(rows[static_cast<std::size_t>(i)].confidence.caveat));
+      useSensor->setEnabled(rows[static_cast<std::size_t>(i)].kind != "lens");
+    }
+  });
+  connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+  connect(useSensor, &QPushButton::clicked, &dialog, [&] {
+    const int i = list->currentRow();
+    if (i < 0 || i >= static_cast<int>(rows.size())) {
+      return;
+    }
+    const auto choices = db.filmback_choices(rows[static_cast<std::size_t>(i)].id);
+    if (!choices.ok()) {
+      caveat->setText(QString::fromStdString(choices.error().message));
+      return;
+    }
+    QStringList names;
+    std::vector<const librecam::FilmbackChoice*> usable;
+    for (const librecam::FilmbackChoice& c : choices.value()) {
+      if (!c.custom) {
+        names << QString::fromStdString(c.name);
+        usable.push_back(&c);
+      }
+    }
+    if (usable.empty()) {
+      caveat->setText(tr("This record has no recording modes with a sensor size."));
+      return;
+    }
+    bool ok = true;
+    const QString chosen = usable.size() == 1 ? names.front()
+                                              : QInputDialog::getItem(&dialog, tr("Recording mode"), tr("Mode:"), names, 0, false, &ok);
+    if (!ok) {
+      return;
+    }
+    const librecam::FilmbackChoice* c = usable[static_cast<std::size_t>(std::max<qsizetype>(0, names.indexOf(chosen)))];
+    m_solvePanel->setSensorMm(c->filmback.width_mm(), c->filmback.height_mm());
+    m_statusLabel->setText(tr("sensor %1 x %2 mm from the database (%3); a database size is a design value, not this camera "
+                              "measured")
+                               .arg(c->filmback.width_mm(), 0, 'f', 2)
+                               .arg(c->filmback.height_mm(), 0, 'f', 2)
+                               .arg(chosen));
+  });
+  refresh();
+  dialog.exec();
 }
 
 void MainWindow::cameraDetailsDialog() {

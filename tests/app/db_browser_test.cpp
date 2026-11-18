@@ -310,7 +310,7 @@ TEST_CASE("db_browser: export for submission strips identifying fields", "[db_br
   CHECK(identified_profile().author == "Someone");  // the original is untouched
 
   const auto raw = DbBrowserModel::export_for_submission(profile, dir.path / "raw",
-                                                         ExportOptions{.anonymise = false});
+                                                         SubmissionOptions{.anonymise = false});
   REQUIRE(raw.ok());
   CHECK(load_calibration_profile(raw.value()).value().author == "Someone");
   CHECK(raw.value() != out.value());

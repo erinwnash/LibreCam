@@ -53,7 +53,7 @@ struct FilmbackChoice {
   bool custom = false;
 };
 
-struct ExportOptions {
+struct SubmissionOptions {
   /// True removes the identifying fields (see `anonymise`). False exports the profile as it is;
   /// a UI must ask first.
   bool anonymise = true;
@@ -98,7 +98,7 @@ class DbBrowserModel {
   /// Writes a copy for submission into `directory`; the profile itself is untouched.
   [[nodiscard]] static Result<std::filesystem::path> export_for_submission(
       const CalibrationProfile& profile, const std::filesystem::path& directory,
-      const ExportOptions& options = {});
+      const SubmissionOptions& options = {});
 
  private:
   DbBrowserModel(Database db, SyncReport report) : db_(std::move(db)), report_(std::move(report)) {}

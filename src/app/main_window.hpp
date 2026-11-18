@@ -165,8 +165,12 @@ class MainWindow : public QMainWindow {
   void openLensWindow();
   /// Writes every solved frame with the proxies and the ground grid drawn through the camera.
   void writePreviewDialog();
+  /// Writes the plate stabilised on the smoothed camera path.
+  void writeStabilisedDialog();
   /// The camera as the solve has it: angles, aspect, centre, lens terms, and where each came from.
   void cameraDetailsDialog();
+  /// Search the lens and camera database; a camera's sensor size goes to the Solve panel.
+  void databaseDialog();
   /// Ellipsoids in the 3D view when View > Uncertainty ellipses is on.
   void updateUncertainty3D();
   void syncShortLabels();  ///< Tracking-bar button labels follow changed keys.
