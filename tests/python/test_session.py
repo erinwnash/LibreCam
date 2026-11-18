@@ -66,8 +66,8 @@ def test_open_track_solve_export(plate, tmp_path):
 def test_track_edits_undo_redo(plate):
     s = librecam.Session()
     s.open(str(sorted(Path(plate).glob("*.png"))[0]))
-    a = s.add_tracker(s.first_frame, 400.0, 300.0)
-    b = s.add_tracker(s.first_frame, 800.0, 500.0)
+    a = s.add_tracker(s.first_frame, 40.0, 30.0)
+    b = s.add_tracker(s.first_frame, 80.0, 60.0)
     before = len(s.tracks())
     s.swap_tracks(a, b)
     assert s.undo()

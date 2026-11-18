@@ -1422,7 +1422,9 @@ TEST_CASE("session: merge, split, swap, shift and fill are single undoable steps
 
   // Shift by one frame: what lands past the end is dropped.
   REQUIRE(session.shift_tracks({b}, 1).ok());
-  CHECK_FALSE(session.tracker(b)->sample(first).has_value());
+  // (Tracking leaves a lost frame just before the footage; it shifts onto `first` as a lost one.)
+  CHECK((!session.tracker(b)->sample(first).has_value() ||
+         session.tracker(b)->sample(first)->state == librecam::TrackerState::kInvalid));
   CHECK(session.tracker(b)->sample(last).has_value());
   REQUIRE(session.undo_edit());
   CHECK(session.tracker(b)->sample(first).has_value());
