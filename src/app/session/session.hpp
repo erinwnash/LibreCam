@@ -24,6 +24,7 @@
 #include "librecam/proxy.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
+#include "librecam/track_export.hpp"
 #include "librecam/track/autotrack.hpp"
 #include "librecam/track/driver.hpp"
 
@@ -40,6 +41,11 @@ struct Marker {
   /// The point is switched off here: the whole track (weight 0) or this frame of it. It is still
   /// drawn, dimmed, and can be picked and switched back on.
   bool off = false;
+  /// Where the solve puts the point on this frame (its 3D point through the camera and the lens), when
+  /// the point and the frame are solved. The gap to (x, y) is the point's error here.
+  bool projected = false;
+  double px = 0.0;
+  double py = 0.0;
 };
 
 /// One line of the track list: the track as an object, with what is known about it.
@@ -403,8 +409,11 @@ class Session {
   /// Run a registered exporter ("json", "csv", "chan", and the DCC ones) into `directory`. The
   /// lens goes out with its provenance, so a fitted or profile-derived lens is never presented as
   /// measured on this shot.
+  /// `settings` are the exporter's own options ("fps", "scale", "rotation_order", "frames": [first,
+  /// last], "convention"); exporters ignore the ones they do not use.
   [[nodiscard]] Result<std::vector<std::filesystem::path>> export_to(
-      const std::string& exporter_id, const std::filesystem::path& directory) const;
+      const std::string& exporter_id, const std::filesystem::path& directory,
+      const nlohmann::json& settings = nlohmann::json::object()) const;
   [[nodiscard]] static std::vector<std::string> exporter_ids();
 
   /// A manual tracker starting at (x, y) on `frame`; the next track() follows it through the
@@ -419,11 +428,43 @@ class Session {
   [[nodiscard]] Status set_tracker_position(int id, int frame, const Vec2& position);
   /// Removes a user key (not a start or end): the frame goes back to being tracked.
   [[nodiscard]] Status clear_tracker_key(int id, int frame);
-  /// Undoes the last edit of a tracker's position, key or settings. False when there is none.
+  /// Undoes the last edit step of the trackers (a position, key, setting, merge, split, delete...).
+  /// False when there is none.
   bool undo_edit();
   [[nodiscard]] bool can_undo() const noexcept {
     return !undo_.empty();
   }
+  /// Puts back the last step undone. Any new edit forgets what could be redone.
+  bool redo_edit();
+  [[nodiscard]] bool can_redo() const noexcept {
+    return !redo_.empty();
+  }
+  /// Edits made between these two calls (they nest) undo and redo as one step: for an action the
+  /// window applies to several points at once.
+  void begin_edit_group();
+  void end_edit_group();
+
+  // ----- Whole-curve edits (see librecam/track_edit.hpp). Each is one undoable step. -----
+
+  /// Joins the curves of `ids` into the first of them; the others are deleted. On frames more than
+  /// one covers, keys beat results and the earlier point wins a tie. Returns the kept id.
+  [[nodiscard]] Result<int> merge_tracks(const std::vector<int>& ids);
+  /// Moves frames `range` of a point into a new point with the same settings. Returns its id.
+  [[nodiscard]] Result<int> split_track(int id, FrameRange range);
+  /// Exchanges the curves of two points; each keeps its name and settings.
+  [[nodiscard]] Status swap_tracks(int a, int b);
+  /// Moves the curves of `ids` by `delta` frames; positions that land outside the sequence are dropped.
+  [[nodiscard]] Status shift_tracks(const std::vector<int>& ids, int delta);
+  /// Replaces the frames of `range` that lie between keys of each point with a smooth curve through
+  /// the keys (filled in). Returns how many frames were filled.
+  [[nodiscard]] Result<int> fill_tracks(const std::vector<int>& ids, FrameRange range);
+  /// Removes every position of a point but keeps the point, its name and settings.
+  [[nodiscard]] Status clear_track_curve(int id);
+  /// Reads 2D tracks from a file (see librecam/track_import.hpp) and adds each as a new point: its
+  /// first and last positions are its start and end, the others tracked results it can be tracked
+  /// again from. Positions outside the sequence are dropped. One undoable step; returns the new ids.
+  [[nodiscard]] Result<std::vector<int>> import_tracks(const std::filesystem::path& file,
+                                                       ExportCoordinates assumed);
   /// Tracks the tracker again between its keys. Returns how many frames got a result. Honours
   /// `cancel` like `track`.
   /// `direction` limits it to the frames after the anchors, before them, or both. Only frames inside
@@ -451,6 +492,9 @@ class Session {
   /// Aligns the world to the ground, origin, axis and scale a spec names (three or more ground points
   /// make y = 0). Undoable. An error leaves everything as it was.
   [[nodiscard]] Status align_world(const AlignmentSpec& spec);
+  /// Puts an edited camera path in place of the solved one, frame by frame (frames not given keep
+  /// their pose). Points and lens stay. Undoable with undo_world; solving again replaces it.
+  [[nodiscard]] Status set_camera_poses(const std::vector<FramePose>& poses);
   /// One point sets the ground: the world moves so that the point is the origin (0, 0, 0). Undoable.
   [[nodiscard]] Status set_origin_at_point(int track_id);
   [[nodiscard]] bool undo_world();
@@ -463,6 +507,10 @@ class Session {
   /// Drops a proxy of `kind` of `size` on the solved 3D point of a track. Named after its kind.
   [[nodiscard]] Status add_dummy_at_point(const std::string& kind, int track_id, const Vec3& size);
   [[nodiscard]] Status remove_dummy(const std::string& name);
+  /// The edges of the proxy geometry as the solved camera sees it on `frame`, through the lens (or with
+  /// the lens removed when `undistorted`): plate-pixel line segments, curved edges split into short
+  /// pieces. Empty when the frame is not solved.
+  [[nodiscard]] std::vector<std::pair<Vec2, Vec2>> proxy_lines_at(int frame, bool undistorted) const;
 
   // ----- Errors: how far each point lands from where it was seen, per frame -----
 
@@ -583,6 +631,8 @@ class Session {
   [[nodiscard]] Tracker* ensure_tracker(int id);
   void refresh_track(const Tracker& tracker);
   void remember(int id);
+  /// The id a new point gets.
+  [[nodiscard]] int next_track_id() const;
   struct WorldUndo {
     std::vector<FramePose> poses;
     std::vector<PointEntry> points;
@@ -618,10 +668,25 @@ class Session {
   std::optional<FrameRange> track_range_;  ///< The work range for tracking.
   ProxySpec proxy_spec_;                ///< What the tracker sees; the default is plain luma.
   std::optional<ProxyMaker> proxy_maker_;  ///< Set only when proxy_spec_ is not the default.
+  /// One point as it was before an edit. Entries with the same step undo and redo together.
   struct Undo {
+    int step = 0;
     int id = 0;
-    std::optional<Tracker> before;  ///< Unset: the tracker did not exist.
+    std::optional<Tracker> tracker;  ///< Unset: there was no tracker.
+    std::optional<Track> track;      ///< Unset: there was no track.
   };
+  [[nodiscard]] Undo snapshot(int id) const;
+  /// Puts a point back as a snapshot holds it.
+  void restore(const Undo& state);
+  /// Records a snapshot as part of the open step (or a step of its own) and forgets the redo list.
+  void push_undo(Undo state);
+  /// Takes back the last record of a step that turned out to change nothing.
+  void drop_last_undo();
+  void clear_undo();
+  std::vector<Undo> redo_;
+  int step_counter_ = 0;
+  int open_step_ = 0;
+  int group_depth_ = 0;
   std::vector<SolveVersion> versions_;
   TrackingOptions tracking_options_;
   void watch(track::DriverOptions& driver);  ///< Make a run report its positions as live marks.

@@ -1,5 +1,7 @@
 #include "main_window.hpp"
 
+#include "curve_window.hpp"
+
 #include <librecam/version_up.hpp>
 
 #include <limits>
@@ -162,6 +164,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   file->addAction(tr("Save &Next Version"), QKeySequence(QStringLiteral("Ctrl+Alt+S")), this,
                   [this] { saveNextVersion(); });
   file->addAction(tr("&Export Camera..."), this, [this] { exportDialog(); });
+  file->addAction(tr("Export 2D &Tracks or 3D Points..."), this, [this] { exportTracksDialog(); });
+  file->addAction(tr("&Import 2D Tracks..."), this, [this] { importTracksDialog(); });
   file->addSeparator();
   m_writePlateAction = file->addAction(tr("Write &Undistorted Plate..."), this, [this] { writePlateDialog(); });
   m_redistortAction = file->addAction(tr("&Redistort a Render..."), this, [this] { redistortDialog(); });
@@ -172,16 +176,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
   auto* edit = menuBar()->addMenu(tr("&Edit"));
-  m_undoAction = edit->addAction(tr("&Undo tracker edit"), QKeySequence::Undo, this, [this] {
-    if (m_busy) {
-      return;
-    }
-    m_statusLabel->setText(m_session.undo_edit() ? tr("undone") : tr("nothing to undo"));
-    showFrame(m_slider->value());
-    refreshPanels();
-  });
+  m_undoAction = edit->addAction(tr("&Undo point edit"), QKeySequence::Undo, this, [this] { undoOrRedo(false); });
   m_undoAction->setShortcuts({QKeySequence(QKeySequence::Undo), QKeySequence(Qt::Key_U)});
   m_undoAction->setEnabled(false);
+  m_redoAction = edit->addAction(tr("&Redo point edit"), this, [this] { undoOrRedo(true); });
+  m_redoAction->setShortcuts({QKeySequence(QStringLiteral("Ctrl+Shift+Z")), QKeySequence(QStringLiteral("Ctrl+Y"))});
+  m_redoAction->setEnabled(false);
   m_deleteAction = edit->addAction(tr("&Delete selected points"), QKeySequence::Delete, this,
                                    [this] { deleteSelected(); });
   addAction(m_deleteAction);
@@ -217,6 +217,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   calc->addSeparator();
   calc->addAction(tr("&World: ground, orientation, proxy geometry..."), this, [this] { openWorldPanel(); });
   calc->addAction(tr("&Error graph and trim..."), this, [this] { openErrorPanel(); });
+  calc->addAction(tr("Camera &path curves (edit, smooth, filter)..."), this, [this] { openCurveWindow(); });
   calc->addSeparator();
   m_cancelAction = calc->addAction(tr("&Cancel"), QKeySequence(Qt::Key_Escape), this, [this] { cancelStep(); });
   m_cancelAction->setEnabled(false);
@@ -391,6 +392,40 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(m_frameActions[i], &QAction::triggered, this, [this, i] { setSelectedFrames(i); });
     m_pointActions.push_back(m_frameActions[i]);
   }
+  // Whole-curve edits: merge, split, swap, shift in time, fill between keys, clear.
+  m_curvesMenu = point->addMenu(tr("&Curves"));
+  const auto curveAction = [this](const QString& text, const QKeySequence& key, const QString& tip,
+                                  std::function<void()> work) {
+    QAction* a = m_curvesMenu->addAction(text);
+    if (!key.isEmpty()) {
+      a->setShortcut(key);
+      addAction(a);  // the key works whichever panel is showing
+    }
+    a->setToolTip(tip);
+    a->setEnabled(false);
+    connect(a, &QAction::triggered, this, [work = std::move(work)] { work(); });
+    m_pointActions.push_back(a);
+  };
+  curveAction(tr("&Merge the selected points into one  (Ctrl+M)"), QKeySequence(Qt::CTRL | Qt::Key_M),
+              tr("Join the curves of the selected points into the first one picked; on shared frames keys win."),
+              [this] { mergeSelected(); });
+  curveAction(tr("&Split off from this frame on into a new point"), QKeySequence(),
+              tr("Everything from the current frame to the end becomes a new point; pick frames in the "
+                 "Tracks strip to split off just a stretch."),
+              [this] { splitSelectedFromHere(); });
+  curveAction(tr("S&wap the curves of the two selected points"), QKeySequence(),
+              tr("Exchange the positions of two points; each keeps its name and settings."),
+              [this] { swapSelected(); });
+  curveAction(tr("S&hift the curves in time..."), QKeySequence(),
+              tr("Move the selected points' positions earlier or later by a number of frames."),
+              [this] { shiftSelectedDialog(); });
+  curveAction(tr("&Fill between keys (smooth curve)"), QKeySequence(),
+              tr("Replace the frames between the keys with a smooth curve through the keys, inside the work "
+                 "range (or the whole shot)."),
+              [this] { fillSelected(); });
+  curveAction(tr("&Clear the curve, keep the point"), QKeySequence(),
+              tr("Remove every position of the selected points but keep the points, their names and settings."),
+              [this] { clearCurveSelected(); });
   point->addSeparator();
   point->addAction(m_grabAction);
   for (QAction* a : m_modeActions) {
@@ -477,6 +512,32 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_pathsAllAction->setCheckable(true);
   m_pathsAllAction->setToolTip(tr("Draw the paths of every point, not only the selected ones."));
   connect(m_pathsAllAction, &QAction::toggled, this, [this] { updatePaths(m_slider->value()); });
+  QAction* projected = view->addAction(tr("Where the &solve puts each point"));
+  projected->setCheckable(true);
+  projected->setChecked(QSettings().value("view/projected", true).toBool());
+  projected->setToolTip(tr("After a solve: a small orange cross where the camera puts each point, and a line to the "
+                           "marker. A long line is a point that disagrees with the solve on this frame."));
+  connect(projected, &QAction::toggled, this, [this](bool on) {
+    QSettings().setValue("view/projected", on);
+    m_view->setShowProjected(on);
+  });
+  m_view->setShowProjected(projected->isChecked());
+  m_proxiesAction = view->addAction(tr("Pro&xy geometry on the plate"));
+  m_proxiesAction->setCheckable(true);
+  m_proxiesAction->setChecked(QSettings().value("view/proxies", true).toBool());
+  m_proxiesAction->setToolTip(tr("Draw the proxy geometry (Calc > World) through the solved camera: it stays put on "
+                                 "the plate when the solve is right."));
+  connect(m_proxiesAction, &QAction::toggled, this, [this](bool on) {
+    QSettings().setValue("view/proxies", on);
+    showFrame(m_slider->value());
+  });
+  m_namesAction = view->addAction(tr("Point &names"));
+  m_namesAction->setCheckable(true);
+  m_namesAction->setChecked(QSettings().value("view/names", false).toBool());
+  connect(m_namesAction, &QAction::toggled, this, [this](bool on) {
+    QSettings().setValue("view/names", on);
+    showFrame(m_slider->value());
+  });
   view->addSeparator();
 
   // The workspaces: connected views of one session, not steps of a wizard. Each brings its panels
@@ -886,6 +947,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_timeline, &GroupTimeline::framesEnableRequested, this, [this](std::vector<int> frames, bool enabled) {
     editPickedFrames(frames, enabled ? EditKind::kSwitchOn : EditKind::kSwitchOff);
   });
+  connect(m_timeline, &GroupTimeline::fillRequested, this,
+          [this](std::vector<int> frames) { editPickedFrames(frames, EditKind::kFill); });
+  connect(m_timeline, &GroupTimeline::splitRequested, this,
+          [this](std::vector<int> frames) { editPickedFrames(frames, EditKind::kSplit); });
   connect(m_timeline, &GroupTimeline::groupVisibilityChanged, this, [this](int group, bool visible) {
     if (visible) {
       m_hiddenGroups.erase(group);
@@ -968,6 +1033,23 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       m_previewTimer->start();
     }
   });
+  connect(m_workflow, &WorkflowPanel::limitsChanged, this, [this](int topUp, int minLength, int interval) {
+    m_topUpUnder = topUp;
+    m_minTrackLength = minLength;
+    m_searchInterval = interval;
+    QSettings saved;
+    saved.setValue("autotrack/topUpUnder", topUp);
+    saved.setValue("autotrack/minTrackLength", minLength);
+    saved.setValue("autotrack/searchInterval", interval);
+    applyAutotrackSettings();
+  });
+  {
+    QSettings saved;
+    m_topUpUnder = saved.value("autotrack/topUpUnder", 0).toInt();
+    m_minTrackLength = saved.value("autotrack/minTrackLength", 5).toInt();
+    m_searchInterval = saved.value("autotrack/searchInterval", 1).toInt();
+    m_workflow->setLimits(m_topUpUnder, m_minTrackLength, m_searchInterval);
+  }
   connect(m_workflow, &WorkflowPanel::previewToggled, this, [this](bool) { updateAutotrackPreview(); });
   connect(m_workflow, &WorkflowPanel::matteRequested, this, [this] { chooseMatte(); });
   connect(m_workflow, &WorkflowPanel::patternUpdateChanged, this, [this](int kind, int period, double below) {
@@ -1290,6 +1372,29 @@ void MainWindow::openWorldPanel() {
   m_worldPanel->reload();
   m_worldPanel->show();
   m_worldPanel->raise();
+}
+
+void MainWindow::openCurveWindow() {
+  if (m_curveWindow == nullptr) {
+    m_curveWindow = new CurveWindow(m_session, this);
+    m_curvesDock = new QDockWidget(tr("Camera path curves"), this);
+    m_curvesDock->setObjectName(QStringLiteral("curves"));
+    m_curvesDock->setWidget(m_curveWindow);
+    addDockWidget(Qt::BottomDockWidgetArea, m_curvesDock);
+    tabifyDockWidget(m_timelineDock, m_curvesDock);
+    connect(m_curveWindow, &CurveWindow::frameRequested, this, [this](int f) { m_slider->setValue(f); });
+    connect(m_slider, &QSlider::valueChanged, m_curveWindow, &CurveWindow::setCurrentFrame);
+    connect(m_curveWindow, &CurveWindow::applied, this, [this](const QString& message) {
+      m_statusLabel->setText(message);
+      showFrame(m_slider->value());
+      refreshPanels();
+    });
+  } else {
+    m_curveWindow->reload();
+  }
+  m_curveWindow->setCurrentFrame(m_slider->value());
+  m_curvesDock->show();
+  m_curvesDock->raise();
 }
 
 void MainWindow::openErrorPanel() {
@@ -1654,6 +1759,22 @@ void MainWindow::showFrame(int frame) {
     m_prefetch->setCurrent(frame);
   }
   m_view->setMarkers(m_session.markers_at(frame, undistorted));
+  if (m_namesAction != nullptr && m_namesAction->isChecked()) {
+    std::map<int, QString> names;
+    for (const librecam::Tracker& t : m_session.project().trackers) {
+      names[t.id] = QString::fromStdString(t.name);
+    }
+    m_view->setNames(std::move(names), true);
+  } else {
+    m_view->setNames({}, false);
+  }
+  std::vector<std::pair<QPointF, QPointF>> proxyLines;
+  if (m_proxiesAction != nullptr && m_proxiesAction->isChecked()) {
+    for (const auto& [a, b] : m_session.proxy_lines_at(frame, undistorted)) {
+      proxyLines.emplace_back(QPointF(a.x(), a.y()), QPointF(b.x(), b.y()));
+    }
+  }
+  m_view->setProxyLines(std::move(proxyLines));
   showCandidates(frame);
   m_view->setEditable(!m_busy && !undistorted);
   m_scene->setCurrentFrame(frame);
@@ -1674,8 +1795,9 @@ bool MainWindow::confirmDelete(int count) {
   }
   const auto answer = QMessageBox::question(
       this, tr("Delete tracks"),
-      tr("Delete %1 track(s)?\n\nThe camera was solved with them. Deleting makes the solve out of date and "
-         "they cannot be brought back (switch them off instead to keep them, out of the next solve).")
+      tr("Delete %1 track(s)?\n\nThe camera was solved with them. Deleting makes the solve out of date; Ctrl+Z "
+         "brings them back, without their 3D points until the next solve (switch them off instead to keep "
+         "them, out of the next solve).")
           .arg(count),
       QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
   return answer == QMessageBox::Yes;
@@ -1734,6 +1856,11 @@ void MainWindow::applyAutotrackSettings() {
   if (m_spacing > 0.0) {
     m_settings.min_distance_px = m_spacing;
   }
+  if (m_topUpUnder > 0) {
+    m_settings.min_active = std::min(m_topUpUnder, m_settings.max_active);
+  }
+  m_settings.min_track_length = std::max(2, m_minTrackLength);
+  m_settings.search_interval = std::max(1, m_searchInterval);
 }
 
 void MainWindow::updateAutotrackPreview() {
@@ -2024,10 +2151,12 @@ void MainWindow::deleteSelected() {
     return;
   }
   m_tracks->setSelection({});
+  m_session.begin_edit_group();
   for (const int id : ids) {
     (void)m_session.remove_tracker(id);
   }
-  m_statusLabel->setText(tr("%1 point(s) deleted; solve again to use the rest").arg(ids.size()));
+  m_session.end_edit_group();
+  m_statusLabel->setText(tr("%1 point(s) deleted; Ctrl+Z brings them back; solve again to use the rest").arg(ids.size()));
   showFrame(m_slider->value());
   refreshPanels();
 }
@@ -2100,8 +2229,36 @@ void MainWindow::editPickedFrames(const std::vector<int>& frames, EditKind kind)
     m_statusLabel->setText(ids.empty() ? tr("Select the points to edit first") : tr("Pick frames in the strip first"));
     return;
   }
+  const int lo = *std::min_element(frames.begin(), frames.end());
+  const int hi = *std::max_element(frames.begin(), frames.end());
+  if (kind == EditKind::kSplit) {
+    if (ids.size() != 1) {
+      m_statusLabel->setText(tr("Select one point to split"));
+      return;
+    }
+    const auto split = m_session.split_track(ids.front(), librecam::FrameRange{lo, hi});
+    refreshPanels();
+    showFrame(m_slider->value());
+    if (split.ok()) {
+      m_tracks->select(split.value());
+      m_statusLabel->setText(tr("frames %1 to %2 are point %3 now; Ctrl+Z puts them back").arg(lo).arg(hi).arg(split.value()));
+    } else {
+      m_statusLabel->setText(QString::fromStdString(split.error().message));
+    }
+    return;
+  }
+  if (kind == EditKind::kFill) {
+    const auto filled = m_session.fill_tracks(ids, librecam::FrameRange{lo, hi});
+    refreshPanels();
+    showFrame(m_slider->value());
+    m_statusLabel->setText(filled.ok() && filled.value() > 0
+                               ? tr("%1 frame(s) filled from the keys; Ctrl+Z undoes it").arg(filled.value())
+                               : tr("nothing to fill: the picked frames need keys on both sides"));
+    return;
+  }
   int changed = 0;
   QString problem;
+  m_session.begin_edit_group();
   for (const int id : ids) {
     if (kind == EditKind::kDeleteKeys) {
       const auto done = m_session.remove_tracker_keys(id, frames);
@@ -2119,18 +2276,251 @@ void MainWindow::editPickedFrames(const std::vector<int>& frames, EditKind kind)
       }
     }
   }
+  m_session.end_edit_group();
   refreshPanels();
   showFrame(m_slider->value());
   if (kind == EditKind::kDeleteKeys) {
-    m_statusLabel->setText(problem.isEmpty() ? tr("deleted %1 key(s) on %2 frame(s) of %3 point(s); Ctrl+Z undoes it, one point per press")
+    m_statusLabel->setText(problem.isEmpty() ? tr("deleted %1 key(s) on %2 frame(s) of %3 point(s); Ctrl+Z undoes it")
                                                    .arg(changed).arg(frames.size()).arg(ids.size())
                                              : problem);
   } else {
-    m_statusLabel->setText(problem.isEmpty() ? tr("%1 %2 frame(s) of %3 point(s); Ctrl+Z undoes it, one point per press")
+    m_statusLabel->setText(problem.isEmpty() ? tr("%1 %2 frame(s) of %3 point(s); Ctrl+Z undoes it")
                                                    .arg(kind == EditKind::kSwitchOn ? tr("switched on") : tr("switched off"))
                                                    .arg(frames.size()).arg(ids.size())
                                              : problem);
   }
+}
+
+void MainWindow::undoOrRedo(bool redo) {
+  if (m_busy) {
+    return;
+  }
+  const bool done = redo ? m_session.redo_edit() : m_session.undo_edit();
+  m_statusLabel->setText(done ? (redo ? tr("redone") : tr("undone")) : (redo ? tr("nothing to redo") : tr("nothing to undo")));
+  // A point an undo or redo took away may still be selected.
+  std::vector<int> still;
+  for (const int id : selection()) {
+    for (const librecam::TrackRow& r : m_session.track_rows()) {
+      if (r.id == id) {
+        still.push_back(id);
+        break;
+      }
+    }
+  }
+  if (still.size() != selection().size()) {
+    m_tracks->setSelection(still, still.empty() ? -1 : still.front());
+  }
+  showFrame(m_slider->value());
+  refreshPanels();
+  updateTimeline();
+}
+
+void MainWindow::mergeSelected() {
+  std::vector<int> ids = selection();
+  if (m_busy || ids.size() < 2) {
+    m_statusLabel->setText(tr("Select two or more points to merge"));
+    return;
+  }
+  // The point picked last is the one that is kept, and wins frames both cover.
+  const int primary = m_tracks->selectedId();
+  if (const auto it = std::find(ids.begin(), ids.end(), primary); it != ids.end()) {
+    std::rotate(ids.begin(), it, it + 1);
+  }
+  const auto merged = m_session.merge_tracks(ids);
+  if (!merged.ok()) {
+    m_statusLabel->setText(QString::fromStdString(merged.error().message));
+    return;
+  }
+  m_tracks->setSelection({merged.value()}, merged.value());
+  m_statusLabel->setText(tr("%1 points merged into point %2; Ctrl+Z separates them again").arg(ids.size()).arg(merged.value()));
+  showFrame(m_slider->value());
+  refreshPanels();
+  updateTimeline();
+}
+
+void MainWindow::swapSelected() {
+  const std::vector<int> ids = selection();
+  if (m_busy || ids.size() != 2) {
+    m_statusLabel->setText(tr("Select exactly two points to swap their curves"));
+    return;
+  }
+  const auto done = m_session.swap_tracks(ids[0], ids[1]);
+  m_statusLabel->setText(done.ok() ? tr("the curves of points %1 and %2 are swapped").arg(ids[0]).arg(ids[1])
+                                   : QString::fromStdString(done.error().message));
+  showFrame(m_slider->value());
+  refreshPanels();
+  updateTimeline();
+}
+
+void MainWindow::shiftSelectedDialog() {
+  const std::vector<int> ids = selection();
+  if (m_busy || ids.empty()) {
+    m_statusLabel->setText(tr("Select the points to shift first"));
+    return;
+  }
+  bool accepted = false;
+  const int span = m_session.last_frame() - m_session.first_frame();
+  const int delta = QInputDialog::getInt(this, tr("Shift curves in time"),
+                                         tr("Move the positions of %1 point(s) by this many frames "
+                                            "(negative is earlier). Positions that land outside the shot are dropped.")
+                                             .arg(ids.size()),
+                                         0, -span, span, 1, &accepted);
+  if (!accepted || delta == 0) {
+    return;
+  }
+  const auto done = m_session.shift_tracks(ids, delta);
+  m_statusLabel->setText(done.ok() ? tr("%1 point(s) moved %2 frame(s); Ctrl+Z undoes it").arg(ids.size()).arg(delta)
+                                   : QString::fromStdString(done.error().message));
+  showFrame(m_slider->value());
+  refreshPanels();
+  updateTimeline();
+}
+
+void MainWindow::splitSelectedFromHere() {
+  const std::vector<int> ids = selection();
+  if (m_busy || ids.size() != 1) {
+    m_statusLabel->setText(tr("Select one point to split"));
+    return;
+  }
+  editPickedFrames({m_slider->value(), m_session.last_frame()}, EditKind::kSplit);
+}
+
+void MainWindow::fillSelected() {
+  const std::vector<int> ids = selection();
+  if (m_busy || ids.empty()) {
+    m_statusLabel->setText(tr("Select the points to fill first"));
+    return;
+  }
+  const int lo = m_in >= 0 ? m_in : m_session.first_frame();
+  const int hi = m_out >= 0 ? m_out : m_session.last_frame();
+  editPickedFrames({lo, hi}, EditKind::kFill);
+}
+
+void MainWindow::clearCurveSelected() {
+  const std::vector<int> ids = selection();
+  if (m_busy || ids.empty()) {
+    m_statusLabel->setText(tr("Select the points to clear first"));
+    return;
+  }
+  m_session.begin_edit_group();
+  for (const int id : ids) {
+    (void)m_session.clear_track_curve(id);
+  }
+  m_session.end_edit_group();
+  m_statusLabel->setText(tr("%1 point(s) cleared; place keys and track again, or Ctrl+Z").arg(ids.size()));
+  showFrame(m_slider->value());
+  refreshPanels();
+  updateTimeline();
+}
+
+void MainWindow::exportTracksDialog() {
+  if (!m_session.has_sequence() || (m_session.project().trackers.empty() && m_session.project().tracks.empty())) {
+    m_statusLabel->setText(tr("There are no points to export yet"));
+    return;
+  }
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Export tracks or points"));
+  auto* form = new QFormLayout(&dialog);
+  auto* what = new QComboBox(&dialog);
+  // 2D tracks first (TrackFormat order), then 3D points (PointFormat order).
+  what->addItems({tr("2D tracks: CSV, one row per point and frame"), tr("2D tracks: CSV, one row per frame"),
+                  tr("2D tracks: TSV"), tr("2D tracks: JSON"), tr("2D tracks: text, one file per point"),
+                  tr("2D tracks: compositor text (bottom-left origin)"), tr("3D points: CSV"),
+                  tr("3D points: JSON"), tr("3D points: PLY"), tr("3D points: XYZ"), tr("3D points: OBJ")});
+  form->addRow(tr("Write"), what);
+  auto* coords = new QComboBox(&dialog);
+  coords->addItems({tr("Centre of the top-left pixel is 0,0 (as LibreCam)"), tr("Top-left corner of the image is 0,0"),
+                    tr("Bottom-left corner is 0,0, y up (compositors)")});
+  form->addRow(tr("2D positions"), coords);
+  auto* selected = new QCheckBox(tr("Only the selected points"), &dialog);
+  selected->setChecked(!selection().empty());
+  selected->setEnabled(!selection().empty());
+  form->addRow(selected);
+  auto* lost = new QCheckBox(tr("Include lost and switched-off frames"), &dialog);
+  form->addRow(lost);
+  auto* range = new QCheckBox(tr("Only the work range"), &dialog);
+  range->setEnabled(m_in >= 0 || m_out >= 0);
+  form->addRow(range);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  form->addRow(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  connect(what, &QComboBox::currentIndexChanged, coords, [coords](int i) { coords->setEnabled(i < 5); });
+  if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  const QString dir = QFileDialog::getExistingDirectory(this, tr("Write the tracks into folder"));
+  if (dir.isEmpty()) {
+    return;
+  }
+  librecam::ExportOptions options;
+  if (selected->isChecked()) {
+    options.ids = selection();
+  }
+  options.coordinates = static_cast<librecam::ExportCoordinates>(coords->currentIndex());
+  options.include_invalid = lost->isChecked();
+  options.include_disabled = lost->isChecked();
+  if (range->isChecked()) {
+    options.frames = librecam::FrameRange{m_in >= 0 ? m_in : m_session.first_frame(),
+                                          m_out >= 0 ? m_out : m_session.last_frame()};
+  }
+  const librecam::Project& project = m_session.project();
+  std::vector<librecam::ExportedFile> files;
+  QString problem;
+  if (what->currentIndex() < 6) {
+    const auto made = librecam::export_tracks(project, static_cast<librecam::TrackFormat>(what->currentIndex()), options);
+    if (made.ok()) {
+      files = made.value();
+    } else {
+      problem = QString::fromStdString(made.error().message);
+    }
+  } else {
+    const auto made = librecam::export_points(project, static_cast<librecam::PointFormat>(what->currentIndex() - 6), options);
+    if (made.ok()) {
+      files.push_back(made.value());
+    } else {
+      problem = QString::fromStdString(made.error().message);
+    }
+  }
+  if (problem.isEmpty()) {
+    if (const auto written = librecam::write_exported(dir.toStdString(), files); !written.ok()) {
+      problem = QString::fromStdString(written.error().message);
+    }
+  }
+  m_statusLabel->setText(problem.isEmpty() ? tr("%1 file(s) written to %2").arg(files.size()).arg(dir) : problem);
+}
+
+void MainWindow::importTracksDialog() {
+  if (!m_session.has_sequence() || m_busy) {
+    m_statusLabel->setText(tr("Open the sequence the tracks belong to first"));
+    return;
+  }
+  const QString file = QFileDialog::getOpenFileName(this, tr("Import 2D tracks"), QString(),
+                                                    tr("Track files (*.csv *.tsv *.json *.txt *.ascii);;All files (*)"));
+  if (file.isEmpty()) {
+    return;
+  }
+  bool accepted = false;
+  const QStringList conventions = {tr("Centre of the top-left pixel is 0,0 (as LibreCam)"),
+                                   tr("Top-left corner of the image is 0,0"),
+                                   tr("Bottom-left corner is 0,0, y up (compositors)")};
+  const QString chosen = QInputDialog::getItem(this, tr("Import 2D tracks"),
+                                               tr("Where positions are measured from, if the file does not say:"),
+                                               conventions, 0, false, &accepted);
+  if (!accepted) {
+    return;
+  }
+  const auto ids = m_session.import_tracks(file.toStdString(),
+                                           static_cast<librecam::ExportCoordinates>(conventions.indexOf(chosen)));
+  if (!ids.ok()) {
+    m_statusLabel->setText(QString::fromStdString(ids.error().message));
+    return;
+  }
+  m_tracks->setSelection(ids.value(), ids.value().front());
+  m_statusLabel->setText(tr("%1 point(s) imported; Ctrl+Z takes them out again").arg(ids.value().size()));
+  showFrame(m_slider->value());
+  refreshPanels();
+  updateTimeline();
 }
 
 void MainWindow::cycleMarkerColours(int step) {
@@ -2563,6 +2953,7 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
     show->addAction(m_watchAction);
     show->addAction(m_followAction);
     menu.addAction(m_undoAction);
+    menu.addAction(m_redoAction);
   };
   if (selection().empty()) {
     if (image.has_value()) {
@@ -2597,6 +2988,7 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
     for (QAction* a : m_frameActions) {
       frames->addAction(a);
     }
+    menu.addMenu(m_curvesMenu);
     menu.addSeparator();
     QMenu* group = menu.addMenu(tr("Group"));
     group->addAction(tr("New group..."), [this] { assignGroup(0); });
@@ -3105,6 +3497,7 @@ void MainWindow::refreshPanels() {
   updateGroups(rows);
   updateTimeline();
   m_undoAction->setEnabled(!m_busy && m_session.can_undo());
+  m_redoAction->setEnabled(!m_busy && m_session.can_redo());
   m_undistortAction->setEnabled(m_session.project().lens.has_value());
   m_writePlateAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
@@ -3491,6 +3884,7 @@ void MainWindow::setBusy(bool busy) {
   m_rangeAction->setEnabled(open && !busy);
   m_view->setEditable(!busy);
   m_undoAction->setEnabled(!busy && m_session.can_undo());
+  m_redoAction->setEnabled(!busy && m_session.can_redo());
   m_deselectAction->setEnabled(!busy);  // Esc cancels while a step runs, and deselects otherwise
   m_solvePanel->setBusy(busy || !open);
   updatePointActions();
@@ -3966,7 +4360,13 @@ void MainWindow::setUndistorted(bool on) {
 }
 
 bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
-  const auto written = m_session.export_to(exporterId.toStdString(), directory.toStdString());
+  nlohmann::json settings = {{"fps", m_exportPanel->fps()},
+                             {"scale", m_exportPanel->scale()},
+                             {"rotation_order", m_exportPanel->rotationOrder().toStdString()}};
+  if (m_exportPanel->onlyWorkRange() && (m_in >= 0 || m_out >= 0)) {
+    settings["frames"] = {m_in >= 0 ? m_in : m_session.first_frame(), m_out >= 0 ? m_out : m_session.last_frame()};
+  }
+  const auto written = m_session.export_to(exporterId.toStdString(), directory.toStdString(), settings);
   m_statusLabel->setText(written.ok() ? tr("exported %1 files to %2").arg(written.value().size()).arg(directory)
                                       : QString::fromStdString(written.error().message));
   return written.ok();

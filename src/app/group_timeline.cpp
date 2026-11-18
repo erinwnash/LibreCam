@@ -80,8 +80,12 @@ void GroupTimeline::showPickMenu(const QPoint& global) {
   QAction* del = menu.addAction(tr("Delete the keys on the picked frames  (Delete)"));
   QAction* off = menu.addAction(tr("Switch the picked frames off"));
   QAction* on = menu.addAction(tr("Switch the picked frames back on"));
+  menu.addSeparator();
+  QAction* fill = menu.addAction(tr("Fill the picked frames from the keys (smooth curve)"));
+  QAction* split = menu.addAction(tr("Split the picked stretch into a new point"));
+  menu.addSeparator();
   QAction* clear = menu.addAction(tr("Clear the picked frames  (Esc)"));
-  for (QAction* a : {del, off, on, clear}) {
+  for (QAction* a : {del, off, on, fill, split, clear}) {
     a->setEnabled(any);
   }
   QAction* chosen = menu.exec(global);
@@ -103,6 +107,10 @@ void GroupTimeline::showPickMenu(const QPoint& global) {
     emit framesEnableRequested(pickedFrames(), false);
   } else if (chosen == on) {
     emit framesEnableRequested(pickedFrames(), true);
+  } else if (chosen == fill) {
+    emit fillRequested(pickedFrames());
+  } else if (chosen == split) {
+    emit splitRequested(pickedFrames());
   } else if (chosen == clear) {
     m_picked.clear();
     update();

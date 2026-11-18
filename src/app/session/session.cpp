@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstddef>
 #include <ctime>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -28,6 +30,8 @@
 #include "librecam/sfm.hpp"
 #include "librecam/track/driver.hpp"
 #include "librecam/track/modes.hpp"
+#include "librecam/track_edit.hpp"
+#include "librecam/track_import.hpp"
 #include "librecam/tracker.hpp"
 
 namespace librecam {
@@ -83,7 +87,7 @@ Status Session::open_sequence(const std::filesystem::path& spec,
   project_ = std::move(fresh);
   health_.reset();
   reset_gray();
-  undo_.clear();
+  clear_undo();
   track_range_.reset();  // a work range and a region belonged to the sequence that was open
   region_outline_.clear();
   region_blocked_.clear();
@@ -115,7 +119,7 @@ Status Session::attach_sequence(const std::filesystem::path& spec, std::optional
   source_ = std::move(opened.value());
   spec_ = spec;
   reset_gray();
-  undo_.clear();
+  clear_undo();
   // The work range, region and matte belong to the project and came back with it; only a range that
   // no longer fits the footage is dropped.
   if (track_range_.has_value() &&
@@ -198,7 +202,7 @@ Result<int> Session::extend_trackers(const Progress& progress, const std::atomic
   if (added > 0) {
     edited_ = true;  // the solve no longer covers every observation
   }
-  undo_.clear();
+  clear_undo();
   return added;
 }
 
@@ -514,6 +518,8 @@ Status Session::remove_tracker_key(int id, int frame) {
   }
   remember(id);
   t->remove_key(frame);
+  refresh_track(*t);
+  edited_ = true;
   return ok_status();
 }
 
@@ -712,7 +718,7 @@ Result<TrackSummary> Session::track_in_region(const track::AutotrackSettings& se
   project_.points.clear();
   health_.reset();
   edited_ = false;
-  undo_.clear();
+  clear_undo();
   return TrackSummary{static_cast<int>(made.size()), discarded};
 }
 
@@ -849,7 +855,7 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   project_.points.clear();
   health_.reset();
   edited_ = false;
-  undo_.clear();
+  clear_undo();
   moving_judged_.clear();  // a new set of tracks is judged afresh
   int moving = 0;
   if (tracking_options_.moving_check && !report.cancelled) {
@@ -1107,13 +1113,8 @@ Result<int> Session::add_tracker(int frame, double x, double y) {
   if (x < 0.0 || y < 0.0 || x >= project_.camera.image_width || y >= project_.camera.image_height) {
     return Error{"the point is outside the image"};
   }
-  int id = 1;
-  for (const Tracker& t : project_.trackers) {
-    id = std::max(id, t.id + 1);
-  }
-  for (const Track& t : project_.tracks) {
-    id = std::max(id, t.id + 1);
-  }
+  const int id = next_track_id();
+  remember(id);  // undo takes the new point away again
   Tracker tracker;
   tracker.id = id;
   tracker.name = "manual " + std::to_string(id);
@@ -1126,14 +1127,14 @@ Result<int> Session::add_tracker(int frame, double x, double y) {
 
 Status Session::remove_tracker(int id) {
   const auto has_id = [&](const auto& item) { return item.id == id; };
-  const std::size_t before = project_.trackers.size() + project_.tracks.size();
+  Undo before_delete = snapshot(id);
+  if (!before_delete.tracker && !before_delete.track) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  push_undo(std::move(before_delete));  // undo brings the point back (solve again for its 3D point)
   std::erase_if(project_.trackers, has_id);
   std::erase_if(project_.tracks, has_id);
   std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == id; });
-  std::erase_if(undo_, [&](const Undo& u) { return u.id == id; });
-  if (project_.trackers.size() + project_.tracks.size() == before) {
-    return Error{"no tracker " + std::to_string(id)};
-  }
   edited_ = true;  // a solve made with it is out of date
   return ok_status();
 }
@@ -1291,17 +1292,97 @@ void Session::refresh_track(const Tracker& tracker) {
   }
 }
 
-void Session::remember(int id) {
+Session::Undo Session::snapshot(int id) const {
   Undo u;
   u.id = id;
   if (const Tracker* t = tracker(id)) {
-    u.before = *t;
+    u.tracker = *t;
   }
-  undo_.push_back(std::move(u));
-  constexpr std::size_t kUndoDepth = 200;
-  if (undo_.size() > kUndoDepth) {
-    undo_.erase(undo_.begin());
+  for (const Track& t : project_.tracks) {
+    if (t.id == id) {
+      u.track = t;
+    }
   }
+  return u;
+}
+
+void Session::restore(const Undo& state) {
+  const auto same = [&](const auto& item) { return item.id == state.id; };
+  if (state.tracker) {
+    const auto it = std::find_if(project_.trackers.begin(), project_.trackers.end(), same);
+    if (it != project_.trackers.end()) {
+      *it = *state.tracker;
+    } else {
+      project_.trackers.push_back(*state.tracker);
+    }
+  } else {
+    std::erase_if(project_.trackers, same);
+  }
+  if (state.track) {
+    const auto it = std::find_if(project_.tracks.begin(), project_.tracks.end(), same);
+    if (it != project_.tracks.end()) {
+      *it = *state.track;
+    } else {
+      project_.tracks.push_back(*state.track);
+      std::sort(project_.tracks.begin(), project_.tracks.end(),
+                [](const Track& a, const Track& b) { return a.id < b.id; });
+    }
+  } else {
+    std::erase_if(project_.tracks, same);
+  }
+  edited_ = true;
+}
+
+void Session::push_undo(Undo state) {
+  state.step = group_depth_ > 0 ? open_step_ : ++step_counter_;
+  undo_.push_back(std::move(state));
+  redo_.clear();
+  // Keep a bounded history, dropping whole steps from the oldest end.
+  constexpr std::size_t kUndoDepth = 400;
+  while (undo_.size() > kUndoDepth && undo_.front().step != undo_.back().step) {
+    const int oldest = undo_.front().step;
+    while (!undo_.empty() && undo_.front().step == oldest) {
+      undo_.erase(undo_.begin());
+    }
+  }
+}
+
+void Session::remember(int id) {
+  push_undo(snapshot(id));
+}
+
+void Session::drop_last_undo() {
+  if (!undo_.empty()) {
+    undo_.pop_back();
+  }
+}
+
+void Session::clear_undo() {
+  clear_undo();
+  redo_.clear();
+}
+
+void Session::begin_edit_group() {
+  if (group_depth_++ == 0) {
+    open_step_ = ++step_counter_;
+  }
+}
+
+void Session::end_edit_group() {
+  if (group_depth_ > 0) {
+    --group_depth_;
+  }
+}
+
+int Session::next_track_id() const {
+  int id = 1;
+  for (const Tracker& t : project_.trackers) {
+    id = std::max(id, t.id + 1);
+  }
+  for (const Track& t : project_.tracks) {
+    id = std::max(id, t.id + 1);
+  }
+  return id;
 }
 
 Status Session::set_tracker_position(int id, int frame, const Vec2& position) {
@@ -1316,17 +1397,11 @@ Status Session::set_tracker_position(int id, int frame, const Vec2& position) {
         position.y() <= project_.camera.image_height - 1.0)) {
     return Error{"the position is outside the image"};
   }
-  const bool existed = tracker(id) != nullptr;
-  if (!existed && ensure_tracker(id) == nullptr) {
-    return Error{"no tracker " + std::to_string(id)};
-  }
+  // Undo returns to the state before: the tracker as it was, or the bare track it was made from.
+  Undo u = snapshot(id);
   Tracker* t = ensure_tracker(id);
-  // Undo returns to the state before: the tracker as it was, or none when it was made for this
-  // edit.
-  Undo u;
-  u.id = id;
-  if (existed) {
-    u.before = *t;
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
   }
   if (!t->samples().empty() && frame < t->samples().begin()->first) {
     t->set_start(frame, position);
@@ -1368,53 +1443,275 @@ Status Session::set_tracker_position(int id, int frame, const Vec2& position) {
       t->set_interpolated(f, old_position + moved * w);
     }
   }
-  undo_.push_back(std::move(u));
+  push_undo(std::move(u));
   refresh_track(*t);
   edited_ = true;
   return ok_status();
 }
 
 Status Session::clear_tracker_key(int id, int frame) {
+  Undo u = snapshot(id);
   Tracker* t = ensure_tracker(id);
   if (t == nullptr) {
     return Error{"no tracker " + std::to_string(id)};
   }
-  const Tracker before = *t;
   if (!t->remove_key(frame)) {
     return Error{"frame " + std::to_string(frame) + " holds no key of tracker " +
                  std::to_string(id)};
   }
-  Undo u;
-  u.id = id;
-  u.before = before;
-  undo_.push_back(std::move(u));
+  push_undo(std::move(u));
   refresh_track(*t);
   edited_ = true;
   return ok_status();
 }
 
 bool Session::undo_edit() {
-  if (undo_.empty()) {
+  if (undo_.empty() || group_depth_ > 0) {
     return false;
   }
-  Undo u = std::move(undo_.back());
-  undo_.pop_back();
-  if (u.before) {
-    for (Tracker& t : project_.trackers) {
-      if (t.id == u.id) {
-        t = *u.before;
-        refresh_track(t);
-        edited_ = true;
-        return true;
+  const int step = undo_.back().step;
+  while (!undo_.empty() && undo_.back().step == step) {
+    Undo u = std::move(undo_.back());
+    undo_.pop_back();
+    Undo now = snapshot(u.id);
+    now.step = step;
+    redo_.push_back(std::move(now));
+    restore(u);
+  }
+  return true;
+}
+
+bool Session::redo_edit() {
+  if (redo_.empty() || group_depth_ > 0) {
+    return false;
+  }
+  const int step = redo_.back().step;
+  while (!redo_.empty() && redo_.back().step == step) {
+    Undo u = std::move(redo_.back());
+    redo_.pop_back();
+    Undo now = snapshot(u.id);
+    now.step = step;
+    undo_.push_back(std::move(now));  // not push_undo: that would forget the rest of the redo list
+    restore(u);
+  }
+  return true;
+}
+
+Status Session::clear_track_curve(int id) {
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  remember(id);
+  Tracker bare = *t;
+  bare.assign_samples({});
+  bare.assign_ranges({}, {}, {});
+  bare.quality.clear();
+  bare.sigma_px.clear();
+  *t = std::move(bare);
+  refresh_track(*t);
+  std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == id; });
+  edited_ = true;
+  return ok_status();
+}
+
+Result<int> Session::merge_tracks(const std::vector<int>& ids) {
+  if (ids.size() < 2) {
+    return Error{"select two or more points to merge"};
+  }
+  std::vector<Tracker> sources;
+  for (const int id : ids) {
+    const Tracker* t = ensure_tracker(id);
+    if (t == nullptr) {
+      return Error{"no tracker " + std::to_string(id)};
+    }
+    sources.push_back(*t);
+  }
+  auto merged = merge_trackers(sources, ids.front());
+  if (!merged.ok()) {
+    return merged.error();
+  }
+  begin_edit_group();
+  for (const int id : ids) {
+    remember(id);
+  }
+  for (std::size_t i = 1; i < ids.size(); ++i) {
+    const int gone = ids[i];
+    std::erase_if(project_.trackers, [&](const Tracker& t) { return t.id == gone; });
+    std::erase_if(project_.tracks, [&](const Track& t) { return t.id == gone; });
+    std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == gone; });
+    forget_off(gone);
+  }
+  Tracker* kept = ensure_tracker(ids.front());
+  *kept = std::move(merged).value();
+  refresh_track(*kept);
+  std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == ids.front(); });
+  end_edit_group();
+  edited_ = true;
+  return ids.front();
+}
+
+Result<int> Session::split_track(int id, FrameRange range) {
+  const Tracker* source = ensure_tracker(id);
+  if (source == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  const int new_id = next_track_id();
+  auto split = split_tracker(*source, range, new_id);
+  if (!split.ok()) {
+    return split.error();
+  }
+  double weight = 1.0;
+  for (const Track& t : project_.tracks) {
+    if (t.id == id) {
+      weight = t.weight;
+    }
+  }
+  begin_edit_group();
+  remember(id);
+  remember(new_id);
+  Tracker* kept = ensure_tracker(id);
+  *kept = std::move(split.value().kept);
+  refresh_track(*kept);
+  project_.trackers.push_back(std::move(split.value().taken));
+  refresh_track(project_.trackers.back());
+  for (Track& t : project_.tracks) {
+    if (t.id == new_id) {
+      t.weight = weight;
+    }
+  }
+  std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == id; });
+  end_edit_group();
+  edited_ = true;
+  return new_id;
+}
+
+Status Session::swap_tracks(int a, int b) {
+  if (a == b) {
+    return Error{"select two different points to swap"};
+  }
+  if (ensure_tracker(a) == nullptr || ensure_tracker(b) == nullptr) {
+    return Error{"both points need positions to swap"};
+  }
+  begin_edit_group();
+  remember(a);
+  remember(b);
+  Tracker* ta = ensure_tracker(a);
+  Tracker* tb = ensure_tracker(b);
+  swap_curves(*ta, *tb);
+  refresh_track(*ta);
+  refresh_track(*tb);
+  std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == a || p.track_id == b; });
+  end_edit_group();
+  edited_ = true;
+  return ok_status();
+}
+
+Status Session::shift_tracks(const std::vector<int>& ids, int delta) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (ids.empty() || delta == 0) {
+    return ok_status();
+  }
+  for (const int id : ids) {
+    if (ensure_tracker(id) == nullptr) {
+      return Error{"no tracker " + std::to_string(id)};
+    }
+  }
+  begin_edit_group();
+  for (const int id : ids) {
+    remember(id);
+    Tracker* t = ensure_tracker(id);
+    Tracker moved = shift_tracker(*t, delta);
+    // Positions that would land outside the footage have nowhere to be.
+    std::map<int, TrackerSample> inside;
+    for (const auto& [f, s] : moved.samples()) {
+      if (f >= first_frame() && f <= last_frame()) {
+        inside[f] = s;
       }
     }
-    project_.trackers.push_back(*u.before);
+    moved.assign_samples(std::move(inside));
+    moved.name = t->name;
+    *t = std::move(moved);
+    refresh_track(*t);
+    std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == id; });
+  }
+  end_edit_group();
+  edited_ = true;
+  return ok_status();
+}
+
+Result<int> Session::fill_tracks(const std::vector<int>& ids, FrameRange range) {
+  int filled = 0;
+  begin_edit_group();
+  for (const int id : ids) {
+    Tracker* t = ensure_tracker(id);
+    if (t == nullptr) {
+      continue;
+    }
+    remember(id);
+    const int n = fill_between_keys(*t, range);
+    if (n == 0) {
+      drop_last_undo();
+      continue;
+    }
+    filled += n;
+    refresh_track(*t);
+  }
+  end_edit_group();
+  if (filled > 0) {
+    edited_ = true;
+  }
+  return filled;
+}
+
+Result<std::vector<int>> Session::import_tracks(const std::filesystem::path& file, ExportCoordinates assumed) {
+  if (!source_) {
+    return no_sequence();
+  }
+  std::ifstream in(file, std::ios::binary);
+  if (!in) {
+    return Error{"cannot read " + file.string()};
+  }
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const auto read = librecam::import_tracks(text, assumed, project_.camera.image_height);
+  if (!read.ok()) {
+    return read.error();
+  }
+  std::vector<int> ids;
+  begin_edit_group();
+  for (const ImportedTrack& imported : read.value()) {
+    std::map<int, TrackerSample> samples;
+    for (const auto& [frame, p] : imported.positions) {
+      if (source_->has_frame(frame) && p.x() >= 0.0 && p.y() >= 0.0 &&
+          p.x() <= project_.camera.image_width - 1.0 && p.y() <= project_.camera.image_height - 1.0) {
+        samples[frame] = TrackerSample{.position = p, .state = TrackerState::kTracked};
+      }
+    }
+    if (samples.empty()) {
+      continue;
+    }
+    samples.begin()->second.state = TrackerState::kStart;
+    if (samples.size() >= 2) {
+      samples.rbegin()->second.state = TrackerState::kEnd;
+    }
+    const int id = next_track_id();
+    remember(id);
+    Tracker t;
+    t.id = id;
+    t.name = imported.name.empty() ? "imported " + std::to_string(id) : imported.name;
+    t.assign_samples(std::move(samples));
+    project_.trackers.push_back(std::move(t));
     refresh_track(project_.trackers.back());
-  } else {
-    std::erase_if(project_.trackers, [&](const Tracker& t) { return t.id == u.id; });
+    ids.push_back(id);
+  }
+  end_edit_group();
+  if (ids.empty()) {
+    return Error{"none of the positions in the file fall on this shot's frames and picture"};
   }
   edited_ = true;
-  return true;
+  return ids;
 }
 
 Result<int> Session::retrack(int id, const Progress& progress, const std::atomic<bool>* cancel,
@@ -1496,10 +1793,7 @@ Result<int> Session::retrack(int id, const Progress& progress, const std::atomic
       }
     }
   }
-  Undo u;
-  u.id = id;
-  u.before = *found;
-  undo_.push_back(std::move(u));
+  remember(id);
   *found = std::move(work);
   refresh_track(*found);
   edited_ = true;
@@ -1582,7 +1876,7 @@ Status Session::set_tracker_end(int id, int frame, bool on) {
   if (on) {
     t->set_end(frame, here->position);
   } else if (!t->clear_end()) {
-    undo_.pop_back();
+    drop_last_undo();
     return Error{"the tracker has no end to remove"};
   }
   refresh_track(*t);
@@ -1604,7 +1898,7 @@ Status Session::set_tracker_start(int id, int frame, bool on) {
   if (on) {
     t->set_start(frame, here->position);
   } else if (!t->clear_start()) {
-    undo_.pop_back();
+    drop_last_undo();
     return Error{"the tracker has no start to remove"};
   }
   refresh_track(*t);
@@ -1984,6 +2278,11 @@ std::vector<Marker> Session::markers_at(int frame, bool undistorted) const {
       const Vec2 u = undistort_point(Vec2(m.x, m.y));
       m.x = u.x();
       m.y = u.y();
+      if (m.projected) {
+        const Vec2 p = undistort_point(Vec2(m.px, m.py));
+        m.px = p.x();
+        m.py = p.y();
+      }
     }
   }
   return out;
@@ -2019,6 +2318,24 @@ std::vector<Marker> Session::markers_at_distorted(int frame) const {
       const auto w = weight.find(tracker.id);
       m.off = !tracker.is_enabled(frame) || (w != weight.end() && w->second <= 0.0);
       out.push_back(m);
+    }
+  }
+  // Where the solve puts each solved point on this frame, through the camera and the lens.
+  const auto pose = std::find_if(project_.poses.begin(), project_.poses.end(),
+                                 [&](const FramePose& p) { return p.frame == frame; });
+  if (pose != project_.poses.end() && !project_.points.empty()) {
+    std::map<int, const Vec3*> points;
+    for (const PointEntry& p : project_.points) {
+      points[p.track_id] = &p.position;
+    }
+    for (Marker& m : out) {
+      if (const auto it = points.find(m.track_id); it != points.end()) {
+        if (const auto uv = project_through_lens(pose->camera_from_world, *it->second)) {
+          m.projected = true;
+          m.px = uv->x();
+          m.py = uv->y();
+        }
+      }
     }
   }
   return out;
@@ -2277,7 +2594,7 @@ Status Session::load(const std::filesystem::path& path) {
   }
   project_ = std::move(loaded.value());
   world_undo_.clear();
-  undo_.clear();
+  clear_undo();
   health_.reset();
   if (project_.extra.contains("session")) {
     const json state = project_.extra["session"];
@@ -2410,6 +2727,88 @@ Status Session::transform_world(const Similarity& move) {
   set_dummies(project_, moved);
   edited_ = true;
   return ok_status();
+}
+
+Status Session::set_camera_poses(const std::vector<FramePose>& poses) {
+  if (project_.poses.empty()) {
+    return Error{"nothing is solved yet: solve the shot first"};
+  }
+  std::map<int, const FramePose*> given;
+  for (const FramePose& p : poses) {
+    given[p.frame] = &p;
+  }
+  std::vector<FramePose> changed = project_.poses;
+  bool any = false;
+  for (FramePose& p : changed) {
+    if (const auto it = given.find(p.frame); it != given.end()) {
+      const double moved = (p.camera_from_world.log() - it->second->camera_from_world.log()).norm();
+      if (moved > 1e-12) {
+        p.camera_from_world = it->second->camera_from_world;
+        any = true;
+      }
+    }
+  }
+  if (!any) {
+    return Error{"the camera path is unchanged"};
+  }
+  world_undo_.push_back(WorldUndo{project_.poses, project_.points, project_.extra});
+  project_.poses = std::move(changed);
+  project_.extra["camera_path_edited"] = true;  // the solve's own path was edited by hand
+  return ok_status();
+}
+
+std::vector<std::pair<Vec2, Vec2>> Session::proxy_lines_at(int frame, bool undistorted) const {
+  std::vector<std::pair<Vec2, Vec2>> out;
+  const auto pose = std::find_if(project_.poses.begin(), project_.poses.end(),
+                                 [&](const FramePose& p) { return p.frame == frame; });
+  if (pose == project_.poses.end()) {
+    return out;
+  }
+  const auto edge = [&](const Vec3& a, const Vec3& b) {
+    // In short pieces, so a lens bends the edge as it bends the plate.
+    constexpr int kPieces = 12;
+    std::optional<Vec2> last;
+    for (int i = 0; i <= kPieces; ++i) {
+      const Vec3 p = a + (b - a) * (static_cast<double>(i) / kPieces);
+      std::optional<Vec2> uv = project_through_lens(pose->camera_from_world, p);
+      if (uv && undistorted) {
+        uv = undistort_point(*uv);
+      }
+      if (uv && last) {
+        out.emplace_back(*last, *uv);
+      }
+      last = uv;
+    }
+  };
+  for (const Dummy& d : dummies_of(project_)) {
+    const auto at = [&](double x, double y, double z) {
+      return d.world_from_dummy * Vec3(x * d.size.x() * 0.5, y * d.size.y() * 0.5, z * d.size.z() * 0.5);
+    };
+    if (d.kind == "box") {
+      for (int i = 0; i < 8; ++i) {
+        for (int axis = 0; axis < 3; ++axis) {
+          if (((i >> axis) & 1) != 0) {
+            continue;
+          }
+          const int j = i | (1 << axis);
+          edge(at((i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : -1),
+               at((j & 1) ? 1 : -1, (j & 2) ? 1 : -1, (j & 4) ? 1 : -1));
+        }
+      }
+    } else if (d.kind == "plane") {
+      // The outline and a 4 x 4 grid, so the plane's perspective reads against the plate.
+      for (int k = 0; k <= 4; ++k) {
+        const double t = -1.0 + 0.5 * k;
+        edge(at(-1, 0, t), at(1, 0, t));
+        edge(at(t, 0, -1), at(t, 0, 1));
+      }
+    } else {
+      edge(at(-1, 0, 0), at(1, 0, 0));
+      edge(at(0, -1, 0), at(0, 1, 0));
+      edge(at(0, 0, -1), at(0, 0, 1));
+    }
+  }
+  return out;
 }
 
 Status Session::align_world(const AlignmentSpec& spec) {
@@ -2691,7 +3090,7 @@ Result<int> Session::retrack_with_camera(const Progress& progress, const std::at
   if (recovered > 0) {
     edited_ = true;  // the solve does not cover what was recovered
   }
-  undo_.clear();
+  clear_undo();
   return recovered;
 }
 
@@ -2874,7 +3273,7 @@ std::vector<std::string> Session::exporter_ids() {
 }
 
 Result<std::vector<std::filesystem::path>> Session::export_to(
-    const std::string& exporter_id, const std::filesystem::path& directory) const {
+    const std::string& exporter_id, const std::filesystem::path& directory, const nlohmann::json& settings) const {
   if (project_.poses.empty()) {
     return Error{"nothing is solved yet"};
   }
@@ -2911,7 +3310,8 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   if (candidates.ok() && !candidates.value().empty()) {
     input.filmback = candidates.value().front().filmback;
   }
-  auto outcome = run_export(registry, exporter_id, input, nlohmann::json::object(), directory);
+  auto outcome = run_export(registry, exporter_id, input,
+                            settings.is_object() ? settings : nlohmann::json::object(), directory);
   if (!outcome.ok()) {
     return outcome.error();
   }

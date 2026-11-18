@@ -66,6 +66,9 @@ class WorkflowPanel : public QWidget {
   [[nodiscard]] bool previewEnabled() const;
   void setPreviewText(const QString& text);
   void setSpacing(double px);
+  /// The auto-track limits under Advanced: top up under this many points (0 auto), the shortest track
+  /// kept, and how often new features are looked for. Shown without announcing a change.
+  void setLimits(int topUpUnder, int minLength, int interval);
   /// 0 the normal picture (luma), then red, green, blue, band-pass, edges, Y (linear light), desaturated.
   void setTrackingImage(int kind);
   /// The type of the selected tracker (0 pattern, 1 blob, 2 corner); -1 when none is selected.
@@ -86,6 +89,7 @@ class WorkflowPanel : public QWidget {
   void autotrackRequested();
   void autotrackSettingsChanged(int target, double sensitivity);
   void spacingChanged(double px);
+  void limitsChanged(int topUpUnder, int minLength, int interval);
   void previewToggled(bool on);
   void trackerTypeChosen(int mode);
   void trackingImageChosen(int kind);
@@ -113,6 +117,9 @@ class WorkflowPanel : public QWidget {
   QScrollArea* m_scroll = nullptr;
   CollapsibleSection* m_advanced = nullptr;
   QDoubleSpinBox* m_spacing = nullptr;
+  QSpinBox* m_topUp = nullptr;
+  QSpinBox* m_minLength = nullptr;
+  QSpinBox* m_interval = nullptr;
   QCheckBox* m_preview = nullptr;
   QLabel* m_previewLabel = nullptr;
   QLabel* m_robustHint = nullptr;

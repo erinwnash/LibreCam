@@ -277,7 +277,30 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   m_spacing->setToolTip(tr("Closest two features may be: the density. Smaller packs them tighter. Auto takes it from the "
                            "image size."));
   auto_form->addRow(tr("Min spacing"), m_spacing);
+  m_topUp = new QSpinBox(page);
+  m_topUp->setRange(0, 5000);
+  m_topUp->setSpecialValueText(tr("Auto"));
+  m_topUp->setToolTip(tr("New features are looked for when fewer than this many are being followed (at most the "
+                         "Points count). Auto: when it falls 15 % short of Points."));
+  auto_form->addRow(tr("Top up under"), m_topUp);
+  m_minLength = new QSpinBox(page);
+  m_minLength->setRange(2, 1000);
+  m_minLength->setValue(5);
+  m_minLength->setSuffix(tr(" frames"));
+  m_minLength->setToolTip(tr("Features followed for fewer frames than this are not kept: too short to help the solve."));
+  auto_form->addRow(tr("Min track length"), m_minLength);
+  m_interval = new QSpinBox(page);
+  m_interval->setRange(1, 1000);
+  m_interval->setValue(1);
+  m_interval->setPrefix(tr("every "));
+  m_interval->setSuffix(tr(" frame(s)"));
+  m_interval->setToolTip(tr("How often to look for new features. Larger is faster but fills gaps later."));
+  auto_form->addRow(tr("Look for new features"), m_interval);
   auto_section->body()->addLayout(auto_form);
+  const auto limits_changed = [this] { emit limitsChanged(m_topUp->value(), m_minLength->value(), m_interval->value()); };
+  connect(m_topUp, &QSpinBox::valueChanged, this, limits_changed);
+  connect(m_minLength, &QSpinBox::valueChanged, this, limits_changed);
+  connect(m_interval, &QSpinBox::valueChanged, this, limits_changed);
   m_preview = new QCheckBox(tr("Show where features start"), page);
   m_preview->setToolTip(tr("Marks, on the current frame, where auto-track would start features with these settings. "
                            "It follows the playhead."));
@@ -407,6 +430,13 @@ void WorkflowPanel::setPreviewText(const QString& text) {
 void WorkflowPanel::setSpacing(double px) {
   const QSignalBlocker block(m_spacing);
   m_spacing->setValue(px);
+}
+
+void WorkflowPanel::setLimits(int topUpUnder, int minLength, int interval) {
+  const QSignalBlocker a(m_topUp), b(m_minLength), c(m_interval);
+  m_topUp->setValue(topUpUnder);
+  m_minLength->setValue(minLength);
+  m_interval->setValue(interval);
 }
 
 void WorkflowPanel::setStep(Step step, bool done, const QString& detail) {

@@ -859,6 +859,14 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     }
     painter.setBrush(Qt::NoBrush);
   }
+  // Proxy geometry through the solved camera: it should sit on the plate if the solve is right.
+  if (!m_proxyLines.empty()) {
+    painter.setPen(QPen(QColor(240, 190, 70, 220), 1.4));
+    for (const auto& [a, b] : m_proxyLines) {
+      painter.drawLine(QPointF(target.left() + (a.x() + 0.5) * scale, target.top() + (a.y() + 0.5) * scale),
+                       QPointF(target.left() + (b.x() + 0.5) * scale, target.top() + (b.y() + 0.5) * scale));
+    }
+  }
   for (const librecam::Marker& m : m_markers) {
     if (m_isolate && m.track_id != m_selected && m_selectedSet.count(m.track_id) == 0) {
       continue;  // Isolate shows only the selected markers
@@ -900,12 +908,29 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
       painter.drawLine(QPointF(c.x() - 5.0, c.y() + 5.0), QPointF(c.x() + 5.0, c.y() - 5.0));
       continue;
     }
+    // Where the solve puts the point: a small cross, joined to the marker by its error line.
+    if (m_showProjected && m.projected && !(m_dragging && m.track_id == m_selected)) {
+      const QPointF p(target.left() + (m.px + 0.5) * scale, target.top() + (m.py + 0.5) * scale);
+      painter.setPen(QPen(QColor(255, 170, 40, 230), 1.0));
+      painter.drawLine(c, p);
+      painter.drawLine(QPointF(p.x() - 3.0, p.y() - 3.0), QPointF(p.x() + 3.0, p.y() + 3.0));
+      painter.drawLine(QPointF(p.x() - 3.0, p.y() + 3.0), QPointF(p.x() + 3.0, p.y() - 3.0));
+    }
     // A small square in the marker colour (tracked, or solved), with a dark halo under it so it reads
     // over any footage.
     painter.setPen(QPen(QColor(0, 0, 0, 190), 3.4));
     painter.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7.0, 7.0));
     painter.setPen(QPen(m.solved ? m_solvedColour : m_trackedColour, 1.4));
     painter.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7.0, 7.0));
+    if (m_showNames) {
+      if (const auto name = m_names.find(m.track_id); name != m_names.end()) {
+        const QPointF at_text(c.x() + 7.0, c.y() - 6.0);
+        painter.setPen(QColor(0, 0, 0, 200));
+        painter.drawText(at_text + QPointF(1.0, 1.0), name->second);
+        painter.setPen(m.solved ? m_solvedColour : m_trackedColour);
+        painter.drawText(at_text, name->second);
+      }
+    }
   }
 
   // The selected tracker's windows: the pattern it matches and the search area it looks in, each

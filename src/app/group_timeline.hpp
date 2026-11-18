@@ -56,6 +56,10 @@ class GroupTimeline : public QWidget {
   void keysDeleteRequested(std::vector<int> frames);
   /// Switch these frames off (false) or back on (true) for every selected point.
   void framesEnableRequested(std::vector<int> frames, bool enabled);
+  /// Split the picked stretch of the selected point into a new point.
+  void splitRequested(std::vector<int> frames);
+  /// Fill the picked frames of every selected point from its keys with a smooth curve.
+  void fillRequested(std::vector<int> frames);
   void groupVisibilityChanged(int groupId, bool visible);
   /// A group's name was clicked: select its tracks (Shift adds them to the selection).
   void groupClicked(int groupId, bool additive);

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <chrono>
 #include <string>
 #include <vector>
@@ -1373,6 +1374,106 @@ TEST_CASE("session: many keys of many trackers can be deleted, or their frames s
   CHECK(session.tracker(b)->is_enabled(5));
   REQUIRE(session.set_frames_enabled_at(b, {3, 4, 8}, true).ok());
   CHECK(session.tracker(b)->is_enabled(3));
+}
+
+TEST_CASE("session: merge, split, swap, shift and fill are single undoable steps that redo",
+          "[session][edit][curves]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const int a = session.add_tracker(1, 100, 75).value();
+  const int b = session.add_tracker(1, 60, 50).value();
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const std::size_t trackers = session.project().trackers.size();
+  const int first = session.first_frame();
+  const int last = session.last_frame();
+
+  // Split a stretch of a off, then undo and redo it.
+  const auto split = session.split_track(a, librecam::FrameRange{first + 2, first + 4});
+  REQUIRE(split.ok());
+  const int c = split.value();
+  CHECK(session.project().trackers.size() == trackers + 1);
+  CHECK_FALSE(session.tracker(a)->sample(first + 3).has_value());
+  CHECK(session.tracker(c)->sample(first + 3).has_value());
+  REQUIRE(session.undo_edit());
+  CHECK(session.tracker(c) == nullptr);
+  CHECK(session.tracker(a)->sample(first + 3).has_value());
+  REQUIRE(session.can_redo());
+  REQUIRE(session.redo_edit());
+  CHECK(session.tracker(c) != nullptr);
+  CHECK_FALSE(session.tracker(a)->sample(first + 3).has_value());
+
+  // Merge the stretch back: one point again, the gap filled.
+  REQUIRE(session.merge_tracks({a, c}).ok());
+  CHECK(session.tracker(c) == nullptr);
+  CHECK(session.tracker(a)->sample(first + 3).has_value());
+  REQUIRE(session.undo_edit());  // both points come back in one step
+  CHECK(session.tracker(c) != nullptr);
+
+  // Swap exchanges the curves.
+  const librecam::Vec2 a_pos = session.tracker(a)->sample(first)->position;
+  const librecam::Vec2 b_pos = session.tracker(b)->sample(first)->position;
+  REQUIRE(session.swap_tracks(a, b).ok());
+  CHECK((session.tracker(a)->sample(first)->position - b_pos).norm() < 1e-12);
+  CHECK((session.tracker(b)->sample(first)->position - a_pos).norm() < 1e-12);
+  REQUIRE(session.undo_edit());
+  CHECK((session.tracker(a)->sample(first)->position - a_pos).norm() < 1e-12);
+
+  // Shift by one frame: what lands past the end is dropped.
+  REQUIRE(session.shift_tracks({b}, 1).ok());
+  CHECK_FALSE(session.tracker(b)->sample(first).has_value());
+  CHECK(session.tracker(b)->sample(last).has_value());
+  REQUIRE(session.undo_edit());
+  CHECK(session.tracker(b)->sample(first).has_value());
+
+  // Fill between two keys.
+  REQUIRE(session.set_tracker_position(b, first + 1, b_pos).ok());
+  REQUIRE(session.set_tracker_position(b, first + 5, b_pos + librecam::Vec2(4.0, 0.0)).ok());
+  const auto filled = session.fill_tracks({b}, librecam::FrameRange{first, last});
+  REQUIRE(filled.ok());
+  CHECK(filled.value() >= 3);
+  CHECK(session.tracker(b)->sample(first + 3)->state == librecam::TrackerState::kInterpolated);
+
+  // Deleting is undoable too, and a new edit forgets the redo list.
+  REQUIRE(session.remove_tracker(b).ok());
+  CHECK(session.tracker(b) == nullptr);
+  REQUIRE(session.undo_edit());
+  CHECK(session.tracker(b) != nullptr);
+  REQUIRE(session.clear_track_curve(b).ok());
+  CHECK(session.tracker(b)->samples().empty());
+  CHECK_FALSE(session.can_redo());
+}
+
+TEST_CASE("session: 2D tracks read from a file become points, in one undo step", "[session][edit][import]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const int first = session.first_frame();
+  const std::filesystem::path file = scratch.path / "tracks.csv";
+  {
+    std::ofstream out(file);
+    out << "track,name,frame,x,y\n";
+    for (int f = first; f < first + 3; ++f) {
+      out << "1,corner," << f << "," << 20 + f << ",30\n";
+      out << "2,edge," << f << ",40,50\n";
+    }
+    out << "3,outside," << first << ",-50,-50\n";  // off the picture: dropped
+  }
+  const auto ids = session.import_tracks(file, librecam::ExportCoordinates::kInternal);
+  REQUIRE(ids.ok());
+  REQUIRE(ids.value().size() == 2);
+  const librecam::Tracker* t = session.tracker(ids.value().front());
+  REQUIRE(t != nullptr);
+  CHECK(t->name == "corner");
+  CHECK(t->sample(first)->state == librecam::TrackerState::kStart);
+  CHECK(t->sample(first + 2)->state == librecam::TrackerState::kEnd);
+  CHECK(t->sample(first + 1)->position.x() == Catch::Approx(21.0 + first));
+  REQUIRE(session.undo_edit());
+  CHECK(session.tracker(ids.value().front()) == nullptr);
+  CHECK(session.tracker(ids.value().back()) == nullptr);
+  CHECK_FALSE(session.import_tracks(scratch.path / "missing.csv", librecam::ExportCoordinates::kInternal).ok());
 }
 
 TEST_CASE("session: viewing a frame also keeps it ready for the tracker, up to the memory budget",

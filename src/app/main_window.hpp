@@ -65,6 +65,8 @@ class QThread;
 // cancelled (Esc); the session is read only while idle.
 namespace LibreCam {
 
+class CurveWindow;
+
 class MainWindow : public QMainWindow {
   Q_OBJECT
 
@@ -156,6 +158,8 @@ class MainWindow : public QMainWindow {
   void openShortcutSettings();
   void openWorldPanel();
   void openErrorPanel();
+  /// The camera path as curves, with the error per frame; edits are applied to the camera from there.
+  void openCurveWindow();
   void syncShortLabels();  ///< Tracking-bar button labels follow changed keys.
   void stepTrack(bool forward);  ///< Follows the selected points one frame and goes there.
   QImage plateImage(int frame, bool undistorted, QString* problem);
@@ -239,10 +243,23 @@ class MainWindow : public QMainWindow {
   void frameRangeDialog();
   /// The slider, timeline and cache follow the session's frame range after it changed.
   void rangeChanged();
-  enum class EditKind { kDeleteKeys, kSwitchOff, kSwitchOn };
-  /// The frames picked in the timeline strip: delete the keys on them, or switch them off or on, for
-  /// every selected point, as one undo step each.
+  enum class EditKind { kDeleteKeys, kSwitchOff, kSwitchOn, kFill, kSplit };
+  /// The frames picked in the timeline strip: delete the keys on them, switch them off or on, fill
+  /// them from the keys, or split them off into a new point, for the selected points, as one undo step.
   void editPickedFrames(const std::vector<int>& frames, EditKind kind);
+  // Whole-curve edits of the selected points (Point > Curves). Each is one undo step.
+  void mergeSelected();
+  void swapSelected();
+  void shiftSelectedDialog();
+  void splitSelectedFromHere();
+  void fillSelected();
+  void clearCurveSelected();
+  /// Undo or redo one step of the trackers, then show the result.
+  void undoOrRedo(bool redo);
+  /// Writes the 2D tracks or the solved 3D points in a chosen format, convention and selection.
+  void exportTracksDialog();
+  /// Reads 2D tracks from a file as new points.
+  void importTracksDialog();
   /// Track settings show one point's options or the auto-track and area options, by what is being done.
   void updateTrackContext();
   /// Moves the point markers to the next (or previous) pair of colours, so they can be made to stand out.
@@ -393,6 +410,10 @@ class MainWindow : public QMainWindow {
   QAction* m_movingAction = nullptr;
   QAction* m_rangeAction = nullptr;
   QAction* m_undoAction = nullptr;
+  QAction* m_redoAction = nullptr;
+  QMenu* m_curvesMenu = nullptr;
+  QAction* m_namesAction = nullptr;
+  QAction* m_proxiesAction = nullptr;
   QAction* m_writePlateAction = nullptr;
   QAction* m_redistortAction = nullptr;
   QAction* m_trackFwdAction = nullptr;
@@ -418,6 +439,8 @@ class MainWindow : public QMainWindow {
   QDockWidget* m_tracksDock = nullptr;
   QDockWidget* m_solveDock = nullptr;
   QDockWidget* m_exportDock = nullptr;
+  QDockWidget* m_curvesDock = nullptr;
+  CurveWindow* m_curveWindow = nullptr;
   QDockWidget* m_sceneDock = nullptr;
   QDockWidget* m_timelineDock = nullptr;
   QLabel* m_frameLabel = nullptr;
@@ -464,6 +487,9 @@ class MainWindow : public QMainWindow {
   librecam::track::AutotrackSettings m_settings;
   int m_target = 100;          // points to keep alive (saved)
   double m_spacing = 0.0;      // minimum spacing in plate pixels; 0 is "from the image size" (saved)
+  int m_topUpUnder = 0;        // auto-track adds features under this many points; 0 auto (saved)
+  int m_minTrackLength = 5;    // shorter auto-track features are not kept (saved)
+  int m_searchInterval = 1;    // frames between looks for new features (saved)
   double m_sensitivity = 0.5;  // 0..1 (saved)
   QTimer* m_previewTimer = nullptr;
   std::atomic<bool> m_cancel{false};

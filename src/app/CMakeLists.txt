@@ -135,6 +135,8 @@ add_executable(librecam_gui
   shortcut_settings.hpp
   command_palette.cpp
   command_palette.hpp
+  curve_window.cpp
+  curve_window.hpp
   export_panel.cpp
   export_panel.hpp
   group_timeline.cpp

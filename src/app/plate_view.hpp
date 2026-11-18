@@ -5,6 +5,7 @@
 #include <QPointF>
 #include <QString>
 #include <QWidget>
+#include <map>
 #include <optional>
 #include <set>
 #include <vector>
@@ -87,6 +88,22 @@ class PlateView : public QWidget {
   void setRegionOutline(std::vector<QPointF> outline);
   void setImage(const QImage& image);
   void setMarkers(std::vector<librecam::Marker> markers);
+  /// Draw where the solve puts each point (a small cross and the line to the marker: its error).
+  void setShowProjected(bool show) {
+    m_showProjected = show;
+    update();
+  }
+  /// Proxy geometry as the solved camera sees it (plate-pixel segments); empty draws none.
+  void setProxyLines(std::vector<std::pair<QPointF, QPointF>> lines) {
+    m_proxyLines = std::move(lines);
+    update();
+  }
+  /// Point names drawn beside the markers, when shown.
+  void setNames(std::map<int, QString> names, bool show) {
+    m_names = std::move(names);
+    m_showNames = show;
+    update();
+  }
   void setSelected(int trackId);
   /// False while a step is running or the plate shows the undistorted picture: no edits then.
   void setEditable(bool editable);
@@ -223,6 +240,10 @@ class PlateView : public QWidget {
   std::vector<LiveDot> m_live;
   std::vector<MotionPath> m_paths;
   std::set<int> m_hidden;
+  bool m_showProjected = true;
+  bool m_showNames = false;
+  std::map<int, QString> m_names;
+  std::vector<std::pair<QPointF, QPointF>> m_proxyLines;
   QString m_badgeLeft;
   QString m_badgeRight;
   bool m_follow = false;
