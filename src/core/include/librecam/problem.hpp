@@ -65,7 +65,25 @@ struct SolveProblem {
 
 /// Build a solve problem. The project must carry an initial pose per observed frame and an
 /// initial point per track (initialisation from scratch arrives in sprint S07).
+/// Fades a track's pull on the fit towards the places where it is least reliable: near the frame
+/// edge (lens distortion and vignetting grow there) and at either end of its life (so a track
+/// starting or stopping does not make the solve pop). Both are off at 0. A faded observation never
+/// weighs less than `floor`, so a track is not silenced by being short or near the edge.
+struct WeightBlend {
+  double edge_px = 0.0;           ///< Full weight this far in from the nearest image edge; linear fade to the edge.
+  int lifetime_frames = 0;        ///< Frames over which a track ramps up from its first and down to its last frame.
+  double floor = 0.1;
+  [[nodiscard]] bool active() const { return edge_px > 0.0 || lifetime_frames > 0; }
+};
+
+/// The factor (floor..1) the blend gives an observation at `uv`, `frames_from_end` frames from the
+/// nearer end of its track, in an image of `width` x `height`.
+[[nodiscard]] double blend_factor(const WeightBlend& blend, const Vec2& uv, int frames_from_end, int width,
+                                  int height);
+
 struct ProblemOptions {
+  /// Edge and lifetime weight blending (see WeightBlend); uses the project's image size.
+  WeightBlend blend;
   /// A solve can leave frames without a pose (a slate, a held or weak start) while tracks still
   /// observe them; such an observation has no camera to project through. False (the default): it is
   /// an error, as for any malformed project. True: it takes no part, which is what code that works

@@ -137,3 +137,37 @@ TEST_CASE("duplicate frames and tracks are rejected", "[core][problem]") {
   dup_track.tracks.push_back(dup_track.tracks[0]);
   CHECK_FALSE(build_problem(dup_track).ok());
 }
+
+TEST_CASE("weight blending: fades near the frame edge and at the ends of a track's life", "[problem][blend]") {
+  WeightBlend blend;
+  blend.edge_px = 100.0;
+  blend.lifetime_frames = 4;
+  blend.floor = 0.1;
+  // Well inside and mid-life: full weight.
+  CHECK(blend_factor(blend, Vec2(960, 540), 50, 1920, 1080) == Approx(1.0));
+  // Half-way into the edge band halves it (lifetime full).
+  CHECK(blend_factor(blend, Vec2(50, 540), 50, 1920, 1080) == Approx(0.5));
+  // The first frame of a track ramps up from 1/(lifetime+1).
+  CHECK(blend_factor(blend, Vec2(960, 540), 0, 1920, 1080) == Approx(0.2));
+  // Never below the floor, even on the edge itself.
+  CHECK(blend_factor(blend, Vec2(0, 540), 50, 1920, 1080) == Approx(0.1));
+  // Both off: nothing changes.
+  CHECK(blend_factor(WeightBlend{}, Vec2(0, 0), 0, 1920, 1080) == Approx(1.0));
+}
+
+TEST_CASE("weight blending: build_problem applies it per observation", "[problem][blend]") {
+  Project p = make_project();
+  const auto plain = build_problem(p);
+  REQUIRE(plain.ok());
+  ProblemOptions options;
+  options.blend.lifetime_frames = 2;
+  const auto blended = build_problem(p, options);
+  REQUIRE(blended.ok());
+  REQUIRE(plain.value().observations.size() == blended.value().observations.size());
+  double lowest = 1.0;
+  for (std::size_t i = 0; i < plain.value().observations.size(); ++i) {
+    CHECK(blended.value().observations[i].weight <= plain.value().observations[i].weight + 1e-12);
+    lowest = std::min(lowest, blended.value().observations[i].weight);
+  }
+  CHECK(lowest < 1.0);  // The ends of the longer tracks were faded.
+}

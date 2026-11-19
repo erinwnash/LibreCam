@@ -1,6 +1,7 @@
 #include "librecam/problem.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <memory>
 #include <utility>
@@ -16,6 +17,19 @@ Error fail(const std::string& message) {
 }
 
 }  // namespace
+
+double blend_factor(const WeightBlend& blend, const Vec2& uv, int frames_from_end, int width, int height) {
+  double f = 1.0;
+  if (blend.edge_px > 0.0 && width > 0 && height > 0) {
+    const double to_edge = std::min({uv.x(), uv.y(), width - uv.x(), height - uv.y()});
+    f *= std::clamp(to_edge / blend.edge_px, 0.0, 1.0);
+  }
+  if (blend.lifetime_frames > 0) {
+    f *= std::clamp(static_cast<double>(frames_from_end + 1) / static_cast<double>(blend.lifetime_frames + 1),
+                    0.0, 1.0);
+  }
+  return std::max(f, blend.floor);
+}
 
 Result<SolveProblem> build_problem(const Project& project, const ProblemOptions& options) {
   SolveProblem sp;
@@ -68,6 +82,14 @@ Result<SolveProblem> build_problem(const Project& project, const ProblemOptions&
   bool first = true;
   for (const auto& [id, track] : tracks) {
     int len = 0;
+    int track_first = std::numeric_limits<int>::max();
+    int track_last = std::numeric_limits<int>::min();
+    if (options.blend.active()) {
+      for (const Observation& o : track->observations) {
+        track_first = std::min(track_first, o.frame);
+        track_last = std::max(track_last, o.frame);
+      }
+    }
     for (const Observation& o : track->observations) {
       const auto cam = frame_index.find(o.frame);
       if (cam == frame_index.end()) {
@@ -79,8 +101,13 @@ Result<SolveProblem> build_problem(const Project& project, const ProblemOptions&
         return fail("track " + std::to_string(id) + " observes frame " + std::to_string(o.frame) +
                     " which has no pose");
       }
-      sp.observations.push_back(ProblemObservation{cam->second, point_index.at(id), o.uv,
-                                                    track->weight * observation_weight(o.sigma_px)});
+      double w = track->weight * observation_weight(o.sigma_px);
+      if (options.blend.active()) {
+        w *= blend_factor(options.blend, o.uv, std::min(o.frame - track_first, track_last - o.frame),
+                          static_cast<int>(project.camera.image_width),
+                          static_cast<int>(project.camera.image_height));
+      }
+      sp.observations.push_back(ProblemObservation{cam->second, point_index.at(id), o.uv, w});
       ++len;
     }
     min_len = first ? len : std::min(min_len, len);

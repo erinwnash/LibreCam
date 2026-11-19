@@ -320,7 +320,8 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
       }
     }
   }
-  auto problem = build_problem(measured, ProblemOptions{.ignore_unplaced_frames = true});
+  ProblemOptions final_problem{.blend = options.blend, .ignore_unplaced_frames = true};
+  auto problem = build_problem(measured, final_problem);
   if (!problem.ok()) {
     return Error{"pipeline: " + problem.error().message};
   }

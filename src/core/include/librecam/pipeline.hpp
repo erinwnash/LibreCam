@@ -17,6 +17,7 @@
 #include "librecam/degenerate.hpp"
 #include "librecam/global_sfm.hpp"
 #include "librecam/param_state.hpp"
+#include "librecam/problem.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
 #include "librecam/zoom.hpp"
@@ -44,7 +45,9 @@ struct CameraStates {
 };
 
 struct PipelineOptions {
-  CameraStates camera;             ///< Per-parameter camera states (see CameraStates).
+  CameraStates camera;
+  /// Fade each track's weight near the frame edge and at the ends of its life in the final fit.
+  WeightBlend blend;             ///< Per-parameter camera states (see CameraStates).
   StrategyOptions strategy;        ///< Incremental / global / auto for the general case.
   bool self_calibrate = true;      ///< Solve the focal length when the shot can tell.
   bool remove_bad_tracks = false;  ///< Opt in: re-solve without the tracks judged bad.
