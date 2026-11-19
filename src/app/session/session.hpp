@@ -70,6 +70,7 @@ struct TrackRow {
   int tracked = 0;                 ///< Frames matched by the tracker.
   int interpolated = 0;
   int invalid = 0;                 ///< Frames the tracker lost and nobody has fixed.
+  int outdated = 0;                ///< Frames made stale by a key edit; track again to refresh them.
   int disabled = 0;                ///< Frames switched off.
   double mean_quality = -1.0;      ///< Mean of the scored frames' quality; -1 when none is scored.
   bool has_tracker = false;        ///< Editable (has anchors); false for a bare imported track.

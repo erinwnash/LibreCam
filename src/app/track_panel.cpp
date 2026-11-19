@@ -74,10 +74,11 @@ QString TrackPanel::describe(const librecam::TrackRow& r) {
     keys << QString::number(k);
   }
   text += tr("keys (decided by you or placed as start/end): %1\n").arg(keys.isEmpty() ? QStringLiteral("-") : keys.join(QStringLiteral(", ")));
-  text += tr("matched %1, filled in %2, lost %3, switched off %4\n")
+  text += tr("matched %1, filled in %2, lost %3, outdated %4, switched off %5\n")
               .arg(r.tracked)
               .arg(r.interpolated)
               .arg(r.invalid)
+              .arg(r.outdated)
               .arg(r.disabled);
   if (r.rms_px >= 0.0) {
     text += tr("error at the last solve: %1 px RMS, worst %2 px, biggest jump %3 px\n")

@@ -4,6 +4,7 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -154,6 +155,10 @@ class Tracker {
   }
   /// True when the frame holds a position a solve may use: any state but invalid, and enabled.
   [[nodiscard]] bool usable(int frame) const;
+  /// True when the frame is invalid because an anchor next to it was edited after it was tracked
+  /// (its old position is kept as a hint), as opposed to lost or marked invalid by hand. Not saved:
+  /// a reloaded project shows such frames as plain invalid.
+  [[nodiscard]] bool is_outdated(int frame) const;
 
   [[nodiscard]] nlohmann::json to_json() const;
   [[nodiscard]] static Result<Tracker> from_json(const nlohmann::json& json);
@@ -163,6 +168,7 @@ class Tracker {
   bool set_result(int frame, const Vec2& position, TrackerState state);
 
   std::map<int, TrackerSample> samples_;
+  std::set<int> outdated_;  ///< Frames invalidated by an anchor edit; see is_outdated.
   std::vector<FrameRange> disabled_;
   /// Ranges decided by a human and beating every proposal until cleared by hand.
   std::vector<FrameRange> forced_disabled_;

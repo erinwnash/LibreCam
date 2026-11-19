@@ -221,3 +221,24 @@ TEST_CASE("tracker: ending or starting on a frame where it already is leaves the
   moved.set_end(12, Vec2(115.0, 56.0));
   CHECK(state_at(moved, 11) == TrackerState::kInvalid);
 }
+
+TEST_CASE("tracker: frames made stale by an anchor edit are outdated, lost ones are not", "[tracker][outdated]") {
+  using namespace librecam;
+  Tracker t;
+  t.set_start(0, Vec2(10, 10));
+  t.set_end(6, Vec2(16, 10));
+  for (int f = 1; f <= 5; ++f) {
+    t.set_tracked(f, Vec2(10 + f, 10));
+  }
+  CHECK(t.invalidate(5));  // Lost by hand / by the engine.
+  CHECK_FALSE(t.is_outdated(5));
+  t.set_key(3, Vec2(13.5, 10.5));  // Moving a key makes what was tracked from it stale.
+  CHECK(t.is_outdated(1));
+  CHECK(t.is_outdated(2));
+  CHECK_FALSE(t.is_outdated(3));  // The key itself is not.
+  CHECK_FALSE(t.is_outdated(0));
+  CHECK(t.sample(2)->position.x() == 12.0);  // The old position stays as a hint.
+  t.set_tracked(2, Vec2(12.2, 10));  // Tracked again: no longer outdated.
+  CHECK_FALSE(t.is_outdated(2));
+  CHECK(t.is_outdated(1));
+}

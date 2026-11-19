@@ -75,12 +75,23 @@ void Tracker::invalidate_around(int frame) {
   // Backwards to the previous anchor, forwards to the next one.
   for (auto it = std::make_reverse_iterator(samples_.lower_bound(frame));
        it != samples_.rend() && !is_anchor(it->second.state); ++it) {
+    if (it->second.state != TrackerState::kInvalid) {
+      outdated_.insert(it->first);
+    }
     it->second.state = TrackerState::kInvalid;
   }
   for (auto it = samples_.upper_bound(frame); it != samples_.end() && !is_anchor(it->second.state);
        ++it) {
+    if (it->second.state != TrackerState::kInvalid) {
+      outdated_.insert(it->first);
+    }
     it->second.state = TrackerState::kInvalid;
   }
+}
+
+bool Tracker::is_outdated(int frame) const {
+  const auto it = samples_.find(frame);
+  return it != samples_.end() && it->second.state == TrackerState::kInvalid && outdated_.count(frame) > 0;
 }
 
 bool Tracker::holds_result_at(int frame, const Vec2& position) const {
@@ -182,6 +193,7 @@ bool Tracker::clear_start() {
 
 void Tracker::assign_samples(std::map<int, TrackerSample> samples) {
   samples_ = std::move(samples);
+  outdated_.clear();
   if (samples_.empty()) {
     return;
   }
@@ -225,6 +237,7 @@ bool Tracker::set_result(int frame, const Vec2& position, TrackerState state) {
     return false;
   }
   samples_[frame] = TrackerSample{.position = position, .state = state};
+  outdated_.erase(frame);
   return true;
 }
 
@@ -242,6 +255,7 @@ bool Tracker::invalidate(int frame) {
     return false;
   }
   it->second.state = TrackerState::kInvalid;
+  outdated_.erase(frame);  // Lost or marked by hand, not made stale by an edit.
   return true;
 }
 

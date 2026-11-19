@@ -1257,7 +1257,11 @@ std::vector<TrackRow> Session::track_rows() const {
             ++row.interpolated;
             break;
           case TrackerState::kInvalid:
-            ++row.invalid;
+            if (tr->is_outdated(frame)) {
+              ++row.outdated;
+            } else {
+              ++row.invalid;
+            }
             break;
         }
         if (!tr->is_enabled(frame)) {
