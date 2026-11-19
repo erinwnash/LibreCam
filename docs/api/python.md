@@ -3,7 +3,7 @@
 The rule: **the GUI has no capability the Python API lacks.** This page says what the Python module
 offers today and, honestly, how far it is from that rule.
 
-<!-- parity: 1/58 -->
+<!-- parity: 8/58 -->
 The ledger [`command_parity.json`](command_parity.json) lists every GUI command and the Python
 function that does the same job, or `null` for a gap. The line above is kept current by
 `python tools/api/command_parity.py --update`, and the test fails if the ledger, the module or the

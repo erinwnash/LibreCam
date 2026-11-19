@@ -5,22 +5,22 @@
       "python": null
     },
     "file.open": {
-      "python": null
+      "python": "Session.open"
     },
     "file.save": {
-      "python": null
+      "python": "Session.save"
     },
     "file.save_as": {
-      "python": null
+      "python": "Session.save"
     },
     "file.quit": {
       "python": null
     },
     "edit.undo": {
-      "python": null
+      "python": "Session.undo"
     },
     "edit.redo": {
-      "python": null
+      "python": "Session.redo"
     },
     "edit.cut": {
       "python": null
@@ -92,7 +92,7 @@
       "python": null
     },
     "viewer.merge_curves": {
-      "python": null
+      "python": "Session.merge_tracks"
     },
     "timeline.prev_key": {
       "python": null
@@ -119,10 +119,10 @@
       "python": null
     },
     "timeline.merge": {
-      "python": null
+      "python": "Session.merge_tracks"
     },
     "calc.solve": {
-      "python": "solve",
+      "python": "Session.solve",
       "note": "bundle adjustment; the GUI also runs staged initialisation first"
     },
     "calc.refine": {

@@ -10,6 +10,7 @@ appearing unrecorded:
   * a command in the source that the ledger does not list fails the check, so adding a GUI command
     means deciding, in the same commit, whether Python has it;
   * a command in the ledger that no longer exists fails (stale);
+  * a Session method is written "Session.name" and must be declared on class Session in the stubs
   * a Python name the ledger claims must be a function the module defines (src/python/module.cpp)
     and the stub file declares (src/python/librecam.pyi);
   * the stub file declares exactly the functions the module defines, with the same argument names.
@@ -74,7 +75,17 @@ def stub_functions(text):
     return out
 
 
-def check(commands, ledger, module, stubs):
+SESSION_CLASS = re.compile(r"^class Session.*?(?=^\S)", re.MULTILINE | re.DOTALL)
+SESSION_DEF = re.compile(r"^\s+def\s+(\w+)\s*\(", re.MULTILINE)
+
+
+def session_methods(stub_text):
+    """Method names the stub file declares on class Session (the GUI's own facade)."""
+    block = SESSION_CLASS.search(stub_text + "\nend")
+    return set(SESSION_DEF.findall(block.group(0))) if block else set()
+
+
+def check(commands, ledger, module, stubs, session=frozenset()):
     """Finding strings; empty when the ledger, the module and the stubs agree."""
     findings = []
     listed = ledger.get("commands", {})
@@ -87,6 +98,10 @@ def check(commands, ledger, module, stubs):
             findings.append(f"{cid}: in the ledger but no longer a GUI command")
     for cid, entry in listed.items():
         py = entry.get("python") if isinstance(entry, dict) else None
+        if py is not None and py.startswith("Session."):
+            if py[len("Session."):] not in session:
+                findings.append(f"{cid}: claims '{py}', which the stubs do not declare on Session")
+            continue
         if py is not None and py not in module:
             findings.append(f"{cid}: claims Python function '{py}', which the module does not define")
         if py is not None and py not in stubs:
@@ -141,7 +156,7 @@ def main(argv=None):
             DOC.write_text(COVERAGE_MARK.sub(f"<!-- parity: {have}/{total} -->", text),
                            encoding="utf-8")
 
-    findings = check(commands, ledger, module, stubs)
+    findings = check(commands, ledger, module, stubs, session_methods(STUBS.read_text("utf-8")))
     have, total = coverage(ledger, commands)
     if args.report:
         for cid in commands:
