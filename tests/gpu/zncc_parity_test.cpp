@@ -72,8 +72,12 @@ double worst_difference(Device& device, std::span<const ZnccQuery> queries, cons
   double worst = 0.0;
   found = 0;
   for (std::size_t i = 0; i < queries.size(); ++i) {
+    // The batch kernels scan the whole search window, so the reference must too; the default
+    // matcher stops early on a clear match near the prediction and can pick another peak.
+    ZnccOptions full = queries[i].options;
+    full.exhaustive = true;
     const ZnccMatch reference =
-        match_zncc(a, queries[i].reference_centre, b, queries[i].predicted, queries[i].options);
+        match_zncc(a, queries[i].reference_centre, b, queries[i].predicted, full);
     REQUIRE(batch[i].found == reference.found);
     if (reference.found) {
       ++found;

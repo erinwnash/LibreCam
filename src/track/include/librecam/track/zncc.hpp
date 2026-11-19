@@ -30,6 +30,11 @@ struct ZnccOptions {
   double min_score = 0.5;  ///< A best score below this is reported as not found.
   int max_refine_iterations = 30;
   double refine_tolerance_px = 1e-4;  ///< Refinement stops when a step is smaller than this.
+  /// Scan the whole search window every time. By default a clear match within a few pixels of the
+  /// prediction is taken without scanning the rest, which is faster but can pick a different peak
+  /// than the full scan when the pattern repeats. The batch (CPU twin and GPU) kernels always scan
+  /// the whole window, so parity with them is defined against this setting.
+  bool exhaustive = false;
 };
 
 struct ZnccMatch {

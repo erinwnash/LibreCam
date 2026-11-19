@@ -232,8 +232,8 @@ ZnccMatch match_zncc(const GrayImage& reference, const Vec2& reference_centre,
     // otherwise is the whole search window scanned.
     constexpr int kNear = 3;
     constexpr double kClear = 0.9;
-    const int near_w = std::min(kNear, options.search_half_width);
-    const int near_h = std::min(kNear, options.search_half_height);
+    const int near_w = options.exhaustive ? options.search_half_width : std::min(kNear, options.search_half_width);
+    const int near_h = options.exhaustive ? options.search_half_height : std::min(kNear, options.search_half_height);
     scan(near_w, near_h);
     const bool inside = std::abs(best.x() - base_x) < near_w && std::abs(best.y() - base_y) < near_h;
     if (!(best_score >= kClear && inside) && (near_w < options.search_half_width || near_h < options.search_half_height)) {
