@@ -410,6 +410,7 @@ submenus.</p>
 <tr><td>Shutter</td><td>Global shutter, or a rolling-shutter readout time (top row to bottom row, in frame periods).</td></tr>
 <tr><td>Switched-off tracks</td><td>A track with weight 0 takes no part in the solve, but after the solve it is placed in the scene from the solved cameras (a <b>passive point</b>) when its rays agree to within 3 px; the solve notes say how many were placed and how many could not be. Passive points never move the camera.</td></tr>
 <tr><td>Pixel aspect, Lens centre</td><td>For each: <b>Fixed</b> (as entered), <b>Fine adjust</b> (refined within about 2 % of the entered value) or <b>Unknown</b> (solved). They are refined in the final fit and the solved values are stored with the camera. Free them only when the shot has enough variety to tell them from the focal length.</td></tr>
+<tr><td>Fade at frame edge, Fade in/out of tracks</td><td>Lower a track's weight in the final fit near the image edge (distortion and vignetting) and over its first and last frames, so tracks starting or stopping do not make the solve pop. Off by default; a faded observation never drops below 10 % of its weight.</td></tr>
 </table>
 <h3>Calc menu</h3>
 <table>

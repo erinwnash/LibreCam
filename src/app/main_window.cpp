@@ -3498,6 +3498,8 @@ librecam::PipelineOptions MainWindow::pipelineOptionsFor(const SolveChoices& c) 
   };
   o.camera.pixel_aspect = preset(c.pixel_aspect_state);
   o.camera.lens_centre = preset(c.lens_centre_state);
+  o.blend.edge_px = c.blend_edge_px;
+  o.blend.lifetime_frames = c.blend_lifetime_frames;
   if (c.mode > 0) {
     o.force_mode = true;
     o.mode = c.mode == 1 ? librecam::PipelineMode::kGeneral

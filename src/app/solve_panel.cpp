@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QSpinBox>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -165,6 +166,20 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
                                 "the image size, or left free."));
   form->addRow(tr("Pixel aspect"), m_aspectState);
   form->addRow(tr("Lens centre"), m_centreState);
+  m_blendEdge = new QDoubleSpinBox(this);
+  m_blendEdge->setRange(0.0, 2000.0);
+  m_blendEdge->setSuffix(tr(" px"));
+  m_blendEdge->setSpecialValueText(tr("Off"));
+  m_blendEdge->setToolTip(tr("Fade a track's weight over this distance at the frame edge, where distortion "
+                             "and vignetting make positions less reliable."));
+  m_blendLife = new QSpinBox(this);
+  m_blendLife->setRange(0, 200);
+  m_blendLife->setSuffix(tr(" frames"));
+  m_blendLife->setSpecialValueText(tr("Off"));
+  m_blendLife->setToolTip(tr("Fade a track's weight in and out over this many frames at each end of its "
+                             "life, so tracks starting and stopping do not make the solve pop."));
+  form->addRow(tr("Fade at frame edge"), m_blendEdge);
+  form->addRow(tr("Fade in/out of tracks"), m_blendLife);
   form->addRow(m_lens);
   form->addRow(m_moving);
   form->addRow(m_bad);
@@ -238,6 +253,8 @@ SolveChoices SolvePanel::choices() const {
   c.rolling_shutter = m_shutter->value();
   c.pixel_aspect_state = m_aspectState->currentIndex();
   c.lens_centre_state = m_centreState->currentIndex();
+  c.blend_edge_px = m_blendEdge->value();
+  c.blend_lifetime_frames = m_blendLife->value();
   return c;
 }
 

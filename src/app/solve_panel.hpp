@@ -9,6 +9,7 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QSpinBox;
 class QLabel;
 class QListWidget;
 class QPlainTextEdit;
@@ -27,6 +28,8 @@ struct SolveChoices {
   double rolling_shutter = 0.0; ///< readout in frame periods; 0 is a global shutter
   int pixel_aspect_state = 0;   ///< 0 fixed, 1 fine adjust, 2 unknown
   int lens_centre_state = 0;    ///< 0 fixed, 1 fine adjust, 2 unknown
+  double blend_edge_px = 0.0;   ///< fade a track's weight over this many pixels at the frame edge; 0 off
+  int blend_lifetime_frames = 0;  ///< fade a track's weight over this many frames at each end; 0 off
 };
 
 /// The Solve workspace: how the camera is solved (the strategy is the user's to choose), what the
@@ -95,6 +98,8 @@ class SolvePanel : public QWidget {
   QDoubleSpinBox* m_shutter = nullptr;
   QComboBox* m_aspectState = nullptr;
   QComboBox* m_centreState = nullptr;
+  QDoubleSpinBox* m_blendEdge = nullptr;
+  QSpinBox* m_blendLife = nullptr;
   QPushButton* m_solve = nullptr;
   QPlainTextEdit* m_diagnosis = nullptr;
   QListWidget* m_versions = nullptr;
