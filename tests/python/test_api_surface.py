@@ -65,7 +65,9 @@ def test_ledger_entries_are_well_formed(ledger):
 
 def test_claimed_python_functions_exist(ledger, module_defs, stub_defs):
     for cid, entry in ledger["commands"].items():
-        if entry["python"] is not None:
+        if entry["python"] is not None and entry["python"].startswith("Session."):
+            assert entry["python"][len("Session."):] in cp.session_methods(cp.STUBS.read_text("utf-8")), cid
+        elif entry["python"] is not None:
             assert entry["python"] in module_defs, f"{cid} -> {entry['python']} is not in module.cpp"
             assert entry["python"] in stub_defs, f"{cid} -> {entry['python']} is not in the stubs"
 
@@ -77,7 +79,8 @@ def test_the_stubs_match_the_module(module_defs, stub_defs):
 
 
 def test_the_full_check_is_clean(commands, ledger, module_defs, stub_defs):
-    assert cp.check(commands, ledger, module_defs, stub_defs) == []
+    session = cp.session_methods(cp.STUBS.read_text("utf-8"))
+    assert cp.check(commands, ledger, module_defs, stub_defs, session) == []
 
 
 def test_the_documented_coverage_is_the_real_coverage(commands, ledger):

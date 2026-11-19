@@ -442,6 +442,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
               tr("Replace the frames between the keys with a smooth curve through the keys, inside the work "
                  "range (or the whole shot)."),
               [this] { fillSelected(); });
+  curveAction(tr("Copy the &boxes to every key"), QKeySequence(),
+              tr("Give every key of the selected points the pattern and search boxes in force on this frame, "
+                 "so each key tracks with the same box size."),
+              [this] { copyBoxesToKeys(); });
   curveAction(tr("&Clear the curve, keep the point"), QKeySequence(),
               tr("Remove every position of the selected points but keep the points, their names and settings."),
               [this] { clearCurveSelected(); });
@@ -2779,6 +2783,21 @@ void MainWindow::fillSelected() {
   const int lo = m_in >= 0 ? m_in : m_session.first_frame();
   const int hi = m_out >= 0 ? m_out : m_session.last_frame();
   editPickedFrames({lo, hi}, EditKind::kFill);
+}
+
+void MainWindow::copyBoxesToKeys() {
+  const std::vector<int> ids = selection();
+  if (m_busy || ids.empty()) {
+    m_statusLabel->setText(tr("Select the points first"));
+    return;
+  }
+  m_session.begin_edit_group();
+  for (const int id : ids) {
+    (void)m_session.copy_boxes_to_all_keys(id, m_slider->value());
+  }
+  m_session.end_edit_group();
+  m_statusLabel->setText(tr("Boxes copied to every key of %1 point(s)").arg(ids.size()));
+  refreshPanels();
 }
 
 void MainWindow::clearCurveSelected() {

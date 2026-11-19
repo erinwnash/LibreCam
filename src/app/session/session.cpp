@@ -2265,6 +2265,38 @@ Status Session::set_tracker_regions(int id, const TrackerRegion& pattern, const 
   return ok_status();
 }
 
+Status Session::set_key_boxes(int id, int frame, const TrackerRegion& pattern, const TrackerRegion& search) {
+  if (!(pattern.half_width >= 2.0) || !(pattern.half_height >= 2.0) ||
+      !(search.half_width > pattern.half_width) || !(search.half_height > pattern.half_height)) {
+    return Error{
+        "the search box must be larger than the pattern box, and the pattern at least 2 px each way"};
+  }
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  const auto s = t->sample(frame);
+  if (!s.has_value() || (s->state != TrackerState::kStart && s->state != TrackerState::kUserKey &&
+                         s->state != TrackerState::kEnd)) {
+    return Error{"frame " + std::to_string(frame) + " is not a key of tracker " + std::to_string(id)};
+  }
+  remember(id);
+  (void)t->set_key_boxes(frame, pattern, search);
+  return ok_status();
+}
+
+Status Session::copy_boxes_to_all_keys(int id, int frame) {
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  const TrackerRegion pattern = t->pattern_at(frame);
+  const TrackerRegion search = t->search_at(frame);
+  remember(id);
+  t->apply_boxes_to_all_keys(pattern, search);
+  return ok_status();
+}
+
 Status Session::set_tracker_settings(int id, const TrackerSettings& settings) {
   if (!(settings.pattern_half >= 2.0) || !(settings.search_half > settings.pattern_half)) {
     return Error{

@@ -589,6 +589,12 @@ class Session {
   /// pattern at least 2 px each way and strictly inside the search box. Undoable.
   [[nodiscard]] Status set_tracker_regions(int id, const TrackerRegion& pattern,
                                            const TrackerRegion& search);
+  /// Gives the key (or start/end) on `frame` its own boxes, used from there until the next key that
+  /// has some. Same limits as set_tracker_regions. Undoable.
+  [[nodiscard]] Status set_key_boxes(int id, int frame, const TrackerRegion& pattern,
+                                     const TrackerRegion& search);
+  /// Gives every key of the tracker the boxes in force on `frame`. Undoable.
+  [[nodiscard]] Status copy_boxes_to_all_keys(int id, int frame);
   /// Changes only how the tracker finds its feature (pattern, marker/blob, corner); its boxes, keys
   /// and results are left as they are, so it can be switched while working and tracked on from
   /// here. Undoable.

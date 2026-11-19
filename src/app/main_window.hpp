@@ -270,6 +270,7 @@ class MainWindow : public QMainWindow {
   void splitSelectedFromHere();
   void fillSelected();
   void clearCurveSelected();
+  void copyBoxesToKeys();
   /// Undo or redo one step of the trackers, then show the result.
   void undoOrRedo(bool redo);
   /// Writes the 2D tracks or the solved 3D points in a chosen format, convention and selection.

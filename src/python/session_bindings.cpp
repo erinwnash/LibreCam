@@ -168,6 +168,19 @@ void bind_session(nb::module_& m) {
           "set_track_weight", [](Session& s, int id, double w) { check(s.set_track_weight(id, w)); },
           nb::arg("id"), nb::arg("weight"), "0 leaves a track out of the solve (a passive point).")
       .def(
+          "set_key_boxes",
+          [](Session& s, int id, int frame, double pattern_half_w, double pattern_half_h, double search_half_w,
+             double search_half_h) {
+            check(s.set_key_boxes(id, frame, librecam::TrackerRegion{pattern_half_w, pattern_half_h},
+                                  librecam::TrackerRegion{search_half_w, search_half_h}));
+          },
+          nb::arg("id"), nb::arg("frame"), nb::arg("pattern_half_w"), nb::arg("pattern_half_h"),
+          nb::arg("search_half_w"), nb::arg("search_half_h"),
+          "Give the key on a frame its own pattern and search boxes (half sizes in pixels).")
+      .def(
+          "copy_boxes_to_all_keys", [](Session& s, int id, int frame) { check(s.copy_boxes_to_all_keys(id, frame)); },
+          nb::arg("id"), nb::arg("frame"), "Give every key the boxes in force on a frame.")
+      .def(
           "merge_tracks", [](Session& s, const std::vector<int>& ids) { return take(s.merge_tracks(ids)); },
           nb::arg("ids"))
       .def(

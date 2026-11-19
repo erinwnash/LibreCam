@@ -84,3 +84,16 @@ def test_errors_are_exceptions():
         s.solve()
     with pytest.raises(RuntimeError):
         s.open("no/such/plate.png")
+
+
+def test_key_boxes(plate):
+    s = librecam.Session()
+    s.open(str(sorted(Path(plate).glob("*.png"))[0]))
+    a = s.add_tracker(s.first_frame, 40.0, 30.0)
+    s.set_key_boxes(a, s.first_frame, 6, 6, 20, 20)
+    s.copy_boxes_to_all_keys(a, s.first_frame)
+    assert s.undo()
+    with pytest.raises(RuntimeError):
+        s.set_key_boxes(a, s.first_frame + 3, 6, 6, 20, 20)  # not a key
+    with pytest.raises(RuntimeError):
+        s.set_key_boxes(a, s.first_frame, 6, 6, 4, 4)  # search must be larger than the pattern
