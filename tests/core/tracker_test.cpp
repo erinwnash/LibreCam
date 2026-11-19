@@ -242,3 +242,35 @@ TEST_CASE("tracker: frames made stale by an anchor edit are outdated, lost ones 
   CHECK_FALSE(t.is_outdated(2));
   CHECK(t.is_outdated(1));
 }
+
+TEST_CASE("tracker: a key can carry its own boxes, which apply until the next key that has some", "[tracker][boxes]") {
+  using namespace librecam;
+  Tracker t;
+  t.pattern = {8.0, 8.0};
+  t.search = {32.0, 32.0};
+  t.set_start(0, Vec2(10, 10));
+  t.set_key(10, Vec2(20, 10));
+  t.set_end(20, Vec2(30, 10));
+  CHECK(t.pattern_at(5).half_width == 8.0);  // No overrides: the tracker's own.
+  CHECK_FALSE(t.set_key_boxes(5, {4, 4}, {16, 16}));  // Not a key.
+  CHECK(t.set_key_boxes(10, {12, 6}, {40, 20}));
+  CHECK(t.pattern_at(9).half_width == 8.0);
+  CHECK(t.pattern_at(10).half_width == 12.0);
+  CHECK(t.pattern_at(15).half_height == 6.0);
+  CHECK(t.search_at(20).half_width == 40.0);
+  // Round trip.
+  const auto again = Tracker::from_json(t.to_json());
+  REQUIRE(again.ok());
+  CHECK(again.value().pattern_at(10).half_width == 12.0);
+  CHECK(again.value().all_key_boxes().size() == 1);
+  // Dropping the key drops its boxes with it.
+  CHECK(t.remove_key(10));
+  CHECK(t.pattern_at(15).half_width == 8.0);
+  // Copy to every key.
+  t.set_key(7, Vec2(17, 10));
+  t.apply_boxes_to_all_keys({5, 5}, {20, 20});
+  CHECK(t.all_key_boxes().size() == 3);  // start, key, end
+  CHECK(t.pattern_at(0).half_width == 5.0);
+  CHECK(t.clear_key_boxes(7));
+  CHECK(t.pattern_at(7).half_width == 5.0);  // Falls back to the start's.
+}

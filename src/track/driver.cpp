@@ -397,11 +397,12 @@ Result<DriverReport> run_tracker(Tracker& tracker, std::span<const GrayImage> fr
 
 namespace {
 
-Tracker probe_like(const Tracker& tracker) {
+/// A bare tracker with the boxes in force on `frame` (the key's own when it carries them).
+Tracker probe_like(const Tracker& tracker, int frame) {
   Tracker probe;
   probe.id = tracker.id;
-  probe.pattern = tracker.pattern;
-  probe.search = tracker.search;
+  probe.pattern = tracker.pattern_at(frame);
+  probe.search = tracker.search_at(frame);
   probe.mode = tracker.mode;
   probe.channel = tracker.channel;
   return probe;
@@ -420,7 +421,7 @@ Result<StepResult> step_tracker(const Tracker& tracker, int from, bool forward,
   if (from < 0 || from >= static_cast<int>(frames.size()) || to < 0 || to >= static_cast<int>(frames.size())) {
     return Error{std::string("there is no frame to step ") + (forward ? "forward" : "back") + " to"};
   }
-  Tracker probe = probe_like(tracker);
+  Tracker probe = probe_like(tracker, from);
   if (forward) {
     probe.set_start(from, here->position);
   } else {
@@ -472,7 +473,7 @@ Result<int> extend_tracker_backward(Tracker& tracker, std::span<const GrayImage>
       from >= count) {
     return 0;
   }
-  Tracker probe = probe_like(tracker);
+  Tracker probe = probe_like(tracker, from);
   probe.set_end(from, start.position);
   DriverOptions backward = options;
   backward.direction = TrackDirection::kBackward;
@@ -503,7 +504,7 @@ Result<ExtendReport> extend_tracker(Tracker& tracker, std::span<const GrayImage>
   if (tracker.samples().empty() || frames.empty()) {
     return report;
   }
-  const auto probe_like = [&tracker] { return librecam::track::probe_like(tracker); };
+  const auto probe_like = [&tracker](int frame) { return librecam::track::probe_like(tracker, frame); };
   const int count = static_cast<int>(frames.size());
 
   // Backward: from the start anchor towards the first frame.
@@ -521,7 +522,7 @@ Result<ExtendReport> extend_tracker(Tracker& tracker, std::span<const GrayImage>
     const int from = last_frame;
     const Vec2 position = last.position;
     if (last.state != TrackerState::kEnd && last.state != TrackerState::kInvalid && from + 1 < count) {
-      Tracker probe = probe_like();
+      Tracker probe = probe_like(from);
       probe.set_start(from, position);
       DriverOptions forward = options;
       forward.direction = TrackDirection::kForward;

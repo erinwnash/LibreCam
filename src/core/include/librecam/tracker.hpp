@@ -46,6 +46,12 @@ struct TrackerRegion {
   double half_height = 0.0;
 };
 
+/// Pattern and search boxes a key carries when they differ from the tracker's own.
+struct KeyBoxes {
+  TrackerRegion pattern;
+  TrackerRegion search;
+};
+
 /// Inclusive frame range.
 struct FrameRange {
   int first = 0;
@@ -106,6 +112,24 @@ class Tracker {
   /// Turn the start into an ordinary key so tracking can run before it. False when there is no start.
   bool clear_start();
 
+  // --- Per-key boxes. A key may carry its own pattern and search boxes; from that frame on (until
+  // the next key that carries some) they replace the tracker's own. ---
+
+  /// Give the key at `frame` its own boxes. False when `frame` is not a start, key or end.
+  bool set_key_boxes(int frame, const TrackerRegion& pattern_box, const TrackerRegion& search_box);
+  /// Drop the key's own boxes. False when it had none.
+  bool clear_key_boxes(int frame);
+  /// Give every key the boxes `pattern_box` and `search_box` ("copy the box size to every key").
+  void apply_boxes_to_all_keys(const TrackerRegion& pattern_box, const TrackerRegion& search_box);
+  [[nodiscard]] std::optional<KeyBoxes> key_boxes(int frame) const;
+  /// The pattern / search box in force on `frame`: the latest key at or before it that carries
+  /// boxes, else the tracker's own.
+  [[nodiscard]] TrackerRegion pattern_at(int frame) const;
+  [[nodiscard]] TrackerRegion search_at(int frame) const;
+  [[nodiscard]] const std::map<int, KeyBoxes>& all_key_boxes() const {
+    return key_boxes_;
+  }
+
   // --- Whole-curve edits (merge, split, shift in time). Nothing is replayed or invalidated. ---
 
   /// Replaces every sample as given. Only the first frame may be a start and only the last an end;
@@ -165,9 +189,11 @@ class Tracker {
 
  private:
   void invalidate_around(int frame);
+  [[nodiscard]] const KeyBoxes* boxes_in_force(int frame) const;
   bool set_result(int frame, const Vec2& position, TrackerState state);
 
   std::map<int, TrackerSample> samples_;
+  std::map<int, KeyBoxes> key_boxes_;  ///< Per-key boxes; only anchors have them.
   std::set<int> outdated_;  ///< Frames invalidated by an anchor edit; see is_outdated.
   std::vector<FrameRange> disabled_;
   /// Ranges decided by a human and beating every proposal until cleared by hand.

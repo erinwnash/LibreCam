@@ -143,8 +143,61 @@ bool Tracker::remove_key(int frame) {
     return false;
   }
   samples_.erase(it);
+  key_boxes_.erase(frame);
   invalidate_around(frame);
   return true;
+}
+
+bool Tracker::set_key_boxes(int frame, const TrackerRegion& pattern_box, const TrackerRegion& search_box) {
+  const auto it = samples_.find(frame);
+  if (it == samples_.end() || !is_anchor(it->second.state) || !(pattern_box.half_width > 0.0) ||
+      !(pattern_box.half_height > 0.0) || !(search_box.half_width > 0.0) || !(search_box.half_height > 0.0)) {
+    return false;
+  }
+  key_boxes_[frame] = KeyBoxes{pattern_box, search_box};
+  return true;
+}
+
+bool Tracker::clear_key_boxes(int frame) {
+  return key_boxes_.erase(frame) > 0;
+}
+
+void Tracker::apply_boxes_to_all_keys(const TrackerRegion& pattern_box, const TrackerRegion& search_box) {
+  for (const auto& [frame, sample] : samples_) {
+    if (is_anchor(sample.state)) {
+      set_key_boxes(frame, pattern_box, search_box);
+    }
+  }
+}
+
+std::optional<KeyBoxes> Tracker::key_boxes(int frame) const {
+  const auto it = key_boxes_.find(frame);
+  if (it == key_boxes_.end()) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
+const KeyBoxes* Tracker::boxes_in_force(int frame) const {
+  // A box belongs to its key: one whose key has since been dropped no longer counts.
+  for (auto it = key_boxes_.upper_bound(frame); it != key_boxes_.begin();) {
+    --it;
+    const auto sample = samples_.find(it->first);
+    if (sample != samples_.end() && is_anchor(sample->second.state)) {
+      return &it->second;
+    }
+  }
+  return nullptr;
+}
+
+TrackerRegion Tracker::pattern_at(int frame) const {
+  const KeyBoxes* kb = boxes_in_force(frame);
+  return kb != nullptr ? kb->pattern : pattern;
+}
+
+TrackerRegion Tracker::search_at(int frame) const {
+  const KeyBoxes* kb = boxes_in_force(frame);
+  return kb != nullptr ? kb->search : search;
 }
 
 bool Tracker::clear_after(int frame) {
@@ -194,6 +247,7 @@ bool Tracker::clear_start() {
 void Tracker::assign_samples(std::map<int, TrackerSample> samples) {
   samples_ = std::move(samples);
   outdated_.clear();
+  key_boxes_.clear();
   if (samples_.empty()) {
     return;
   }
@@ -408,6 +462,12 @@ json Tracker::to_json() const {
   for (const auto& [frame, sigma] : sigma_px) {
     sigmas.push_back({frame, sigma});
   }
+  json key_boxes_json = json::array();
+  for (const auto& [frame, kb] : key_boxes_) {
+    key_boxes_json.push_back({{"frame", frame},
+                              {"pattern", region_to_json(kb.pattern)},
+                              {"search", region_to_json(kb.search)}});
+  }
   return {{"id", id},
           {"name", name},
           {"quality", std::move(scores)},
@@ -420,7 +480,8 @@ json Tracker::to_json() const {
           {"disabled", std::move(disabled)},
           {"forced_disabled", std::move(forcedDisabled)},
           {"forced_enabled", std::move(forcedEnabled)},
-          {"samples", std::move(samples)}};
+          {"samples", std::move(samples)},
+          {"key_boxes", std::move(key_boxes_json)}};
 }
 
 Result<Tracker> Tracker::from_json(const json& j) {
@@ -500,6 +561,15 @@ Result<Tracker> Tracker::from_json(const json& j) {
       return fail("forced enabled ranges must be [first, last]");
     }
     out.force_enable(FrameRange{.first = r[0].get<int>(), .last = r[1].get<int>()});
+  }
+  for (const json& kb : j.value("key_boxes", json::array())) {
+    KeyBoxes boxes;
+    if (!kb.is_object() || !kb.contains("frame") || !kb["frame"].is_number_integer() || !kb.contains("pattern") ||
+        !kb.contains("search") || !region_from_json(kb["pattern"], boxes.pattern) ||
+        !region_from_json(kb["search"], boxes.search)) {
+      return fail("key_boxes entries need a frame and positive pattern and search boxes");
+    }
+    out.key_boxes_[kb["frame"].get<int>()] = boxes;
   }
   for (const json& s : j.value("samples", json::array())) {
     if (!s.is_array() || s.size() != 4 || !s[0].is_number_integer() || !s[1].is_number() ||
