@@ -627,13 +627,14 @@ adding points, keys, boxes, tracker types and the work range) are not shown in S
 <tr><th>Button</th><th>What it does</th></tr>
 <tr><td><b>Box</b></td><td>A box standing on the selected point: its lowest face is at the point, not its middle.</td></tr>
 <tr><td><b>Cone</b></td><td>A cone upside down: its point on the selected point, its circle up.</td></tr>
+<tr><td><b>Cylinder</b>, <b>Sphere</b></td><td>A cylinder standing on the selected point, or a sphere resting on it.</td></tr>
 <tr><td><b>Locator</b></td><td>Axes at the selected point.</td></tr>
 <tr><td><b>Import...</b></td><td>Geometry from an OBJ, FBX or Alembic (Ogawa) file. It is moved so its base sits on the point, and scaled to suit the shot; set the size afterwards. Large or unusual files are at your own risk.</td></tr>
 </table>
 <p>With no point selected the proxy goes on the solved point nearest the middle of the picture, so it appears where
 you are looking. <b>Up</b> for a proxy is the world's own up (see below), so it stands up whichever way the solve
 came out. The proxy box lists every proxy; <b>Size</b> is the chosen proxy's height (an imported mesh's scale) and
-changing it scales the proxy about its base, so it keeps standing where it is. <b>Delete</b> removes it.</p>
+changing it scales the proxy about its base, so it keeps standing where it is. <b>Duplicate</b> copies it beside the original, <b>Place</b> lets you type where its base stands (world X, Y, Z) and <b>Delete</b> removes it.</p>
 <h3>Wire, transparent or solid</h3>
 <p><b>Wire</b>, <b>Transparent</b> and <b>Solid</b> choose how proxies are drawn in the 3D view; the choice is remembered.
 <b>Colours</b> sets the colour of the proxy wireframe, of the proxy surfaces, and of the ground grid's lines.</p>

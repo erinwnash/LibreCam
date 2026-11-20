@@ -3814,6 +3814,8 @@ void MainWindow::buildQcBar() {
   };
   adder(tr("Box"), tr("Add a box standing on the selected point (or the origin)"), QStringLiteral("box"));
   adder(tr("Cone"), tr("Add a cone, point down on the selected point, circle up"), QStringLiteral("cone"));
+  adder(tr("Cylinder"), tr("Add a cylinder standing on the selected point"), QStringLiteral("cylinder"));
+  adder(tr("Sphere"), tr("Add a sphere sitting on the selected point"), QStringLiteral("sphere"));
   adder(tr("Locator"), tr("Add an axis locator at the selected point"), QStringLiteral("locator"));
   bar->addAction(tr("Import..."), this, [this] { importProxy(); })
       ->setToolTip(tr("Bring in OBJ, FBX or Alembic geometry; it stands on the selected point. Large or odd files are on you."));
@@ -3845,6 +3847,58 @@ void MainWindow::buildQcBar() {
       refresh3D();
     }
   });
+  bar->addAction(tr("Duplicate"), this, [this] {
+    if (m_proxyCombo->currentText().isEmpty()) {
+      return;
+    }
+    const auto copy = m_session.duplicate_proxy(m_proxyCombo->currentText().toStdString());
+    refresh3D();
+    if (copy.ok()) {
+      m_proxyCombo->setCurrentText(QString::fromStdString(copy.value()));
+      refreshProxyList();
+    }
+  })->setToolTip(tr("Copy the selected proxy, beside it"));
+  {
+    // Where the selected proxy stands, typed.
+    auto* place = new QToolButton(bar);
+    place->setText(tr("Place"));
+    place->setPopupMode(QToolButton::InstantPopup);
+    place->setToolTip(tr("Type where the selected proxy's base stands (world X, Y, Z)"));
+    auto* placeMenu = new QMenu(place);
+    auto* box = new QWidget(placeMenu);
+    auto* form = new QFormLayout(box);
+    QDoubleSpinBox* at[3];
+    for (int i = 0; i < 3; ++i) {
+      at[i] = new QDoubleSpinBox(box);
+      at[i]->setRange(-1.0e9, 1.0e9);
+      at[i]->setDecimals(4);
+      at[i]->setSingleStep(0.1);
+      form->addRow(QString(QChar('X' + i)), at[i]);
+    }
+    auto* apply = new QPushButton(tr("Move"), box);
+    form->addRow(apply);
+    auto* widgetAction = new QWidgetAction(placeMenu);
+    widgetAction->setDefaultWidget(box);
+    placeMenu->addAction(widgetAction);
+    place->setMenu(placeMenu);
+    connect(placeMenu, &QMenu::aboutToShow, this, [this, at] {
+      if (const auto base = m_session.proxy_base(m_proxyCombo->currentText().toStdString())) {
+        for (int i = 0; i < 3; ++i) {
+          at[i]->setValue((*base)(i));
+        }
+      }
+    });
+    connect(apply, &QPushButton::clicked, this, [this, at, placeMenu] {
+      if (m_proxyCombo->currentText().isEmpty()) {
+        return;
+      }
+      (void)m_session.move_proxy(m_proxyCombo->currentText().toStdString(),
+                                 librecam::Vec3(at[0]->value(), at[1]->value(), at[2]->value()));
+      refresh3D();
+      placeMenu->close();
+    });
+    bar->addWidget(place);
+  }
   bar->addAction(tr("Delete"), this, [this] {
     if (!m_proxyCombo->currentText().isEmpty()) {
       (void)m_session.remove_dummy(m_proxyCombo->currentText().toStdString());

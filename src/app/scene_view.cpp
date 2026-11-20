@@ -791,6 +791,79 @@ const LocalMesh& unit_cone() {
   return m;
 }
 
+// A cylinder standing on its base: y from -0.5 to +0.5, radius 0.5.
+const LocalMesh& unit_cylinder() {
+  static const LocalMesh m = [] {
+    LocalMesh out;
+    constexpr int kSides = 28;
+    out.v.emplace_back(0.0, -0.5, 0.0);  // 0: middle of the bottom
+    out.v.emplace_back(0.0, 0.5, 0.0);   // 1: middle of the top
+    for (int i = 0; i < kSides; ++i) {
+      const double a = 2.0 * 3.14159265358979323846 * i / kSides;
+      out.v.emplace_back(0.5 * std::cos(a), -0.5, 0.5 * std::sin(a));  // 2 + i: bottom ring
+      out.v.emplace_back(0.5 * std::cos(a), 0.5, 0.5 * std::sin(a));   // 2 + kSides + i: top ring
+    }
+    for (int i = 0; i < kSides; ++i) {
+      const int b0 = 2 + i;
+      const int t0 = 2 + kSides + i;
+      const int b1 = 2 + (i + 1) % kSides;
+      const int t1 = 2 + kSides + (i + 1) % kSides;
+      out.t.push_back({0, b1, b0});
+      out.t.push_back({1, t0, t1});
+      out.t.push_back({b0, b1, t1});
+      out.t.push_back({b0, t1, t0});
+      out.e.push_back({b0, b1});
+      out.e.push_back({t0, t1});
+      if (i % 4 == 0) {
+        out.e.push_back({b0, t0});
+      }
+    }
+    return out;
+  }();
+  return m;
+}
+
+// A sphere of diameter 1 around the origin, from rings of latitude.
+const LocalMesh& unit_sphere() {
+  static const LocalMesh m = [] {
+    LocalMesh out;
+    constexpr int kRings = 10;  // latitudes between the poles
+    constexpr int kSides = 20;
+    out.v.emplace_back(0.0, -0.5, 0.0);  // 0: south pole
+    out.v.emplace_back(0.0, 0.5, 0.0);   // 1: north pole
+    const auto ring_vertex = [&](int ring, int i) { return 2 + (ring - 1) * kSides + (i % kSides); };
+    for (int ring = 1; ring <= kRings; ++ring) {
+      const double lat = -3.14159265358979323846 / 2.0 + 3.14159265358979323846 * ring / (kRings + 1);
+      for (int i = 0; i < kSides; ++i) {
+        const double a = 2.0 * 3.14159265358979323846 * i / kSides;
+        out.v.emplace_back(0.5 * std::cos(lat) * std::cos(a), 0.5 * std::sin(lat), 0.5 * std::cos(lat) * std::sin(a));
+      }
+    }
+    for (int i = 0; i < kSides; ++i) {
+      out.t.push_back({0, ring_vertex(1, i + 1), ring_vertex(1, i)});
+      out.t.push_back({1, ring_vertex(kRings, i), ring_vertex(kRings, i + 1)});
+      for (int ring = 1; ring < kRings; ++ring) {
+        out.t.push_back({ring_vertex(ring, i), ring_vertex(ring, i + 1), ring_vertex(ring + 1, i + 1)});
+        out.t.push_back({ring_vertex(ring, i), ring_vertex(ring + 1, i + 1), ring_vertex(ring + 1, i)});
+      }
+    }
+    for (int ring = 1; ring <= kRings; ring += 3) {
+      for (int i = 0; i < kSides; ++i) {
+        out.e.push_back({ring_vertex(ring, i), ring_vertex(ring, i + 1)});
+      }
+    }
+    for (int i = 0; i < kSides; i += 5) {
+      out.e.push_back({0, ring_vertex(1, i)});
+      for (int ring = 1; ring < kRings; ++ring) {
+        out.e.push_back({ring_vertex(ring, i), ring_vertex(ring + 1, i)});
+      }
+      out.e.push_back({ring_vertex(kRings, i), 1});
+    }
+    return out;
+  }();
+  return m;
+}
+
 const LocalMesh& unit_plane() {
   static const LocalMesh m = [] {
     LocalMesh out;
@@ -846,6 +919,10 @@ void SceneView::drawProxies(QPainter& painter) {
       mesh = &unit_box();
     } else if (d.kind == "cone") {
       mesh = &unit_cone();
+    } else if (d.kind == "cylinder") {
+      mesh = &unit_cylinder();
+    } else if (d.kind == "sphere") {
+      mesh = &unit_sphere();
     } else if (d.kind == "plane") {
       mesh = &unit_plane();
     } else if (d.kind == "mesh") {
@@ -956,6 +1033,8 @@ void SceneView::contextMenuEvent(QContextMenuEvent* event) {
   QMenu* add = menu.addMenu(tr("Add proxy on the selected point"));
   for (const auto& [text, kind] : {std::pair<QString, QString>{tr("Box"), QStringLiteral("box")},
                                    std::pair<QString, QString>{tr("Cone (point down)"), QStringLiteral("cone")},
+                                   std::pair<QString, QString>{tr("Cylinder"), QStringLiteral("cylinder")},
+                                   std::pair<QString, QString>{tr("Sphere"), QStringLiteral("sphere")},
                                    std::pair<QString, QString>{tr("Locator (axes)"), QStringLiteral("locator")}}) {
     add->addAction(text, this, [this, kind] { emit addProxyRequested(kind); });
   }

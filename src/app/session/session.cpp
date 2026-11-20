@@ -3333,8 +3333,9 @@ Status Session::add_dummy_at_point(const std::string& kind, int track_id, const 
 
 Result<std::string> Session::add_proxy(const std::string& kind, int track_id, const Vec3& size,
                                        const std::string& asset) {
-  if (kind != "locator" && kind != "plane" && kind != "box" && kind != "cone" && kind != "mesh") {
-    return Error{"proxy geometry is a locator, a plane, a box, a cone or a mesh"};
+  if (kind != "locator" && kind != "plane" && kind != "box" && kind != "cone" && kind != "cylinder" && kind != "sphere" &&
+      kind != "mesh") {
+    return Error{"proxy geometry is a locator, a plane, a box, a cone, a cylinder, a sphere or a mesh"};
   }
   if (kind == "mesh" && asset.empty()) {
     return Error{"a mesh needs the file it comes from"};
@@ -3377,7 +3378,8 @@ Result<std::string> Session::add_proxy(const std::string& kind, int track_id, co
   } else {
     rotation = Eigen::AngleAxisd(std::atan2(axis.norm(), Vec3::UnitY().dot(up)), axis.normalized()).toRotationMatrix();
   }
-  const Vec3 centre = (d.kind == "box" || d.kind == "cone") ? Vec3(base + up * (0.5 * size.y())) : base;
+  const bool centred = d.kind == "box" || d.kind == "cone" || d.kind == "cylinder" || d.kind == "sphere";
+  const Vec3 centre = centred ? Vec3(base + up * (0.5 * size.y())) : base;
   d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(rotation), centre);
   all.push_back(std::move(d));
   set_dummies(project_, all);
@@ -3480,7 +3482,7 @@ Status Session::scale_proxy(const std::string& name, double factor) {
       continue;
     }
     const Vec3 up = d.world_from_dummy.so3() * Vec3::UnitY();
-    if (d.kind == "box" || d.kind == "cone") {
+    if (d.kind == "box" || d.kind == "cone" || d.kind == "cylinder" || d.kind == "sphere") {
       // Centred on its transform: scale about the lowest face, so it keeps standing where it stood.
       const Vec3 base = d.world_from_dummy.translation() - up * (0.5 * d.size.y());
       d.size *= factor;
@@ -3493,6 +3495,58 @@ Status Session::scale_proxy(const std::string& name, double factor) {
     return ok_status();
   }
   return Error{"no proxy named " + name};
+}
+
+namespace {
+bool stands_on_its_base(const Dummy& d) {
+  return d.kind == "box" || d.kind == "cone" || d.kind == "cylinder" || d.kind == "sphere";
+}
+}  // namespace
+
+std::optional<Vec3> Session::proxy_base(const std::string& name) const {
+  for (const Dummy& d : dummies_of(project_)) {
+    if (d.name == name) {
+      const Vec3 up = d.world_from_dummy.so3() * Vec3::UnitY();
+      return stands_on_its_base(d) ? Vec3(d.world_from_dummy.translation() - up * (0.5 * d.size.y()))
+                                   : Vec3(d.world_from_dummy.translation());
+    }
+  }
+  return std::nullopt;
+}
+
+Status Session::move_proxy(const std::string& name, const Vec3& base) {
+  std::vector<Dummy> all = dummies_of(project_);
+  for (Dummy& d : all) {
+    if (d.name != name) {
+      continue;
+    }
+    const Vec3 up = d.world_from_dummy.so3() * Vec3::UnitY();
+    d.world_from_dummy.translation() = stands_on_its_base(d) ? Vec3(base + up * (0.5 * d.size.y())) : base;
+    set_dummies(project_, all);
+    edited_ = true;
+    return ok_status();
+  }
+  return Error{"no proxy named " + name};
+}
+
+Result<std::string> Session::duplicate_proxy(const std::string& name) {
+  std::vector<Dummy> all = dummies_of(project_);
+  const auto original = std::find_if(all.begin(), all.end(), [&](const Dummy& d) { return d.name == name; });
+  if (original == all.end()) {
+    return Error{"no proxy named " + name};
+  }
+  Dummy copy = *original;
+  int n = 1;
+  do {
+    copy.name = copy.kind + " " + std::to_string(n++);
+  } while (std::any_of(all.begin(), all.end(), [&](const Dummy& d) { return d.name == copy.name; }));
+  const Vec3 side = copy.world_from_dummy.so3() * Vec3::UnitX();
+  copy.world_from_dummy.translation() += side * (1.2 * std::max(copy.size.x(), 1e-9));
+  const std::string made = copy.name;
+  all.push_back(std::move(copy));
+  set_dummies(project_, all);
+  edited_ = true;
+  return made;
 }
 
 Status Session::flip_up() {
@@ -3508,7 +3562,7 @@ Status Session::flip_up() {
     const Eigen::Matrix3d r = d.world_from_dummy.so3().matrix();
     const Vec3 axis_up = r * Vec3::UnitY();
     const Vec3 side = r * Vec3::UnitX();
-    const bool standing = d.kind == "box" || d.kind == "cone";
+    const bool standing = d.kind == "box" || d.kind == "cone" || d.kind == "cylinder" || d.kind == "sphere";
     const Vec3 base = standing ? Vec3(d.world_from_dummy.translation() - axis_up * (0.5 * d.size.y()))
                                : Vec3(d.world_from_dummy.translation());
     const Eigen::Matrix3d turned = Eigen::AngleAxisd(std::numbers::pi, side).toRotationMatrix() * r;

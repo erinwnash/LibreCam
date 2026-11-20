@@ -556,6 +556,13 @@ class Session {
                                               const std::string& asset = {});
   /// Scales a proxy by `factor` about its base, so it keeps standing where it stood.
   [[nodiscard]] Status scale_proxy(const std::string& name, double factor);
+  /// Where a proxy stands: the point its base (a box, cone, cylinder or sphere: its lowest face) rests on, or the
+  /// origin of a plane, locator or mesh.
+  [[nodiscard]] std::optional<Vec3> proxy_base(const std::string& name) const;
+  /// Moves a proxy so its base is at `base` (it keeps its turn and size).
+  [[nodiscard]] Status move_proxy(const std::string& name, const Vec3& base);
+  /// A copy of a proxy, beside the original (a little along its own X), named after its kind. Returns the name.
+  [[nodiscard]] Result<std::string> duplicate_proxy(const std::string& name);
   /// A size that suits the shot for new proxy geometry: about 5 % of the typical distance from the camera to the
   /// solved points (1 when nothing is solved). The units are those of the solve, which are arbitrary unless the
   /// scale was set.
