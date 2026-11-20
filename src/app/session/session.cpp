@@ -4286,6 +4286,26 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
     to_y_up.rotation = Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vec3::UnitX()).toRotationMatrix();
     apply_alignment(y_up, to_y_up);
   }
+  // "frame_offset": the numbers the files carry are the plate's plus this (a shot that starts at 1001 in the comp,
+  // and 0 here). The "frames" range is in the plate's own numbers, so it moves with them.
+  if (passed.contains("frame_offset")) {
+    const int offset = passed.value("frame_offset", 0);
+    passed.erase("frame_offset");
+    if (offset != 0) {
+      for (FramePose& p : y_up.poses) {
+        p.frame += offset;
+      }
+      for (Track& t : y_up.tracks) {
+        for (Observation& o : t.observations) {
+          o.frame += offset;
+        }
+      }
+      if (passed.contains("frames") && passed["frames"].is_array() && passed["frames"].size() == 2 &&
+          passed["frames"][0].is_number_integer() && passed["frames"][1].is_number_integer()) {
+        passed["frames"] = {passed["frames"][0].get<int>() + offset, passed["frames"][1].get<int>() + offset};
+      }
+    }
+  }
   ExportInput input;
   input.project = &y_up;
   if (const auto lens = active_lens(project_)) {

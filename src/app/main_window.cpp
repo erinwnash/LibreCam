@@ -5725,7 +5725,8 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
   nlohmann::json settings = {{"fps", m_session.fps()},
                              {"scale", m_exportPanel->scale()},
                              {"rotation_order", m_exportPanel->rotationOrder().toStdString()},
-                             {"up_axis", m_exportPanel->upAxis()}};
+                             {"up_axis", m_exportPanel->upAxis()},
+                             {"frame_offset", m_exportPanel->frameOffset()}};
   if (m_exportPanel->onlyWorkRange() && (m_in >= 0 || m_out >= 0)) {
     settings["frames"] = {m_in >= 0 ? m_in : m_session.first_frame(), m_out >= 0 ? m_out : m_session.last_frame()};
   }

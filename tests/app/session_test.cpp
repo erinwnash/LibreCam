@@ -1803,6 +1803,12 @@ TEST_CASE("session: reset world undoes every world change; new points take the c
   const auto z_up = session.export_to("json", scratch.path / "z", {{"up_axis", "z"}});
   CHECK(y_up.ok());
   CHECK(z_up.ok());
+  const auto shifted = session.export_to("chan", scratch.path / "shift", {{"frame_offset", 1000}});
+  REQUIRE(shifted.ok());
+  std::ifstream chan(shifted.value().front());
+  int first_frame = -1;
+  chan >> first_frame;
+  CHECK(first_frame >= 1000);
 }
 
 TEST_CASE("session: refine starts from the solution and keeps the world", "[session][solve][refine]") {

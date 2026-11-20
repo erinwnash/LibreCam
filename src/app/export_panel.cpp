@@ -41,6 +41,11 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
   m_fps->setSuffix(tr(" fps"));
   m_fps->setToolTip(tr("The frame rate written into USD, Alembic and compositor scripts."));
   form->addRow(tr("Frame rate"), m_fps);
+  m_offset = new QSpinBox(this);
+  m_offset->setRange(-1000000, 1000000);
+  m_offset->setValue(QSettings().value("export/frameOffset", 0).toInt());
+  m_offset->setToolTip(tr("Added to the frame numbers in the files (for a comp that starts at 1001 while the plate starts at 0)."));
+  form->addRow(tr("Frame number offset"), m_offset);
   m_scale = new QDoubleSpinBox(this);
   m_scale->setRange(0.0001, 100000.0);
   m_scale->setDecimals(4);
@@ -131,6 +136,7 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
     saved.setValue("export/folder", dir);
     saved.setValue("export/format", m_format->currentText());
     saved.setValue("export/fps", m_fps->value());
+    saved.setValue("export/frameOffset", m_offset->value());
     saved.setValue("export/scale", m_scale->value());
     saved.setValue("export/rotationOrder", m_order->currentText());
     saved.setValue("export/upAxis", m_up->currentIndex());
@@ -170,6 +176,10 @@ bool ExportPanel::lensSingleFrame() const {
 
 void ExportPanel::setFps(double fps) {
   m_fps->setValue(fps);
+}
+
+int ExportPanel::frameOffset() const {
+  return m_offset->value();
 }
 
 double ExportPanel::fps() const {

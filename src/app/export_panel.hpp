@@ -28,6 +28,8 @@ class ExportPanel : public QWidget {
   /// The exporters' own options as chosen: frame rate, scale, rotation order (for chan) and whether
   /// only the work range goes out (the caller fills in the frames).
   [[nodiscard]] double fps() const;
+  /// Added to the frame numbers the files carry (0: the plate's own).
+  [[nodiscard]] int frameOffset() const;
   void setFps(double fps);
   [[nodiscard]] double scale() const;
   [[nodiscard]] QString rotationOrder() const;
@@ -49,6 +51,7 @@ class ExportPanel : public QWidget {
   QPushButton* m_export = nullptr;
   QLabel* m_note = nullptr;
   QDoubleSpinBox* m_fps = nullptr;
+  QSpinBox* m_offset = nullptr;
   QDoubleSpinBox* m_scale = nullptr;
   QComboBox* m_order = nullptr;
   QComboBox* m_up = nullptr;
