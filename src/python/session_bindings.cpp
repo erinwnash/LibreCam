@@ -200,6 +200,58 @@ void bind_session(nb::module_& m) {
           "clear_pattern_offset", [](Session& s, int id, int frame) { check(s.clear_pattern_offset(id, frame)); },
           nb::arg("id"), nb::arg("frame"), "Put the pattern back on the point; a fresh pattern is taken there.")
       .def(
+          "add_proxy",
+          [](Session& s, const std::string& kind, int track_id, std::array<double, 3> size, const std::string& asset) {
+            return take(s.add_proxy(kind, track_id, librecam::Vec3(size[0], size[1], size[2]), asset));
+          },
+          nb::arg("kind"), nb::arg("track_id") = -1, nb::arg("size") = std::array<double, 3>{1, 1, 1},
+          nb::arg("asset") = std::string(),
+          "Add a 'box', 'cone' (point down), 'plane', 'locator' or 'mesh' standing on a solved point (the origin "
+          "when track_id is negative); returns its name.")
+      .def(
+          "import_proxy",
+          [](Session& s, const std::string& path, int track_id) { return take(s.import_proxy(path, track_id)); },
+          nb::arg("path"), nb::arg("track_id") = -1, "Add the geometry of an OBJ, FBX or Alembic file as a proxy.")
+      .def(
+          "scale_proxy", [](Session& s, const std::string& name, double factor) { check(s.scale_proxy(name, factor)); },
+          nb::arg("name"), nb::arg("factor"), "Scale a proxy about its base.")
+      .def(
+          "remove_proxy", [](Session& s, const std::string& name) { check(s.remove_dummy(name)); }, nb::arg("name"))
+      .def(
+          "proxies",
+          [](const Session& s) {
+            nb::list out;
+            for (const librecam::Dummy& d : s.dummies()) {
+              nb::dict e;
+              e["name"] = d.name;
+              e["kind"] = d.kind;
+              const librecam::Vec3 t = d.world_from_dummy.translation();
+              e["position"] = std::array<double, 3>{t.x(), t.y(), t.z()};
+              e["size"] = std::array<double, 3>{d.size.x(), d.size.y(), d.size.z()};
+              e["asset"] = d.asset;
+              out.append(e);
+            }
+            return out;
+          },
+          "The proxy geometry in the world.")
+      .def("flip_up", [](Session& s) { check(s.flip_up()); },
+           "Reverse which way is up; proxies turn over about their base. The solve does not move.")
+      .def("up_from_cameras", [](Session& s) { check(s.up_from_cameras()); },
+           "Turn the world so the way the cameras are held is +Z, and make Z up.")
+      .def(
+          "rotate_world",
+          [](Session& s, std::array<double, 3> degrees) {
+            check(s.rotate_world(librecam::Vec3(degrees[0], degrees[1], degrees[2])));
+          },
+          nb::arg("degrees"), "Rotate the world about the origin (X, then Y, then Z, degrees).")
+      .def(
+          "up",
+          [](const Session& s) {
+            const librecam::Vec3 u = s.up_direction();
+            return std::array<double, 3>{u.x(), u.y(), u.z()};
+          },
+          "Which way is up in the world, a unit vector (+Z once a solve has been made).")
+      .def(
           "copy_boxes_to_all_keys", [](Session& s, int id, int frame) { check(s.copy_boxes_to_all_keys(id, frame)); },
           nb::arg("id"), nb::arg("frame"), "Give every key the boxes in force on a frame.")
       .def(

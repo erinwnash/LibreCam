@@ -97,3 +97,29 @@ def test_key_boxes(plate):
         s.set_key_boxes(a, s.first_frame + 3, 6, 6, 20, 20)  # not a key
     with pytest.raises(RuntimeError):
         s.set_key_boxes(a, s.first_frame, 6, 6, 4, 4)  # search must be larger than the pattern
+
+
+def test_proxies_and_up(plate, tmp_path):
+    s = librecam.Session()
+    s.open(str(sorted(Path(plate).glob("*.png"))[0]))
+    s.track(target_points=40)
+    s.solve()
+    # A fresh solve is turned so the cameras' up is +Z.
+    assert s.up()[2] > 0.99
+    name = s.add_proxy("cone", size=(1.0, 3.0, 1.0))
+    box = s.add_proxy("box", size=(1.0, 2.0, 1.0))
+    assert {p["name"] for p in s.proxies()} == {name, box}
+    cone = next(p for p in s.proxies() if p["name"] == name)
+    assert abs(cone["position"][2] - 1.5) < 1e-9  # standing on the origin, centred half its height up
+    s.scale_proxy(name, 2.0)
+    s.flip_up()
+    assert s.up()[2] < -0.99
+    cone = next(p for p in s.proxies() if p["name"] == name)
+    assert abs(cone["position"][2] + 3.0) < 1e-9  # turned over about its base
+    s.flip_up()
+    s.rotate_world((0.0, 0.0, 90.0))
+    assert s.up()[2] > 0.99
+    s.remove_proxy(box)
+    assert len(s.proxies()) == 1
+    with pytest.raises(Exception):
+        s.add_proxy("sphere")
