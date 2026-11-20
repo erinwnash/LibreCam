@@ -1,4 +1,5 @@
 #include "librecam/track/driver.hpp"
+#include "librecam/track/modes.hpp"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -455,4 +456,45 @@ TEST_CASE("driver: frames can be supplied as the track reaches them, so the firs
   CHECK(asked.front() == 1);  // the first frame after the start is the first one read
   CHECK(worst_ahead <= 0);    // never read ahead of the frame being reported
   CHECK(static_cast<int>(asked.size()) >= 29);
+}
+
+TEST_CASE("driver: a corner tracker whose edges are not square still follows the corner", "[track][driver][corner]") {
+  // Two edges 66 degrees apart: a perfectly good corner whose structure-tensor score is well under
+  // the 0.75 a pattern match must reach. Corner and marker scores are not correlations and must not
+  // be held to that limit.
+  const double phi = 1.15;  // edges about 66 degrees apart: score about 0.6
+  std::vector<GrayImage> frames;
+  std::vector<Vec2> truth;
+  for (int f = 0; f < 12; ++f) {
+    const Vec2 apex(40.0 + 1.2 * f, 36.0 + 0.5 * f);
+    GrayImage image(104, 88);
+    for (int y = 0; y < image.height; ++y) {
+      for (int x = 0; x < image.width; ++x) {
+        const double dx = x - apex.x();
+        const double dy = y - apex.y();
+        const double u = dy;
+        const double v = -dx * std::sin(phi) + dy * std::cos(phi);
+        image.at(x, y) = static_cast<float>(0.5 + 0.3 * std::tanh(u / 1.5) * std::tanh(v / 1.5));
+      }
+    }
+    frames.push_back(std::move(image));
+    truth.push_back(apex);
+  }
+  Tracker tracker = make_tracker();
+  tracker.mode = TrackerMode::kCorner;
+  tracker.pattern = {8.0, 8.0};
+  tracker.search = {12.0, 12.0};
+  tracker.set_start(0, truth.front());
+  const auto first = librecam::track::locate_feature(tracker, frames.front(), truth.front());
+  REQUIRE(first.found);
+  CHECK(first.score < 0.75);  // the case this test is about
+  DriverOptions options;
+  options.direction = TrackDirection::kForward;
+  const auto report = run_tracker(tracker, frames, options);
+  REQUIRE(report.ok());
+  CHECK(report.value().tracked == 11);
+  for (int f = 1; f < 12; ++f) {
+    REQUIRE(tracker.sample(f).has_value());
+    CHECK((tracker.sample(f)->position - truth.at(static_cast<std::size_t>(f))).norm() < 0.2);
+  }
 }

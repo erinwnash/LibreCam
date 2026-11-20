@@ -208,6 +208,12 @@ class Pass {
   }
 
   StopEvent run_located(const Anchor& origin) {
+    // Marker and corner scores (symmetry, edge structure) are not correlations: the locator already
+    // decides `found` against its own minimum, so the pattern limits (a correlation floor and a
+    // jump in the residual between frames) do not apply to them.
+    DriverOptions located = options_;
+    located.min_correlation = 0.0;
+    located.max_residual_jump = 2.0;
     std::optional<double> previous_score;
     for (int frame = origin.frame + step_; frame != last_writable() + step_; frame += step_) {
       if (options_.cancel != nullptr && options_.cancel->load()) {
@@ -219,7 +225,7 @@ class Pass {
       }
       const FeatureLocation found = locate_feature(tracker_, image_at(frames_, frame), predicted);
       if (const auto reason =
-              error_stop(found.found, found.score, -1.0, previous_score, options_)) {
+              error_stop(found.found, found.score, -1.0, previous_score, located)) {
         return event(frame, *reason);
       }
       previous_score = found.score;
@@ -254,7 +260,7 @@ class Pass {
         }
       } else {
         const FeatureLocation found = locate_feature(tracker_, image_at(frames_, frame), predicted);
-        if (found.found && found.score >= options_.min_correlation) {
+        if (found.found) {
           return Anchor{.frame = frame, .position = found.position};
         }
       }
