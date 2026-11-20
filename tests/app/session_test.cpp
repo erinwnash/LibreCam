@@ -1648,3 +1648,82 @@ TEST_CASE("session: tracking from the playhead stops at the next key and changes
   // And it undoes as one step.
   CHECK(session.undo_edit());
 }
+
+TEST_CASE("session: proxies stand on their point, scale about their base, and up can be flipped and set", "[session][proxy]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  REQUIRE_FALSE(session.project().points.empty());
+  const int id = session.project().points.front().track_id;
+  const librecam::Vec3 p = session.project().points.front().position;
+  const auto find = [&](const std::string& name) {
+    for (const librecam::Dummy& d : session.dummies()) {
+      if (d.name == name) {
+        return d;
+      }
+    }
+    FAIL("no proxy " << name);
+    return librecam::Dummy{};
+  };
+
+  // A box has its lowest face on the point, not its middle.
+  REQUIRE(session.add_proxy("box", id, librecam::Vec3(1.0, 2.0, 1.0)).ok());
+  const librecam::Dummy box = find("box 1");
+  CHECK((box.world_from_dummy.translation() - (p + librecam::Vec3(0.0, 1.0, 0.0))).norm() < 1e-9);
+  // A cone is centred too, so it stands with its point (the bottom) on the point and its circle up.
+  REQUIRE(session.add_proxy("cone", id, librecam::Vec3(1.0, 3.0, 1.0)).ok());
+  CHECK((find("cone 1").world_from_dummy.translation() - (p + librecam::Vec3(0.0, 1.5, 0.0))).norm() < 1e-9);
+  // A locator is the point itself.
+  REQUIRE(session.add_proxy("locator", id, librecam::Vec3::Ones()).ok());
+  CHECK((find("locator 1").world_from_dummy.translation() - p).norm() < 1e-9);
+  // Without a point they stand on the origin; a mesh needs its file; unknown kinds are refused.
+  REQUIRE(session.add_proxy("box", -1, librecam::Vec3(2.0, 2.0, 2.0)).ok());
+  CHECK((find("box 2").world_from_dummy.translation() - librecam::Vec3(0.0, 1.0, 0.0)).norm() < 1e-9);
+  CHECK_FALSE(session.add_proxy("mesh", id, librecam::Vec3::Ones()).ok());
+  CHECK_FALSE(session.add_proxy("sphere", id, librecam::Vec3::Ones()).ok());
+  CHECK_FALSE(session.add_proxy("box", 999999, librecam::Vec3::Ones()).ok());
+
+  // Scaling keeps the base where it was.
+  REQUIRE(session.scale_proxy("cone 1", 2.0).ok());
+  const librecam::Dummy cone = find("cone 1");
+  CHECK(cone.size.y() == Catch::Approx(6.0));
+  CHECK((cone.world_from_dummy.translation() - (p + librecam::Vec3(0.0, 3.0, 0.0))).norm() < 1e-9);
+  CHECK_FALSE(session.scale_proxy("cone 1", 0.0).ok());
+  CHECK_FALSE(session.scale_proxy("nope", 2.0).ok());
+
+  // Up: set from the cameras, flip, and back. The proxies above were stood on their points with +Y as up while
+  // the cameras were held the other way, so they turn with the world and hang below their points once +Y
+  // really is up: proxies are added after up is right.
+  const auto height_over_point = [&] {
+    return find("box 1").world_from_dummy.translation().y() - session.project().points.front().position.y();
+  };
+  CHECK(height_over_point() == Catch::Approx(1.0));
+  const auto camera_up = [&] {
+    librecam::Vec3 sum = librecam::Vec3::Zero();
+    for (const auto& cam : session.scene().cameras) {
+      sum += cam.up;
+    }
+    return librecam::Vec3(sum.normalized());
+  };
+  REQUIRE(session.up_from_cameras().ok());
+  CHECK(camera_up().y() > 0.99);
+  CHECK(session.scene().up.y() == Catch::Approx(1.0));  // aligned now: +Y is up
+  CHECK(height_over_point() == Catch::Approx(-1.0));
+  REQUIRE(session.flip_up().ok());
+  CHECK(camera_up().y() < -0.99);  // flipped: the cameras are upside down in the world
+  CHECK(height_over_point() == Catch::Approx(1.0));
+  REQUIRE(session.flip_up().ok());
+  CHECK(camera_up().y() > 0.99);
+  // A proxy added once up is right stands up from its point.
+  REQUIRE(session.add_proxy("box", id, librecam::Vec3(1.0, 2.0, 1.0)).ok());
+  CHECK((find("box 3").world_from_dummy.translation().y() - session.project().points.front().position.y()) == Catch::Approx(1.0));
+  REQUIRE(session.rotate_world(librecam::Vec3(0.0, 90.0, 0.0)).ok());
+  CHECK(std::abs(camera_up().y()) > 0.99);  // turning about Y does not change which way is up
+  CHECK(session.undo_world());
+  CHECK(session.undo_world());
+  CHECK(session.undo_world());
+  CHECK(session.undo_world());
+}

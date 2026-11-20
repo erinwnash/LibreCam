@@ -39,9 +39,14 @@ void apply_alignment(Project& project, const Similarity& alignment);
 /// A marker in the aligned world, for preview and export.
 struct Dummy {
   std::string name;
-  std::string kind;                  ///< "locator", "plane" or "box".
+  /// "locator", "plane", "box", "cone" (point down, circle up) or "mesh" (imported geometry).
+  std::string kind;
   Sophus::SE3d world_from_dummy;
-  Vec3 size = Vec3::Ones();          ///< Extent for plane and box; ignored for a locator.
+  /// Extent for plane, box and cone (x and z the width, y the height; a box and a cone are centred on their
+  /// transform); the scale on each axis for a mesh, whose own origin is the middle of its base; ignored for a
+  /// locator.
+  Vec3 size = Vec3::Ones();
+  std::string asset;                 ///< A mesh's file (OBJ, FBX or Alembic) the geometry is read from.
 };
 
 void set_dummies(Project& project, const std::vector<Dummy>& dummies);

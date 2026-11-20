@@ -179,6 +179,9 @@ void set_dummies(Project& project, const std::vector<Dummy>& dummies) {
                     {"translation", {d.world_from_dummy.translation().x(), d.world_from_dummy.translation().y(),
                                      d.world_from_dummy.translation().z()}},
                     {"size", {d.size.x(), d.size.y(), d.size.z()}}});
+    if (!d.asset.empty()) {
+      list.back()["asset"] = d.asset;
+    }
   }
   project.extra["dummies"] = list;
 }
@@ -203,6 +206,7 @@ std::vector<Dummy> dummies_of(const Project& project) {
       d.size = Vec3(j.at("size")[0].get<double>(), j.at("size")[1].get<double>(),
                     j.at("size")[2].get<double>());
     }
+    d.asset = j.value("asset", "");
     out.push_back(d);
   }
   return out;

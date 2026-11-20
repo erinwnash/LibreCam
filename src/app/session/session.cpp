@@ -11,6 +11,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <numbers>
 #include <set>
 #include <utility>
 
@@ -2931,10 +2932,14 @@ Similarity Session::world_transform(const Vec3& translate, const Vec3& rotate_de
   return out;
 }
 
-Status Session::transform_world(const Similarity& move) {
+Status Session::transform_world(const Similarity& requested) {
   if (project_.poses.empty() || project_.points.empty()) {
     return Error{"nothing is solved yet: solve the shot first"};
   }
+  // Whatever rotation comes in is made exactly orthonormal first: Sophus refuses (and aborts on) a matrix that
+  // is only nearly one, as some constructions of a half turn give.
+  Similarity move = requested;
+  move.rotation = Eigen::Quaterniond(requested.rotation).normalized().toRotationMatrix();
   if (!(move.scale > 1e-9)) {
     return Error{"the scale must be above zero"};
   }
@@ -3190,17 +3195,33 @@ std::vector<Dummy> Session::dummies() const {
 }
 
 Status Session::add_dummy_at_point(const std::string& kind, int track_id, const Vec3& size) {
-  if (kind != "locator" && kind != "plane" && kind != "box") {
-    return Error{"proxy geometry is a locator, a plane or a box"};
+  const auto added = add_proxy(kind, track_id, size);
+  if (!added.ok()) {
+    return added.error();
   }
-  const PointEntry* at = nullptr;
-  for (const PointEntry& p : project_.points) {
-    if (p.track_id == track_id) {
-      at = &p;
+  return ok_status();
+}
+
+Result<std::string> Session::add_proxy(const std::string& kind, int track_id, const Vec3& size,
+                                       const std::string& asset) {
+  if (kind != "locator" && kind != "plane" && kind != "box" && kind != "cone" && kind != "mesh") {
+    return Error{"proxy geometry is a locator, a plane, a box, a cone or a mesh"};
+  }
+  if (kind == "mesh" && asset.empty()) {
+    return Error{"a mesh needs the file it comes from"};
+  }
+  Vec3 base = Vec3::Zero();  // a negative id: the origin
+  if (track_id >= 0) {
+    const PointEntry* at = nullptr;
+    for (const PointEntry& p : project_.points) {
+      if (p.track_id == track_id) {
+        at = &p;
+      }
     }
-  }
-  if (at == nullptr) {
-    return Error{"point " + std::to_string(track_id) + " is not solved: pick a point that has a 3D position"};
+    if (at == nullptr) {
+      return Error{"point " + std::to_string(track_id) + " is not solved: pick a point that has a 3D position"};
+    }
+    base = at->position;
   }
   std::vector<Dummy> all = dummies_of(project_);
   int n = 1;
@@ -3211,12 +3232,84 @@ Status Session::add_dummy_at_point(const std::string& kind, int track_id, const 
   Dummy d;
   d.name = name;
   d.kind = kind;
-  d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(), at->position);
   d.size = size;
+  d.asset = asset;
+  // A box or a cone is centred on its transform, so it is raised by half its height to stand on the point;
+  // a mesh has its origin at the middle of its base, a plane and a locator are flat or points already.
+  const Vec3 centre = (d.kind == "box" || d.kind == "cone") ? Vec3(base + Vec3::UnitY() * (0.5 * size.y())) : base;
+  d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(), centre);
   all.push_back(std::move(d));
   set_dummies(project_, all);
   edited_ = true;
-  return ok_status();
+  return name;
+}
+
+Status Session::scale_proxy(const std::string& name, double factor) {
+  if (!(factor > 1e-9) || !std::isfinite(factor)) {
+    return Error{"the scale must be above zero"};
+  }
+  std::vector<Dummy> all = dummies_of(project_);
+  for (Dummy& d : all) {
+    if (d.name != name) {
+      continue;
+    }
+    const Vec3 up = d.world_from_dummy.so3() * Vec3::UnitY();
+    if (d.kind == "box" || d.kind == "cone") {
+      // Centred on its transform: scale about the lowest face, so it keeps standing where it stood.
+      const Vec3 base = d.world_from_dummy.translation() - up * (0.5 * d.size.y());
+      d.size *= factor;
+      d.world_from_dummy.translation() = base + up * (0.5 * d.size.y());
+    } else {
+      d.size *= factor;  // a mesh, a plane and a locator scale about their own origin
+    }
+    set_dummies(project_, all);
+    edited_ = true;
+    return ok_status();
+  }
+  return Error{"no proxy named " + name};
+}
+
+Status Session::flip_up() {
+  Similarity move;
+  move.rotation = Eigen::AngleAxisd(std::numbers::pi, Vec3::UnitX()).toRotationMatrix();
+  return transform_world(move);
+}
+
+Status Session::up_from_cameras() {
+  if (project_.poses.empty()) {
+    return Error{"nothing is solved yet: solve the shot first"};
+  }
+  Vec3 up = Vec3::Zero();
+  for (const FramePose& pose : project_.poses) {
+    up += pose.camera_from_world.rotationMatrix().transpose() * -Vec3::UnitY();  // image y points down
+  }
+  if (up.norm() < 1e-9) {
+    return Error{"the cameras do not agree on which way is up"};
+  }
+  // The rotation taking the cameras' up to +Y, from an axis and an angle: exactly orthonormal, also for
+  // the turn of half a circle when the cameras are exactly upside down (the usual constructions are not).
+  const Vec3 from = up.normalized();
+  const Vec3 axis = from.cross(Vec3::UnitY());
+  Similarity move;
+  if (axis.norm() < 1e-9) {
+    move.rotation = from.dot(Vec3::UnitY()) > 0.0
+                        ? Eigen::Matrix3d(Eigen::Matrix3d::Identity())
+                        : Eigen::Matrix3d(Eigen::AngleAxisd(std::numbers::pi, Vec3::UnitX()).toRotationMatrix());
+  } else {
+    const double angle = std::atan2(axis.norm(), from.dot(Vec3::UnitY()));
+    move.rotation = Eigen::AngleAxisd(angle, axis.normalized()).toRotationMatrix();
+  }
+  return transform_world(move);
+}
+
+Status Session::rotate_world(const Vec3& degrees_xyz) {
+  const double to_rad = std::numbers::pi / 180.0;
+  Similarity move;
+  move.rotation = (Eigen::AngleAxisd(degrees_xyz.z() * to_rad, Vec3::UnitZ()) *
+                   Eigen::AngleAxisd(degrees_xyz.y() * to_rad, Vec3::UnitY()) *
+                   Eigen::AngleAxisd(degrees_xyz.x() * to_rad, Vec3::UnitX()))
+                      .toRotationMatrix();
+  return transform_world(move);
 }
 
 Status Session::remove_dummy(const std::string& name) {
@@ -3601,6 +3694,16 @@ SceneData Session::scene() const {
     out.point_track.push_back(point.track_id);
   }
   out.dummies = dummies_of(project_);
+  // Up: +Y once the world has been aligned to a ground; before that, the way the cameras are held.
+  if (!alignment_history(project_).empty()) {
+    out.up = Vec3::UnitY();
+  } else {
+    Vec3 up = Vec3::Zero();
+    for (const SceneData::Camera& cam : out.cameras) {
+      up += cam.up;
+    }
+    out.up = up.norm() > 1e-9 ? Vec3(up.normalized()) : Vec3(-Vec3::UnitY());
+  }
   return out;
 }
 

@@ -199,6 +199,9 @@ struct SceneData {
   std::vector<bool> point_bad;  ///< Parallel to `points`.
   std::vector<int> point_track;  ///< The track each point was solved from, parallel to `points`.
   std::vector<Dummy> dummies;    ///< Proxy geometry placed in the world.
+  /// Which way is up in the picture: +Y once the world has been aligned to a ground plane, else the cameras'
+  /// own up (the average of the image-up directions).
+  Vec3 up = -Vec3::UnitY();
 };
 
 class Session {
@@ -531,6 +534,22 @@ class Session {
   [[nodiscard]] std::vector<Dummy> dummies() const;
   /// Drops a proxy of `kind` of `size` on the solved 3D point of a track. Named after its kind.
   [[nodiscard]] Status add_dummy_at_point(const std::string& kind, int track_id, const Vec3& size);
+  /// Adds proxy geometry on a solved point (or on the origin when `track_id` is negative), standing on it:
+  /// a box or cone has its lowest face (a cone, its point) on the point, a mesh its base, a plane or locator
+  /// the point itself. Up is +Y. `asset` is the file of a "mesh". The name is chosen and returned.
+  [[nodiscard]] Result<std::string> add_proxy(const std::string& kind, int track_id, const Vec3& size,
+                                              const std::string& asset = {});
+  /// Scales a proxy by `factor` about its base, so it keeps standing where it stood.
+  [[nodiscard]] Status scale_proxy(const std::string& name, double factor);
+  /// Turns the world upside down about the X axis: what was up is down. For a solve that came out inverted.
+  /// Undoable with the world undo.
+  [[nodiscard]] Status flip_up();
+  /// Makes +Y the way the cameras are held: the world is turned by the smallest rotation that takes the
+  /// average image-up direction of the cameras to +Y. Undoable with the world undo.
+  [[nodiscard]] Status up_from_cameras();
+  /// Rotates the world about the origin by these angles in degrees (about X, then Y, then Z): to level or
+  /// turn the ground. Undoable with the world undo.
+  [[nodiscard]] Status rotate_world(const Vec3& degrees_xyz);
   [[nodiscard]] Status remove_dummy(const std::string& name);
   /// The edges of the proxy geometry as the solved camera sees it on `frame`, through the lens (or with
   /// the lens removed when `undistorted`): plate-pixel line segments, curved edges split into short
