@@ -520,6 +520,11 @@ class Session {
   /// initialisation, so it is quick and the world, its alignment and its up stay where they are). Uses the
   /// tracks as they are now, minus those at weight 0 and any that have no solved point yet. Undo restores
   /// the earlier solution through the solve versions.
+  /// A quick look after edits, without a solve: the cameras stay as they are, every solved point is
+  /// triangulated again from its tracks as they are now, and the error of each track is measured anew.
+  /// Returns how many points moved by more than a thousandth of a pixel's worth of the scene. The solve
+  /// is still marked out of date; Solve or Refine makes it real.
+  [[nodiscard]] Result<int> reestimate();
   [[nodiscard]] Result<SolveReport> refine(const std::atomic<bool>* cancel = nullptr);
   // ----- The world: where the solved camera and points sit, and proxy geometry in it -----
 
@@ -665,6 +670,10 @@ class Session {
   /// state of the point itself, only a flag.
   [[nodiscard]] Status set_track_frozen(int id, bool frozen);
   [[nodiscard]] bool track_frozen(int id) const;
+  /// The shot's frame rate (frames a second; 24 until set). Kept with the project; playback and the
+  /// exporters use it.
+  [[nodiscard]] Status set_fps(double fps);
+  [[nodiscard]] double fps() const;
   /// A colour of the user's choosing for one point's marker ("#rrggbb"; empty goes back to the shared
   /// marker colours). Saved with the project. It colours only the drawing, never the solve.
   [[nodiscard]] Status set_track_colour(int id, const std::string& hex);

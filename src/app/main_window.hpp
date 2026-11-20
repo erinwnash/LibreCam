@@ -102,6 +102,7 @@ class MainWindow : public QMainWindow {
   void trackOnly();
   void solveOnly();
   void refineSolve();
+  void quickLook();
   /// Tracks the selected track again between its keys.
   void retrackSelected();
   /// Stops the running step at its next check; nothing it was doing is kept.
@@ -505,6 +506,7 @@ class MainWindow : public QMainWindow {
   };
   std::vector<GroupDef> m_groups;           // the groups you made
   std::map<int, int> m_groupOf;             // track id -> group id (built in: -1 auto, -2 by hand)
+  std::set<int> m_hiddenPoints;             // points hidden one by one (Hide selected)
   std::set<int> m_hiddenGroups;             // groups whose eye is closed
   std::map<int, int> m_rowGroup;            // track id -> group id as last shown
   std::vector<librecam::TrackRow> m_lastRows;

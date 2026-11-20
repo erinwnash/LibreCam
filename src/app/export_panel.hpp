@@ -28,6 +28,7 @@ class ExportPanel : public QWidget {
   /// The exporters' own options as chosen: frame rate, scale, rotation order (for chan) and whether
   /// only the work range goes out (the caller fills in the frames).
   [[nodiscard]] double fps() const;
+  void setFps(double fps);
   [[nodiscard]] double scale() const;
   [[nodiscard]] QString rotationOrder() const;
   /// "y" or "z": which way is up in the file (the world here is Z up; most packages are Y up).

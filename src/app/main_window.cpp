@@ -225,6 +225,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   auto* calc = menuBar()->addMenu(tr("&Calc"));
   m_trackAction = calc->addAction(tr("&Track"), QKeySequence(Qt::Key_T), this, [this] { trackOnly(); });
   m_solveAction = calc->addAction(tr("&Solve"), QKeySequence(Qt::Key_S), this, [this] { solveOnly(); });
+  calc->addAction(tr("&Frame rate..."), this, [this] {
+    bool accepted = false;
+    const double fps = QInputDialog::getDouble(this, tr("Frame rate"), tr("Frames a second for this shot (playback and exports):"),
+                                               m_session.fps(), 1.0, 1000.0, 3, &accepted);
+    if (!accepted) {
+      return;
+    }
+    const auto done = m_session.set_fps(fps);
+    if (done.ok()) {
+      m_playTimer->setInterval(std::max(1, static_cast<int>(1000.0 / (fps * m_playSpeed->value() / 100.0))));
+      m_exportPanel->setFps(fps);
+    }
+    statusLine(done.ok() ? tr("frame rate %1").arg(fps) : QString::fromStdString(done.error().message));
+  });
+  calc->addAction(tr("&Quick look at the errors after edits"), this, [this] { quickLook(); });
   m_refineAction = calc->addAction(tr("&Refine from the current solve"), this, [this] { refineSolve(); });
   m_runAction = calc->addAction(tr("Track and Solve"), QKeySequence(Qt::Key_R), this,
                                 [this] { trackAndSolve(); });
@@ -983,10 +998,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_playSpeed->setSingleStep(5);
     m_playSpeed->setSuffix(QStringLiteral(" %"));
     m_playSpeed->setValue(QSettings().value("play/speed", 100).toInt());
-    m_playSpeed->setToolTip(tr("Playback speed as a share of 24 frames a second."));
+    m_playSpeed->setToolTip(tr("Playback speed as a share of the shot's frame rate (Calc > Frame rate)."));
     connect(m_playSpeed, &QSpinBox::valueChanged, this, [this](int percent) {
       QSettings().setValue("play/speed", percent);
-      m_playTimer->setInterval(std::max(1, static_cast<int>(1000.0 / (24.0 * percent / 100.0))));
+      m_playTimer->setInterval(std::max(1, static_cast<int>(1000.0 / (m_session.fps() * percent / 100.0))));
     });
     transport->addWidget(m_playSpeed);
     transport->addSeparator();
@@ -1020,7 +1035,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     key(tr("Previous point in the list"), QKeySequence(Qt::Key_Up), [this] { m_tracks->stepSelection(-1); });
     key(tr("Next point in the list"), QKeySequence(Qt::Key_Down), [this] { m_tracks->stepSelection(1); });
     m_playTimer = new QTimer(this);
-    m_playTimer->setInterval(std::max(1, static_cast<int>(1000.0 / (24.0 * m_playSpeed->value() / 100.0))));
+    m_playTimer->setInterval(std::max(1, static_cast<int>(1000.0 / (m_session.fps() * m_playSpeed->value() / 100.0))));
     connect(m_playTimer, &QTimer::timeout, this, [this] { playTick(); });
   }
   buildTrackingBar();
@@ -3723,6 +3738,16 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
         }
         updateGroups(m_lastRows);
       });
+      menu.addAction(tr("Hide these points"), [this, picked] {
+        m_hiddenPoints.insert(picked.begin(), picked.end());
+        updateGroups(m_lastRows);
+      });
+      if (!m_hiddenPoints.empty()) {
+        menu.addAction(tr("Show all points"), [this] {
+          m_hiddenPoints.clear();
+          updateGroups(m_lastRows);
+        });
+      }
       menu.addAction(tr("Back to the shared colours"), [this, picked] {
         for (const int id : picked) {
           (void)m_session.set_track_colour(id, std::string());
@@ -4657,7 +4682,7 @@ void MainWindow::updateGroups(const std::vector<librecam::TrackRow>& rows) {
         ++g.coverage[static_cast<std::size_t>(f - first)];
       }
     }
-    if (m_hiddenGroups.count(gid) != 0 || !librecam::matches_filter(r, m_pointFilter)) {
+    if (m_hiddenGroups.count(gid) != 0 || m_hiddenPoints.count(r.id) != 0 || !librecam::matches_filter(r, m_pointFilter)) {
       hidden.insert(r.id);  // its group's eye is closed, or the point filter leaves it out
     }
   }
@@ -5176,6 +5201,21 @@ void MainWindow::trackOnly() {
 void MainWindow::solveOnly() {
   startStep(false, true);
 }
+void MainWindow::quickLook() {
+  if (m_busy || !m_session.has_sequence()) {
+    return;
+  }
+  const auto done = m_session.reestimate();
+  if (!done.ok()) {
+    statusLine(QString::fromStdString(done.error().message));
+    return;
+  }
+  refreshPanels();
+  showFrame(m_slider->value());
+  statusLine(tr("quick look: %1 point(s) placed again from the edited tracks, errors measured anew (solve or refine to make it real)")
+                 .arg(done.value()));
+}
+
 void MainWindow::refineSolve() {
   if (m_busy || !m_session.has_sequence()) {
     return;
@@ -5682,7 +5722,7 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
     statusLine(tr("STMaps written to %1: %2").arg(directory).arg(names.join(QStringLiteral(", "))));
     return true;
   }
-  nlohmann::json settings = {{"fps", m_exportPanel->fps()},
+  nlohmann::json settings = {{"fps", m_session.fps()},
                              {"scale", m_exportPanel->scale()},
                              {"rotation_order", m_exportPanel->rotationOrder().toStdString()},
                              {"up_axis", m_exportPanel->upAxis()}};

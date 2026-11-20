@@ -168,6 +168,10 @@ bool ExportPanel::lensSingleFrame() const {
   return m_single->isChecked();
 }
 
+void ExportPanel::setFps(double fps) {
+  m_fps->setValue(fps);
+}
+
 double ExportPanel::fps() const {
   return m_fps->value();
 }

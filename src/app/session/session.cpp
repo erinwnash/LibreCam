@@ -1235,6 +1235,51 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   return report;
 }
 
+Result<int> Session::reestimate() {
+  if (!health_.has_value() || project_.poses.empty() || project_.points.empty()) {
+    return Error{"solve first: the quick look needs solved cameras"};
+  }
+  std::set<int> solved_ids;
+  for (const PointEntry& p : project_.points) {
+    solved_ids.insert(p.track_id);
+  }
+  std::vector<Track> again;
+  for (const Track& t : project_.tracks) {
+    if (solved_ids.count(t.id) != 0 && t.weight > 0.0) {
+      again.push_back(t);
+    }
+  }
+  const PassiveResult result = triangulate_passive(project_, again);
+  int moved = 0;
+  for (const PassivePoint& moved_to : result.points) {
+    for (PointEntry& p : project_.points) {
+      if (p.track_id == moved_to.track_id) {
+        if ((p.position - moved_to.position).norm() > 1e-9) {
+          ++moved;
+        }
+        p.position = moved_to.position;
+      }
+    }
+  }
+  if (const auto measured = measure_tracks(project_); measured.ok()) {
+    health_->track_stats = measured.value();
+    health_->bad_tracks.clear();
+    for (const TrackVerdict& v : measured.value()) {
+      if (v.bad) {
+        health_->bad_tracks.push_back(v);
+      }
+    }
+    if (!measured.value().empty()) {
+      double sum = 0.0;
+      for (const TrackVerdict& v : measured.value()) {
+        sum += v.rms_px * v.rms_px;
+      }
+      health_->rms_px = std::sqrt(sum / static_cast<double>(measured.value().size()));
+    }
+  }
+  return moved;
+}
+
 Result<SolveReport> Session::refine(const std::atomic<bool>* cancel) {
   if (!source_) {
     return no_sequence();
@@ -2423,6 +2468,20 @@ std::map<int, std::string> Session::track_colours() const {
     }
   }
   return out;
+}
+
+Status Session::set_fps(double fps) {
+  if (!(fps >= 1.0 && fps <= 1000.0)) {
+    return Error{"a frame rate is between 1 and 1000 frames a second"};
+  }
+  project_.extra["fps"] = fps;
+  edited_ = true;
+  return ok_status();
+}
+
+double Session::fps() const {
+  const double v = project_.extra.value("fps", 24.0);
+  return v >= 1.0 && v <= 1000.0 ? v : 24.0;
 }
 
 bool Session::track_frozen(int id) const {

@@ -1785,6 +1785,11 @@ TEST_CASE("session: reset world undoes every world change; new points take the c
   REQUIRE(session.set_track_frozen(next, false).ok());
   CHECK_FALSE(session.track_frozen(next));
 
+  CHECK(session.fps() == Catch::Approx(24.0));
+  REQUIRE(session.set_fps(25.0).ok());
+  CHECK(session.fps() == Catch::Approx(25.0));
+  CHECK_FALSE(session.set_fps(0.0).ok());
+
   // A point can have a colour of its own; a bad colour is refused.
   REQUIRE(session.set_track_colour(next, "#ff8800").ok());
   CHECK(session.track_colours().at(next) == "#ff8800");
@@ -1813,6 +1818,9 @@ TEST_CASE("session: refine starts from the solution and keeps the world", "[sess
   const auto refined = session.refine();
   REQUIRE(refined.ok());
   CHECK(refined.value().rms_px < 2.0);
+  const auto quick = session.reestimate();
+  REQUIRE(quick.ok());
+  CHECK(session.health()->rms_px < 2.0);
   CHECK((session.up_direction() - up).norm() < 1e-9);
   CHECK((session.project().points.front().position - first).norm() < 0.5 * std::max(1.0, first.norm()));
 }
