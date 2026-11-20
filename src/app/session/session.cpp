@@ -1036,18 +1036,14 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
       pipeline_options.constraints.survey_points.push_back(s);
     }
   }
-  // Measured distances, planes and directions saved with the project. A distance needs no frame of reference; a
-  // plane or a direction is in the world's own frame, which only a survey of three points or more fixes, so
-  // those are used only then (the solve's own world is arbitrary and the fit would be bent to match it).
+  // Measured planes and directions saved with the project: they are in the world's own frame, which only a survey
+  // of three points or more fixes, so they are used only then (the solve's own world is arbitrary and the fit
+  // would be bent to match it). Distances are applied after the solve, as a scale (see below).
   std::vector<std::string> constraint_notes;
   {
     const nlohmann::json saved = constraints();
     const auto vec = [](const nlohmann::json& j) { return Vec3(j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>()); };
     try {
-      for (const nlohmann::json& d : saved.value("distances", nlohmann::json::array())) {
-        pipeline_options.constraints.distances.push_back(
-            KnownDistance{d.at("a").get<int>(), d.at("b").get<int>(), d.at("distance").get<double>(), d.value("sigma", 0.01)});
-      }
       const bool pinned = pipeline_options.constraints.pins_world();
       const nlohmann::json no_list = nlohmann::json::array();
       const auto planes = saved.value("planes", no_list);
@@ -1180,6 +1176,36 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   // the world undo stack; Flip up and Up from cameras are there if the cameras themselves were held the other way.
   if (alignment_history(project_).empty() && up_from_cameras().ok() && !world_undo_.empty()) {
     world_undo_.pop_back();
+  }
+  // Measured distances between points give the scale: the world is scaled about the origin by the median of
+  // measured / solved over them (a single wrong one cannot drag it far).
+  {
+    std::vector<double> ratios;
+    for (const nlohmann::json& d : constraints().value("distances", nlohmann::json::array())) {
+      const int ia = d.value("a", -1);
+      const int ib = d.value("b", -1);
+      const PointEntry* pa = nullptr;
+      const PointEntry* pb = nullptr;
+      for (const PointEntry& p : project_.points) {
+        pa = p.track_id == ia ? &p : pa;
+        pb = p.track_id == ib ? &p : pb;
+      }
+      const double known = d.value("distance", 0.0);
+      if (pa != nullptr && pb != nullptr && known > 0.0 && (pa->position - pb->position).norm() > 1e-12) {
+        ratios.push_back(known / (pa->position - pb->position).norm());
+      }
+    }
+    if (!ratios.empty() && !pipeline_options.constraints.pins_world()) {  // a survey has set the scale already
+      std::sort(ratios.begin(), ratios.end());
+      const double factor = ratios[ratios.size() / 2];
+      const Vec3 up = up_direction();
+      Similarity scale_only;
+      scale_only.scale = factor;
+      apply_alignment(project_, scale_only);
+      store_up(up);
+      report.notes.push_back("scaled by " + std::to_string(factor) + " to match " + std::to_string(ratios.size()) +
+                             " measured distance(s)");
+    }
   }
   record_version(report);
   return report;
@@ -3397,6 +3423,9 @@ Vec3 Session::up_direction() const {
     if (v.norm() > 1e-9) {
       return v.normalized();
     }
+  }
+  if (stored.is_object()) {
+    return Vec3::UnitZ();  // the world was aligned to a ground since: Z is up there
   }
   if (steps != 0) {
     return Vec3::UnitY();  // aligned before up was stored: the old convention, +Y up
