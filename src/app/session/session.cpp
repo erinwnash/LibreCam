@@ -1170,6 +1170,18 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
       report.notes.push_back("no lens distortion needed to explain the tracks");
     }
   }
+  if (fit_lens && !working.lens.has_value()) {
+    // Every real lens distorts a little. When the tracks showed too little to measure, the project still
+    // carries a lens (all terms zero, an estimate) so the lens workflow exists downstream (exports, the
+    // lens panel, a later refine) instead of silently having none.
+    if (auto made = make_lens_model("brown_conrady"); made.ok()) {
+      working.lens = ProjectLens{"brown_conrady", made.value()->version(), made.value()->default_parameters(),
+                                 ParamSource::kEstimated};
+      report.notes.push_back(
+          "no distortion could be measured from the tracks; the lens is kept as an identity (zero) estimate "
+          "so it can be set or refined later");
+    }
+  }
   if (report.lens != "none") {
     working_health.rms_px = report.rms_px;  // the health report states the final fit, lens included
   }
@@ -1331,6 +1343,15 @@ Result<SolveReport> Session::refine(const std::atomic<bool>* cancel) {
   auto problem = build_problem(input, problem_options);
   if (!problem.ok()) {
     return problem.error();
+  }
+  // A lens that is only the identity placeholder (nothing was measured) is held, so it cannot trade against the
+  // focal length and points; a measured or fitted lens stays free.
+  const auto& lens_values = problem.value().lens.parameters.values;
+  if (problem.value().lens.model &&
+      std::all_of(lens_values.begin(), lens_values.end(), [](double v) { return v == 0.0; })) {
+    for (int i = 0; i < problem.value().lens.parameter_count(); ++i) {
+      problem.value().lens.fix(i);
+    }
   }
   SolverOptions solver_options;
   solver_options.cancel = cancel;

@@ -1854,6 +1854,20 @@ TEST_CASE("session: object groups keep their points out of the camera solve", "[
   CHECK(session.point_groups().empty());
 }
 
+TEST_CASE("session: a solve always leaves the project a lens, an estimate when nothing was measured",
+          "[session][solve][lens]") {
+  Scratch scratch;
+  write_plate(scratch.path);  // an undistorted plate: the fit has nothing to keep
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  REQUIRE(session.project().lens.has_value());
+  CHECK(session.project().lens->model == "brown_conrady");
+  CHECK(session.project().lens->source != librecam::ParamSource::kKnown);
+  CHECK_FALSE(session.project().lens->params.empty());
+}
+
 TEST_CASE("session: refine starts from the solution and keeps the world", "[session][solve][refine]") {
   Scratch scratch;
   write_plate(scratch.path);
