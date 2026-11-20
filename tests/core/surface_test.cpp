@@ -200,9 +200,14 @@ TEST_CASE("surface: a wrong surface is named in a warning before it can bend the
   CHECK(conflicts[0].code == "surface_mismatch");
   CHECK(conflicts[0].message.find("'wall'") != std::string::npos);
   CHECK_FALSE(conflicts[0].capture_improvement.empty());
-  // The right surface (given a sigma that matches the tracking noise) raises no warning.
-  CHECK(surface_conflicts(baseline.value().problem, {true_plane(shot.plane_tracks, 8.5, 0.05)})
-            .empty());
+  // The right surface (given a sigma that matches the tracking noise) raises no warning. The point-only
+  // solution scatters about 0.15 units off the plane at this range (3.07 sigmas at a sigma of 0.05, which
+  // is tighter than the noise and sat on the limit), so the sigma here is the one the noise supports;
+  // the wrong plane above is still 37 sigmas out.
+  const std::vector<IdentifiabilityWarning> right =
+      surface_conflicts(baseline.value().problem, {true_plane(shot.plane_tracks, 8.5, 0.08)});
+  INFO((right.empty() ? std::string("no warning") : right[0].message));
+  CHECK(right.empty());
 }
 
 TEST_CASE("surface: warnings after a solve read the term residuals", "[surface]") {

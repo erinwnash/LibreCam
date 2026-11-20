@@ -1,7 +1,9 @@
 #include "lens/db_browser.hpp"
 
+#include <atomic>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -15,10 +17,18 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// A name no other test, and no other process running tests at the same time, shares: the tests run in
+// parallel and each rebuilds and removes its directory.
+std::string unique_suffix() {
+  static std::atomic<int> counter{0};
+  return std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" +
+         std::to_string(counter.fetch_add(1));
+}
+
 struct TempDir {
   fs::path path;
   explicit TempDir(const std::string& name)
-      : path(fs::temp_directory_path() / ("librecam_db_browser_" + name)) {
+      : path(fs::temp_directory_path() / ("librecam_db_browser_" + name + "_" + unique_suffix())) {
     std::error_code ec;
     fs::remove_all(path, ec);
     fs::create_directories(path);

@@ -46,8 +46,12 @@ TEST_CASE(
   }
   CHECK(after < 0.5 * before);
   // The ends do not sag: a ramp filtered with odd reflection stays a ramp there.
-  CHECK(std::abs(smooth.focal.front() - truth.focal.front()) < 8.0);
-  CHECK(std::abs(smooth.focal.back() - truth.focal.back()) < 8.0);
+  // Judged on a noise-free ramp: with noise, how far an end lands from the truth is one draw of the
+  // noise (the check was a coin toss against the generator of the platform), while a sag is a bias
+  // the filter itself puts there and shows on the clean ramp.
+  const ZoomCurve clean = truth.filtered(0.3);
+  CHECK(std::abs(clean.focal.front() - truth.focal.front()) < 0.5);
+  CHECK(std::abs(clean.focal.back() - truth.focal.back()) < 0.5);
 }
 
 TEST_CASE("zoom: editing sets the value and fades out smoothly", "[zoom]") {

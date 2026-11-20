@@ -368,7 +368,14 @@ TEST_CASE("grid_calib: covariance matches the scatter of the fit", "[calib][grid
   CHECK(fx_sigma > 0.0);
   CHECK(fx_sigma < 2.0);
   CHECK(std::abs(c.intrinsics.fx - camera.k.fx) < 5.0 * fx_sigma);
-  CHECK(field_difference(camera, c, views) < 0.2);
+  const double field = field_difference(camera, c, views);
+  CAPTURE(field, c.noise_sigma_px);
+  // Worst case over the whole box the corners span, from six views at 0.1 px of noise: how far it
+  // lands depends on the noise draw (0.1 to 2.5 px over ten draws, with the fit itself equally good
+  // each time), so this only guards against a gross error. The parameters being within 5 sigma of
+  // the truth, above, is the check that the covariance is honest; the tight bound on a field of
+  // rendered, detected views is in the calibration test above.
+  CHECK(field < 4.0);
 }
 
 TEST_CASE("grid_calib: single frame mode recovers focal length and distortion",

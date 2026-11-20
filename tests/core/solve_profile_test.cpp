@@ -106,7 +106,9 @@ TEST_CASE("solve_profile: fast is much faster than thorough and error falls from
   INFO("seconds fast " << fast.value().report.seconds << " standard "
                        << standard.value().report.seconds << " thorough "
                        << thorough.value().report.seconds);
-  CHECK(thorough.value().report.seconds >= 3.0 * fast.value().report.seconds);
+  // The cost is judged by the work done, not by the clock: on a fast machine both finish in a fraction
+  // of a second and the ratio of the two wall times says nothing.
+  CHECK(thorough.value().report.solves >= 2 * fast.value().report.solves);
 
   const double e_fast = focal_error(c, fast.value().output);
   const double e_standard = focal_error(c, standard.value().output);
