@@ -205,6 +205,29 @@ TEST_CASE("nuke: a lens adds the STMap nodes; no lens adds none", "[nuke]") {
   CHECK(text.find("stmap_undistort.exr") != std::string::npos);
 }
 
+TEST_CASE("nuke: no lens says so in the report, a lens does not", "[nuke]") {
+  const Project p = make_project();
+  const auto none = run_nuke(input_for(p));
+  REQUIRE(none.ok());
+  bool said = false;
+  for (const std::string& w : none.value().report.warnings) {
+    said = said || w.find("no lens distortion") != std::string::npos;
+  }
+  CHECK(said);
+  CHECK(text_of(none).find("no lens distortion") != std::string::npos);  // and in the script's own header
+
+  ExportInput in = input_for(p);
+  auto lens = make_lens_model("brown_conrady");
+  REQUIRE(lens.ok());
+  in.lens = std::shared_ptr<const LensModel>(std::move(lens.value()));
+  in.lens_params = {-0.1, 0.0, 0.0, 0.0};
+  const auto with = run_nuke(in);
+  REQUIRE(with.ok());
+  for (const std::string& w : with.value().report.warnings) {
+    CHECK(w.find("no lens distortion") == std::string::npos);
+  }
+}
+
 TEST_CASE("nuke: guesses and gaps are said out loud", "[nuke]") {
   const Project p = make_project();
   const auto made = run_nuke(input_for(p, Filmback::estimated(36.0, 20.25, "guess")));

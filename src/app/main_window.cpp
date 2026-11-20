@@ -5839,9 +5839,24 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
     settings["frames"] = {m_in >= 0 ? m_in : m_session.first_frame(), m_out >= 0 ? m_out : m_session.last_frame()};
   }
   const auto written = m_session.export_to(exporterId.toStdString(), directory.toStdString(), settings);
-  statusLine(written.ok() ? tr("exported %1 files to %2").arg(written.value().size()).arg(directory)
-                                      : QString::fromStdString(written.error().message));
-  return written.ok();
+  if (!written.ok()) {
+    statusLine(QString::fromStdString(written.error().message));
+    return false;
+  }
+  QString lensNote;
+  if (exporterId == QLatin1String("nuke")) {
+    // The script's STMap nodes read maps from its own folder, so write them there too.
+    if (m_session.project().lens.has_value()) {
+      const auto maps = m_session.export_to("lens", directory.toStdString(), {{"kind", "both"}});
+      lensNote = maps.ok() ? tr("; lens maps (STMap) written beside it")
+                           : tr("; the lens maps could not be written: %1")
+                                 .arg(QString::fromStdString(maps.error().message));
+    } else {
+      lensNote = tr("; no lens distortion in this script because no lens was kept by the solve");
+    }
+  }
+  statusLine(tr("exported %1 files to %2%3").arg(written.value().size()).arg(directory).arg(lensNote));
+  return true;
 }
 
 void MainWindow::lensProfileDialog() {

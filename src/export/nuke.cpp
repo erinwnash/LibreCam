@@ -134,6 +134,17 @@ class NukeExporter final : public Exporter {
     report.warnings.emplace_back(
         "Tracker nodes are not written; use the CSV or CHAN exports for tracker data.");
 
+    if (input.lens) {
+      report.warnings.emplace_back(
+          "The STMap nodes read stmap_undistort.exr and stmap_redistort.exr from the script's folder; "
+          "the app writes them next to scene.nk, but a script saved elsewhere needs them copied.");
+    } else {
+      report.warnings.emplace_back(
+          "This script has no lens distortion: the solve kept no lens (none was set, and the fit found "
+          "none that earned its place), so there are no STMap nodes and no distortion maps. If the "
+          "plate is distorted, set or load a lens and solve again.");
+    }
+
     std::string t = "#! LibreCam export for Nuke " + version->id + " (unverified syntax)\n";
     t += "version " + std::to_string(version->major) + " " + std::to_string(version->minor) + " v" +
          std::to_string(version->release) + "\n";
@@ -168,10 +179,6 @@ class NukeExporter final : public Exporter {
         t += "Read {\n inputs 0\n file stmap_" + std::string(kind) +
              ".exr\n colorspace linear\n name stmap_" + kind + "\n}\n";
       }
-      report.warnings.emplace_back(
-          "The STMap nodes read stmap_undistort.exr and stmap_redistort.exr from the script's "
-          "folder: "
-          "write them with the lens export.");
       t += "STMap {\n inputs 2\n uv rgb\n name undistort\n}\n";
     }
 
