@@ -46,6 +46,7 @@ class QCheckBox;
 class QComboBox;
 class QDialog;
 class QDockWidget;
+class QVBoxLayout;
 class QDoubleSpinBox;
 class QMenu;
 class QTabBar;
@@ -470,6 +471,9 @@ class MainWindow : public QMainWindow {
   QDockWidget* m_curvesDock = nullptr;
   CurveWindow* m_curveWindow = nullptr;
   QDockWidget* m_sceneDock = nullptr;
+  QWidget* m_centralWidget = nullptr;        ///< Holds the plate (or, in Refine, the 3D view) and the frame slider.
+  QVBoxLayout* m_centralLayout = nullptr;
+  QAction* m_projectedAction = nullptr;     ///< View: where the solve puts each point
   QDockWidget* m_timelineDock = nullptr;
   QLabel* m_frameLabel = nullptr;
   // Track groups: the tracks shown as named, coloured sets. Tracks you have not put in a group are

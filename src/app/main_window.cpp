@@ -111,7 +111,9 @@ QIcon transport_icon(const QLatin1String& kind) {
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   auto* central = new QWidget(this);
+  m_centralWidget = central;
   auto* layout = new QVBoxLayout(central);
+  m_centralLayout = layout;
   m_view = new PlateView(central);
   m_slider = new QSlider(Qt::Horizontal, central);
   m_slider->setEnabled(false);
@@ -543,6 +545,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_pathsAllAction->setToolTip(tr("Draw the paths of every point, not only the selected ones."));
   connect(m_pathsAllAction, &QAction::toggled, this, [this] { updatePaths(m_slider->value()); });
   QAction* projected = view->addAction(tr("Where the &solve puts each point"));
+  m_projectedAction = projected;
   projected->setCheckable(true);
   projected->setChecked(QSettings().value("view/projected", true).toBool());
   projected->setToolTip(tr("After a solve: a small orange cross where the camera puts each point, and a line to the "
@@ -679,7 +682,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   // Right column: the Solve card, which the point inspector shares as a tab (it comes forward when a
   // point is picked), over the 3D view. Bottom: the tracks as groups with their timeline, and the
   // Export card beside it.
-  m_solveDock = makeDock(tr("Solve"), QStringLiteral("solve"), m_solvePanel, Qt::RightDockWidgetArea);
+  // The Solve card scrolls when it is taller than the window: its natural height must not push the
+  // timeline and the playbar off the bottom.
+  auto* solveScroll = new QScrollArea(this);
+  solveScroll->setWidgetResizable(true);
+  solveScroll->setFrameShape(QFrame::NoFrame);
+  solveScroll->setWidget(m_solvePanel);
+  m_solveDock = makeDock(tr("Solve"), QStringLiteral("solve"), solveScroll, Qt::RightDockWidgetArea);
   auto* inspectorScroll = new QScrollArea(this);  // the inspector keeps its natural size and scrolls when short
   inspectorScroll->setWidgetResizable(true);
   inspectorScroll->setFrameShape(QFrame::NoFrame);
@@ -3690,10 +3699,43 @@ void MainWindow::applyWorkspace(int workspace) {
   QDockWidget* front = workspace == 2 ? m_tracksDock : m_solveDock;
   front->show();
   front->raise();
-  m_sceneDock->show();
+  // Refine looks at the solved scene: the 3D view takes the middle, with the plate behind it on request
+  // (the Plate button, through the solved camera). Every other workspace keeps the plate in the middle
+  // and the 3D view in its dock.
+  const bool refine = workspace == 2;
+  // The timeline and the playbar belong to every workspace: the frame is what is being looked at in each.
+  m_timelineDock->show();
+  m_slider->show();
+  for (QToolBar* bar : findChildren<QToolBar*>(QStringLiteral("transport"))) {
+    bar->show();
+  }
+  if (refine && m_scene->parentWidget() != m_centralWidget) {
+    m_sceneDock->hide();
+    m_centralLayout->insertWidget(0, m_scene, 1);
+    m_scene->show();
+    m_view->hide();
+    m_scene->setView(SceneView::View::kCamera);  // looking through the camera, where the plate lines up
+  } else if (!refine && m_scene->parentWidget() == m_centralWidget) {
+    m_centralLayout->removeWidget(m_scene);
+    m_sceneDock->setWidget(m_scene);
+    m_view->show();
+  }
+  if (!refine) {
+    m_sceneDock->show();
+  }
+  // Solve stays on the plate, with the solved scene drawn on it: where the camera puts every point, and
+  // the proxy geometry that was added.
+  if (workspace == 1) {
+    if (m_projectedAction != nullptr && !m_projectedAction->isChecked()) {
+      m_projectedAction->setChecked(true);
+    }
+    if (m_proxiesAction != nullptr && !m_proxiesAction->isChecked()) {
+      m_proxiesAction->setChecked(true);
+    }
+  }
   const char* hints[4] = {"Track: place points, auto-track, and edit them. Alt+2 is Solve.",
                           "Solve: choose how the camera is solved, and see why it works or does not. Tracking is in the Track workspace.",
-                          "Refine: review each track's error, weight it or switch it off, then solve again. Tracking is in the Track workspace.",
+                          "Refine: the 3D view, with the plate behind it (Plate button). Weight or switch off points, then solve again. Tracking is in the Track workspace.",
                           "Export: write the camera for your pipeline."};
   m_statusLabel->setText(tr(hints[workspace]));
   refreshToolAvailability();

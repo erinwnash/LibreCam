@@ -274,14 +274,38 @@ frame becomes a key; a pattern tracker takes a fresh pattern where it is.</p>
 <p>The inner box is the pattern being followed; the outer box is where to look for it on the next
 frame. Drag any edge or corner of either box on the plate to resize it, or type the half sizes in the
 Point inspector. The new sizes are used the next time the point is tracked.</p>
+<p>Hold <kbd>Ctrl</kbd> while dragging an edge or corner to move only that side: the box changes size and its
+centre shifts, so either box can be any rectangle, not only one centred on the point.</p>
+<h3>Offsetting the pattern</h3>
+<p>Sometimes the feature to follow is not at the point you want: an edge beside it, a mark on the same surface.
+<b>Ctrl-drag the selected point</b> and the pattern box moves away from it while the point stays where it was
+(a dotted line joins the two). The frame becomes a key and tracking from it follows the offset pattern, but what
+is reported, solved and exported is still the point. <b>Right-click the point</b> to put the pattern back on it:
+a fresh pattern is taken on that frame and the point is tracked on forward. Frames tracked before the change keep
+the pattern they were tracked with.</p>
+<h3>Boxes on a key</h3>
+<p>A key can carry its own pattern and search boxes, which apply from that frame until the next key that has
+some. <b>Point &gt; Curves &gt; Copy the boxes to every key</b> gives every key of the selected points the boxes in
+force on this frame. When a key carries boxes, resizing the boxes on the plate edits that key's.</p>
 <h3>Tracking a point</h3>
 <table>
 <tr><th>Action</th><th>Key</th></tr>
-<tr><td>Track forward from here to the end</td><td><kbd>Alt+Right</kbd></td></tr>
-<tr><td>Track backward from here to the start</td><td><kbd>Alt+Left</kbd></td></tr>
+<tr><td>Track forward from the playhead to the next key (or the end)</td><td><kbd>Alt+Right</kbd></td></tr>
+<tr><td>Track backward from the playhead to the previous key (or the start)</td><td><kbd>Alt+Left</kbd></td></tr>
 <tr><td>Track one frame forward / backward (hold to keep stepping)</td><td><kbd>Shift+Right</kbd> / <kbd>Shift+Left</kbd></td></tr>
 <tr><td>Track the selected points both ways from their keys</td><td><kbd>Shift+T</kbd></td></tr>
 </table>
+<h3>Repairing a track</h3>
+<p>To fix part of a track, go to the last good frame and track on from there. The track runs from the playhead
+in that direction and <b>stops at the next key</b>; nothing beyond it is tracked again. <b>Keys are never
+changed</b>, on either side: the key ahead is only used to check where the track arrives, and the status line says
+how far from it the track came in. A point with no position on the playhead is followed from its last key, as before.</p>
+<p>Stepping one frame at a time (<kbd>Shift+Right</kbd>, <kbd>Shift+Left</kbd>) across a stretch of lost
+(orange) frames is checked against the good frame ahead of the step: its pattern is matched into the frame you are
+stepping onto, and when the two results agree (within a pixel) they are averaged; when they do not, the step is
+refused with the size of the disagreement, rather than leaving a bump. Lost frames are left out of the solve. A
+frame that tracks, or steps, and is confirmed switches itself back on if it had been switched off, unless you
+switched it off by hand.</p>
 <h3>Moving a point</h3>
 <p>Select the point first, then on the current frame:</p>
 <table>
@@ -562,6 +586,9 @@ chosen proxy</b> deletes one.</p>
 <tr><td>Right / Left view</td><td>Numpad <kbd>3</kbd> / <kbd>Ctrl</kbd>+numpad <kbd>3</kbd></td></tr>
 <tr><td>Top / Bottom view</td><td>Numpad <kbd>7</kbd> / <kbd>Ctrl</kbd>+numpad <kbd>7</kbd></td></tr>
 <tr><td>Look through the camera at the current frame</td><td>Numpad <kbd>0</kbd></td></tr>
+<tr><td>Show or hide the plate behind the points</td><td>Button <b>Plate</b> (in the Camera view; the plate is drawn through the solved camera's focal length and lens centre, so the points and proxy geometry sit on it)</td></tr>
+<tr><td>Show or hide the ground plane (a grid on y = 0)</td><td>Button <b>Ground</b></td></tr>
+<tr><td>Show or hide the proxy geometry</td><td>Button <b>Proxies</b></td></tr>
 <tr><td>Perspective / orthographic</td><td>Numpad <kbd>5</kbd></td></tr>
 <tr><td>Frame everything</td><td><kbd>Home</kbd> (button All)</td></tr>
 <tr><td>Frame the camera path</td><td>Button Path</td></tr>
@@ -614,6 +641,15 @@ file's positions do and can be tracked again. One <b>Undo</b> takes the whole im
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export tracks or points dialog.</div>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export panel with a format chosen.</div>
 
+<h3>STMaps</h3>
+<p><b>File &gt; Write Undistort / Redistort STMaps (EXR)...</b> writes the lens as STMaps for a compositor: one that
+straightens the plate and one that puts a straight render back onto it. They are 32-bit float EXR files with linear
+data (red and green hold the lookup position as 0 to 1), the size of the plate plus the overscan you ask for.
+Choose which of the two to write, the overscan in pixels, and whether to write only the current frame or every
+frame; a lens that is the same on every frame gets one map of each kind either way, a zoom or focus shot gets one
+per frame. The shot must have a fitted lens (<b>Calc &gt; Lens</b> or a solve) and be solved. The same files are
+written by the <b>lens</b> format of the Export panel, together with the lens profile and the OFX parameter file.</p>
+
 <!-- ================================================================== -->
 <h2 id="project">21. Projects, saving and autosave</h2>
 <table>
@@ -632,6 +668,17 @@ another project asks first.</p>
 
 <!-- ================================================================== -->
 <h2 id="custom">22. Workspaces, layouts and shortcuts</h2>
+<table>
+<tr><th>Workspace</th><th>What it shows and what it allows</th></tr>
+<tr><td><b>Track</b></td><td>The plate with the tracking tools: placing points, auto-track, tracking, key and box editing.</td></tr>
+<tr><td><b>Solve</b></td><td>The plate, with the solved scene drawn on it: where the camera puts every point (the orange crosses) and the proxy geometry you added. The Solve panel has all its settings. Nothing here tracks or adds points.</td></tr>
+<tr><td><b>Refine</b></td><td>The 3D view fills the middle, looking through the solved camera, with the plate behind it (button <b>Plate</b>), the ground plane (<b>Ground</b>) and the proxy geometry (<b>Proxies</b>). The Point inspector is in front: weight points, switch them or their frames off and on, group them, then solve again. Nothing here tracks or adds points.</td></tr>
+<tr><td><b>Export</b></td><td>The Export panel.</td></tr>
+</table>
+<p>The timeline, the frame slider and the playbar stay in every workspace. In Solve and Refine the tracking
+tools, tracker types, key and box editing and the Retrack button are switched off; point picking, switching points
+on and off in the solve (<kbd>X</kbd>, <kbd>D</kbd>, <kbd>Shift+D</kbd>, frames in the solve), weights, grouping and
+delete stay available. Go back to Track (<kbd>Alt+1</kbd>) to track.</p>
 <table>
 <tr><th>Item</th><th>Where</th></tr>
 <tr><td>Track / Solve / Refine / Export workspace</td><td>Workspaces bar, or <kbd>Alt+1</kbd>..<kbd>Alt+4</kbd></td></tr>
@@ -692,6 +739,7 @@ with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
 <tr><td>Import 2D Tracks...</td><td></td></tr>
 <tr><td>Write Undistorted Plate...</td><td></td></tr>
 <tr><td>Redistort a Render...</td><td></td></tr>
+<tr><td>Write Undistort / Redistort STMaps (EXR)...</td><td></td></tr>
 <tr><td>Write Preview...</td><td></td></tr>
 <tr><td>Write Stabilised Plate...</td><td></td></tr>
 <tr><td>Autosave interval...</td><td></td></tr>
@@ -760,7 +808,7 @@ numpy and the <code>librecam</code> module, which is built with <code>-DLIBRECAM
 <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>Work range in / out</td></tr>
 <tr><td><kbd>T</kbd> / <kbd>S</kbd> / <kbd>R</kbd></td><td>Track / Solve / Track and Solve</td></tr>
 <tr><td><kbd>Shift+T</kbd></td><td>Track the selected points both ways</td></tr>
-<tr><td><kbd>Alt+Right</kbd> / <kbd>Alt+Left</kbd></td><td>Track forward / backward from here</td></tr>
+<tr><td><kbd>Alt+Right</kbd> / <kbd>Alt+Left</kbd></td><td>Track forward / backward from the playhead to the next key (keys are not changed)</td></tr>
 <tr><td><kbd>Shift+Right</kbd> / <kbd>Shift+Left</kbd></td><td>Track one frame forward / backward</td></tr>
 <tr><td><kbd>Esc</kbd></td><td>Cancel the running step; otherwise deselect</td></tr>
 <tr><td><kbd>V</kbd> <kbd>A</kbd> <kbd>M</kbd> <kbd>L</kbd></td><td>Select, Add, Marquee select, Lasso select tools</td></tr>
@@ -795,6 +843,8 @@ numpy and the <code>librecam</code> module, which is built with <code>-DLIBRECAM
 <tr><td><kbd>Shift</kbd>+click</td><td>Add or remove from the selection</td></tr>
 <tr><td>Click (Add tool)</td><td>Place a tracker</td></tr>
 <tr><td><kbd>Alt</kbd>+drag / <kbd>Ctrl+Alt</kbd>+drag</td><td>Move the selected point (whole / fine)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+drag the selected point</td><td>Offset its pattern box from the point (the point stays); right-click the point to put the pattern back and track on</td></tr>
+<tr><td><kbd>Ctrl</kbd>+drag a box edge or corner</td><td>Move only that side of the pattern or search box</td></tr>
 <tr><td>Drag a box edge or corner</td><td>Resize the pattern or search box</td></tr>
 <tr><td>Middle-drag, or <kbd>Space</kbd>+drag</td><td>Pan the plate</td></tr>
 <tr><td>Wheel</td><td>Zoom the plate or the 3D view</td></tr>
