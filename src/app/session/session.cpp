@@ -1133,6 +1133,12 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   project_ = std::move(working);
   health_ = std::move(working_health);
   edited_ = false;
+  // A fresh solve has no idea which way is up. Put the world right now, before anything is built on it: Z is up
+  // by the way the cameras are held (X and Y lie in the ground). It is not a step the user took, so it is not on
+  // the world undo stack; Flip up and Up from cameras are there if the cameras themselves were held the other way.
+  if (alignment_history(project_).empty() && up_from_cameras().ok() && !world_undo_.empty()) {
+    world_undo_.pop_back();
+  }
   record_version(report);
   return report;
 }
@@ -2933,6 +2939,13 @@ Similarity Session::world_transform(const Vec3& translate, const Vec3& rotate_de
   return out;
 }
 
+namespace {
+/// A project aligned before up was a stored setting has its ground at y = 0 with +Y up; it is left that way.
+bool is_legacy_y_up(const Project& project) {
+  return !project.extra.contains("world_up") && !alignment_history(project).empty();
+}
+}  // namespace
+
 Status Session::transform_world(const Similarity& requested) {
   if (project_.poses.empty() || project_.points.empty()) {
     return Error{"nothing is solved yet: solve the shot first"};
@@ -2947,8 +2960,11 @@ Status Session::transform_world(const Similarity& requested) {
   world_undo_.push_back(WorldUndo{project_.poses, project_.points, project_.extra});
   std::vector<Dummy> moved = dummies_of(project_);
   const Vec3 up_before = up_direction();
+  const bool legacy = is_legacy_y_up(project_);
   apply_alignment(project_, move);
-  store_up(Vec3(move.rotation * up_before));  // up goes where the world goes, and stays chosen
+  if (!legacy) {
+    store_up(Vec3(move.rotation * up_before));  // up goes where the world goes, and stays chosen
+  }
   for (Dummy& d : moved) {
     d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(Eigen::Matrix3d(move.rotation * d.world_from_dummy.so3().matrix())),
                                       move.scale * (move.rotation * d.world_from_dummy.translation()) + move.translation);
@@ -3281,7 +3297,7 @@ int Session::point_in_view(int frame) const {
 }
 
 void Session::store_up(const Vec3& up) {
-  const Vec3 unit = up.norm() > 1e-9 ? Vec3(up.normalized()) : Vec3(Vec3::UnitY());
+  const Vec3 unit = up.norm() > 1e-9 ? Vec3(up.normalized()) : Vec3(Vec3::UnitZ());
   project_.extra["world_up"] = {{"v", {unit.x(), unit.y(), unit.z()}}, {"history", alignment_history(project_).size()}};
 }
 
@@ -3299,13 +3315,13 @@ Vec3 Session::up_direction() const {
     }
   }
   if (steps != 0) {
-    return Vec3::UnitY();
+    return Vec3::UnitY();  // aligned before up was stored: the old convention, +Y up
   }
   Vec3 up = Vec3::Zero();
   for (const FramePose& pose : project_.poses) {
     up += pose.camera_from_world.rotationMatrix().transpose() * -Vec3::UnitY();  // image y points down
   }
-  return up.norm() > 1e-9 ? Vec3(up.normalized()) : Vec3(-Vec3::UnitY());
+  return up.norm() > 1e-9 ? Vec3(up.normalized()) : Vec3(Vec3::UnitZ());
 }
 
 double Session::suggested_proxy_size() const {
@@ -3404,22 +3420,22 @@ Status Session::up_from_cameras() {
   if (up.norm() < 1e-9) {
     return Error{"the cameras do not agree on which way is up"};
   }
-  // The rotation taking the cameras' up to +Y, from an axis and an angle: exactly orthonormal, also for
+  // The rotation taking the cameras' up to +Z, from an axis and an angle: exactly orthonormal, also for
   // the turn of half a circle when the cameras are exactly upside down (the usual constructions are not).
   const Vec3 from = up.normalized();
-  const Vec3 axis = from.cross(Vec3::UnitY());
+  const Vec3 axis = from.cross(Vec3::UnitZ());
   Similarity move;
   if (axis.norm() < 1e-9) {
-    move.rotation = from.dot(Vec3::UnitY()) > 0.0
+    move.rotation = from.dot(Vec3::UnitZ()) > 0.0
                         ? Eigen::Matrix3d(Eigen::Matrix3d::Identity())
                         : Eigen::Matrix3d(Eigen::AngleAxisd(std::numbers::pi, Vec3::UnitX()).toRotationMatrix());
   } else {
-    const double angle = std::atan2(axis.norm(), from.dot(Vec3::UnitY()));
+    const double angle = std::atan2(axis.norm(), from.dot(Vec3::UnitZ()));
     move.rotation = Eigen::AngleAxisd(angle, axis.normalized()).toRotationMatrix();
   }
   const auto done = transform_world(move);
   if (done.ok()) {
-    store_up(Vec3::UnitY());
+    store_up(Vec3::UnitZ());
   }
   return done;
 }
@@ -3871,8 +3887,16 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   if (auto s = register_dcc_exporters(registry); !s.ok()) {
     return s.error();
   }
+  // The world here is Z up; the exporters (and the packages they write for) take a Y-up world, so they are handed
+  // a copy turned a quarter circle about X: (x, y, z) becomes (x, z, -y), ground still at the bottom.
+  Project y_up = project_;
+  if (!is_legacy_y_up(project_)) {
+    Similarity to_y_up;
+    to_y_up.rotation = Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vec3::UnitX()).toRotationMatrix();
+    apply_alignment(y_up, to_y_up);
+  }
   ExportInput input;
-  input.project = &project_;
+  input.project = &y_up;
   if (const auto lens = active_lens(project_)) {
     input.lens = lens->model;
     input.lens_params = lens->params;

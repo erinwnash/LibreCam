@@ -205,7 +205,7 @@ struct SceneData {
   std::map<std::string, std::shared_ptr<const ProxyMesh>> meshes;
   /// Which way is up in the picture: +Y once the world has been aligned to a ground plane, else the cameras'
   /// own up (the average of the image-up directions).
-  Vec3 up = -Vec3::UnitY();
+  Vec3 up = Vec3::UnitZ();
 };
 
 class Session {

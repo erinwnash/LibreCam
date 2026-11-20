@@ -3765,9 +3765,9 @@ void MainWindow::buildQcBar() {
   })->setToolTip(tr("Reverse which way is up (kept with the project): proxies, ground and the 3D view follow"));
   bar->addAction(tr("Up from cameras"), this, [this] {
     const auto done = m_session.up_from_cameras();
-    m_statusLabel->setText(done.ok() ? tr("+Y is now the way the cameras are held") : QString::fromStdString(done.error().message));
+    m_statusLabel->setText(done.ok() ? tr("Z is now up, the way the cameras are held") : QString::fromStdString(done.error().message));
     refreshPanels();
-  })->setToolTip(tr("Make +Y up by the way the cameras are held"));
+  })->setToolTip(tr("Make +Z up by the way the cameras are held"));
 
   // The ground, and the colours.
   auto* ground = new QToolButton(bar);
@@ -3806,12 +3806,12 @@ void MainWindow::buildQcBar() {
     box->setToolTip(tip);
     return box;
   };
-  auto* rx = angle(tr("Tilt about the X axis: raises or lowers the far side of the ground"));
-  auto* ry = angle(tr("Turn about the vertical axis"));
-  auto* rz = angle(tr("Tilt about the Z axis: raises or lowers the right side of the ground"));
+  auto* rx = angle(tr("Tilt about the X axis (left/right): raises or lowers the far side of the ground"));
+  auto* ry = angle(tr("Tilt about the Y axis (front/back): raises or lowers the right side of the ground"));
+  auto* rz = angle(tr("Turn about the vertical (Z) axis"));
   form->addRow(tr("Tilt X"), rx);
-  form->addRow(tr("Turn Y"), ry);
-  form->addRow(tr("Tilt Z"), rz);
+  form->addRow(tr("Tilt Y"), ry);
+  form->addRow(tr("Turn Z"), rz);
   auto* rotate = new QPushButton(tr("Rotate the world by these"), panel);
   rotate->setToolTip(tr("Turn the world (cameras, points and proxies together) about the origin; undo with the world undo"));
   form->addRow(rotate);

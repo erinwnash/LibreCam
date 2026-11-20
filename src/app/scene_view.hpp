@@ -163,7 +163,7 @@ class SceneView : public QWidget {
   QColor m_groundColour = QColor(140, 150, 175, 90);
   int m_groundLines = 0;
   double m_groundExtent = 1.0;
-  librecam::Vec3 m_up = -librecam::Vec3::UnitY();  ///< Which way is up in the picture (from the scene)
+  librecam::Vec3 m_up = librecam::Vec3::UnitZ();  ///< Which way is up in the picture (from the scene)
   void drawProxies(QPainter& painter);
   [[nodiscard]] double viewDepth(const librecam::Vec3& world) const;
   /// True while the plate is the backdrop and the view matches the plate's camera.

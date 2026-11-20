@@ -95,8 +95,9 @@ Result<Similarity> compute_alignment(const Project& project, const AlignmentSpec
     }
   }
 
-  // Rotation taking `up` to +Y; then spin about Y so the requested direction becomes +X.
-  Eigen::Matrix3d rotation = Eigen::Quaterniond::FromTwoVectors(up, Vec3::UnitY()).toRotationMatrix();
+  // Rotation taking `up` to +Z (Z up: X and Y lie in the ground, left/right and front/back); then spin about Z
+  // so the requested direction becomes +X.
+  Eigen::Matrix3d rotation = Eigen::Quaterniond::FromTwoVectors(up, Vec3::UnitZ()).toRotationMatrix();
   if (spec.x_axis_tracks) {
     Vec3 a;
     Vec3 b;
@@ -104,13 +105,13 @@ Result<Similarity> compute_alignment(const Project& project, const AlignmentSpec
       return Error{"alignment: an x-axis track has no solved point"};
     }
     Vec3 along = rotation * (b - a);
-    along.y() = 0.0;
+    along.z() = 0.0;
     if (along.norm() < 1e-9) {
       return Error{"alignment: the x-axis points are above one another, not along the ground"};
     }
-    // Rotation about +Y by -atan2(-z, x) maps `along` onto +X.
-    const double angle = std::atan2(-along.z(), along.x());
-    rotation = Eigen::AngleAxisd(-angle, Vec3::UnitY()).toRotationMatrix() * rotation;
+    // Rotation about +Z by -atan2(y, x) maps `along` onto +X.
+    const double angle = std::atan2(along.y(), along.x());
+    rotation = Eigen::AngleAxisd(-angle, Vec3::UnitZ()).toRotationMatrix() * rotation;
   }
   Similarity s;
   s.rotation = rotation;
