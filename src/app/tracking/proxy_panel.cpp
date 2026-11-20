@@ -93,34 +93,7 @@ std::vector<float> make_gaussian_kernel(double sigma, int& out_radius) {
 }
 
 void parallel_for(int start, int end, const std::function<void(int, int)>& fn) {
-  const int total = end - start;
-  if (total <= 0) {
-    return;
-  }
-  const unsigned int hw = std::thread::hardware_concurrency();
-  const unsigned int thread_count = std::clamp(hw, 1u, 8u);
-  if (thread_count <= 1u || total < 64) {
-    fn(start, end);
-    return;
-  }
-  std::vector<std::thread> workers;
-  workers.reserve(thread_count - 1);
-  const int chunk = (total + static_cast<int>(thread_count) - 1) / static_cast<int>(thread_count);
-  for (unsigned int t = 1; t < thread_count; ++t) {
-    const int c_start = start + static_cast<int>(t) * chunk;
-    const int c_end = std::min(end, c_start + chunk);
-    if (c_start < c_end) {
-      workers.emplace_back([&fn, c_start, c_end]() { fn(c_start, c_end); });
-    }
-  }
-  const int c_end_0 = std::min(end, start + chunk);
-  fn(start, c_end_0);
-
-  for (auto& w : workers) {
-    if (w.joinable()) {
-      w.join();
-    }
-  }
+  parallel_rows(start, end, fn);  // a pool that stays alive; see parallel_rows
 }
 
 std::vector<float> fast_blur(const std::vector<float>& in, int w, int h, double sigma) {

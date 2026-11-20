@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -76,6 +77,11 @@ struct ProxySpec {
 
 /// The plate minus a blurred copy of itself (`low_sigma_px` 0: no softening first), on a plain pixel
 /// array. For pictures made from an image already reduced to one channel.
+/// Runs `body(first_row, last_row)` over [start, end) split across a pool of threads that stays alive
+/// between calls (starting and joining fresh threads for every pass costs more than the pass itself on a
+/// machine with many cores). Returns when every part is done.
+void parallel_rows(int start, int end, const std::function<void(int, int)>& body);
+
 [[nodiscard]] std::vector<float> band_pass_pixels(const std::vector<float>& pixels, int width, int height,
                                                   double low_sigma_px, double high_sigma_px);
 /// Gradient magnitude of the pixels blurred by `sigma_px`.

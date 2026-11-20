@@ -129,24 +129,19 @@ float apply_levels(const ProxySpec& spec, float v) {
 }
 
 std::vector<float> sobel_magnitude(const std::vector<float>& in, int w, int h) {
-  const auto at = [&](int x, int y) {
-    return static_cast<double>(
-        in[static_cast<std::size_t>(std::clamp(y, 0, h - 1)) * static_cast<std::size_t>(w) +
-           static_cast<std::size_t>(std::clamp(x, 0, w - 1))]);
-  };
   std::vector<float> out(in.size());
-  for (int y = 0; y < h; ++y) {
-    for (int x = 0; x < w; ++x) {
-      const double gx = (at(x + 1, y - 1) + 2.0 * at(x + 1, y) + at(x + 1, y + 1) -
-                         at(x - 1, y - 1) - 2.0 * at(x - 1, y) - at(x - 1, y + 1)) /
-                        8.0;
-      const double gy = (at(x - 1, y + 1) + 2.0 * at(x, y + 1) + at(x + 1, y + 1) -
-                         at(x - 1, y - 1) - 2.0 * at(x, y - 1) - at(x + 1, y - 1)) /
-                        8.0;
-      out[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)] =
-          static_cast<float>(std::hypot(gx, gy));
-    }
+  if (w <= 0 || h <= 0) {
+    return out;
   }
+  // The 3x3 Sobel pair with edges repeated, each divided by 8 so a unit step reads as a unit slope;
+  // OpenCV's runs vectorised over several threads, which a scalar loop with a clamp per tap cannot.
+  const cv::Mat source(h, w, CV_32F, const_cast<float*>(in.data()));
+  cv::Mat gx;
+  cv::Mat gy;
+  cv::Sobel(source, gx, CV_32F, 1, 0, 3, 1.0 / 8.0, 0.0, cv::BORDER_REPLICATE);
+  cv::Sobel(source, gy, CV_32F, 0, 1, 3, 1.0 / 8.0, 0.0, cv::BORDER_REPLICATE);
+  cv::Mat target(h, w, CV_32F, out.data());
+  cv::magnitude(gx, gy, target);
   return out;
 }
 
@@ -307,6 +302,13 @@ Result<ProxyMaker> ProxyMaker::create(const ProxySpec& spec) {
     }
   }
   return maker;
+}
+
+void parallel_rows(int start, int end, const std::function<void(int, int)>& body) {
+  if (end <= start) {
+    return;
+  }
+  cv::parallel_for_(cv::Range(start, end), [&](const cv::Range& r) { body(r.start, r.end); });
 }
 
 std::vector<float> band_pass_pixels(const std::vector<float>& pixels, int width, int height,
