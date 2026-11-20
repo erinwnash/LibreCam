@@ -1744,3 +1744,40 @@ TEST_CASE("session: proxies stand on their point, scale about their base, and up
   CHECK(session.undo_world());
   CHECK(session.undo_world());
 }
+
+TEST_CASE("session: reset world undoes every world change; new points take the chosen boxes; export can keep Z up",
+          "[session][world][proxy]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  const librecam::Vec3 start = session.project().points.front().position;
+  CHECK(session.reset_world() == 0);  // nothing since the solve
+  REQUIRE(session.rotate_world(librecam::Vec3(0.0, 0.0, 30.0)).ok());
+  REQUIRE(session.flip_up().ok());
+  CHECK(session.reset_world() == 2);
+  CHECK((session.project().points.front().position - start).norm() < 1e-9);
+  CHECK(session.up_direction().z() > 0.99);
+
+  // Boxes for new points.
+  const int id = session.add_tracker(1, 100, 75).value();
+  REQUIRE(session.set_tracker_settings(id, [] {
+                librecam::TrackerSettings s;
+                s.pattern_half = 12.0;
+                s.search_half = 40.0;
+                return s;
+              }()).ok());
+  REQUIRE(session.use_boxes_for_new_points(id, 1).ok());
+  const int next = session.add_tracker(1, 120, 80).value();
+  CHECK(session.tracker(next)->pattern.half_width == Catch::Approx(12.0));
+  CHECK(session.tracker(next)->search.half_width == Catch::Approx(40.0));
+  CHECK_FALSE(session.use_boxes_for_new_points(987654, 1).ok());
+
+  // Both up axes export.
+  const auto y_up = session.export_to("json", scratch.path / "y", {{"up_axis", "y"}});
+  const auto z_up = session.export_to("json", scratch.path / "z", {{"up_axis", "z"}});
+  CHECK(y_up.ok());
+  CHECK(z_up.ok());
+}
