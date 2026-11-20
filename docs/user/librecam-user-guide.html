@@ -54,6 +54,7 @@ does today. To see what is still missing compared with established professional 
   <li><a href="#lens">Lens distortion</a></li>
   <li><a href="#world">Setting up the world</a></li>
   <li><a href="#scene">The 3D view</a></li>
+<li><a href="#qc">QC: proxies, up and the ground</a></li>
   <li><a href="#export">Exporting</a></li>
   <li><a href="#project">Projects, saving and autosave</a></li>
   <li><a href="#custom">Workspaces, layouts and shortcuts</a></li>
@@ -75,7 +76,7 @@ and the 3D positions of the features it followed. You then export that camera an
 <ol>
   <li><b>Track</b>: follow features (points) through the frames, automatically or by hand.</li>
   <li><b>Solve</b>: compute the camera and the 3D points from those tracks.</li>
-  <li><b>Refine</b>: find and fix the tracks that disagree with the solve, set up the world (ground,
+  <li><b>QC</b>: check the solve in 3D: find and fix the tracks that disagree with it, set up the world (ground,
       origin, scale), and check the result.</li>
   <li><b>Export</b>: write the camera, points and lens for your pipeline.</li>
 </ol>
@@ -94,7 +95,7 @@ and the 3D positions of the features it followed. You then export that camera an
 <table>
 <tr><th>Area</th><th>Where</th><th>What it is for</th></tr>
 <tr><td>Menu bar</td><td>Top</td><td>File, Edit, Calc, Tracker, Point, View, Window. See <a href="#menus">Menu reference</a>.</td></tr>
-<tr><td>Workspaces bar</td><td>Under the menu</td><td>Tabs <b>Track</b>, <b>Solve</b>, <b>Refine</b>, <b>Export</b> (<kbd>Alt+1</kbd>..<kbd>Alt+4</kbd>). Each brings the right panels forward. They are views of the same project, not steps of a wizard; use any at any time.</td></tr>
+<tr><td>Workspaces bar</td><td>Under the menu</td><td>Tabs <b>Track</b>, <b>Solve</b>, <b>QC</b>, <b>Export</b> (<kbd>Alt+1</kbd>..<kbd>Alt+4</kbd>). Each brings the right panels forward. They are views of the same project, not steps of a wizard; use any at any time.</td></tr>
 <tr><td>Display toolbar</td><td>Under the workspaces</td><td>Colour: Input (what the pixel values are encoded as), Display, View, Exposure (stops) and Channel (colour, luma, R, G, B). Changes only what you see, not what is tracked.</td></tr>
 <tr><td>Overlays toolbar</td><td>Toolbar row</td><td>Motion paths, path length (± frames), paths of all points, the <b>Show</b> point filter, Follow and Watch live.</td></tr>
 <tr><td>Viewer (the plate)</td><td>Centre</td><td>The current frame with markers, tracker boxes, paths, regions and the loupe.</td></tr>
@@ -603,6 +604,39 @@ Solve panel) puts it in its own window, for example on a second display.</p>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the 3D view with the point cloud, camera path, frustum and a box proxy.</div>
 
 <!-- ================================================================== -->
+<h2 id="qc">QC: proxies, up and the ground</h2>
+<p>The <b>QC</b> workspace (<kbd>Alt+3</kbd>) is for looking at the solve in 3D and setting up the world. Its
+bar sits under the toolbars; the same actions are in the 3D view's right-click menu. The tracking tools (tracking,
+adding points, keys, boxes, tracker types and the work range) are not shown in Solve or QC; point picking
+(Select, Marquee, Lasso), Isolate, switching points on and off in the solve, and Solve stay.</p>
+<h3>Adding proxies</h3>
+<table>
+<tr><th>Button</th><th>What it does</th></tr>
+<tr><td><b>Box</b></td><td>A box standing on the selected point: its lowest face is at the point, not its middle.</td></tr>
+<tr><td><b>Cone</b></td><td>A cone upside down: its point on the selected point, its circle up.</td></tr>
+<tr><td><b>Locator</b></td><td>Axes at the selected point.</td></tr>
+<tr><td><b>Import...</b></td><td>Geometry from an OBJ, FBX or Alembic (Ogawa) file. It is moved so its base sits on the point, and scaled to suit the shot; set the size afterwards. Large or unusual files are at your own risk.</td></tr>
+</table>
+<p>With no point selected the proxy goes on the solved point nearest the middle of the picture, so it appears where
+you are looking. <b>Up</b> for a proxy is the world's own up (see below), so it stands up whichever way the solve
+came out. The proxy box lists every proxy; <b>Size</b> is the chosen proxy's height (an imported mesh's scale) and
+changing it scales the proxy about its base, so it keeps standing where it is. <b>Delete</b> removes it.</p>
+<h3>Wire, transparent or solid</h3>
+<p><b>Wire</b>, <b>Transparent</b> and <b>Solid</b> choose how proxies are drawn in the 3D view; the choice is remembered.
+<b>Colours</b> sets the colour of the proxy wireframe, of the proxy surfaces, and of the ground grid's lines.</p>
+<h3>Which way is up</h3>
+<p>The world's up is +Y once it has been aligned to a ground, and before that the way the cameras are held. If a
+solve came out upside down (the ground above the cameras) press <b>Flip up</b>: the world, cameras, points and
+proxies turn together about the X axis. <b>Up from cameras</b> makes +Y the way the cameras are held, by the smallest
+turn. Both are undoable (Edit, world undo). A proxy stands along the up it was added with and turns with the world
+afterwards, so add proxies after up is right.</p>
+<h3>The ground</h3>
+<p>The <b>Ground</b> menu holds the grid's <b>Density</b> (lines per side; auto picks one from the scene) and
+<b>Size</b>, and <b>Tilt X</b>, <b>Turn Y</b> and <b>Tilt Z</b> in degrees with <b>Rotate the world by these</b>:
+that turns the whole world about the origin, so the ground can be levelled or turned and everything follows. The
+Ground button on the 3D view shows or hides the grid.</p>
+
+<!-- ================================================================== -->
 <h2 id="export">20. Exporting</h2>
 <p>Use the <b>Export</b> panel (format, folder, <b>Export...</b>) or <b>File &gt; Export Camera...</b>. Solve the shot first.
 The panel also sets the <b>frame rate</b> written into USD, Alembic and compositor scripts, the <b>scale</b> of the
@@ -674,16 +708,16 @@ another project asks first.</p>
 <tr><th>Workspace</th><th>What it shows and what it allows</th></tr>
 <tr><td><b>Track</b></td><td>The plate with the tracking tools: placing points, auto-track, tracking, key and box editing.</td></tr>
 <tr><td><b>Solve</b></td><td>The plate, with the solved scene drawn on it: where the camera puts every point (the orange crosses) and the proxy geometry you added. The Solve panel has all its settings. Nothing here tracks or adds points.</td></tr>
-<tr><td><b>Refine</b></td><td>The 3D view fills the middle, looking through the solved camera, with the plate behind it (button <b>Plate</b>), the ground plane (<b>Ground</b>) and the proxy geometry (<b>Proxies</b>). The Point inspector is in front: weight points, switch them or their frames off and on, group them, then solve again. Nothing here tracks or adds points.</td></tr>
+<tr><td><b>QC</b></td><td>The 3D view fills the middle, looking through the solved camera, with the plate behind it (button <b>Plate</b>), the ground plane (<b>Ground</b>) and the proxy geometry (<b>Proxies</b>). The <b>QC bar</b> adds proxies, sets which way is up and styles the ground and proxies (see <a href="#qc">QC: proxies, up and the ground</a>). The Point inspector is in front: weight points, switch them or their frames off and on, group them, then solve again. The tracking tools are not shown here.</td></tr>
 <tr><td><b>Export</b></td><td>The Export panel, given the room beside the timeline: pick a format and a folder. The <b>lens</b> format writes the STMaps.</td></tr>
 </table>
-<p>The timeline, the frame slider and the playbar stay in every workspace. In Solve and Refine the tracking
-tools, tracker types, key and box editing and the Retrack button are switched off; point picking, switching points
+<p>The timeline, the frame slider and the playbar stay in every workspace. In Solve and QC the tracking
+tools, tracker types, key and box editing and the Retrack button are not shown; point picking, switching points
 on and off in the solve (<kbd>X</kbd>, <kbd>D</kbd>, <kbd>Shift+D</kbd>, frames in the solve), weights, grouping and
 delete stay available. Go back to Track (<kbd>Alt+1</kbd>) to track.</p>
 <table>
 <tr><th>Item</th><th>Where</th></tr>
-<tr><td>Track / Solve / Refine / Export workspace</td><td>Workspaces bar, or <kbd>Alt+1</kbd>..<kbd>Alt+4</kbd></td></tr>
+<tr><td>Track / Solve / QC / Export workspace</td><td>Workspaces bar, or <kbd>Alt+1</kbd>..<kbd>Alt+4</kbd></td></tr>
 <tr><td>Show or hide a panel or toolbar</td><td>Window menu (Workflow, Solve, Point inspector, 3D view, Tracks, Export; Display, Tools, Overlays, Transport toolbars)</td></tr>
 <tr><td>Detach the 3D view</td><td>Window &gt; Detach the 3D view</td></tr>
 <tr><td>Command search</td><td><kbd>Ctrl+K</kbd>: type part of a command's name and run it</td></tr>

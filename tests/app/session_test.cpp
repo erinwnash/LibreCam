@@ -1272,14 +1272,17 @@ TEST_CASE("session: proxy geometry is dropped on a point, kept in the project, a
   const auto dummies = session.dummies();
   REQUIRE(dummies.size() == 2);
   CHECK(dummies[0].kind == "box");
-  CHECK((dummies[0].world_from_dummy.translation() - at).norm() < 1e-9);
+  // The box stands on the point (its middle is half its height, 1.0, up from it); the locator is the point.
+  const librecam::Vec3 standing = at + session.up_direction() * 1.0;
+  CHECK((dummies[0].world_from_dummy.translation() - standing).norm() < 1e-9);
+  CHECK((dummies[1].world_from_dummy.translation() - at).norm() < 1e-9);
   CHECK(dummies[0].name != dummies[1].name);
   CHECK(session.scene().dummies.size() == 2);
 
   // A world move carries the proxy with the points.
   const librecam::Similarity move = librecam::Session::world_transform({1.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, 1.0);
   REQUIRE(session.transform_world(move).ok());
-  CHECK((session.dummies()[0].world_from_dummy.translation() - (at + librecam::Vec3(1.0, 0.0, 0.0))).norm() < 1e-9);
+  CHECK((session.dummies()[0].world_from_dummy.translation() - (standing + librecam::Vec3(1.0, 0.0, 0.0))).norm() < 1e-9);
 
   CHECK_FALSE(session.add_dummy_at_point("box", 987654, librecam::Vec3::Ones()).ok());
   CHECK_FALSE(session.add_dummy_at_point("teapot", id, librecam::Vec3::Ones()).ok());
