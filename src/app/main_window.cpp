@@ -3734,6 +3734,21 @@ void MainWindow::applyWorkspace(int workspace) {
                           "Refine: the 3D view, with the plate behind it (Plate button). Weight or switch off points, then solve again. Tracking is in the Track workspace.",
                           "Export: write the camera for your pipeline."};
   m_statusLabel->setText(tr(hints[workspace]));
+  // The right-hand column: the Solve panel gets most of it in the Solve workspace (it is the whole panel
+  // there), and the compact card gets what it needs elsewhere, the rest going to the 3D view.
+  {
+    const int total = m_solveDock->height() + m_sceneDock->height();
+    if (total > 200 && m_sceneDock->isVisible()) {
+      if (workspace == 1) {
+        resizeDocks({m_solveDock, m_sceneDock}, {total * 3 / 4, total / 4}, Qt::Vertical);
+      } else {
+        resizeDocks({m_solveDock, m_sceneDock}, {total / 3, total - total / 3}, Qt::Vertical);
+      }
+    }
+    if (workspace == 1) {
+      resizeDocks({m_solveDock}, {480}, Qt::Horizontal);
+    }
+  }
   if (workspace == 3) {
     // Export: the Export panel, given the room (the timeline keeps its share beside it).
     m_exportDock->show();
