@@ -3759,10 +3759,10 @@ void MainWindow::buildQcBar() {
   // Which way is up, at once.
   bar->addAction(tr("Flip up"), this, [this] {
     const auto done = m_session.flip_up();
-    m_statusLabel->setText(done.ok() ? tr("The world is turned upside down (Edit > Undo world move, or flip again)")
+    m_statusLabel->setText(done.ok() ? tr("Up is reversed: proxies turned over with it (Edit > Undo world move, or flip again)")
                                      : QString::fromStdString(done.error().message));
     refreshPanels();
-  })->setToolTip(tr("Turn the world upside down: for a solve that came out with the ground above the cameras"));
+  })->setToolTip(tr("Reverse which way is up (kept with the project): proxies, ground and the 3D view follow"));
   bar->addAction(tr("Up from cameras"), this, [this] {
     const auto done = m_session.up_from_cameras();
     m_statusLabel->setText(done.ok() ? tr("+Y is now the way the cameras are held") : QString::fromStdString(done.error().message));

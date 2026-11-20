@@ -552,6 +552,8 @@ class Session {
   /// Which way is up in the solved world: +Y once the world has been aligned to a ground, else the way the
   /// cameras are held (the average image-up direction). New proxies stand along it.
   [[nodiscard]] Vec3 up_direction() const;
+  /// Chooses which way is up, saved with the project and carried along by world moves.
+  void store_up(const Vec3& up);
   /// The solved point nearest the middle of the picture on `frame`, in front of the camera: where a new proxy
   /// goes when no point is picked. -1 when the frame has no camera or nothing is in front of it.
   [[nodiscard]] int point_in_view(int frame) const;
@@ -559,11 +561,12 @@ class Session {
   /// `track_id` is negative), scaled to suit the scene (a tenth of how far the points spread); the size can be
   /// changed afterwards with scale_proxy. The file is read here and again whenever the scene is drawn.
   [[nodiscard]] Result<std::string> import_proxy(const std::filesystem::path& file, int track_id);
-  /// Turns the world upside down about the X axis: what was up is down. For a solve that came out inverted.
-  /// Undoable with the world undo.
+  /// Reverses which way is up (saved with the project, and kept through world moves): proxies standing on their
+  /// points turn over about their base to stand the other way, the ground and the 3D view follow. The solve
+  /// itself is not moved. Undoable with the world undo.
   [[nodiscard]] Status flip_up();
   /// Makes +Y the way the cameras are held: the world is turned by the smallest rotation that takes the
-  /// average image-up direction of the cameras to +Y. Undoable with the world undo.
+  /// average image-up direction of the cameras to +Y, and up is then +Y. Undoable with the world undo.
   [[nodiscard]] Status up_from_cameras();
   /// Rotates the world about the origin by these angles in degrees (about X, then Y, then Z): to level or
   /// turn the ground. Undoable with the world undo.

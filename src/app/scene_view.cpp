@@ -52,7 +52,7 @@ SceneView::SceneView(QWidget* parent) : QWidget(parent) {
     m_buttons.back()->setChecked(*flag);
   };
   toggle(tr("Plate"), tr("Show the plate behind the points, through the solved camera (Camera view)"), &m_showBackground);
-  toggle(tr("Ground"), tr("Show the ground plane (y = 0)"), &m_showGround);
+  toggle(tr("Ground"), tr("Show the ground plane (the plane up stands on)"), &m_showGround);
   toggle(tr("Proxies"), tr("Show the proxy geometry"), &m_showProxies);
   // A pleasant start: three-quarter view from above and the side.
   orbit(0.6, 0.4);
@@ -439,9 +439,19 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
         have = ok;
       }
     };
+    // The ground is the plane through the origin that up stands on (y = 0 when up is +Y).
+    librecam::Vec3 e1 = librecam::Vec3::UnitX();
+    librecam::Vec3 e2 = librecam::Vec3::UnitZ();
+    if (std::abs(m_up.y()) < 0.999999) {
+      const librecam::Vec3 side = librecam::Vec3::UnitY().cross(m_up).normalized();
+      e1 = side;
+      e2 = m_up.cross(side).normalized();
+    } else if (m_up.y() < 0.0) {
+      e2 = -e2;
+    }
     for (int i = -half; i <= half; ++i) {
-      grid_line({i * step, 0.0, -half * step}, {i * step, 0.0, half * step});
-      grid_line({-half * step, 0.0, i * step}, {half * step, 0.0, i * step});
+      grid_line(e1 * (i * step) - e2 * (half * step), e1 * (i * step) + e2 * (half * step));
+      grid_line(-e1 * (half * step) + e2 * (i * step), e1 * (half * step) + e2 * (i * step));
     }
   }
 

@@ -2946,7 +2946,9 @@ Status Session::transform_world(const Similarity& requested) {
   }
   world_undo_.push_back(WorldUndo{project_.poses, project_.points, project_.extra});
   std::vector<Dummy> moved = dummies_of(project_);
+  const Vec3 up_before = up_direction();
   apply_alignment(project_, move);
+  store_up(Vec3(move.rotation * up_before));  // up goes where the world goes, and stays chosen
   for (Dummy& d : moved) {
     d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(Eigen::Matrix3d(move.rotation * d.world_from_dummy.so3().matrix())),
                                       move.scale * (move.rotation * d.world_from_dummy.translation()) + move.translation);
@@ -3278,8 +3280,25 @@ int Session::point_in_view(int frame) const {
   return best;
 }
 
+void Session::store_up(const Vec3& up) {
+  const Vec3 unit = up.norm() > 1e-9 ? Vec3(up.normalized()) : Vec3(Vec3::UnitY());
+  project_.extra["world_up"] = {{"v", {unit.x(), unit.y(), unit.z()}}, {"history", alignment_history(project_).size()}};
+}
+
 Vec3 Session::up_direction() const {
-  if (!alignment_history(project_).empty()) {
+  // A chosen up (Flip up, Up from cameras, or carried along by a world move) sticks, and is saved with the
+  // project. It is stale if the world was moved by something that does not know about it (the alignment tools
+  // add a step to the history), and then the older rules apply: +Y once aligned to a ground, else the cameras.
+  const std::size_t steps = alignment_history(project_).size();
+  const nlohmann::json stored = project_.extra.value("world_up", nlohmann::json());
+  if (stored.is_object() && stored.value("history", std::size_t(-1)) == steps && stored.contains("v") &&
+      stored["v"].is_array() && stored["v"].size() == 3) {
+    const Vec3 v(stored["v"][0].get<double>(), stored["v"][1].get<double>(), stored["v"][2].get<double>());
+    if (v.norm() > 1e-9) {
+      return v.normalized();
+    }
+  }
+  if (steps != 0) {
     return Vec3::UnitY();
   }
   Vec3 up = Vec3::Zero();
@@ -3348,9 +3367,30 @@ Status Session::scale_proxy(const std::string& name, double factor) {
 }
 
 Status Session::flip_up() {
-  Similarity move;
-  move.rotation = Eigen::AngleAxisd(std::numbers::pi, Vec3::UnitX()).toRotationMatrix();
-  return transform_world(move);
+  if (project_.points.empty()) {
+    return Error{"nothing is solved yet: solve the shot first"};
+  }
+  // The world stays where it is: only which way is up changes, and the proxies standing on their points turn
+  // over about their base to stand the other way (a cone's point stays on its point).
+  world_undo_.push_back(WorldUndo{project_.poses, project_.points, project_.extra});
+  const Vec3 old_up = up_direction();
+  std::vector<Dummy> all = dummies_of(project_);
+  for (Dummy& d : all) {
+    const Eigen::Matrix3d r = d.world_from_dummy.so3().matrix();
+    const Vec3 axis_up = r * Vec3::UnitY();
+    const Vec3 side = r * Vec3::UnitX();
+    const bool standing = d.kind == "box" || d.kind == "cone";
+    const Vec3 base = standing ? Vec3(d.world_from_dummy.translation() - axis_up * (0.5 * d.size.y()))
+                               : Vec3(d.world_from_dummy.translation());
+    const Eigen::Matrix3d turned = Eigen::AngleAxisd(std::numbers::pi, side).toRotationMatrix() * r;
+    const Vec3 new_up = turned * Vec3::UnitY();
+    d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(Eigen::Quaterniond(turned).normalized().toRotationMatrix()),
+                                      standing ? Vec3(base + new_up * (0.5 * d.size.y())) : base);
+  }
+  set_dummies(project_, all);
+  store_up(-old_up);
+  edited_ = true;
+  return ok_status();
 }
 
 Status Session::up_from_cameras() {
@@ -3377,7 +3417,11 @@ Status Session::up_from_cameras() {
     const double angle = std::atan2(axis.norm(), from.dot(Vec3::UnitY()));
     move.rotation = Eigen::AngleAxisd(angle, axis.normalized()).toRotationMatrix();
   }
-  return transform_world(move);
+  const auto done = transform_world(move);
+  if (done.ok()) {
+    store_up(Vec3::UnitY());
+  }
+  return done;
 }
 
 Status Session::rotate_world(const Vec3& degrees_xyz) {

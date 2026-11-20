@@ -1716,11 +1716,24 @@ TEST_CASE("session: proxies stand on their point, scale about their base, and up
   CHECK(camera_up().y() > 0.99);
   CHECK(session.scene().up.y() == Catch::Approx(1.0));  // aligned now: +Y is up
   CHECK(height_over_point() == Catch::Approx(1.0));  // it was stood along the cameras' up, which is now +Y
+  const librecam::Vec3 point_before = session.project().points.front().position;
   REQUIRE(session.flip_up().ok());
-  CHECK(camera_up().y() < -0.99);  // flipped: the cameras are upside down in the world
-  CHECK(height_over_point() == Catch::Approx(-1.0));
-  REQUIRE(session.flip_up().ok());
+  // Flipped: up is reversed and sticks, the solve has not moved, the proxies stand the other way on their points.
+  CHECK(session.scene().up.y() == Catch::Approx(-1.0));
   CHECK(camera_up().y() > 0.99);
+  CHECK((session.project().points.front().position - point_before).norm() < 1e-12);
+  CHECK(height_over_point() == Catch::Approx(-1.0));
+  const librecam::Dummy hanging = find("cone 1");  // a cone still has its point on its point
+  CHECK((hanging.world_from_dummy.translation() - point_before).norm() == Catch::Approx(0.5 * hanging.size.y()));
+  CHECK((hanging.world_from_dummy.so3() * librecam::Vec3::UnitY()).y() < -0.99);
+  // A world move carries up with it: turning the world half over about X puts the flipped up back on +Y.
+  REQUIRE(session.rotate_world(librecam::Vec3(180.0, 0.0, 0.0)).ok());
+  CHECK(session.scene().up.y() == Catch::Approx(1.0));
+  REQUIRE(session.undo_world());
+  CHECK(session.scene().up.y() == Catch::Approx(-1.0));
+  REQUIRE(session.flip_up().ok());
+  CHECK(session.scene().up.y() == Catch::Approx(1.0));
+  CHECK(height_over_point() == Catch::Approx(1.0));
   // A proxy added once up is right stands up from its point.
   REQUIRE(session.add_proxy("box", id, librecam::Vec3(1.0, 2.0, 1.0)).ok());
   CHECK((find("box 3").world_from_dummy.translation().y() - session.project().points.front().position.y()) == Catch::Approx(1.0));
