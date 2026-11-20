@@ -38,6 +38,7 @@
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
+#include <iostream>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QListWidget>
@@ -170,6 +171,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_cancelButton, &QPushButton::clicked, this, [this] { cancelStep(); });
 
   auto* file = menuBar()->addMenu(tr("&File"));
+  // A project starts from its footage: New asks for the sequence (and for unsaved work first).
+  file->addAction(tr("&New Project..."), QKeySequence::New, this, [this] { openSequenceDialog(); });
   file->addAction(tr("Open &Sequence..."), QKeySequence::Open, this,
                   [this] { openSequenceDialog(); });
   m_rangeAction = file->addAction(tr("Sequence &Frame Range..."), this, [this] { frameRangeDialog(); });
@@ -222,6 +225,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   auto* calc = menuBar()->addMenu(tr("&Calc"));
   m_trackAction = calc->addAction(tr("&Track"), QKeySequence(Qt::Key_T), this, [this] { trackOnly(); });
   m_solveAction = calc->addAction(tr("&Solve"), QKeySequence(Qt::Key_S), this, [this] { solveOnly(); });
+  m_refineAction = calc->addAction(tr("&Refine from the current solve"), this, [this] { refineSolve(); });
   m_runAction = calc->addAction(tr("Track and Solve"), QKeySequence(Qt::Key_R), this,
                                 [this] { trackAndSolve(); });
   m_retrackAction = calc->addAction(tr("Track Selected Points &Both Ways  (Shift+T)"), QKeySequence(Qt::SHIFT | Qt::Key_T), this,
@@ -307,11 +311,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         }
       }
       if (best < 0) {
-        m_statusLabel->setText(tr("no solved point on this frame: solve first"));
+        statusLine(tr("no solved point on this frame: solve first"));
         return;
       }
       m_tracks->select(best);
-      m_statusLabel->setText(tr("point %1 is %2 px from the solve on this frame").arg(best).arg(most, 0, 'f', 2));
+      statusLine(tr("point %1 is %2 px from the solve on this frame").arg(best).arg(most, 0, 'f', 2));
     });
   }
 
@@ -399,7 +403,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                   tr("Remove the selected point's key on this frame."), [this] {
                                     const std::vector<int> ids = selection();
                                     if (ids.empty() || m_busy || !m_session.has_sequence()) {
-                                      m_statusLabel->setText(tr("Select a point first"));
+                                      statusLine(tr("Select a point first"));
                                       return;
                                     }
                                     QStringList problems;
@@ -409,7 +413,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                         problems << QString::fromStdString(done.error().message);
                                       }
                                     }
-                                    m_statusLabel->setText(problems.isEmpty()
+                                    statusLine(problems.isEmpty()
                                                                ? tr("key removed on frame %1 (track again to fill the gap)")
                                                                      .arg(m_slider->value())
                                                                : problems.first());
@@ -554,7 +558,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_followAction->setToolTip(tr("Keep the selected track at the centre of the view while zoomed in."));
   connect(m_followAction, &QAction::toggled, this, [this](bool on) {
     m_view->setFollowSelected(on);
-    m_statusLabel->setText(on ? tr("following the selected track (Shift+F to stop)")
+    statusLine(on ? tr("following the selected track (Shift+F to stop)")
                               : tr("view held still while playing and stepping"));
   });
   {
@@ -720,7 +724,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     for (const int id : ids) {
       (void)m_session.set_track_weight(id, 0.0);
     }
-    m_statusLabel->setText(tr("%1 track(s) switched off: kept, out of the next solve").arg(ids.size()));
+    statusLine(tr("%1 track(s) switched off: kept, out of the next solve").arg(ids.size()));
     showFrame(m_slider->value());
     refreshPanels();
   });
@@ -786,7 +790,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         last = set;
       }
     }
-    m_statusLabel->setText(last.ok() ? tr("%1 point(s) set to weight %2; solve again (S) to use it")
+    statusLine(last.ok() ? tr("%1 point(s) set to weight %2; solve again (S) to use it")
                                            .arg(ids.size())
                                            .arg(w)
                                      : QString::fromStdString(last.error().message));
@@ -803,7 +807,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             s.pattern_half = pattern;
             s.search_half = search;
             const auto set = m_session.set_tracker_settings(id, s);
-            m_statusLabel->setText(set.ok() ? tr("track %1 settings changed; Track Again (Shift+T) uses them").arg(id)
+            statusLine(set.ok() ? tr("track %1 settings changed; Track Again (Shift+T) uses them").arg(id)
                                             : QString::fromStdString(set.error().message));
             refreshPanels();
           });
@@ -829,7 +833,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_view, &PlateView::frameStep, this, [this](int delta) {
     m_slider->setValue(std::clamp(m_slider->value() + delta, m_slider->minimum(), m_slider->maximum()));
   });
-  connect(m_view, &PlateView::hint, this, [this](const QString& text) { m_statusLabel->setText(text); });
+  connect(m_view, &PlateView::hint, this, [this](const QString& text) { statusLine(text); });
   connect(m_view, &PlateView::clicked, this, [this](double x, double y) { addTrackerAt(x, y); });
   connect(m_slider, &QSlider::valueChanged, this, [this](int f) {
     showFrame(f);
@@ -873,7 +877,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       connect(a, &QAction::triggered, this, [this, tool = item.tool, tip = QString(tr(item.tip))] {
         m_view->setTool(tool);
         updateTrackContext();
-        m_statusLabel->setText(tip);
+        statusLine(tip);
       });
       const char* glyph = item.tool == PlateTool::kSelect          ? "select"
                           : item.tool == PlateTool::kAdd           ? "add"
@@ -897,7 +901,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       m_view->setRegionOutline({});
       m_view->setMoreRegionOutlines({});
       refreshCandidates();
-      m_statusLabel->setText(tr("auto-track works over the whole plate"));
+      statusLine(tr("auto-track works over the whole plate"));
     });
     m_workflow->addTool(m_isolateAction, QStringLiteral("isolate"));
     m_workflow->addTool(clearRegion, QStringLiteral("clear"));
@@ -919,7 +923,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     }
     m_view->setPreviewSelected(m_candidateSel);
     m_deleteAction->setEnabled(!m_candidateSel.empty());
-    m_statusLabel->setText(tr("%1 region points picked: Delete takes them out of what auto-track starts")
+    statusLine(tr("%1 region points picked: Delete takes them out of what auto-track starts")
                                .arg(m_candidateSel.size()));
   });
   // The transport: play head moves, play, and the work range tracking is limited to.
@@ -1054,7 +1058,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   }
   connect(m_view, &PlateView::patternOffsetChanged, this, [this](int id, double dx, double dy) {
     const auto done = m_session.set_pattern_offset(id, m_slider->value(), dx, dy);
-    m_statusLabel->setText(done.ok() ? tr("tracker %1: pattern offset by %2, %3 from the point; the frame is a key. "
+    statusLine(done.ok() ? tr("tracker %1: pattern offset by %2, %3 from the point; the frame is a key. "
                                           "Track on to follow it; right-click the point to put it back")
                                            .arg(id)
                                            .arg(dx, 0, 'f', 0)
@@ -1069,10 +1073,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     }
     const auto done = m_session.clear_pattern_offset(id, m_slider->value());
     if (!done.ok()) {
-      m_statusLabel->setText(QString::fromStdString(done.error().message));
+      statusLine(QString::fromStdString(done.error().message));
       return;
     }
-    m_statusLabel->setText(tr("tracker %1: pattern back on the point, a new pattern is taken here; tracking on").arg(id));
+    statusLine(tr("tracker %1: pattern back on the point, a new pattern is taken here; tracking on").arg(id));
     showFrame(m_slider->value());
     refreshPanels();
     trackSelected(librecam::track::TrackDirection::kForward);
@@ -1087,7 +1091,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             const auto keyFrame = tracker != nullptr ? tracker->boxes_frame_at(m_slider->value()) : std::nullopt;
             const auto done = keyFrame ? m_session.set_key_boxes(id, *keyFrame, pattern, search)
                                        : m_session.set_tracker_regions(id, pattern, search);
-            m_statusLabel->setText(done.ok() ? tr("tracker %1: pattern %2 x %3, search %4 x %5 (Retrack to use them)")
+            statusLine(done.ok() ? tr("tracker %1: pattern %2 x %3, search %4 x %5 (Retrack to use them)")
                                                    .arg(id)
                                                    .arg(2.0 * patternW, 0, 'f', 0)
                                                    .arg(2.0 * patternH, 0, 'f', 0)
@@ -1142,7 +1146,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     } else if (stage == QLatin1String("moving")) {
       what = tr("Looking for tracks that move by themselves");
     }
-    m_statusLabel->setText(fraction >= 0.0 ? tr("%1: %2%").arg(what).arg(static_cast<int>(fraction * 100.0))
+    statusLine(fraction >= 0.0 ? tr("%1: %2%").arg(what).arg(static_cast<int>(fraction * 100.0))
                                            : what + QStringLiteral("..."));
     if (m_modalDialog != nullptr && m_modalJob) {
       m_modalDialog->setLabelText(what);
@@ -1361,6 +1365,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   applyAutosaveInterval(QSettings().value(QStringLiteral("autosave/seconds"), 30).toInt());
 }
 
+void MainWindow::statusLine(const QString& text) {
+  m_statusLabel->setText(text);
+  static const char* const kProblem[] = {"fail", "could not", "cannot", "can't", "error", "no such", "not found", "unable", "invalid", "first"};
+  const QString lower = text.toLower();
+  for (const char* word : kProblem) {
+    if (lower.contains(QLatin1String(word))) {
+      std::cerr << "librecam: " << text.toStdString() << std::endl;
+      break;
+    }
+  }
+}
+
 void MainWindow::applyAutosaveInterval(int seconds) {
   if (seconds <= 0) {
     m_autosaveTimer->stop();  // off: the title still shows * and quitting still asks
@@ -1382,7 +1398,7 @@ void MainWindow::autosaveSettingsDialog() {
   }
   QSettings().setValue(QStringLiteral("autosave/seconds"), seconds);
   applyAutosaveInterval(seconds);
-  m_statusLabel->setText(seconds > 0 ? tr("autosave every %1 s").arg(seconds) : tr("autosave is off"));
+  statusLine(seconds > 0 ? tr("autosave every %1 s").arg(seconds) : tr("autosave is off"));
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
@@ -1454,7 +1470,7 @@ void MainWindow::autosaveTick() {
     m_backedUp = true;
   }
   if (saveProjectTo(m_projectPath)) {
-    m_statusLabel->setText(tr("saved automatically to %1").arg(QDir::toNativeSeparators(m_projectPath)));
+    statusLine(tr("saved automatically to %1").arg(QDir::toNativeSeparators(m_projectPath)));
   }
 }
 
@@ -1525,7 +1541,7 @@ void MainWindow::openWorldPanel() {
     hooks.selection = [this] { return selection(); };
     hooks.changed = [this] {
       m_scene->setScene(m_session.scene());
-      m_statusLabel->setText(tr("the world changed; the 3D view shows it"));
+      statusLine(tr("the world changed; the 3D view shows it"));
     };
     m_worldPanel = new librecam::app::WorldPanel(m_session, std::move(hooks), this);
   }
@@ -1545,7 +1561,7 @@ void MainWindow::openCurveWindow() {
     connect(m_curveWindow, &CurveWindow::frameRequested, this, [this](int f) { m_slider->setValue(f); });
     connect(m_slider, &QSlider::valueChanged, m_curveWindow, &CurveWindow::setCurrentFrame);
     connect(m_curveWindow, &CurveWindow::applied, this, [this](const QString& message) {
-      m_statusLabel->setText(message);
+      statusLine(message);
       showFrame(m_slider->value());
       refreshPanels();
     });
@@ -1559,7 +1575,7 @@ void MainWindow::openCurveWindow() {
 
 void MainWindow::openLensWindow() {
   if (!m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Open a sequence first"));
+    statusLine(tr("Open a sequence first"));
     return;
   }
   if (m_lensWindow == nullptr) {
@@ -1572,7 +1588,7 @@ void MainWindow::openLensWindow() {
     connect(m_lensDock, &QDockWidget::visibilityChanged, m_lensWindow, [this](bool visible) {
       m_lensWindow->setActive(visible);
     });
-    connect(m_lensWindow, &LensWindow::message, this, [this](const QString& text) { m_statusLabel->setText(text); });
+    connect(m_lensWindow, &LensWindow::message, this, [this](const QString& text) { statusLine(text); });
     connect(m_lensWindow, &LensWindow::profileReady, this, [this](const QString& path) {
       if (loadLensProfile(path)) {
         refreshPanels();
@@ -1619,7 +1635,7 @@ void MainWindow::updateUncertainty3D() {
 
 void MainWindow::writePreviewDialog() {
   if (m_session.project().poses.empty()) {
-    m_statusLabel->setText(tr("Solve the shot first: the preview is drawn through the solved camera"));
+    statusLine(tr("Solve the shot first: the preview is drawn through the solved camera"));
     return;
   }
   QDialog dialog(this);
@@ -1671,11 +1687,11 @@ void MainWindow::writePreviewDialog() {
 
 void MainWindow::writeStMapsDialog() {
   if (!m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Open a plate first: the maps are made for its size and its lens"));
+    statusLine(tr("Open a plate first: the maps are made for its size and its lens"));
     return;
   }
   if (!m_session.project().lens.has_value()) {
-    m_statusLabel->setText(tr("There is no lens distortion yet: fit it (Calc > Lens, or solve) and the maps follow it"));
+    statusLine(tr("There is no lens distortion yet: fit it (Calc > Lens, or solve) and the maps follow it"));
     return;
   }
   QDialog dialog(this);
@@ -1708,7 +1724,7 @@ void MainWindow::writeStMapsDialog() {
     return;
   }
   if (!undistort->isChecked() && !redistort->isChecked()) {
-    m_statusLabel->setText(tr("Pick at least one map to write"));
+    statusLine(tr("Pick at least one map to write"));
     return;
   }
   const QString dir = QFileDialog::getExistingDirectory(this, tr("Write the STMaps to folder"));
@@ -1724,7 +1740,7 @@ void MainWindow::writeStMapsDialog() {
   }
   const auto written = m_session.export_to("lens", std::filesystem::path(dir.toStdWString()), settings);
   if (!written.ok()) {
-    m_statusLabel->setText(QString::fromStdString(written.error().message));
+    statusLine(QString::fromStdString(written.error().message));
     return;
   }
   QStringList names;
@@ -1733,12 +1749,12 @@ void MainWindow::writeStMapsDialog() {
       names << QString::fromStdWString(path.filename().wstring());
     }
   }
-  m_statusLabel->setText(tr("STMaps written to %1: %2").arg(dir).arg(names.join(QStringLiteral(", "))));
+  statusLine(tr("STMaps written to %1: %2").arg(dir).arg(names.join(QStringLiteral(", "))));
 }
 
 void MainWindow::writeStabilisedDialog() {
   if (m_session.project().poses.empty()) {
-    m_statusLabel->setText(tr("Solve the shot first: stabilising follows the solved camera"));
+    statusLine(tr("Solve the shot first: stabilising follows the solved camera"));
     return;
   }
   QDialog dialog(this);
@@ -1795,7 +1811,7 @@ void MainWindow::databaseDialog() {
   QDir().mkpath(cache);
   auto opened = librecam::DbBrowserModel::open(std::filesystem::path(cache.toStdWString()) / "browser.sqlite", databaseDirs());
   if (!opened.ok()) {
-    m_statusLabel->setText(QString::fromStdString(opened.error().message));
+    statusLine(QString::fromStdString(opened.error().message));
     return;
   }
   const librecam::DbBrowserModel& db = opened.value();
@@ -1882,7 +1898,7 @@ void MainWindow::databaseDialog() {
                                l.sigma);
     caveat->setText(tr("The next solve starts from this lens (confidence %1 %); the footage can move it.")
                         .arg(static_cast<int>(l.confidence * 100)));
-    m_statusLabel->setText(tr("lens profile set from the database (estimated); solve again to use it"));
+    statusLine(tr("lens profile set from the database (estimated); solve again to use it"));
   });
   connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
   connect(useSensor, &QPushButton::clicked, &dialog, [&] {
@@ -1915,7 +1931,7 @@ void MainWindow::databaseDialog() {
     }
     const librecam::FilmbackChoice* c = usable[static_cast<std::size_t>(std::max<qsizetype>(0, names.indexOf(chosen)))];
     m_solvePanel->setSensorMm(c->filmback.width_mm(), c->filmback.height_mm());
-    m_statusLabel->setText(tr("sensor %1 x %2 mm from the database (%3); a database size is a design value, not this camera "
+    statusLine(tr("sensor %1 x %2 mm from the database (%3); a database size is a design value, not this camera "
                               "measured")
                                .arg(c->filmback.width_mm(), 0, 'f', 2)
                                .arg(c->filmback.height_mm(), 0, 'f', 2)
@@ -1933,7 +1949,7 @@ void MainWindow::openScriptConsole() {
       const QString keep = m_projectPath;
       if (openProject(path)) {
         m_projectPath = keep;  // the result is a temporary file: Save asks for a real one
-        m_statusLabel->setText(tr("opened the script's result; Save to keep it"));
+        statusLine(tr("opened the script's result; Save to keep it"));
       }
     });
   }
@@ -1961,7 +1977,7 @@ void MainWindow::fillScriptsMenu() {
 
 void MainWindow::cameraDetailsDialog() {
   if (!m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Open a sequence first"));
+    statusLine(tr("Open a sequence first"));
     return;
   }
   QMessageBox box(QMessageBox::Information, tr("Camera details"), camera_details_html(m_session), QMessageBox::Ok, this);
@@ -1975,10 +1991,10 @@ void MainWindow::openErrorPanel() {
     hooks.selection = [this] { return selection(); };
     hooks.select = [this](const std::vector<int>& ids) {
       m_tracks->setSelection(ids, ids.empty() ? -1 : ids.back());
-      m_statusLabel->setText(tr("%1 points selected").arg(ids.size()));
+      statusLine(tr("%1 points selected").arg(ids.size()));
     };
     hooks.trimmed = [this](int frames, int tracks) {
-      m_statusLabel->setText(tr("%1 frames of %2 points are out of the solve; solve again (S)").arg(frames).arg(tracks));
+      statusLine(tr("%1 frames of %2 points are out of the solve; solve again (S)").arg(frames).arg(tracks));
       refreshPanels();
     };
     m_errorPanel = new librecam::app::ErrorPanel(m_session, std::move(hooks), this);
@@ -2063,7 +2079,7 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
   const auto opened = keepProject ? m_session.attach_sequence(spec.toStdString(), frameRange)
                                   : m_session.open_sequence(spec.toStdString(), frameRange);
   if (!opened.ok()) {
-    m_statusLabel->setText(QString::fromStdString(opened.error().message));
+    statusLine(QString::fromStdString(opened.error().message));
     return false;
   }
   m_slider->setRange(m_session.first_frame(), m_session.last_frame());
@@ -2114,7 +2130,7 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
   m_slider->setValue(m_session.first_frame());
   showFrame(m_session.first_frame());
   refreshPanels();
-  m_statusLabel->setText(tr("%1 frames, %2 x %3, shown as %4")
+  statusLine(tr("%1 frames, %2 x %3, shown as %4")
                              .arg(m_session.last_frame() - m_session.first_frame() + 1)
                              .arg(m_session.project().camera.image_width)
                              .arg(m_session.project().camera.image_height)
@@ -2251,7 +2267,7 @@ void MainWindow::assessShot() {
     m_robust = true;
     m_workflow->setMatching(m_robust, m_blurAware, m_bestPicture);
     applyTrackingOptions();
-    m_statusLabel->setText(tr("this plate's brightness flickers (%1 % frame to frame): robust matching switched on, "
+    statusLine(tr("this plate's brightness flickers (%1 % frame to frame): robust matching switched on, "
                               "under Advanced")
                                .arg(flicker * 100.0, 0, 'f', 1));
   }
@@ -2322,7 +2338,7 @@ void MainWindow::showFrame(int frame) {
   QString problem;
   const QImage shown = plateImage(frame, undistorted, &problem);
   if (shown.isNull()) {
-    m_statusLabel->setText(problem);
+    statusLine(problem);
     return;
   }
   m_view->setImage(shown);
@@ -2400,7 +2416,7 @@ void MainWindow::deleteTracker(int id) {
     return;
   }
   const auto removed = m_session.remove_tracker(id);
-  m_statusLabel->setText(removed.ok() ? tr("tracker deleted; solve again to use the rest")
+  statusLine(removed.ok() ? tr("tracker deleted; solve again to use the rest")
                                       : QString::fromStdString(removed.error().message));
   showFrame(m_slider->value());
   refreshPanels();
@@ -2591,23 +2607,23 @@ void MainWindow::applyWorkRange() {
   if (m_in < 0 && m_out < 0) {
     m_session.set_track_range(std::nullopt);
     m_timeline->setWorkRange(std::nullopt);
-    m_statusLabel->setText(tr("work range cleared: tracking covers the whole sequence"));
+    statusLine(tr("work range cleared: tracking covers the whole sequence"));
     return;
   }
   const int lo = m_in >= 0 ? m_in : m_session.first_frame();
   const int hi = m_out >= 0 ? m_out : m_session.last_frame();
   if (hi < lo) {
-    m_statusLabel->setText(tr("out is before in: move one of them"));
+    statusLine(tr("out is before in: move one of them"));
     return;
   }
   m_session.set_track_range(librecam::FrameRange{lo, hi});
   m_timeline->setWorkRange(std::make_pair(lo, hi));
-  m_statusLabel->setText(tr("work range %1 to %2: Track (T) works only on these frames").arg(lo).arg(hi));
+  statusLine(tr("work range %1 to %2: Track (T) works only on these frames").arg(lo).arg(hi));
 }
 
 void MainWindow::applyTrackingImage() {
   if (!m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Open a sequence first"));
+    statusLine(tr("Open a sequence first"));
     return;
   }
   // Sizes that are right for HD scale with the width, as the auto-track sizes do.
@@ -2667,11 +2683,11 @@ void MainWindow::applyTrackingImage() {
   m_prefetch->stop();
   const auto done = m_session.set_tracking_image(spec);
   if (!done.ok()) {
-    m_statusLabel->setText(QString::fromStdString(done.error().message));
+    statusLine(QString::fromStdString(done.error().message));
     startPrefetch();
     return;
   }
-  m_statusLabel->setText(m_altActive ? tr("tracking on %1, and the plate shows what the tracker sees (F flips back): "
+  statusLine(m_altActive ? tr("tracking on %1, and the plate shows what the tracker sees (F flips back): "
                                           "Shift+T follows the selected points with it, T auto-tracks")
                                            .arg(name)
                                      : tr("tracking on the normal picture"));
@@ -2711,7 +2727,7 @@ void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outlin
       m_view->setRegionOutline(outline);
     }
     showRegions();
-    m_statusLabel->setText(tr("auto-track (T) will start features only inside the region(s), on frame %1, and follow "
+    statusLine(tr("auto-track (T) will start features only inside the region(s), on frame %1, and follow "
                               "them both ways (draw with Shift to add another; Clear region to undo)")
                                .arg(m_slider->value()));
     refreshCandidates();
@@ -2748,7 +2764,7 @@ void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outlin
     m_view->setPreviewSelected(m_candidateSel);
     m_deleteAction->setEnabled(picked > 0 || !ids.empty());
   }
-  m_statusLabel->setText(picked > 0 ? tr("%1 region points picked: Delete takes them out of what auto-track starts")
+  statusLine(picked > 0 ? tr("%1 region points picked: Delete takes them out of what auto-track starts")
                                           .arg(picked)
                                     : tr("%1 points selected (right click for what to do; Delete removes them, I shows only them)")
                                           .arg(ids.size()));
@@ -2765,12 +2781,12 @@ void MainWindow::refreshCandidates() {
       for (const librecam::Vec2& p : found.value()) {
         m_candidates.emplace_back(p.x(), p.y());
       }
-      m_statusLabel->setText(tr("%1 points would start inside the region, on frame %2. Click or marquee them (Select "
+      statusLine(tr("%1 points would start inside the region, on frame %2. Click or marquee them (Select "
                                 "tool) and press Delete to take some out; T tracks the rest.")
                                  .arg(m_candidates.size())
                                  .arg(m_session.autotrack_region_frame()));
     } else {
-      m_statusLabel->setText(QString::fromStdString(found.error().message));
+      statusLine(QString::fromStdString(found.error().message));
     }
   }
   m_view->setPreviewSelected({});
@@ -2804,7 +2820,7 @@ void MainWindow::deleteSelected() {
     (void)m_session.remove_tracker(id);
   }
   m_session.end_edit_group();
-  m_statusLabel->setText(tr("%1 point(s) deleted; Ctrl+Z brings them back; solve again to use the rest").arg(ids.size()));
+  statusLine(tr("%1 point(s) deleted; Ctrl+Z brings them back; solve again to use the rest").arg(ids.size()));
   showFrame(m_slider->value());
   refreshPanels();
 }
@@ -2812,7 +2828,7 @@ void MainWindow::deleteSelected() {
 void MainWindow::setSelectedMode(librecam::TrackerMode mode) {
   const int id = m_tracks->selectedId();
   if (id < 0 || m_busy || m_session.tracker(id) == nullptr) {
-    m_statusLabel->setText(tr("Select a tracker first (click its marker or its row)"));
+    statusLine(tr("Select a tracker first (click its marker or its row)"));
     syncModeActions();
     return;
   }
@@ -2820,7 +2836,7 @@ void MainWindow::setSelectedMode(librecam::TrackerMode mode) {
   const QString name = mode == librecam::TrackerMode::kPattern ? tr("pattern")
                        : mode == librecam::TrackerMode::kMarker ? tr("blob (marker)")
                                                                 : tr("corner");
-  m_statusLabel->setText(done.ok() ? tr("tracker %1 is now a %2 tracker: Grab (G) to re-lock here, then Track Selected Again "
+  statusLine(done.ok() ? tr("tracker %1 is now a %2 tracker: Grab (G) to re-lock here, then Track Selected Again "
                                         "(Shift+T) to follow on with it")
                                          .arg(id)
                                          .arg(name)
@@ -2832,29 +2848,29 @@ void MainWindow::setSelectedMode(librecam::TrackerMode mode) {
 void MainWindow::grabSelected() {
   const int id = m_tracks->selectedId();
   if (id < 0 || m_busy || m_session.tracker(id) == nullptr) {
-    m_statusLabel->setText(tr("Select a tracker first (click its marker or its row)"));
+    statusLine(tr("Select a tracker first (click its marker or its row)"));
     return;
   }
   const int frame = m_slider->value();
   const auto grabbed = m_session.grab(id, frame);
   if (!grabbed.ok()) {
-    m_statusLabel->setText(QString::fromStdString(grabbed.error().message));
+    statusLine(QString::fromStdString(grabbed.error().message));
     return;
   }
   const librecam::GrabReport& g = grabbed.value();
   const double moved = (g.position - g.moved_from).norm();
   if (g.snapped) {
-    m_statusLabel->setText(tr("tracker %1 re-locked on the %2 (moved %3 px) and keyed on frame %4")
+    statusLine(tr("tracker %1 re-locked on the %2 (moved %3 px) and keyed on frame %4")
                                .arg(id)
                                .arg(g.mode == librecam::TrackerMode::kMarker ? tr("blob") : tr("corner"))
                                .arg(moved, 0, 'f', 2)
                                .arg(frame));
   } else if (g.mode == librecam::TrackerMode::kPattern) {
-    m_statusLabel->setText(tr("tracker %1 re-grabbed here: frame %2 is a key and the pattern is taken from it")
+    statusLine(tr("tracker %1 re-grabbed here: frame %2 is a key and the pattern is taken from it")
                                .arg(id)
                                .arg(frame));
   } else {
-    m_statusLabel->setText(tr("tracker %1: no %2 found inside its search box, so its position is kept as a key on frame %3")
+    statusLine(tr("tracker %1: no %2 found inside its search box, so its position is kept as a key on frame %3")
                                .arg(id)
                                .arg(g.mode == librecam::TrackerMode::kMarker ? tr("blob") : tr("corner"))
                                .arg(frame));
@@ -2874,14 +2890,14 @@ void MainWindow::onTrackSelected(int id) {
 void MainWindow::editPickedFrames(const std::vector<int>& frames, EditKind kind) {
   const std::vector<int> ids = selection();
   if (m_busy || ids.empty() || frames.empty()) {
-    m_statusLabel->setText(ids.empty() ? tr("Select the points to edit first") : tr("Pick frames in the strip first"));
+    statusLine(ids.empty() ? tr("Select the points to edit first") : tr("Pick frames in the strip first"));
     return;
   }
   const int lo = *std::min_element(frames.begin(), frames.end());
   const int hi = *std::max_element(frames.begin(), frames.end());
   if (kind == EditKind::kSplit) {
     if (ids.size() != 1) {
-      m_statusLabel->setText(tr("Select one point to split"));
+      statusLine(tr("Select one point to split"));
       return;
     }
     const auto split = m_session.split_track(ids.front(), librecam::FrameRange{lo, hi});
@@ -2889,9 +2905,9 @@ void MainWindow::editPickedFrames(const std::vector<int>& frames, EditKind kind)
     showFrame(m_slider->value());
     if (split.ok()) {
       m_tracks->select(split.value());
-      m_statusLabel->setText(tr("frames %1 to %2 are point %3 now; Ctrl+Z puts them back").arg(lo).arg(hi).arg(split.value()));
+      statusLine(tr("frames %1 to %2 are point %3 now; Ctrl+Z puts them back").arg(lo).arg(hi).arg(split.value()));
     } else {
-      m_statusLabel->setText(QString::fromStdString(split.error().message));
+      statusLine(QString::fromStdString(split.error().message));
     }
     return;
   }
@@ -2899,7 +2915,7 @@ void MainWindow::editPickedFrames(const std::vector<int>& frames, EditKind kind)
     const auto filled = m_session.fill_tracks(ids, librecam::FrameRange{lo, hi});
     refreshPanels();
     showFrame(m_slider->value());
-    m_statusLabel->setText(filled.ok() && filled.value() > 0
+    statusLine(filled.ok() && filled.value() > 0
                                ? tr("%1 frame(s) filled from the keys; Ctrl+Z undoes it").arg(filled.value())
                                : tr("nothing to fill: the picked frames need keys on both sides"));
     return;
@@ -2928,11 +2944,11 @@ void MainWindow::editPickedFrames(const std::vector<int>& frames, EditKind kind)
   refreshPanels();
   showFrame(m_slider->value());
   if (kind == EditKind::kDeleteKeys) {
-    m_statusLabel->setText(problem.isEmpty() ? tr("deleted %1 key(s) on %2 frame(s) of %3 point(s); Ctrl+Z undoes it")
+    statusLine(problem.isEmpty() ? tr("deleted %1 key(s) on %2 frame(s) of %3 point(s); Ctrl+Z undoes it")
                                                    .arg(changed).arg(frames.size()).arg(ids.size())
                                              : problem);
   } else {
-    m_statusLabel->setText(problem.isEmpty() ? tr("%1 %2 frame(s) of %3 point(s); Ctrl+Z undoes it")
+    statusLine(problem.isEmpty() ? tr("%1 %2 frame(s) of %3 point(s); Ctrl+Z undoes it")
                                                    .arg(kind == EditKind::kSwitchOn ? tr("switched on") : tr("switched off"))
                                                    .arg(frames.size()).arg(ids.size())
                                              : problem);
@@ -2944,7 +2960,7 @@ void MainWindow::undoOrRedo(bool redo) {
     return;
   }
   const bool done = redo ? m_session.redo_edit() : m_session.undo_edit();
-  m_statusLabel->setText(done ? (redo ? tr("redone") : tr("undone")) : (redo ? tr("nothing to redo") : tr("nothing to undo")));
+  statusLine(done ? (redo ? tr("redone") : tr("undone")) : (redo ? tr("nothing to redo") : tr("nothing to undo")));
   // A point an undo or redo took away may still be selected.
   std::vector<int> still;
   for (const int id : selection()) {
@@ -2966,7 +2982,7 @@ void MainWindow::undoOrRedo(bool redo) {
 void MainWindow::mergeSelected() {
   std::vector<int> ids = selection();
   if (m_busy || ids.size() < 2) {
-    m_statusLabel->setText(tr("Select two or more points to merge"));
+    statusLine(tr("Select two or more points to merge"));
     return;
   }
   // The point picked last is the one that is kept, and wins frames both cover.
@@ -2976,11 +2992,11 @@ void MainWindow::mergeSelected() {
   }
   const auto merged = m_session.merge_tracks(ids);
   if (!merged.ok()) {
-    m_statusLabel->setText(QString::fromStdString(merged.error().message));
+    statusLine(QString::fromStdString(merged.error().message));
     return;
   }
   m_tracks->setSelection({merged.value()}, merged.value());
-  m_statusLabel->setText(tr("%1 points merged into point %2; Ctrl+Z separates them again").arg(ids.size()).arg(merged.value()));
+  statusLine(tr("%1 points merged into point %2; Ctrl+Z separates them again").arg(ids.size()).arg(merged.value()));
   showFrame(m_slider->value());
   refreshPanels();
   updateTimeline();
@@ -2989,11 +3005,11 @@ void MainWindow::mergeSelected() {
 void MainWindow::swapSelected() {
   const std::vector<int> ids = selection();
   if (m_busy || ids.size() != 2) {
-    m_statusLabel->setText(tr("Select exactly two points to swap their curves"));
+    statusLine(tr("Select exactly two points to swap their curves"));
     return;
   }
   const auto done = m_session.swap_tracks(ids[0], ids[1]);
-  m_statusLabel->setText(done.ok() ? tr("the curves of points %1 and %2 are swapped").arg(ids[0]).arg(ids[1])
+  statusLine(done.ok() ? tr("the curves of points %1 and %2 are swapped").arg(ids[0]).arg(ids[1])
                                    : QString::fromStdString(done.error().message));
   showFrame(m_slider->value());
   refreshPanels();
@@ -3003,7 +3019,7 @@ void MainWindow::swapSelected() {
 void MainWindow::shiftSelectedDialog() {
   const std::vector<int> ids = selection();
   if (m_busy || ids.empty()) {
-    m_statusLabel->setText(tr("Select the points to shift first"));
+    statusLine(tr("Select the points to shift first"));
     return;
   }
   bool accepted = false;
@@ -3017,7 +3033,7 @@ void MainWindow::shiftSelectedDialog() {
     return;
   }
   const auto done = m_session.shift_tracks(ids, delta);
-  m_statusLabel->setText(done.ok() ? tr("%1 point(s) moved %2 frame(s); Ctrl+Z undoes it").arg(ids.size()).arg(delta)
+  statusLine(done.ok() ? tr("%1 point(s) moved %2 frame(s); Ctrl+Z undoes it").arg(ids.size()).arg(delta)
                                    : QString::fromStdString(done.error().message));
   showFrame(m_slider->value());
   refreshPanels();
@@ -3027,7 +3043,7 @@ void MainWindow::shiftSelectedDialog() {
 void MainWindow::splitSelectedFromHere() {
   const std::vector<int> ids = selection();
   if (m_busy || ids.size() != 1) {
-    m_statusLabel->setText(tr("Select one point to split"));
+    statusLine(tr("Select one point to split"));
     return;
   }
   editPickedFrames({m_slider->value(), m_session.last_frame()}, EditKind::kSplit);
@@ -3036,7 +3052,7 @@ void MainWindow::splitSelectedFromHere() {
 void MainWindow::fillSelected() {
   const std::vector<int> ids = selection();
   if (m_busy || ids.empty()) {
-    m_statusLabel->setText(tr("Select the points to fill first"));
+    statusLine(tr("Select the points to fill first"));
     return;
   }
   const int lo = m_in >= 0 ? m_in : m_session.first_frame();
@@ -3047,7 +3063,7 @@ void MainWindow::fillSelected() {
 void MainWindow::copyBoxesToKeys() {
   const std::vector<int> ids = selection();
   if (m_busy || ids.empty()) {
-    m_statusLabel->setText(tr("Select the points first"));
+    statusLine(tr("Select the points first"));
     return;
   }
   m_session.begin_edit_group();
@@ -3055,14 +3071,14 @@ void MainWindow::copyBoxesToKeys() {
     (void)m_session.copy_boxes_to_all_keys(id, m_slider->value());
   }
   m_session.end_edit_group();
-  m_statusLabel->setText(tr("Boxes copied to every key of %1 point(s)").arg(ids.size()));
+  statusLine(tr("Boxes copied to every key of %1 point(s)").arg(ids.size()));
   refreshPanels();
 }
 
 void MainWindow::clearCurveSelected() {
   const std::vector<int> ids = selection();
   if (m_busy || ids.empty()) {
-    m_statusLabel->setText(tr("Select the points to clear first"));
+    statusLine(tr("Select the points to clear first"));
     return;
   }
   m_session.begin_edit_group();
@@ -3070,7 +3086,7 @@ void MainWindow::clearCurveSelected() {
     (void)m_session.clear_track_curve(id);
   }
   m_session.end_edit_group();
-  m_statusLabel->setText(tr("%1 point(s) cleared; place keys and track again, or Ctrl+Z").arg(ids.size()));
+  statusLine(tr("%1 point(s) cleared; place keys and track again, or Ctrl+Z").arg(ids.size()));
   showFrame(m_slider->value());
   refreshPanels();
   updateTimeline();
@@ -3078,7 +3094,7 @@ void MainWindow::clearCurveSelected() {
 
 void MainWindow::exportTracksDialog() {
   if (!m_session.has_sequence() || (m_session.project().trackers.empty() && m_session.project().tracks.empty())) {
-    m_statusLabel->setText(tr("There are no points to export yet"));
+    statusLine(tr("There are no points to export yet"));
     return;
   }
   QDialog dialog(this);
@@ -3150,12 +3166,12 @@ void MainWindow::exportTracksDialog() {
       problem = QString::fromStdString(written.error().message);
     }
   }
-  m_statusLabel->setText(problem.isEmpty() ? tr("%1 file(s) written to %2").arg(files.size()).arg(dir) : problem);
+  statusLine(problem.isEmpty() ? tr("%1 file(s) written to %2").arg(files.size()).arg(dir) : problem);
 }
 
 void MainWindow::importTracksDialog() {
   if (!m_session.has_sequence() || m_busy) {
-    m_statusLabel->setText(tr("Open the sequence the tracks belong to first"));
+    statusLine(tr("Open the sequence the tracks belong to first"));
     return;
   }
   const QString file = QFileDialog::getOpenFileName(this, tr("Import 2D tracks"), QString(),
@@ -3176,11 +3192,11 @@ void MainWindow::importTracksDialog() {
   const auto ids = m_session.import_tracks(file.toStdString(),
                                            static_cast<librecam::ExportCoordinates>(conventions.indexOf(chosen)));
   if (!ids.ok()) {
-    m_statusLabel->setText(QString::fromStdString(ids.error().message));
+    statusLine(QString::fromStdString(ids.error().message));
     return;
   }
   m_tracks->setSelection(ids.value(), ids.value().front());
-  m_statusLabel->setText(tr("%1 point(s) imported; Ctrl+Z takes them out again").arg(ids.value().size()));
+  statusLine(tr("%1 point(s) imported; Ctrl+Z takes them out again").arg(ids.value().size()));
   showFrame(m_slider->value());
   refreshPanels();
   updateTimeline();
@@ -3203,7 +3219,7 @@ void MainWindow::cycleMarkerColours(int step) {
   const Pair& p = pairs[m_markerColours];
   m_view->setMarkerColours(p.tracked, p.solved);
   QSettings().setValue("view/markerColours", m_markerColours);
-  m_statusLabel->setText(tr("marker colours: %1 (tracked, then solved); Shift+C for the next").arg(tr(p.name)));
+  statusLine(tr("marker colours: %1 (tracked, then solved); Shift+C for the next").arg(tr(p.name)));
 }
 
 void MainWindow::updateTrackContext() {
@@ -3269,7 +3285,7 @@ bool MainWindow::nudgeSelected(double dx, double dy) {
       return true;
     }
   }
-  m_statusLabel->setText(tr("track %1 has no marker on this frame").arg(id));
+  statusLine(tr("track %1 has no marker on this frame").arg(id));
   return false;
 }
 
@@ -3279,7 +3295,7 @@ void MainWindow::onMarkerMoved(int id, double x, double y) {
   }
   const int frame = m_slider->value();
   const auto moved = m_session.set_tracker_position(id, frame, librecam::Vec2(x, y));
-  m_statusLabel->setText(moved.ok() ? tr("track %1 key on frame %2 at %3, %4; Track Again (Shift+T) follows it, Ctrl+Z undoes")
+  statusLine(moved.ok() ? tr("track %1 key on frame %2 at %3, %4; Track Again (Shift+T) follows it, Ctrl+Z undoes")
                                           .arg(id)
                                           .arg(frame)
                                           .arg(x, 0, 'f', 3)
@@ -3300,17 +3316,22 @@ std::vector<int> MainWindow::selection() const {
 void MainWindow::trackSelected(librecam::track::TrackDirection direction) {
   const std::vector<int> ids = selection();
   if (ids.empty()) {
-    m_statusLabel->setText(tr("Select a point first (click it, or its row in the list)"));
+    statusLine(tr("Select a point first (click it, or its row in the list)"));
     return;
   }
   const int playhead = m_slider->value();
   startJob([this, ids, direction, playhead](const librecam::Session::Progress& progress) -> JobResult {
     int frames = 0;
+    int frozen = 0;
     QStringList closures;
     for (std::size_t i = 0; i < ids.size(); ++i) {
       const librecam::Session::Progress share = [&](const std::string& stage, double f) {
         progress(stage, (static_cast<double>(i) + f) / static_cast<double>(ids.size()));
       };
+      if (m_session.track_frozen(ids[i])) {
+        ++frozen;  // set not to be tracked: left exactly as it is
+        continue;
+      }
       // From the playhead, to the next key in that direction: the keys on both sides stay as they are and
       // nothing outside that stretch is tracked again. A point with no position on the playhead is
       // followed from its last key (or first, going back) as before.
@@ -3344,8 +3365,9 @@ void MainWindow::trackSelected(librecam::track::TrackDirection direction) {
         return {true, tr("stopped: %1 frames followed and kept (Grab with G and track on from a good frame)").arg(frames)};
       }
     }
-    return {true, closures.isEmpty() ? tr("%1 point(s) followed through %2 frames").arg(ids.size()).arg(frames)
-                                    : tr("%1 point(s) followed through %2 frames; %3").arg(ids.size()).arg(frames).arg(closures.join(QStringLiteral("; ")))};
+    const QString skipped = frozen > 0 ? tr(" (%1 set not to be tracked, left as they are)").arg(frozen) : QString();
+    return {true, (closures.isEmpty() ? tr("%1 point(s) followed through %2 frames").arg(ids.size() - static_cast<std::size_t>(frozen)).arg(frames)
+                                     : tr("%1 point(s) followed through %2 frames; %3").arg(ids.size() - static_cast<std::size_t>(frozen)).arg(frames).arg(closures.join(QStringLiteral("; ")))) + skipped};
   });
 }
 
@@ -3355,7 +3377,7 @@ void MainWindow::stepTrack(bool forward) {
   }
   const std::vector<int> ids = selection();
   if (ids.empty()) {
-    m_statusLabel->setText(tr("Select a point first (click it, or its row in the list)"));
+    statusLine(tr("Select a point first (click it, or its row in the list)"));
     return;
   }
   const int frame = m_slider->value();
@@ -3374,19 +3396,19 @@ void MainWindow::stepTrack(bool forward) {
     QApplication::restoreOverrideCursor();
   }
   if (moved == 0) {
-    m_statusLabel->setText(problem);
+    statusLine(problem);
     return;
   }
   stepFrames(forward ? 1 : -1);  // the slider shows the new frame, and the view follows when asked to
   refreshPanels();
-  m_statusLabel->setText(problem.isEmpty() ? tr("stepped to frame %1").arg(m_slider->value())
+  statusLine(problem.isEmpty() ? tr("stepped to frame %1").arg(m_slider->value())
                                            : tr("stepped to frame %1; %2").arg(m_slider->value()).arg(problem));
 }
 
 void MainWindow::clearSelectedRange(bool forward) {
   const std::vector<int> ids = selection();
   if (ids.empty() || m_busy || !m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Select a point first"));
+    statusLine(tr("Select a point first"));
     return;
   }
   const int frame = m_slider->value();
@@ -3397,7 +3419,7 @@ void MainWindow::clearSelectedRange(bool forward) {
       problems << QString::fromStdString(done.error().message);
     }
   }
-  m_statusLabel->setText(problems.isEmpty()
+  statusLine(problems.isEmpty()
                              ? tr("cleared %1 frame %2: it is a key now; %3 tracks on from here")
                                    .arg(forward ? tr("after") : tr("before"))
                                    .arg(frame)
@@ -3410,7 +3432,7 @@ void MainWindow::clearSelectedRange(bool forward) {
 void MainWindow::toggleSelectedBoundary(bool start) {
   const std::vector<int> ids = selection();
   if (ids.empty() || m_busy || !m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Select a point first"));
+    statusLine(tr("Select a point first"));
     return;
   }
   const int frame = m_slider->value();
@@ -3431,7 +3453,7 @@ void MainWindow::toggleSelectedBoundary(bool start) {
       problems << QString::fromStdString(done.error().message);
     }
   }
-  m_statusLabel->setText(changed > 0 ? tr("%1 point(s): %2 changed on frame %3").arg(changed).arg(start ? tr("start") : tr("end")).arg(frame)
+  statusLine(changed > 0 ? tr("%1 point(s): %2 changed on frame %3").arg(changed).arg(start ? tr("start") : tr("end")).arg(frame)
                                      : problems.first());
   showFrame(frame);
   refreshPanels();
@@ -3440,7 +3462,7 @@ void MainWindow::toggleSelectedBoundary(bool start) {
 void MainWindow::toggleSelectedActive() {
   const std::vector<int> ids = selection();
   if (ids.empty() || m_busy || !m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Select a point first"));
+    statusLine(tr("Select a point first"));
     return;
   }
   std::map<int, double> weight;
@@ -3462,7 +3484,7 @@ void MainWindow::toggleSelectedActive() {
       changed += m_session.accept_track(id, saved != m_savedWeights.end() ? saved->second : 1.0).ok() ? 1 : 0;
     }
   }
-  m_statusLabel->setText(tr("%1 point(s) switched %2 in the solve; solve again (S) to use it")
+  statusLine(tr("%1 point(s) switched %2 in the solve; solve again (S) to use it")
                              .arg(changed)
                              .arg(any_on ? tr("off") : tr("on")));
   showFrame(m_slider->value());
@@ -3472,7 +3494,7 @@ void MainWindow::toggleSelectedActive() {
 void MainWindow::setActiveKey(bool active) {
   const std::vector<int> ids = selection();
   if (ids.empty() || m_busy || !m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Select a point first"));
+    statusLine(tr("Select a point first"));
     return;
   }
   const int frame = m_slider->value();
@@ -3483,7 +3505,7 @@ void MainWindow::setActiveKey(bool active) {
       problems << QString::fromStdString(done.error().message);
     }
   }
-  m_statusLabel->setText(problems.isEmpty()
+  statusLine(problems.isEmpty()
                              ? tr("%1 from frame %2: %3 point(s); solve again (S) to use it")
                                    .arg(active ? tr("reactivated") : tr("deactivated"))
                                    .arg(frame)
@@ -3496,7 +3518,7 @@ void MainWindow::setActiveKey(bool active) {
 void MainWindow::acceptSelected() {
   const std::vector<int> ids = selection();
   if (ids.empty() || m_busy || !m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Select a point first"));
+    statusLine(tr("Select a point first"));
     return;
   }
   int done = 0;
@@ -3504,7 +3526,7 @@ void MainWindow::acceptSelected() {
     const auto saved = m_savedWeights.find(id);
     done += m_session.accept_track(id, saved != m_savedWeights.end() ? saved->second : 1.0).ok() ? 1 : 0;
   }
-  m_statusLabel->setText(tr("%1 point(s) accepted: switched back on, every frame on, not judged again; "
+  statusLine(tr("%1 point(s) accepted: switched back on, every frame on, not judged again; "
                             "solve again (S) to use them")
                              .arg(done));
   showFrame(m_slider->value());
@@ -3519,7 +3541,7 @@ void MainWindow::applyPointFilter() {
 void MainWindow::setSelectedFrames(int which) {
   const std::vector<int> ids = selection();
   if (ids.empty() || m_busy || !m_session.has_sequence()) {
-    m_statusLabel->setText(tr("Select a point first"));
+    statusLine(tr("Select a point first"));
     return;
   }
   const int frame = m_slider->value();
@@ -3532,7 +3554,7 @@ void MainWindow::setSelectedFrames(int which) {
   for (const int id : ids) {
     (void)m_session.set_frames_enabled(id, range, which == 3);
   }
-  m_statusLabel->setText(which == 3 ? tr("every frame of %1 point(s) is back in the solve; solve again (S)").arg(ids.size())
+  statusLine(which == 3 ? tr("every frame of %1 point(s) is back in the solve; solve again (S)").arg(ids.size())
                                     : tr("frames %1 to %2 of %3 point(s) are out of the solve; solve again (S)")
                                           .arg(range.first)
                                           .arg(range.last)
@@ -3545,7 +3567,7 @@ void MainWindow::jumpToKey(bool next) {
   const int id = m_tracks->selectedId();
   const librecam::Tracker* t = id >= 0 ? m_session.tracker(id) : nullptr;
   if (t == nullptr) {
-    m_statusLabel->setText(tr("Select a point with keys first"));
+    statusLine(tr("Select a point with keys first"));
     return;
   }
   const int now = m_slider->value();
@@ -3565,7 +3587,7 @@ void MainWindow::jumpToKey(bool next) {
     }
   }
   if (target < 0) {
-    m_statusLabel->setText(next ? tr("no later key") : tr("no earlier key"));
+    statusLine(next ? tr("no later key") : tr("no earlier key"));
     return;
   }
   m_slider->setValue(target);
@@ -3583,7 +3605,7 @@ void MainWindow::addTrackerAt(double x, double y) {
     return;
   }
   const auto added = m_session.add_tracker(m_slider->value(), x, y);
-  m_statusLabel->setText(added.ok() ? tr("point %1 placed: Alt+Right tracks it forward, Alt+Left backward, Shift+T both ways")
+  statusLine(added.ok() ? tr("point %1 placed: Alt+Right tracks it forward, Alt+Left backward, Shift+T both ways")
                                           .arg(added.value())
                                     : QString::fromStdString(added.error().message));
   showFrame(m_slider->value());
@@ -3689,10 +3711,43 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
     group->addAction(tr("Take out of its group"), [this] { assignGroup(-1); });
     menu.addSeparator();
     menu.addAction(m_grabAction);
+    {
+      const std::vector<int> picked = selection();
+      menu.addAction(tr("Colour of these points..."), [this, picked] {
+        const QColor chosen = QColorDialog::getColor(Qt::white, this, tr("Colour of the selected points"));
+        if (!chosen.isValid()) {
+          return;
+        }
+        for (const int id : picked) {
+          (void)m_session.set_track_colour(id, chosen.name().toStdString());
+        }
+        updateGroups(m_lastRows);
+      });
+      menu.addAction(tr("Back to the shared colours"), [this, picked] {
+        for (const int id : picked) {
+          (void)m_session.set_track_colour(id, std::string());
+        }
+        updateGroups(m_lastRows);
+      });
+    }
+    {
+      const std::vector<int> picked = selection();
+      const bool allFrozen = !picked.empty() && std::all_of(picked.begin(), picked.end(), [this](int id) { return m_session.track_frozen(id); });
+      QAction* freeze = menu.addAction(tr("Do not track these points"));
+      freeze->setCheckable(true);
+      freeze->setChecked(allFrozen);
+      freeze->setToolTip(tr("Tracking leaves them exactly as they are; they still solve"));
+      connect(freeze, &QAction::toggled, this, [this, picked](bool on) {
+        for (const int id : picked) {
+          (void)m_session.set_track_frozen(id, on);
+        }
+        statusLine(on ? tr("%1 point(s) will not be tracked again").arg(picked.size()) : tr("%1 point(s) can be tracked again").arg(picked.size()));
+      });
+    }
     if (selection().size() == 1) {
       menu.addAction(tr("Use this point's boxes for new points"), [this] {
         const auto done = m_session.use_boxes_for_new_points(m_tracks->selectedId(), m_slider->value());
-        m_statusLabel->setText(done.ok() ? tr("new points will get these pattern and search boxes")
+        statusLine(done.ok() ? tr("new points will get these pattern and search boxes")
                                          : QString::fromStdString(done.error().message));
       });
     }
@@ -3776,7 +3831,7 @@ void MainWindow::refreshProxyList() {
 
 void MainWindow::addProxy(const QString& kind) {
   if (m_session.project().points.empty()) {
-    m_statusLabel->setText(tr("Solve the shot first: proxies stand on solved points"));
+    statusLine(tr("Solve the shot first: proxies stand on solved points"));
     return;
   }
   // On the selected point; with none selected, on the point nearest the middle of the picture, so it is seen.
@@ -3787,19 +3842,19 @@ void MainWindow::addProxy(const QString& kind) {
   const double s = m_session.suggested_proxy_size();
   const auto added = m_session.add_proxy(kind.toStdString(), id, librecam::Vec3(s, s, s));
   if (!added.ok()) {
-    m_statusLabel->setText(QString::fromStdString(added.error().message));
+    statusLine(QString::fromStdString(added.error().message));
     return;
   }
   refresh3D();
   m_proxyCombo->setCurrentText(QString::fromStdString(added.value()));
   refreshProxyList();
-  m_statusLabel->setText(tr("%1 added %2; set its size in the QC bar")
+  statusLine(tr("%1 added %2; set its size in the QC bar")
                              .arg(QString::fromStdString(added.value()), id >= 0 ? tr("on point %1").arg(id) : tr("on the origin")));
 }
 
 void MainWindow::importProxy() {
   if (m_session.project().points.empty()) {
-    m_statusLabel->setText(tr("Solve the shot first: proxies stand on solved points"));
+    statusLine(tr("Solve the shot first: proxies stand on solved points"));
     return;
   }
   const QString path = QFileDialog::getOpenFileName(this, tr("Import proxy geometry"), {},
@@ -3809,13 +3864,13 @@ void MainWindow::importProxy() {
   }
   const auto added = m_session.import_proxy(std::filesystem::path(path.toStdWString()), m_tracks->selectedId());
   if (!added.ok()) {
-    m_statusLabel->setText(QString::fromStdString(added.error().message));
+    statusLine(QString::fromStdString(added.error().message));
     return;
   }
   refresh3D();
   m_proxyCombo->setCurrentText(QString::fromStdString(added.value()));
   refreshProxyList();
-  m_statusLabel->setText(tr("%1 imported from %2; set its scale in the QC bar").arg(QString::fromStdString(added.value()), path));
+  statusLine(tr("%1 imported from %2; set its scale in the QC bar").arg(QString::fromStdString(added.value()), path));
 }
 
 void MainWindow::buildQcBar() {
@@ -3948,13 +4003,13 @@ void MainWindow::buildQcBar() {
   // Which way is up, at once.
   bar->addAction(tr("Flip up"), this, [this] {
     const auto done = m_session.flip_up();
-    m_statusLabel->setText(done.ok() ? tr("Up is reversed: proxies turned over with it (Edit > Undo world move, or flip again)")
+    statusLine(done.ok() ? tr("Up is reversed: proxies turned over with it (Edit > Undo world move, or flip again)")
                                      : QString::fromStdString(done.error().message));
     refreshPanels();
   })->setToolTip(tr("Reverse which way is up (kept with the project): proxies, ground and the 3D view follow"));
   bar->addAction(tr("Up from cameras"), this, [this] {
     const auto done = m_session.up_from_cameras();
-    m_statusLabel->setText(done.ok() ? tr("Z is now up, the way the cameras are held") : QString::fromStdString(done.error().message));
+    statusLine(done.ok() ? tr("Z is now up, the way the cameras are held") : QString::fromStdString(done.error().message));
     refreshPanels();
   })->setToolTip(tr("Make +Z up by the way the cameras are held"));
 
@@ -4006,7 +4061,7 @@ void MainWindow::buildQcBar() {
   form->addRow(rotate);
   connect(rotate, &QPushButton::clicked, this, [this, rx, ry, rz] {
     const auto done = m_session.rotate_world(librecam::Vec3(rx->value(), ry->value(), rz->value()));
-    m_statusLabel->setText(done.ok() ? tr("The world is turned; the ground follows") : QString::fromStdString(done.error().message));
+    statusLine(done.ok() ? tr("The world is turned; the ground follows") : QString::fromStdString(done.error().message));
     if (done.ok()) {
       rx->setValue(0.0);
       ry->setValue(0.0);
@@ -4244,7 +4299,7 @@ void MainWindow::applyWorkspace(int workspace) {
                           "Solve: choose how the camera is solved, and see why it works or does not. Tracking is in the Track workspace.",
                           "QC: the 3D view with the plate behind it (Plate button). Add proxies, check which way is up, weight or switch off points, then solve again. Tracking is in the Track workspace.",
                           "Export: write the camera for your pipeline."};
-  m_statusLabel->setText(tr(hints[workspace]));
+  statusLine(tr(hints[workspace]));
   // The right-hand column: the Solve panel gets most of it in the Solve workspace (it is the whole panel
   // there), and the compact card gets what it needs elsewhere, the rest going to the 3D view.
   {
@@ -4265,7 +4320,7 @@ void MainWindow::applyWorkspace(int workspace) {
     m_exportDock->show();
     m_exportDock->raise();
     resizeDocks({m_timelineDock, m_exportDock}, {420, 760}, Qt::Horizontal);
-    m_statusLabel->setText(tr("Export: pick a format and a folder. The lens format writes the undistort and redistort STMaps (EXR)."));
+    statusLine(tr("Export: pick a format and a folder. The lens format writes the undistort and redistort STMaps (EXR)."));
   }
   refreshToolAvailability();
   updatePointActions();
@@ -4421,7 +4476,7 @@ void MainWindow::restoreSolve(int index) {
     return;
   }
   const auto restored = m_session.restore_solve_version(index);
-  m_statusLabel->setText(restored.ok() ? tr("went back to solve v%1").arg(index + 1)
+  statusLine(restored.ok() ? tr("went back to solve v%1").arg(index + 1)
                                        : QString::fromStdString(restored.error().message));
   showFrame(m_slider->value());
   refreshPanels();
@@ -4454,7 +4509,7 @@ void MainWindow::chooseMatte() {
   if (m_session.has_exclusion_matte()) {
     (void)m_session.set_exclusion_matte({});
     m_workflow->setMatteActive(false);
-    m_statusLabel->setText(tr("occluding matte cleared; tracks it switched off stay off until you switch them on"));
+    statusLine(tr("occluding matte cleared; tracks it switched off stay off until you switch them on"));
     return;
   }
   const QString path = QFileDialog::getOpenFileName(this, tr("Open occluding matte sequence (any frame)"));
@@ -4471,7 +4526,7 @@ void MainWindow::chooseMatte() {
   }
   QApplication::restoreOverrideCursor();
   m_workflow->setMatteActive(m_session.has_exclusion_matte());
-  m_statusLabel->setText(set.ok() ? tr("occluding matte in use: nothing is tracked under it, and %1 track frames under it "
+  statusLine(set.ok() ? tr("occluding matte in use: nothing is tracked under it, and %1 track frames under it "
                                        "were switched off")
                                         .arg(frames)
                                   : QString::fromStdString(set.error().message));
@@ -4545,16 +4600,16 @@ void MainWindow::saveLayoutAs() {
   }
   QSettings saved;
   saved.setValue(QStringLiteral("layouts/%1").arg(name), saveState());
-  m_statusLabel->setText(tr("layout \"%1\" saved (Window > Saved layouts)").arg(name));
+  statusLine(tr("layout \"%1\" saved (Window > Saved layouts)").arg(name));
 }
 
 void MainWindow::loadLayout(const QString& name) {
   const QByteArray state = QSettings().value(QStringLiteral("layouts/%1").arg(name)).toByteArray();
   if (state.isEmpty() || !restoreState(state)) {
-    m_statusLabel->setText(tr("could not restore layout \"%1\"").arg(name));
+    statusLine(tr("could not restore layout \"%1\"").arg(name));
     return;
   }
-  m_statusLabel->setText(tr("layout \"%1\"").arg(name));
+  statusLine(tr("layout \"%1\"").arg(name));
 }
 
 void MainWindow::updateGroups(const std::vector<librecam::TrackRow>& rows) {
@@ -4615,8 +4670,34 @@ void MainWindow::updateGroups(const std::vector<librecam::TrackRow>& rows) {
       list.push_back(by[gid]);
     }
   }
+  {
+    // PAR-85: frames with too few live points for a solve (all points together, groups or not).
+    std::vector<int> total(static_cast<std::size_t>(count), 0);
+    for (const auto& [gid, g] : by) {
+      for (std::size_t f = 0; f < g.coverage.size(); ++f) {
+        total[f] += g.coverage[f];
+      }
+    }
+    std::vector<int> thin;
+    if (!rows.empty()) {
+      constexpr int kFewPoints = 6;
+      for (std::size_t f = 0; f < total.size(); ++f) {
+        if (total[f] < kFewPoints) {
+          thin.push_back(first + static_cast<int>(f));
+        }
+      }
+    }
+    m_timeline->setThinFrames(std::move(thin));
+  }
   m_timeline->setGroups(std::move(list), static_cast<int>(rows.size()));
   m_view->setHiddenTracks(std::move(hidden));
+  {
+    std::map<int, QColor> own;
+    for (const auto& [id, hex] : m_session.track_colours()) {
+      own[id] = QColor(QString::fromStdString(hex));
+    }
+    m_view->setPointColours(std::move(own));
+  }
   std::set<int> active;
   for (const int id : selection()) {
     if (const auto it = m_rowGroup.find(id); it != m_rowGroup.end()) {
@@ -4629,7 +4710,7 @@ void MainWindow::updateGroups(const std::vector<librecam::TrackRow>& rows) {
 void MainWindow::assignGroup(int groupId) {
   const std::vector<int> ids = selection();
   if (ids.empty() || m_busy) {
-    m_statusLabel->setText(tr("Select points first, then group them"));
+    statusLine(tr("Select points first, then group them"));
     return;
   }
   if (groupId == 0) {
@@ -4657,7 +4738,7 @@ void MainWindow::assignGroup(int groupId) {
     }
   }
   updateGroups(m_lastRows);
-  m_statusLabel->setText(groupId < 0 ? tr("%1 point(s) taken out of their group").arg(ids.size())
+  statusLine(groupId < 0 ? tr("%1 point(s) taken out of their group").arg(ids.size())
                                      : tr("%1 point(s) grouped").arg(ids.size()));
 }
 
@@ -4678,7 +4759,7 @@ void MainWindow::cancelStep() {
   m_cancel = true;
   m_cancelAction->setEnabled(false);
   m_cancelButton->setEnabled(false);
-  m_statusLabel->setText(tr("cancelling..."));
+  statusLine(tr("cancelling..."));
 }
 
 QString MainWindow::cancelledText() const {
@@ -5074,6 +5155,7 @@ void MainWindow::setBusy(bool busy) {
   m_trackAction->setEnabled(open && !busy);
   m_runAction->setEnabled(open && !busy);
   m_solveAction->setEnabled(open && !busy && !m_session.project().tracks.empty());
+  m_refineAction->setEnabled(open && !busy && !m_session.project().points.empty());
   m_retrackAction->setEnabled(open && !busy && m_tracks->selectedId() >= 0);
   m_extendAction->setEnabled(open && !busy && !m_session.project().trackers.empty());
   m_recoverAction->setEnabled(open && !busy && m_session.project().poses.size() >= 2 &&
@@ -5094,6 +5176,23 @@ void MainWindow::trackOnly() {
 void MainWindow::solveOnly() {
   startStep(false, true);
 }
+void MainWindow::refineSolve() {
+  if (m_busy || !m_session.has_sequence()) {
+    return;
+  }
+  startJob([this](const librecam::Session::Progress& progress) -> JobResult {
+    progress("refining", -1.0);
+    const auto done = m_session.refine(&m_cancel);
+    if (!done.ok()) {
+      return {false, librecam::is_cancelled(done.error()) ? cancelledText() : QString::fromStdString(done.error().message)};
+    }
+    return {true, tr("refined: %1 frames, %2 points, RMS %3 px (the world stays where it was)")
+                      .arg(done.value().frames)
+                      .arg(done.value().points)
+                      .arg(done.value().rms_px, 0, 'f', 3)};
+  });
+}
+
 void MainWindow::trackAndSolve() {
   startStep(true, true);
 }
@@ -5204,7 +5303,7 @@ void MainWindow::startJob(Work work, bool modal) {
         this,
         [this, result] {
           setBusy(false);
-          m_statusLabel->setText(result.message);
+          statusLine(result.message);
           showFrame(m_slider->value());
           refreshPanels();
           emit stepFinished(result.ok, result.message);
@@ -5239,7 +5338,7 @@ bool MainWindow::rangeDialog(const QString& spec, bool loading, std::pair<int, i
                              QString& inputSpace, bool* extend) {
   const auto whole = librecam::Session::probe_range(spec.toStdString());
   if (!whole.ok()) {
-    m_statusLabel->setText(QString::fromStdString(whole.error().message));
+    statusLine(QString::fromStdString(whole.error().message));
     return false;
   }
   QDialog dialog(this);
@@ -5316,7 +5415,7 @@ bool MainWindow::setFrameRange(int first, int last, bool extend) {
   m_prefetch->stop();  // the worker reads the session; settle it before the session changes
   const auto changed = m_session.set_frame_range(first, last);
   if (!changed.ok()) {
-    m_statusLabel->setText(QString::fromStdString(changed.error().message));
+    statusLine(QString::fromStdString(changed.error().message));
     startPrefetch();
     return false;
   }
@@ -5325,7 +5424,7 @@ bool MainWindow::setFrameRange(int first, int last, bool extend) {
   if (extend && grew && !m_session.project().trackers.empty()) {
     extendTracks();
   } else {
-    m_statusLabel->setText(tr("frames %1 to %2").arg(m_session.first_frame()).arg(m_session.last_frame()));
+    statusLine(tr("frames %1 to %2").arg(m_session.first_frame()).arg(m_session.last_frame()));
   }
   return true;
 }
@@ -5416,7 +5515,7 @@ bool MainWindow::openProject(const QString& path) {
   m_prefetch->stop();
   const auto loaded = m_session.load(path.toStdString());
   if (!loaded.ok()) {
-    m_statusLabel->setText(QString::fromStdString(loaded.error().message));
+    statusLine(QString::fromStdString(loaded.error().message));
     startPrefetch();
     return false;
   }
@@ -5463,15 +5562,15 @@ bool MainWindow::openProject(const QString& path) {
       range = std::make_pair(seq.value("first", 0), seq.value("last", 0));
     }
     if (!spec.isEmpty() && openSequence(spec, range, QString::fromStdString(seq.value("input_space", std::string())), true)) {
-      m_statusLabel->setText(tr("opened %1 with its footage (%2)").arg(QFileInfo(path).fileName(), QDir::toNativeSeparators(spec)));
+      statusLine(tr("opened %1 with its footage (%2)").arg(QFileInfo(path).fileName(), QDir::toNativeSeparators(spec)));
       markSaved();
       return true;
     }
     // openSequence said why in the status bar; the project itself is loaded.
-    m_statusLabel->setText(tr("project loaded, but its footage could not be opened (%1): %2")
+    statusLine(tr("project loaded, but its footage could not be opened (%1): %2")
                                .arg(QDir::toNativeSeparators(spec), m_statusLabel->text()));
   } else {
-    m_statusLabel->setText(tr("project loaded; it was saved without a footage note, so open its sequence (File > Open Sequence) "
+    statusLine(tr("project loaded; it was saved without a footage note, so open its sequence (File > Open Sequence) "
                               "to see the tracks"));
   }
   refreshPanels();
@@ -5489,7 +5588,7 @@ bool MainWindow::saveProjectTo(const QString& path) {
   m_session.set_input_space(m_inputCombo->currentText().toStdString());
   const auto saved = m_session.save(path.toStdString());
   if (!saved.ok()) {
-    m_statusLabel->setText(QString::fromStdString(saved.error().message));
+    statusLine(QString::fromStdString(saved.error().message));
     return false;
   }
   if (path != m_projectPath) {
@@ -5498,7 +5597,7 @@ bool MainWindow::saveProjectTo(const QString& path) {
   m_projectPath = path;
   addRecent(path);
   markSaved();
-  m_statusLabel->setText(tr("saved %1").arg(QDir::toNativeSeparators(path)));
+  statusLine(tr("saved %1").arg(QDir::toNativeSeparators(path)));
   return true;
 }
 
@@ -5545,11 +5644,11 @@ bool MainWindow::loadLensProfile(const QString& path) {
   }
   const auto loaded = librecam::load_lens_profile_with_sigma(path.toStdString());
   if (!loaded.ok()) {
-    m_statusLabel->setText(QString::fromStdString(loaded.error().message));
+    statusLine(QString::fromStdString(loaded.error().message));
     return false;
   }
   m_session.set_lens_profile(loaded.value().lens, loaded.value().sigma);
-  m_statusLabel->setText(tr("lens profile loaded; Solve (S) uses it as a starting point and may adjust it"));
+  statusLine(tr("lens profile loaded; Solve (S) uses it as a starting point and may adjust it"));
   return true;
 }
 
@@ -5562,7 +5661,7 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
     // STMaps: which maps, how much overscan, this frame or all of them.
     const std::string kind = m_exportPanel->lensKind();
     if (kind.empty()) {
-      m_statusLabel->setText(tr("Tick at least one map to write"));
+      statusLine(tr("Tick at least one map to write"));
       return false;
     }
     nlohmann::json lens_settings = {{"kind", kind}, {"overscan", m_exportPanel->lensOverscan()}};
@@ -5571,7 +5670,7 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
     }
     const auto maps = m_session.export_to("lens", directory.toStdString(), lens_settings);
     if (!maps.ok()) {
-      m_statusLabel->setText(QString::fromStdString(maps.error().message));
+      statusLine(QString::fromStdString(maps.error().message));
       return false;
     }
     QStringList names;
@@ -5580,7 +5679,7 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
         names << QString::fromStdWString(path.filename().wstring());
       }
     }
-    m_statusLabel->setText(tr("STMaps written to %1: %2").arg(directory).arg(names.join(QStringLiteral(", "))));
+    statusLine(tr("STMaps written to %1: %2").arg(directory).arg(names.join(QStringLiteral(", "))));
     return true;
   }
   nlohmann::json settings = {{"fps", m_exportPanel->fps()},
@@ -5591,7 +5690,7 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
     settings["frames"] = {m_in >= 0 ? m_in : m_session.first_frame(), m_out >= 0 ? m_out : m_session.last_frame()};
   }
   const auto written = m_session.export_to(exporterId.toStdString(), directory.toStdString(), settings);
-  m_statusLabel->setText(written.ok() ? tr("exported %1 files to %2").arg(written.value().size()).arg(directory)
+  statusLine(written.ok() ? tr("exported %1 files to %2").arg(written.value().size()).arg(directory)
                                       : QString::fromStdString(written.error().message));
   return written.ok();
 }

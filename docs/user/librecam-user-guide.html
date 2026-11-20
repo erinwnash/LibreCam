@@ -289,6 +289,17 @@ the pattern they were tracked with.</p>
 <p><b>View &gt; Tracking boxes</b> chooses whose boxes are drawn on the plate: the <b>selected point</b> (the
 default; its edges can be dragged), <b>all points</b> (the others faint) or <b>none</b>. Right-click a point and
 <b>Use this point's boxes for new points</b> to make its pattern and search sizes the ones new points start with.</p>
+<h3>Colour, and points that are not tracked</h3>
+<p>Right-click selected points: <b>Colour of these points...</b> gives them a colour of their own on the plate (and
+<b>Back to the shared colours</b> undoes it); <b>Do not track these points</b> freezes them. Tracking, Retrack and
+Track from here then leave a frozen point exactly as it is, and the status line says how many were left; they still
+take part in the solve. Both are kept with the project. On the timeline, frames with fewer than six live points are
+marked orange along the axis: a solve needs more than that there. <b>File &gt; New Project</b> (Ctrl+N) asks about
+unsaved work and then for the footage of the new project.</p>
+<h3>Refining a solve</h3>
+<p><b>Calc &gt; Refine from the current solve</b> runs one more adjustment that starts from the cameras and points already
+solved, with the tracks as they are now (points switched off stay out, tracks with no solved point yet are
+ignored). It is quick, and the ground, scale and up you set stay where they are.</p>
 <h3>Boxes on a key</h3>
 <p>A key can carry its own pattern and search boxes, which apply from that frame until the next key that has
 some. <b>Point &gt; Curves &gt; Copy the boxes to every key</b> gives every key of the selected points the boxes in

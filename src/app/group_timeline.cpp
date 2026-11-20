@@ -147,6 +147,14 @@ void GroupTimeline::setCachedFrames(std::vector<int> frames) {
   update();
 }
 
+void GroupTimeline::setThinFrames(std::vector<int> frames) {
+  if (frames == m_thin) {
+    return;
+  }
+  m_thin = std::move(frames);
+  update();
+}
+
 void GroupTimeline::setGroups(std::vector<TimelineGroup> groups, int totalTracks) {
   m_groups = std::move(groups);
   m_totalTracks = totalTracks;
@@ -417,6 +425,12 @@ void GroupTimeline::paintEvent(QPaintEvent* /*event*/) {
   for (const int f : m_cached) {
     if (f >= m_first && f <= m_last) {
       p.drawRect(QRectF(x_of(f), kAxisHeight - 2, std::max(1.0, cw), 2));
+    }
+  }
+  p.setBrush(QColor(213, 94, 0));
+  for (const int f : m_thin) {
+    if (f >= m_first && f <= m_last) {
+      p.drawRect(QRectF(x_of(f), kAxisHeight - 5, std::max(1.0, cw), 3));
     }
   }
   // The work range: outside it is dimmed, the ends are bracketed.

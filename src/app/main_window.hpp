@@ -101,6 +101,7 @@ class MainWindow : public QMainWindow {
   void trackAndSolve();
   void trackOnly();
   void solveOnly();
+  void refineSolve();
   /// Tracks the selected track again between its keys.
   void retrackSelected();
   /// Stops the running step at its next check; nothing it was doing is kept.
@@ -151,6 +152,8 @@ class MainWindow : public QMainWindow {
   void progressed(const QString& stage, double fraction);
 
  private:
+  // The status bar line; messages that report a problem are also written to the console (stderr).
+  void statusLine(const QString& text);
   struct JobResult {
     bool ok = true;
     QString message;
@@ -443,6 +446,7 @@ class MainWindow : public QMainWindow {
   QAction* m_undistortAction = nullptr;
   QAction* m_trackAction = nullptr;
   QAction* m_solveAction = nullptr;
+  QAction* m_refineAction = nullptr;
   QAction* m_runAction = nullptr;
   QAction* m_cancelAction = nullptr;
   QAction* m_retrackAction = nullptr;

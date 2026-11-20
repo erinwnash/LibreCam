@@ -1775,11 +1775,46 @@ TEST_CASE("session: reset world undoes every world change; new points take the c
   CHECK(session.tracker(next)->search.half_width == Catch::Approx(40.0));
   CHECK_FALSE(session.use_boxes_for_new_points(987654, 1).ok());
 
+  // A point set not to be tracked is left exactly as it is, and the flag is kept.
+  const auto before = session.tracker(next)->samples();
+  REQUIRE(session.set_track_frozen(next, true).ok());
+  CHECK(session.track_frozen(next));
+  CHECK_FALSE(session.retrack(next).ok());
+  CHECK(session.tracker(next)->samples().size() == before.size());
+  CHECK_FALSE(session.set_track_frozen(987654, true).ok());
+  REQUIRE(session.set_track_frozen(next, false).ok());
+  CHECK_FALSE(session.track_frozen(next));
+
+  // A point can have a colour of its own; a bad colour is refused.
+  REQUIRE(session.set_track_colour(next, "#ff8800").ok());
+  CHECK(session.track_colours().at(next) == "#ff8800");
+  CHECK_FALSE(session.set_track_colour(next, "orange").ok());
+  CHECK_FALSE(session.set_track_colour(987654, "#ffffff").ok());
+  REQUIRE(session.set_track_colour(next, "").ok());
+  CHECK(session.track_colours().count(next) == 0);
+
   // Both up axes export.
   const auto y_up = session.export_to("json", scratch.path / "y", {{"up_axis", "y"}});
   const auto z_up = session.export_to("json", scratch.path / "z", {{"up_axis", "z"}});
   CHECK(y_up.ok());
   CHECK(z_up.ok());
+}
+
+TEST_CASE("session: refine starts from the solution and keeps the world", "[session][solve][refine]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK_FALSE(session.refine().ok());  // nothing solved yet
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  const librecam::Vec3 up = session.up_direction();
+  const librecam::Vec3 first = session.project().points.front().position;
+  const auto refined = session.refine();
+  REQUIRE(refined.ok());
+  CHECK(refined.value().rms_px < 2.0);
+  CHECK((session.up_direction() - up).norm() < 1e-9);
+  CHECK((session.project().points.front().position - first).norm() < 0.5 * std::max(1.0, first.norm()));
 }
 
 TEST_CASE("session: a measured distance saved with the project is used by the next solve", "[session][world][constraints]") {

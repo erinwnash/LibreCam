@@ -1008,14 +1008,18 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     // over any footage.
     painter.setPen(QPen(QColor(0, 0, 0, 190), 3.4));
     painter.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7.0, 7.0));
-    painter.setPen(QPen(m.solved ? m_solvedColour : m_trackedColour, 1.4));
+    QColor markerColour = m.solved ? m_solvedColour : m_trackedColour;
+    if (const auto own = m_pointColours.find(m.track_id); own != m_pointColours.end()) {
+      markerColour = own->second;
+    }
+    painter.setPen(QPen(markerColour, 1.4));
     painter.drawRect(QRectF(c.x() - 3.5, c.y() - 3.5, 7.0, 7.0));
     if (m_showNames) {
       if (const auto name = m_names.find(m.track_id); name != m_names.end()) {
         const QPointF at_text(c.x() + 7.0, c.y() - 6.0);
         painter.setPen(QColor(0, 0, 0, 200));
         painter.drawText(at_text + QPointF(1.0, 1.0), name->second);
-        painter.setPen(m.solved ? m_solvedColour : m_trackedColour);
+        painter.setPen(markerColour);
         painter.drawText(at_text, name->second);
       }
     }
@@ -1134,6 +1138,11 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
 void PlateView::setBadges(const QString& left, const QString& right) {
   m_badgeLeft = left;
   m_badgeRight = right;
+  update();
+}
+
+void PlateView::setPointColours(std::map<int, QColor> colours) {
+  m_pointColours = std::move(colours);
   update();
 }
 

@@ -81,6 +81,8 @@ class PlateView : public QWidget {
   /// The colours of the point markers: before a solve placed them, and after. Each has a dark halo, so
   /// whichever colour is chosen reads over bright and dark footage alike.
   void setMarkerColours(const QColor& tracked, const QColor& solved);
+  /// Points with a colour of their own (it replaces the shared marker colours for them).
+  void setPointColours(std::map<int, QColor> colours);
   /// Markers of these tracks are not drawn and cannot be picked (a group whose eye is closed).
   void setHiddenTracks(std::set<int> ids);
   /// Text in the top corners of the picture, e.g. what is being shown and the size.
@@ -284,6 +286,7 @@ class PlateView : public QWidget {
   std::vector<LiveDot> m_live;
   std::vector<MotionPath> m_paths;
   std::set<int> m_hidden;
+  std::map<int, QColor> m_pointColours;
   bool m_showProjected = true;
   bool m_showNames = false;
   std::map<int, QString> m_names;

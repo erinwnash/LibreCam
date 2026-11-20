@@ -516,6 +516,11 @@ class Session {
   /// off. Undoable.
   [[nodiscard]] Result<SpanReport> track_from(int id, int frame, bool forward, const Progress& progress = {},
                                               const std::atomic<bool>* cancel = nullptr);
+  /// Refine: one more bundle adjustment that starts from the cameras and points already solved (no new
+  /// initialisation, so it is quick and the world, its alignment and its up stay where they are). Uses the
+  /// tracks as they are now, minus those at weight 0 and any that have no solved point yet. Undo restores
+  /// the earlier solution through the solve versions.
+  [[nodiscard]] Result<SolveReport> refine(const std::atomic<bool>* cancel = nullptr);
   // ----- The world: where the solved camera and points sit, and proxy geometry in it -----
 
   /// x' = scale * R * x + t, with R from rotations about X, Y, then Z (degrees, applied in that order).
@@ -655,6 +660,15 @@ class Session {
   [[nodiscard]] std::vector<std::pair<int, Vec2>> track_path(int id, int first, int last,
                                                              bool undistorted) const;
   [[nodiscard]] Status set_track_weight(int id, double weight);
+  /// "Do not track this point": a frozen point keeps its keys and samples exactly as they are, and
+  /// tracking (track, retrack, track from here) leaves it out. Saved with the project; not undoable
+  /// state of the point itself, only a flag.
+  [[nodiscard]] Status set_track_frozen(int id, bool frozen);
+  [[nodiscard]] bool track_frozen(int id) const;
+  /// A colour of the user's choosing for one point's marker ("#rrggbb"; empty goes back to the shared
+  /// marker colours). Saved with the project. It colours only the drawing, never the solve.
+  [[nodiscard]] Status set_track_colour(int id, const std::string& hex);
+  [[nodiscard]] std::map<int, std::string> track_colours() const;
   /// Why a track is switched off ("vetting", "moving", "user"); empty when it is on. It is kept in
   /// the project file, so a track the command line switched off still says why.
   [[nodiscard]] std::string off_reason(int id) const;

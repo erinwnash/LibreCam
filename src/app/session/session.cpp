@@ -1,6 +1,7 @@
 #include "session/session.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <Eigen/Eigenvalues>
@@ -13,6 +14,9 @@
 #include <optional>
 #include <numbers>
 #include <set>
+
+#include "librecam/problem.hpp"
+#include "librecam/solver.hpp"
 #include <utility>
 
 #include "librecam/bad_tracks.hpp"
@@ -1231,6 +1235,56 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   return report;
 }
 
+Result<SolveReport> Session::refine(const std::atomic<bool>* cancel) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (project_.poses.empty() || project_.points.empty()) {
+    return Error{"solve first: refine starts from the current solution"};
+  }
+  std::set<int> solved_ids;
+  for (const PointEntry& p : project_.points) {
+    solved_ids.insert(p.track_id);
+  }
+  Project input = project_;
+  input.tracks.erase(std::remove_if(input.tracks.begin(), input.tracks.end(),
+                                    [&](const Track& t) { return t.weight <= 0.0 || solved_ids.count(t.id) == 0; }),
+                     input.tracks.end());
+  if (input.tracks.empty()) {
+    return Error{"no solved track is switched on"};
+  }
+  ProblemOptions problem_options;
+  problem_options.ignore_unplaced_frames = true;
+  auto problem = build_problem(input, problem_options);
+  if (!problem.ok()) {
+    return problem.error();
+  }
+  SolverOptions solver_options;
+  solver_options.cancel = cancel;
+  auto out = librecam::solve(problem.value(), solver_options);
+  if (!out.ok()) {
+    return out.error();
+  }
+  Project working = apply_solution(project_, out.value());
+  // Points the refine did not touch (switched-off tracks placed as passive points) keep their places.
+  for (const PointEntry& old : project_.points) {
+    const bool kept = std::any_of(working.points.begin(), working.points.end(),
+                                  [&](const PointEntry& p) { return p.track_id == old.track_id; });
+    if (!kept) {
+      working.points.push_back(old);
+    }
+  }
+  const Vec3 up = up_direction();
+  project_ = std::move(working);
+  store_up(up);
+  edited_ = false;
+  SolveReport report{static_cast<int>(out.value().problem.frames.size()), static_cast<int>(out.value().problem.frames.size()),
+                     static_cast<int>(out.value().problem.points.size()), out.value().summary.rms_px, {}};
+  report.notes.push_back("refined from the current solution");
+  record_version(report);
+  return report;
+}
+
 Result<int> Session::add_tracker(int frame, double x, double y) {
   if (!source_) {
     return no_sequence();
@@ -1865,6 +1919,9 @@ Result<int> Session::retrack(int id, const Progress& progress, const std::atomic
   if (!source_) {
     return no_sequence();
   }
+  if (track_frozen(id)) {
+    return Error{"point " + std::to_string(id) + " is set not to be tracked (Point menu: Do not track this point)"};
+  }
   Tracker* found = ensure_tracker(id);
   if (found == nullptr || found->samples().empty()) {
     return Error{"no tracker " + std::to_string(id)};
@@ -2304,6 +2361,81 @@ Status Session::set_track_weight(int id, double weight) {
     }
   }
   return Error{"no track " + std::to_string(id)};
+}
+
+Status Session::set_track_frozen(int id, bool frozen) {
+  if (tracker(id) == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  nlohmann::json list = project_.extra.value("frozen_points", nlohmann::json::array());
+  if (!list.is_array()) {
+    list = nlohmann::json::array();
+  }
+  nlohmann::json next = nlohmann::json::array();
+  for (const auto& v : list) {
+    if (!v.is_number_integer() || v.get<int>() != id) {
+      next.push_back(v);
+    }
+  }
+  if (frozen) {
+    next.push_back(id);
+  }
+  project_.extra["frozen_points"] = std::move(next);
+  edited_ = true;
+  return ok_status();
+}
+
+Status Session::set_track_colour(int id, const std::string& hex) {
+  if (tracker(id) == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  const bool valid = hex.size() == 7 && hex[0] == '#' &&
+                     std::all_of(hex.begin() + 1, hex.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+  if (!hex.empty() && !valid) {
+    return Error{"a colour is written #rrggbb"};
+  }
+  nlohmann::json map = project_.extra.value("point_colours", nlohmann::json::object());
+  if (!map.is_object()) {
+    map = nlohmann::json::object();
+  }
+  if (hex.empty()) {
+    map.erase(std::to_string(id));
+  } else {
+    map[std::to_string(id)] = hex;
+  }
+  project_.extra["point_colours"] = std::move(map);
+  edited_ = true;
+  return ok_status();
+}
+
+std::map<int, std::string> Session::track_colours() const {
+  std::map<int, std::string> out;
+  const auto it = project_.extra.find("point_colours");
+  if (it == project_.extra.end() || !it->is_object()) {
+    return out;
+  }
+  for (const auto& [key, value] : it->items()) {
+    if (value.is_string()) {
+      try {
+        out[std::stoi(key)] = value.get<std::string>();
+      } catch (const std::exception&) {
+      }
+    }
+  }
+  return out;
+}
+
+bool Session::track_frozen(int id) const {
+  const auto it = project_.extra.find("frozen_points");
+  if (it == project_.extra.end() || !it->is_array()) {
+    return false;
+  }
+  for (const auto& v : *it) {
+    if (v.is_number_integer() && v.get<int>() == id) {
+      return true;
+    }
+  }
+  return false;
 }
 
 namespace {

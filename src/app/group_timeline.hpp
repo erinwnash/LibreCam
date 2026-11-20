@@ -39,6 +39,8 @@ class GroupTimeline : public QWidget {
   void setData(std::optional<TimelineData> data);
   void setWorkRange(std::optional<std::pair<int, int>> range);
   void setCachedFrames(std::vector<int> frames);
+  /// Frames with too few live points for a solve: marked red on the axis (a thin band above the cache band).
+  void setThinFrames(std::vector<int> frames);
   void setGroups(std::vector<TimelineGroup> groups, int totalTracks);
   /// Groups holding a selected track are marked.
   void setActiveGroups(std::set<int> ids);
@@ -104,6 +106,7 @@ class GroupTimeline : public QWidget {
   std::optional<TimelineData> m_data;
   std::optional<std::pair<int, int>> m_work;
   std::vector<int> m_cached;
+  std::vector<int> m_thin;
   std::vector<TimelineGroup> m_groups;
   std::set<int> m_active;
 };
