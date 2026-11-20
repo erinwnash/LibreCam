@@ -312,6 +312,14 @@ void TrackPanel::setSelection(const std::vector<int>& ids, int primary) {
   emit selectionChanged(QList<int>(all.begin(), all.end()));
 }
 
+void TrackPanel::setTrackingEnabled(bool enabled) {
+  if (m_trackingEnabled == enabled) {
+    return;
+  }
+  m_trackingEnabled = enabled;
+  showDetails(selectedId());
+}
+
 void TrackPanel::select(int id) {
   for (int row = 0; row < m_table->rowCount(); ++row) {
     if (m_table->item(row, kId)->data(Qt::UserRole).toInt() == id) {
@@ -372,7 +380,7 @@ void TrackPanel::showDetails(int id) {
   const auto found = std::find_if(m_rows.begin(), m_rows.end(), [&](const librecam::TrackRow& r) { return r.id == id; });
   const bool any = found != m_rows.end();
   m_form->setEnabled(any);
-  m_retrack->setEnabled(any && found->has_tracker);
+  m_retrack->setEnabled(any && found->has_tracker && m_trackingEnabled);
   m_delete->setEnabled(any);
   if (!any) {
     m_details->setText(tr("No track selected."));
@@ -385,9 +393,9 @@ void TrackPanel::showDetails(int id) {
   m_mode->setCurrentIndex(static_cast<int>(found->mode));
   m_pattern->setValue(static_cast<int>(found->pattern_half));
   m_search->setValue(static_cast<int>(found->search_half));
-  m_mode->setEnabled(found->has_tracker);
-  m_pattern->setEnabled(found->has_tracker);
-  m_search->setEnabled(found->has_tracker);
+  m_mode->setEnabled(found->has_tracker && m_trackingEnabled);
+  m_pattern->setEnabled(found->has_tracker && m_trackingEnabled);
+  m_search->setEnabled(found->has_tracker && m_trackingEnabled);
   m_name->setEnabled(found->has_tracker);
   m_filling = was;
   m_details->setText(describe(*found));

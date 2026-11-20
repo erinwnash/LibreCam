@@ -87,7 +87,37 @@ struct StepResult {
   bool found = false;  ///< The match was good enough to accept.
   Vec2 position = Vec2::Zero();
   double score = 0.0;  ///< The match score on that frame (1 is perfect), also when not accepted.
+  /// The good frame ahead (in the direction of the step) the result was checked against, or -1 when
+  /// there was none or it could not be matched. A step that disagrees with it is not accepted:
+  /// `found` is false and `validated` is false, rather than leaving a bump in the track.
+  int validated_against = -1;
+  bool validated = true;
+  double disagreement_px = 0.0;  ///< Distance between the step's result and the match from that frame.
 };
+
+/// The good frame a step onto `to` is checked against: the nearest frame beyond it (in the direction of
+/// the step) holding a usable position. Nothing when there is none within `max_distance` frames.
+[[nodiscard]] std::optional<int> validation_frame(const Tracker& tracker, int to, bool forward,
+                                                  int max_distance = 60);
+
+/// What tracking from one frame towards the next key did.
+struct SpanResult {
+  std::map<int, Vec2> positions;  ///< The frames strictly between `from` and the key (or the stop), matched.
+  std::map<int, double> scores;
+  int next_anchor = -1;           ///< The key (start, key or end) tracked towards, or -1 when there is none.
+  bool reached_anchor = false;
+  double closure_px = -1.0;       ///< Distance between where the track arrived and the key; keys are not moved.
+  StopReason stop = StopReason::kEndOfRange;
+  int stop_frame = -1;
+};
+
+/// Follows `tracker` from its position on `from` forward (or backward) until the next key in that
+/// direction, or the end of `frames`, and no further. Nothing outside the frames strictly between is
+/// reported, and nothing is written to `tracker`, so the keys on either side stay as they are; the key
+/// ahead is used to check where the track arrives (`closure_px`). An error when the tracker has no usable
+/// position on `from`.
+[[nodiscard]] Result<SpanResult> track_span(const Tracker& tracker, int from, bool forward,
+                                            std::span<const GrayImage> frames, const DriverOptions& options = {});
 
 /// Follows `tracker` from its position on `from` to the next frame (`forward`) or the previous one,
 /// and no further. The tracker is only read; the caller keeps the result or not. An error when the

@@ -498,3 +498,74 @@ TEST_CASE("driver: a corner tracker whose edges are not square still follows the
     CHECK((tracker.sample(f)->position - truth.at(static_cast<std::size_t>(f))).norm() < 0.2);
   }
 }
+
+TEST_CASE("driver: tracking from a frame goes to the next key and leaves the keys alone", "[track][driver][repair]") {
+  const Shot shot = render_shot(40, 3);
+  Tracker tracker = make_tracker();
+  tracker.set_start(0, shot.truth.at(0));
+  tracker.set_key(25, shot.truth.at(25) + Vec2(0.4, 0.0));  // a key a little off the truth: it must stay as it is
+  tracker.set_end(39, shot.truth.at(39));
+  REQUIRE(tracker.set_tracked(10, shot.truth.at(10)));
+  const Tracker before = tracker;
+
+  const auto forward = librecam::track::track_span(tracker, 10, true, shot.frames);
+  REQUIRE(forward.ok());
+  CHECK(forward.value().next_anchor == 25);
+  CHECK(forward.value().reached_anchor);
+  CHECK(forward.value().closure_px < 1.0);  // arrived near the key; the key itself is not moved
+  CHECK(forward.value().positions.size() == 14);  // frames 11..24, nothing else
+  CHECK(forward.value().positions.begin()->first == 11);
+  CHECK(forward.value().positions.rbegin()->first == 24);
+  for (const auto& [frame, position] : forward.value().positions) {
+    CHECK((position - shot.truth.at(static_cast<std::size_t>(frame))).norm() < 0.35);
+  }
+  // The tracker itself was only read.
+  CHECK(tracker.samples().size() == before.samples().size());
+  CHECK(tracker.sample(25)->position == before.sample(25)->position);
+
+  // Backward from a frame between keys goes to the key behind it and no further.
+  REQUIRE(tracker.set_tracked(20, shot.truth.at(20)));
+  const auto back = librecam::track::track_span(tracker, 20, false, shot.frames);
+  REQUIRE(back.ok());
+  CHECK(back.value().next_anchor == 0);  // the start; the tracked frame at 10 is not a key
+  CHECK(back.value().positions.rbegin()->first == 19);
+  CHECK(back.value().positions.count(25) == 0);
+  CHECK(back.value().positions.count(20) == 0);
+}
+
+TEST_CASE("driver: a step is checked against the good frame ahead and a bump is refused", "[track][driver][repair]") {
+  const Shot shot = render_shot(30, 4);
+  const auto build = [&](const Vec2& wrong_by) {
+    Tracker tracker = make_tracker();
+    tracker.set_start(0, shot.truth.at(0));
+    tracker.set_end(29, shot.truth.at(29));
+    for (int f = 1; f < 29; ++f) {
+      if (f == 10 || f == 11) {
+        continue;  // a gap: the frames the step walks into
+      }
+      REQUIRE(tracker.set_tracked(f, shot.truth.at(static_cast<std::size_t>(f)) + (f == 12 ? wrong_by : Vec2::Zero())));
+    }
+    return tracker;
+  };
+  // The frame ahead is right: the step agrees with it and says what it was checked against.
+  {
+    const Tracker tracker = build(Vec2::Zero());
+    const auto stepped = librecam::track::step_tracker(tracker, 9, true, shot.frames);
+    REQUIRE(stepped.ok());
+    CHECK(stepped.value().found);
+    CHECK(stepped.value().validated);
+    CHECK(stepped.value().validated_against == 12);
+    CHECK(stepped.value().disagreement_px < 0.5);
+    CHECK((stepped.value().position - shot.truth.at(10)).norm() < 0.25);
+  }
+  // The frame ahead is 3 px off: its pattern pulls the other way, the two disagree, and the step is not
+  // accepted rather than leaving a bump.
+  {
+    const Tracker tracker = build(Vec2(3.0, 0.0));
+    const auto stepped = librecam::track::step_tracker(tracker, 9, true, shot.frames);
+    REQUIRE(stepped.ok());
+    CHECK_FALSE(stepped.value().found);
+    CHECK_FALSE(stepped.value().validated);
+    CHECK(stepped.value().disagreement_px > 1.0);
+  }
+}

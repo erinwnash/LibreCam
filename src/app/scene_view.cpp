@@ -41,6 +41,17 @@ SceneView::SceneView(QWidget* parent) : QWidget(parent) {
             [this] { setOrthographic(!m_ortho); });
   m_orthoButton = m_buttons.back();
   m_orthoButton->setCheckable(true);
+  const auto toggle = [this](const QString& text, const QString& tip, bool* flag) {
+    addButton(text, tip, [this, flag] {
+      *flag = !*flag;
+      update();
+    });
+    m_buttons.back()->setCheckable(true);
+    m_buttons.back()->setChecked(*flag);
+  };
+  toggle(tr("Plate"), tr("Show the plate behind the points, through the solved camera (Camera view)"), &m_showBackground);
+  toggle(tr("Ground"), tr("Show the ground plane (y = 0)"), &m_showGround);
+  toggle(tr("Proxies"), tr("Show the proxy geometry"), &m_showProxies);
   // A pleasant start: three-quarter view from above and the side.
   orbit(0.6, 0.4);
   m_viewName = View::kUser;
@@ -269,7 +280,30 @@ void SceneView::orbit(double yaw, double pitch) {
   m_viewName = View::kUser;
 }
 
+double SceneView::plateScale() const {
+  if (m_background.isNull()) {
+    return 1.0;
+  }
+  return std::min(static_cast<double>(width()) / m_background.width(),
+                  static_cast<double>(height()) / m_background.height());
+}
+
+bool SceneView::throughPlate() const {
+  return m_viewName == View::kCamera && !m_background.isNull() && m_bgFocal > 0.0;
+}
+
+void SceneView::setBackground(const QImage& plate, double focalPx, double centreX, double centreY) {
+  m_background = plate;
+  m_bgFocal = focalPx;
+  m_bgCx = centreX;
+  m_bgCy = centreY;
+  update();
+}
+
 double SceneView::focalPx() const {
+  if (throughPlate()) {
+    return m_bgFocal * plateScale();  // the plate's own field of view, so what is drawn lies on it
+  }
   return 0.5 * std::min(width(), height()) / std::tan(kHalfFov);
 }
 
@@ -298,7 +332,12 @@ bool SceneView::toScreen(const librecam::Vec3& world, QPointF& out) const {
     }
     s = f / p.z();
   }
-  out = QPointF(width() / 2.0 + s * p.x(), height() / 2.0 + s * p.y());
+  QPointF origin(width() / 2.0, height() / 2.0);
+  if (throughPlate()) {
+    const double k = plateScale();
+    origin += QPointF((m_bgCx - 0.5 * m_background.width()) * k, (m_bgCy - 0.5 * m_background.height()) * k);
+  }
+  out = QPointF(origin.x() + s * p.x(), origin.y() + s * p.y());
   return true;
 }
 
@@ -337,6 +376,40 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
   QPointF a;
   QPointF b;
 
+  // The plate, behind everything, when looking through the camera and asked to.
+  if (m_showBackground && throughPlate()) {
+    const double k = plateScale();
+    const QRectF where((width() - m_background.width() * k) / 2.0, (height() - m_background.height() * k) / 2.0,
+                       m_background.width() * k, m_background.height() * k);
+    painter.setOpacity(0.75);
+    painter.drawImage(where, m_background);
+    painter.setOpacity(1.0);
+  }
+  // The ground plane: a grid on y = 0, over a few units of the scene.
+  if (m_showGround) {
+    const double step = std::pow(10.0, std::floor(std::log10(std::max(m_radius, 1e-6) / 2.0)));
+    const int half = std::clamp(static_cast<int>(std::ceil(1.6 * m_radius / step)), 2, 20);
+    painter.setPen(QPen(QColor(140, 150, 175, 90), 1.0));
+    constexpr int kPieces = 16;  // in pieces, so a line that runs behind the eye loses only that part
+    const auto grid_line = [&](const librecam::Vec3& from, const librecam::Vec3& to) {
+      QPointF last;
+      bool have = false;
+      for (int i = 0; i <= kPieces; ++i) {
+        QPointF here;
+        const bool ok = toScreen(from + (to - from) * (static_cast<double>(i) / kPieces), here);
+        if (ok && have) {
+          painter.drawLine(last, here);
+        }
+        last = here;
+        have = ok;
+      }
+    };
+    for (int i = -half; i <= half; ++i) {
+      grid_line({i * step, 0.0, -half * step}, {i * step, 0.0, half * step});
+      grid_line({-half * step, 0.0, i * step}, {half * step, 0.0, i * step});
+    }
+  }
+
   for (std::size_t i = 0; i < m_scene.points.size(); ++i) {
     if (!toScreen(m_scene.points[i], a)) {
       continue;
@@ -360,7 +433,8 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     }
   }
   // Proxy geometry: a box, a plane (flat, on the ground axes) or a locator (three crossed lines).
-  for (const librecam::Dummy& d : m_scene.dummies) {
+  const std::vector<librecam::Dummy> no_dummies;
+  for (const librecam::Dummy& d : m_showProxies ? m_scene.dummies : no_dummies) {
     const auto at = [&](double x, double y, double z) {
       return d.world_from_dummy * librecam::Vec3(x * d.size.x() * 0.5, y * d.size.y() * 0.5, z * d.size.z() * 0.5);
     };

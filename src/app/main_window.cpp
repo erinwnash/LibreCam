@@ -187,6 +187,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_redistortAction->setEnabled(false);
   file->addAction(tr("Write &Preview (proxies and grid through the camera)..."), this, [this] { writePreviewDialog(); });
   file->addAction(tr("Write S&tabilised Plate..."), this, [this] { writeStabilisedDialog(); });
+  file->addAction(tr("Write Undistort / Redistort &STMaps (EXR)..."), this, [this] { writeStMapsDialog(); });
   file->addSeparator();
   file->addAction(tr("A&utosave interval..."), this, [this] { autosaveSettingsDialog(); });
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
@@ -338,10 +339,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     return a;
   };
   m_trackFwdAction = pointAction(tr("Track &forward from here  (Alt+Right)"), QKeySequence(Qt::ALT | Qt::Key_Right),
-                                 tr("Follow the selected points from their last key to the end of the shot."),
+                                 tr("Follow the selected points from the playhead to the next key (or the end of the shot). Keys are never changed."),
                                  [this] { trackSelected(librecam::track::TrackDirection::kForward); });
   m_trackBackAction = pointAction(tr("Track &backward from here  (Alt+Left)"), QKeySequence(Qt::ALT | Qt::Key_Left),
-                                  tr("Follow the selected points from their first key back to the start of the shot."),
+                                  tr("Follow the selected points from the playhead back to the previous key (or the start of the shot). Keys are never changed."),
                                   [this] { trackSelected(librecam::track::TrackDirection::kBackward); });
   m_stepFwdAction = pointAction(tr("Track one frame forw&ard  (Shift+Right)"), QKeySequence(Qt::SHIFT | Qt::Key_Right),
                                 tr("Follow the selected points to the next frame and go there; hold the key to keep stepping."),
@@ -359,7 +360,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                   QKeySequence(Qt::CTRL | Qt::Key_Backspace),
                                   tr("Forget everything before this frame; this frame becomes a key to track back from."),
                                   [this] { clearSelectedRange(false); });
-  pointAction(tr("&Group selected points...  (Ctrl+G)"), QKeySequence(Qt::CTRL | Qt::Key_G),
+  QAction* groupAction = pointAction(tr("&Group selected points...  (Ctrl+G)"), QKeySequence(Qt::CTRL | Qt::Key_G),
               tr("Put the selected points in a named, coloured group shown in the tracks panel."),
               [this] { assignGroup(0); });
   m_deleteKeyAction = pointAction(tr("&Delete the key on this frame  (Backspace)"), QKeySequence(Qt::Key_Backspace),
@@ -410,6 +411,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_frameActions[i]->setEnabled(false);
     connect(m_frameActions[i], &QAction::triggered, this, [this, i] { setSelectedFrames(i); });
     m_pointActions.push_back(m_frameActions[i]);
+  }
+  // What stays available when tracking is not: switching points and frames on and off in the solve, and
+  // grouping. Everything else in the point actions edits keys or tracks.
+  for (QAction* a : {m_activeAction, m_deactivateFromAction, m_reactivateFromAction, m_acceptAction, groupAction,
+                     m_frameActions[0], m_frameActions[1], m_frameActions[2], m_frameActions[3]}) {
+    m_activationActions.insert(a);
   }
   // Whole-curve edits: merge, split, swap, shift in time, fill between keys, clear.
   m_curvesMenu = point->addMenu(tr("&Curves"));
@@ -797,6 +804,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       a->setShortcut(item.key);
       a->setToolTip(tr(item.tip));
       a->setCheckable(true);
+      a->setData(static_cast<int>(item.tool));
       a->setChecked(item.tool == PlateTool::kSelect);
       group->addAction(a);
       m_toolActions.push_back(a);
@@ -1578,6 +1586,77 @@ void MainWindow::writePreviewDialog() {
   });
 }
 
+void MainWindow::writeStMapsDialog() {
+  if (!m_session.has_sequence()) {
+    m_statusLabel->setText(tr("Open a plate first: the maps are made for its size and its lens"));
+    return;
+  }
+  if (!m_session.project().lens.has_value()) {
+    m_statusLabel->setText(tr("There is no lens distortion yet: fit it (Calc > Lens, or solve) and the maps follow it"));
+    return;
+  }
+  if (m_session.project().poses.empty()) {
+    m_statusLabel->setText(tr("Solve the shot first: the lens is written out with the solved camera"));
+    return;
+  }
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Write STMaps"));
+  auto* form = new QFormLayout(&dialog);
+  auto* undistort = new QCheckBox(tr("Undistort map (distorted plate to straight)"), &dialog);
+  undistort->setChecked(true);
+  auto* redistort = new QCheckBox(tr("Redistort map (straight render back onto the plate)"), &dialog);
+  redistort->setChecked(true);
+  form->addRow(undistort);
+  form->addRow(redistort);
+  auto* overscan = new QSpinBox(&dialog);
+  overscan->setRange(0, 4000);
+  overscan->setSuffix(tr(" px"));
+  overscan->setToolTip(tr("Pixels added on every side of each map, so a render with overscan can be redistorted."));
+  form->addRow(tr("Overscan"), overscan);
+  auto* single = new QCheckBox(tr("Only this frame (%1)").arg(m_slider->value()), &dialog);
+  single->setChecked(true);
+  single->setToolTip(tr("A lens that is the same on every frame gets one map of each kind either way; a zoom or "
+                        "focus shot gets one per frame, or just this frame's."));
+  form->addRow(single);
+  auto* note = new QLabel(tr("32-bit float EXR, linear data: red and green hold the lookup position in 0-1."), &dialog);
+  note->setWordWrap(true);
+  form->addRow(note);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  form->addRow(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  if (!undistort->isChecked() && !redistort->isChecked()) {
+    m_statusLabel->setText(tr("Pick at least one map to write"));
+    return;
+  }
+  const QString dir = QFileDialog::getExistingDirectory(this, tr("Write the STMaps to folder"));
+  if (dir.isEmpty()) {
+    return;
+  }
+  nlohmann::json settings = {{"kind", undistort->isChecked() && redistort->isChecked() ? "both"
+                                      : undistort->isChecked()                          ? "undistort"
+                                                                                        : "redistort"},
+                             {"overscan", overscan->value()}};
+  if (single->isChecked()) {
+    settings["frames"] = {m_slider->value(), m_slider->value()};
+  }
+  const auto written = m_session.export_to("lens", std::filesystem::path(dir.toStdWString()), settings);
+  if (!written.ok()) {
+    m_statusLabel->setText(QString::fromStdString(written.error().message));
+    return;
+  }
+  QStringList names;
+  for (const auto& path : written.value()) {
+    if (path.extension() == ".exr") {
+      names << QString::fromStdWString(path.filename().wstring());
+    }
+  }
+  m_statusLabel->setText(tr("STMaps written to %1: %2").arg(dir).arg(names.join(QStringLiteral(", "))));
+}
+
 void MainWindow::writeStabilisedDialog() {
   if (m_session.project().poses.empty()) {
     m_statusLabel->setText(tr("Solve the shot first: stabilising follows the solved camera"));
@@ -2167,6 +2246,12 @@ void MainWindow::showFrame(int frame) {
     return;
   }
   m_view->setImage(shown);
+  {
+    // The 3D view's Camera view can show this frame behind the points, through the solved camera.
+    const librecam::CameraDef& cam = m_session.project().camera;
+    const double scale = cam.image_width > 0 ? static_cast<double>(shown.width()) / cam.image_width : 1.0;
+    m_scene->setBackground(shown, cam.fx * scale, cam.cx * scale, cam.cy * scale);
+  }
   m_view->setFrameLabel(frame);
   refreshRegions();
   if (m_prefetch) {
@@ -2197,7 +2282,7 @@ void MainWindow::showFrame(int frame) {
   }
   m_view->setOverlayLayer(QStringLiteral("uncertainty"), std::move(ellipses), QColor(90, 160, 255, 200), 1.0);
   showCandidates(frame);
-  m_view->setEditable(!m_busy && !undistorted);
+  m_view->setEditable(!m_busy && !undistorted && trackingAllowed());
   m_scene->setCurrentFrame(frame);
   m_timeline->setCurrent(frame);
   updatePaths(frame);
@@ -2650,7 +2735,7 @@ void MainWindow::onTrackSelected(int id) {
   m_view->setSelected(id);
   refreshRegions();
   updateTimeline();
-  m_retrackAction->setEnabled(!m_busy && id >= 0);
+  m_retrackAction->setEnabled(!m_busy && id >= 0 && trackingAllowed());
 }
 
 void MainWindow::editPickedFrames(const std::vector<int>& frames, EditKind kind) {
@@ -3082,12 +3167,36 @@ void MainWindow::trackSelected(librecam::track::TrackDirection direction) {
     m_statusLabel->setText(tr("Select a point first (click it, or its row in the list)"));
     return;
   }
-  startJob([this, ids, direction](const librecam::Session::Progress& progress) -> JobResult {
+  const int playhead = m_slider->value();
+  startJob([this, ids, direction, playhead](const librecam::Session::Progress& progress) -> JobResult {
     int frames = 0;
+    QStringList closures;
     for (std::size_t i = 0; i < ids.size(); ++i) {
       const librecam::Session::Progress share = [&](const std::string& stage, double f) {
         progress(stage, (static_cast<double>(i) + f) / static_cast<double>(ids.size()));
       };
+      // From the playhead, to the next key in that direction: the keys on both sides stay as they are and
+      // nothing outside that stretch is tracked again. A point with no position on the playhead is
+      // followed from its last key (or first, going back) as before.
+      const librecam::Tracker* tracker = m_session.tracker(ids[i]);
+      const auto here = tracker != nullptr ? tracker->sample(playhead) : std::nullopt;
+      if (direction != librecam::track::TrackDirection::kBoth && here.has_value() &&
+          here->state != librecam::TrackerState::kInvalid) {
+        const auto span = m_session.track_from(ids[i], playhead, direction == librecam::track::TrackDirection::kForward, share,
+                                               &m_cancel);
+        if (!span.ok()) {
+          return {false, librecam::is_cancelled(span.error()) ? cancelledText()
+                                                              : QString::fromStdString(span.error().message)};
+        }
+        frames += span.value().tracked;
+        if (span.value().reached_key && span.value().closure_px >= 0.0) {
+          closures << tr("arrived %1 px from the key on frame %2").arg(span.value().closure_px, 0, 'f', 2).arg(span.value().next_key);
+        }
+        if (m_cancel) {
+          return {true, tr("stopped: %1 frames followed and kept").arg(frames)};
+        }
+        continue;
+      }
       const auto tracked = m_session.retrack(ids[i], share, &m_cancel, direction);
       if (!tracked.ok()) {
         return {false, librecam::is_cancelled(tracked.error()) ? cancelledText()
@@ -3099,7 +3208,8 @@ void MainWindow::trackSelected(librecam::track::TrackDirection direction) {
         return {true, tr("stopped: %1 frames followed and kept (Grab with G and track on from a good frame)").arg(frames)};
       }
     }
-    return {true, tr("%1 point(s) followed through %2 frames").arg(ids.size()).arg(frames)};
+    return {true, closures.isEmpty() ? tr("%1 point(s) followed through %2 frames").arg(ids.size()).arg(frames)
+                                    : tr("%1 point(s) followed through %2 frames; %3").arg(ids.size()).arg(frames).arg(closures.join(QStringLiteral("; ")))};
   });
 }
 
@@ -3482,8 +3592,51 @@ void MainWindow::updatePointActions() {
     a->setEnabled(on);
   }
   if (m_deleteAction != nullptr) {
-    m_deleteAction->setEnabled(on);
+    m_deleteAction->setEnabled(!m_busy && m_session.has_sequence() && !m_tracks->selectedIds().empty());
   }
+  refreshToolAvailability();
+}
+
+void MainWindow::refreshToolAvailability() {
+  const bool allowed = trackingAllowed();
+  const bool open = m_session.has_sequence();
+  const bool idle = open && !m_busy;
+  m_trackAction->setEnabled(allowed && idle);
+  m_runAction->setEnabled(allowed && idle);
+  m_retrackAction->setEnabled(allowed && idle && m_tracks->selectedId() >= 0);
+  m_extendAction->setEnabled(allowed && idle && !m_session.project().trackers.empty());
+  m_recoverAction->setEnabled(allowed && idle && m_session.project().poses.size() >= 2 &&
+                              m_session.project().points.size() >= 4);
+  m_rangeAction->setEnabled(allowed && idle);
+  if (!allowed) {
+    // Only the point actions that switch things on and off in the solve are left.
+    for (QAction* a : m_pointActions) {
+      if (m_activationActions.count(a) == 0) {
+        a->setEnabled(false);
+      }
+    }
+    if (m_grabAction != nullptr) {
+      m_grabAction->setEnabled(false);
+    }
+  }
+  for (QAction* a : m_modeActions) {
+    if (a != nullptr) {
+      a->setEnabled(allowed);
+    }
+  }
+  // The plate tools: picking points stays, placing them and drawing auto-track regions does not.
+  for (QAction* a : m_toolActions) {
+    const auto tool = static_cast<PlateTool>(a->data().toInt());
+    const bool picks = tool == PlateTool::kSelect || tool == PlateTool::kMarqueeSelect || tool == PlateTool::kLassoSelect;
+    a->setEnabled(allowed || picks);
+  }
+  if (!allowed && !m_toolActions.empty() && !m_toolActions.front()->isChecked()) {
+    const auto tool = m_view->tool();
+    if (tool == PlateTool::kAdd || tool == PlateTool::kMarqueeRegion || tool == PlateTool::kLassoRegion) {
+      m_toolActions.front()->trigger();  // back to Select
+    }
+  }
+  m_tracks->setTrackingEnabled(allowed);
 }
 
 void MainWindow::updatePaths(int frame) {
@@ -3539,10 +3692,15 @@ void MainWindow::applyWorkspace(int workspace) {
   front->raise();
   m_sceneDock->show();
   const char* hints[4] = {"Track: place points, auto-track, and edit them. Alt+2 is Solve.",
-                          "Solve: choose how the camera is solved, and see why it works or does not.",
-                          "Refine: review each track's error, weight it or switch it off, then solve again.",
+                          "Solve: choose how the camera is solved, and see why it works or does not. Tracking is in the Track workspace.",
+                          "Refine: review each track's error, weight it or switch it off, then solve again. Tracking is in the Track workspace.",
                           "Export: write the camera for your pipeline."};
   m_statusLabel->setText(tr(hints[workspace]));
+  refreshToolAvailability();
+  updatePointActions();
+  if (m_session.has_sequence()) {
+    showFrame(m_slider->value());  // the plate is editable only where tracking is
+  }
 }
 
 librecam::PipelineOptions MainWindow::pipelineOptionsFor(const SolveChoices& c) {
@@ -4337,7 +4495,7 @@ void MainWindow::setBusy(bool busy) {
                               m_session.project().points.size() >= 4);
   m_movingAction->setEnabled(open && !busy && !m_session.project().tracks.empty());
   m_rangeAction->setEnabled(open && !busy);
-  m_view->setEditable(!busy);
+  m_view->setEditable(!busy && trackingAllowed());
   m_undoAction->setEnabled(!busy && m_session.can_undo());
   m_redoAction->setEnabled(!busy && m_session.can_redo());
   m_deselectAction->setEnabled(!busy);  // Esc cancels while a step runs, and deselects otherwise

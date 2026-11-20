@@ -1859,22 +1859,140 @@ Result<Vec2> Session::step_tracker(int id, int frame, bool forward) {
   }
   track::DriverOptions driver;
   driver.direction = forward ? track::TrackDirection::kForward : track::TrackDirection::kBackward;
-  const std::size_t count = static_cast<std::size_t>(std::max(frame, target)) + 1;
-  const auto stepped = track::step_tracker(*found, frame, forward, std::span<const track::GrayImage>(gray_).first(count), driver);
+  std::size_t count = static_cast<std::size_t>(std::max(frame, target)) + 1;
+  // The step is checked against the good frame ahead of it, so that frame is read too.
+  if (const auto ahead = track::validation_frame(*found, target, forward); ahead.has_value() && source_->has_frame(*ahead)) {
+    if (const Status read = load_gray(std::min(*ahead, target), std::max(*ahead, target), {}, 0.0, 1.0, nullptr); !read.ok()) {
+      return read.error();
+    }
+    count = std::max(count, static_cast<std::size_t>(*ahead) + 1);
+  }
+  const auto stepped = track::step_tracker(*found, frame, forward, std::span<const track::GrayImage>(gray_).first(std::min(count, gray_.size())), driver);
   if (!stepped.ok()) {
     return stepped.error();
   }
   if (!stepped.value().found) {
+    if (!stepped.value().validated) {
+      return Error{"point " + std::to_string(id) + " on frame " + std::to_string(target) + " disagrees with frame " +
+                   std::to_string(stepped.value().validated_against) + " by " +
+                   std::to_string(stepped.value().disagreement_px).substr(0, 4) +
+                   " px, so it was not accepted (it would be a bump); nudge it by hand and step on"};
+    }
     return Error{"point " + std::to_string(id) + " was not found on frame " + std::to_string(target) +
                  " (match " + std::to_string(static_cast<int>(stepped.value().score * 100.0)) +
                  "%); nudge it by hand and step on"};
   }
   remember(id);
-  found->set_tracked(target, stepped.value().position);
-  found->quality[target] = std::clamp(stepped.value().score, 0.0, 1.0);
+  if (found->set_tracked(target, stepped.value().position)) {
+    found->quality[target] = std::clamp(stepped.value().score, 0.0, 1.0);
+    // Validated, so it counts again: a frame that had been switched off (and not by hand) turns back on.
+    if (!found->is_enabled(target) && !found->is_forced_disabled(target)) {
+      found->enable(FrameRange{target, target});
+    }
+  }
   refresh_track(*found);
   edited_ = true;
   return stepped.value().position;
+}
+
+Result<Session::SpanReport> Session::track_from(int id, int frame, bool forward, const Progress& progress,
+                                                const std::atomic<bool>* cancel) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (working_.load()) {
+    return Error{"tracking is running"};
+  }
+  Tracker* found = ensure_tracker(id);
+  if (found == nullptr || found->samples().empty()) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  const auto here = found->sample(frame);
+  if (!here.has_value() || here->state == TrackerState::kInvalid) {
+    return Error{"the tracker has no position on frame " + std::to_string(frame) +
+                 "; go to a frame it covers (or place it) and track from there"};
+  }
+  // The frames from the playhead to the key ahead (or the end of the shot) are all that is read.
+  int stop_frame = forward ? source_->last_frame() : source_->first_frame();
+  if (track_range_.has_value()) {
+    stop_frame = forward ? std::min(stop_frame, std::max(track_range_->last, frame))
+                         : std::max(stop_frame, std::min(track_range_->first, frame));
+  }
+  for (const auto& [f, sample] : found->samples()) {
+    const bool key = sample.state == TrackerState::kStart || sample.state == TrackerState::kUserKey ||
+                     sample.state == TrackerState::kEnd;
+    if (key && ((forward && f > frame) || (!forward && f < frame))) {
+      if (forward) {
+        stop_frame = std::min(stop_frame, f);
+        break;
+      }
+      stop_frame = std::max(stop_frame, f);
+    }
+  }
+  const int lo = std::min(frame, stop_frame);
+  const int hi = std::max(frame, stop_frame);
+  {
+    const std::lock_guard<std::mutex> lock(gray_mutex_);
+    if (gray_.size() < static_cast<std::size_t>(hi) + 1) {
+      gray_.resize(static_cast<std::size_t>(hi) + 1);
+    }
+  }
+  // Both ends are read first: the track starts from one and is checked against the other.
+  for (const int f : {frame, stop_frame}) {
+    if (auto read = read_gray_frame(f); !read.ok()) {
+      return read.error();
+    }
+  }
+  std::optional<Error> read_failed;
+  track::DriverOptions driver;
+  driver.reacquire = tracking_options_.reacquire;
+  driver.cancel = cancel;
+  driver.before_frame = [&](int f) {
+    if (read_failed.has_value() || (cancel != nullptr && cancel->load())) {
+      return;
+    }
+    if (auto read = read_gray_frame(f); !read.ok()) {
+      read_failed = read.error();
+    }
+    if (progress && hi > lo) {
+      progress("tracking", 0.95 * std::abs(f - frame) / static_cast<double>(hi - lo));
+    }
+  };
+  watch(driver);
+  const auto span = track::track_span(*found, frame, forward,
+                                      std::span<const track::GrayImage>(gray_).first(static_cast<std::size_t>(hi) + 1), driver);
+  if (read_failed.has_value()) {
+    return *read_failed;
+  }
+  if (cancel != nullptr && cancel->load()) {
+    return cancelled_error();
+  }
+  if (!span.ok()) {
+    return span.error();
+  }
+  SpanReport report;
+  report.next_key = span.value().next_anchor;
+  report.reached_key = span.value().reached_anchor;
+  report.closure_px = span.value().closure_px;
+  remember(id);
+  for (const auto& [f, position] : span.value().positions) {
+    if (found->set_tracked(f, position)) {  // a key is never written: set_tracked refuses one
+      ++report.tracked;
+      if (const auto q = span.value().scores.find(f); q != span.value().scores.end()) {
+        found->quality[f] = std::clamp(q->second, 0.0, 1.0);
+      }
+      if (!found->is_enabled(f) && !found->is_forced_disabled(f)) {
+        found->enable(FrameRange{f, f});
+        ++report.enabled_again;
+      }
+    }
+  }
+  refresh_track(*found);
+  edited_ = true;
+  if (progress) {
+    progress("tracking", 1.0);
+  }
+  return report;
 }
 
 Status Session::clear_tracker_range(int id, int frame, bool forward) {

@@ -483,6 +483,22 @@ class Session {
   /// match was too weak) or the tracker has no position on `frame`. Undoable. Meant for stepping by
   /// hand: it reads only the two frames involved.
   [[nodiscard]] Result<Vec2> step_tracker(int id, int frame, bool forward);
+
+  /// What tracking from the playhead did.
+  struct SpanReport {
+    int tracked = 0;           ///< Frames given a position.
+    int next_key = -1;         ///< The key tracked towards (left as it is), or -1.
+    bool reached_key = false;
+    double closure_px = -1.0;  ///< How far from that key the track arrived.
+    int enabled_again = 0;     ///< Frames that had been switched off and validated, so are on again.
+  };
+  /// Tracks `id` from its position on `frame` forward (or back) to the next key in that direction, or the
+  /// end of the shot, and no further: the keys on both sides, and everything beyond them, are as they were.
+  /// The key ahead is used to check where the track arrives, not changed. Frames that track are on in the
+  /// solve again (a switched-off stretch that validates turns itself back on); frames that do not stay
+  /// off. Undoable.
+  [[nodiscard]] Result<SpanReport> track_from(int id, int frame, bool forward, const Progress& progress = {},
+                                              const std::atomic<bool>* cancel = nullptr);
   // ----- The world: where the solved camera and points sit, and proxy geometry in it -----
 
   /// x' = scale * R * x + t, with R from rotations about X, Y, then Z (degrees, applied in that order).

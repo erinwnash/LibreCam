@@ -467,6 +467,41 @@ Result<StepResult> step_tracker(const Tracker& tracker, int from, bool forward,
     result.found = true;
     result.position = found->position;
   }
+  // Validate against the good frame ahead: match its pattern into this frame, near where the step put
+  // it. Two matches that agree are averaged (by score); two that do not are not a measurement of this
+  // frame, and the step is refused instead of leaving a bump.
+  if (result.found && tracker.mode == TrackerMode::kPattern) {
+    if (const auto ahead = validation_frame(tracker, to, forward);
+        ahead.has_value() && *ahead >= 0 && *ahead < static_cast<int>(frames.size()) &&
+        to < static_cast<int>(frames.size()) && frames[static_cast<std::size_t>(*ahead)].width > 0) {
+      const Vec2 anchor_position = tracker.sample(*ahead)->position;
+      const TrackerRegion pattern_box = tracker.pattern_at(from);
+      const Vec2 offset(pattern_box.offset_x, pattern_box.offset_y);
+      ZnccOptions z;
+      z.pattern_half_width = std::max(2, static_cast<int>(std::lround(pattern_box.half_width)));
+      z.pattern_half_height = std::max(2, static_cast<int>(std::lround(pattern_box.half_height)));
+      z.search_half_width = 3;
+      z.search_half_height = 3;
+      z.min_score = 0.8;  // a frame far away looks different: only a clear match counts as a check
+      const ZnccMatch other =
+          match_zncc(frames[static_cast<std::size_t>(*ahead)], anchor_position + offset,
+                     frames[static_cast<std::size_t>(to)], result.position + offset, z);
+      if (other.found) {
+        const Vec2 there = other.position - offset;
+        result.validated_against = *ahead;
+        result.disagreement_px = (there - result.position).norm();
+        constexpr double kAgree = 1.0;
+        if (result.disagreement_px <= kAgree) {
+          const double a = std::max(result.score, 1e-3);
+          const double b = std::max(other.score, 1e-3);
+          result.position = (a * result.position + b * there) / (a + b);
+        } else {
+          result.found = false;
+          result.validated = false;
+        }
+      }
+    }
+  }
   return result;
 }
 
@@ -554,6 +589,124 @@ Result<ExtendReport> extend_tracker(Tracker& tracker, std::span<const GrayImage>
     }
   }
   return report;
+}
+
+std::optional<int> validation_frame(const Tracker& tracker, int to, bool forward, int max_distance) {
+  const auto& samples = tracker.samples();
+  if (forward) {
+    for (auto it = samples.upper_bound(to); it != samples.end() && it->first - to <= max_distance; ++it) {
+      if (it->second.state != TrackerState::kInvalid && tracker.is_enabled(it->first)) {
+        return it->first;
+      }
+    }
+  } else {
+    for (auto it = samples.lower_bound(to); it != samples.begin();) {
+      --it;
+      if (to - it->first > max_distance) {
+        break;
+      }
+      if (it->second.state != TrackerState::kInvalid && tracker.is_enabled(it->first)) {
+        return it->first;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+Result<SpanResult> track_span(const Tracker& tracker, int from, bool forward,
+                              std::span<const GrayImage> frames, const DriverOptions& options) {
+  const auto here = tracker.sample(from);
+  if (!here.has_value() || here->state == TrackerState::kInvalid) {
+    return Error{"tracker " + std::to_string(tracker.id) + " has no position on frame " +
+                 std::to_string(from) + " to track from"};
+  }
+  if (from < 0 || from >= static_cast<int>(frames.size())) {
+    return Error{"frame " + std::to_string(from) + " is not in the sequence"};
+  }
+  SpanResult out;
+  // The key ahead, if any: the next start, key or end in the direction of travel.
+  std::optional<std::pair<int, Vec2>> key;
+  {
+    const auto& samples = tracker.samples();
+    const auto is_key = [](TrackerState s) {
+      return s == TrackerState::kStart || s == TrackerState::kUserKey || s == TrackerState::kEnd;
+    };
+    if (forward) {
+      for (auto it = samples.upper_bound(from); it != samples.end(); ++it) {
+        if (is_key(it->second.state)) {
+          key = std::make_pair(it->first, it->second.position);
+          break;
+        }
+      }
+    } else {
+      for (auto it = samples.lower_bound(from); it != samples.begin();) {
+        --it;
+        if (is_key(it->second.state)) {
+          key = std::make_pair(it->first, it->second.position);
+          break;
+        }
+      }
+    }
+  }
+  if (key.has_value()) {
+    out.next_anchor = key->first;
+    if (key->first >= static_cast<int>(frames.size()) && forward) {
+      return Error{"the frames the track runs through are not available up to frame " +
+                   std::to_string(key->first)};
+    }
+    if (std::abs(key->first - from) <= 1) {
+      out.reached_anchor = true;  // the key is the next frame: nothing lies between
+      out.closure_px = (here->position - key->second).norm();
+      return out;
+    }
+  }
+  // A scratch tracker holding only the two anchors: the driver tracks between them (or to the end of the
+  // frames) and the real tracker, and its keys, are never written.
+  Tracker probe = probe_like(tracker, from);
+  DriverOptions run = options;
+  if (forward) {
+    probe.set_start(from, here->position);
+    if (key.has_value()) {
+      probe.set_end(key->first, key->second);
+    }
+    run.direction = TrackDirection::kForward;
+  } else {
+    probe.set_end(from, here->position);
+    if (key.has_value()) {
+      probe.set_start(key->first, key->second);
+    }
+    run.direction = TrackDirection::kBackward;
+  }
+  const std::size_t needed = forward ? (key.has_value() ? static_cast<std::size_t>(key->first) + 1 : frames.size())
+                                     : static_cast<std::size_t>(from) + 1;
+  auto report = run_tracker(probe, frames.first(std::min(needed, frames.size())), run);
+  if (!report.ok()) {
+    return report.error();
+  }
+  const int lo = std::min(from, key.has_value() ? key->first : from);
+  const int hi = std::max(from, key.has_value() ? key->first : from);
+  for (const auto& [frame, sample] : probe.samples()) {
+    if (sample.state != TrackerState::kTracked) {
+      continue;
+    }
+    const bool inside = key.has_value() ? (frame > lo && frame < hi)
+                                        : (forward ? frame > from : frame < from);
+    if (inside) {
+      out.positions[frame] = sample.position;
+      if (const auto q = probe.quality.find(frame); q != probe.quality.end()) {
+        out.scores[frame] = q->second;
+      }
+    }
+  }
+  for (const StopEvent& stop : report.value().stops) {
+    out.stop = stop.reason;
+    out.stop_frame = stop.frame;
+    if (stop.reason == StopReason::kReachedAnchor) {
+      out.reached_anchor = true;
+      out.closure_px = stop.closure_px;
+    }
+  }
+  return out;
 }
 
 }  // namespace librecam::track

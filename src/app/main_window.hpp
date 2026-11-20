@@ -168,6 +168,7 @@ class MainWindow : public QMainWindow {
   void writePreviewDialog();
   /// Writes the plate stabilised on the smoothed camera path.
   void writeStabilisedDialog();
+  void writeStMapsDialog();
   /// The camera as the solve has it: angles, aspect, centre, lens terms, and where each came from.
   void cameraDetailsDialog();
   void openScriptConsole();
@@ -346,6 +347,10 @@ class MainWindow : public QMainWindow {
   // The workspaces (Track, Solve, Refine, Export) are views of the same session: each shows the docks
   // that belong to it and brings the right panel to the front.
   void applyWorkspace(int workspace);
+  /// Tracking (adding points, tracking, editing keys and boxes) belongs to the Track workspace. Solve and
+  /// Refine look at the result: the 3D points, test geometry, and each point's activation and weight.
+  [[nodiscard]] bool trackingAllowed() const noexcept { return m_workspace == 0; }
+  void refreshToolAvailability();
  public:
   /// Show workspace 1..4 (Track, Solve, Refine, Export), for scripted runs.
   void showWorkspace(int number) { applyWorkspace(std::clamp(number, 1, 4) - 1); }
@@ -414,6 +419,7 @@ class MainWindow : public QMainWindow {
   std::set<int> m_candidateSel;        // the ones picked to be taken out
   std::set<int> m_selectedSet;  // a marquee or lasso selection (the picked track is separate)
   QAction* m_isolateAction = nullptr;
+  std::set<QAction*> m_activationActions;  ///< Point actions that stay available outside the Track workspace.
   std::vector<QAction*> m_toolActions;  ///< The plate tools (select, add, marquee, lasso, regions), one group.
   QAction* m_modeActions[3] = {nullptr, nullptr, nullptr};  // pattern, blob, corner
   QAction* m_grabAction = nullptr;

@@ -178,6 +178,20 @@ void bind_session(nb::module_& m) {
           nb::arg("search_half_w"), nb::arg("search_half_h"),
           "Give the key on a frame its own pattern and search boxes (half sizes in pixels).")
       .def(
+          "track_from",
+          [](Session& s, int id, int frame, bool forward) {
+            const auto r = take(s.track_from(id, frame, forward));
+            nb::dict out;
+            out["tracked"] = r.tracked;
+            out["next_key"] = r.next_key;
+            out["reached_key"] = r.reached_key;
+            out["closure_px"] = r.closure_px;
+            out["enabled_again"] = r.enabled_again;
+            return out;
+          },
+          nb::arg("id"), nb::arg("frame"), nb::arg("forward") = true,
+          "Track from a frame to the next key in that direction (or the end of the shot); the keys are not changed.")
+      .def(
           "set_pattern_offset",
           [](Session& s, int id, int frame, double dx, double dy) { check(s.set_pattern_offset(id, frame, dx, dy)); },
           nb::arg("id"), nb::arg("frame"), nb::arg("dx"), nb::arg("dy"),

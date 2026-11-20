@@ -1615,3 +1615,36 @@ TEST_CASE("session: the pattern can be offset from its point, followed, and put 
   CHECK(session.undo_edit());
   CHECK(session.tracker(id)->pattern_at(1).offset_x == 8.0);
 }
+
+TEST_CASE("session: tracking from the playhead stops at the next key and changes nothing else", "[session][edit][repair]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const auto added = session.add_tracker(1, 100, 75);
+  REQUIRE(added.ok());
+  const int id = added.value();
+  REQUIRE(session.retrack(id).ok());  // the whole thing once: frames 2..8
+  const auto settled = session.tracker(id)->sample(6);
+  REQUIRE(settled.has_value());
+  // A key on frame 5, placed by hand, a little off.
+  const librecam::Vec2 key_at = session.tracker(id)->sample(5)->position + librecam::Vec2(0.5, -0.3);
+  REQUIRE(session.set_tracker_position(id, 5, key_at).ok());
+  const auto beyond = session.tracker(id)->sample(7);
+  // Track from frame 1 forward: frames 2..4 are done again, the key on 5 is as it was, 6 onwards untouched.
+  const auto span = session.track_from(id, 1, true);
+  REQUIRE(span.ok());
+  CHECK(span.value().next_key == 5);
+  CHECK(span.value().reached_key);
+  CHECK(span.value().tracked <= 3);
+  CHECK(session.tracker(id)->sample(5)->position == key_at);
+  CHECK(session.tracker(id)->sample(5)->state == librecam::TrackerState::kUserKey);
+  if (beyond.has_value() && session.tracker(id)->sample(7).has_value()) {
+    CHECK(session.tracker(id)->sample(7)->position == beyond->position);
+  }
+  // A frame with no position cannot be tracked from.
+  CHECK_FALSE(session.track_from(id, 99, true).ok());
+  CHECK_FALSE(session.track_from(999, 1, true).ok());
+  // And it undoes as one step.
+  CHECK(session.undo_edit());
+}

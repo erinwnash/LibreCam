@@ -30,6 +30,9 @@ class TrackPanel : public QWidget {
   /// Shift, extending the selection) would otherwise win over "track one frame" and stepping.
   bool eventFilter(QObject* watched, QEvent* event) override;
   void setRows(const std::vector<librecam::TrackRow>& rows);
+  /// Outside the Track workspace the inspector only shows and weights points: tracking settings and the
+  /// retrack button are off.
+  void setTrackingEnabled(bool enabled);
   /// The track the details show: the current one of the selection, or -1 when nothing is selected.
   [[nodiscard]] int selectedId() const;
   /// Every selected track (Shift and Ctrl pick several, as in any list), in list order.
@@ -75,6 +78,7 @@ class TrackPanel : public QWidget {
   QWidget* m_form = nullptr;
   std::vector<librecam::TrackRow> m_rows;
   bool m_filling = false;
+  bool m_trackingEnabled = true;
 };
 
 }  // namespace LibreCam

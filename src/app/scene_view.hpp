@@ -3,6 +3,7 @@
 #include <QList>
 #include <QPoint>
 #include <QRect>
+#include <QImage>
 #include <QWidget>
 #include <Eigen/Dense>
 #include <functional>
@@ -33,6 +34,10 @@ class SceneView : public QWidget {
   explicit SceneView(QWidget* parent = nullptr);
   void setScene(librecam::SceneData scene);
   void setCurrentFrame(int frame);
+  /// The plate behind the scene, for the Camera view: drawn through the solved camera's own focal length
+  /// and lens centre (in plate pixels of `plate`), so the points and proxy geometry sit on it. A null
+  /// image clears it. Shown only while the "Plate" button is on.
+  void setBackground(const QImage& plate, double focalPx, double centreX, double centreY);
   /// Extra 3D line segments drawn in the scene (uncertainty ellipsoids); empty draws none.
   void setExtraLines(std::vector<std::pair<librecam::Vec3, librecam::Vec3>> lines) {
     m_extraLines = std::move(lines);
@@ -115,6 +120,16 @@ class SceneView : public QWidget {
   Qt::MouseButton m_dragButton = Qt::NoButton;
   std::vector<QToolButton*> m_buttons;
   QToolButton* m_orthoButton = nullptr;
+  QImage m_background;
+  double m_bgFocal = 0.0;
+  double m_bgCx = 0.0;
+  double m_bgCy = 0.0;
+  bool m_showBackground = true;
+  bool m_showGround = true;
+  bool m_showProxies = true;
+  /// True while the plate is the backdrop and the view matches the plate's camera.
+  [[nodiscard]] bool throughPlate() const;
+  [[nodiscard]] double plateScale() const;  ///< Widget pixels per plate pixel when the plate is fitted.
   int m_buttonsBottom = 24;  ///< Where the button rows end, so the label sits below them.
 };
 
