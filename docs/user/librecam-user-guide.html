@@ -567,6 +567,12 @@ that. Select points first, on the plate, in the lists or in the 3D view.</p>
 <tr><td>Make the selected point the origin</td><td>1 point</td><td>Moves camera and points so it sits at 0, 0, 0; orientation kept.</td></tr>
 <tr><td>They are the ground (z = 0)</td><td>3 or more points</td><td>Levels the world so the points lie on the ground plane. Options: origin at the first selected point (else their middle); +X from the first to the second selected point; scale: the first two selected points are a given distance apart.</td></tr>
 </table>
+<h3>Measured distances, planes and directions</h3>
+<p>In the World panel, select two points and choose <b>Distance between two points</b>, type the measured
+distance and press Add: every solve from then on is held to it (the shot gets its real scale). The same box adds
+<b>points on the ground</b> (three or more points at a given height Z) and <b>two points in line with X, Y or Z</b>.
+Planes and directions are in the world's own frame, so they are used only when three survey points fix that
+frame; the solve notes say when they were left out. They are saved with the project.</p>
 <h3>Move the camera and all points together</h3>
 <p>Type a <b>Position</b>, <b>Orientation</b> (degrees, X then Y then Z about the origin) and <b>Scale</b>, then Apply.
 Each Apply builds on the last. <b>Undo last world change</b> steps back; <b>Reset world</b> undoes every world

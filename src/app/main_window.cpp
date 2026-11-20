@@ -287,6 +287,33 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_grabAction = trackerMenu->addAction(tr("&Grab: re-lock on the feature here  (G)"));
   m_grabAction->setShortcut(QKeySequence(Qt::Key_G));
   connect(m_grabAction, &QAction::triggered, this, [this] { grabSelected(); });
+  {
+    QAction* worst = trackerMenu->addAction(tr("Select the &worst point on this frame"));
+    worst->setToolTip(tr("The point whose tracked position is farthest from where the solve puts it, on this frame."));
+    connect(worst, &QAction::triggered, this, [this] {
+      if (!m_session.has_sequence()) {
+        return;
+      }
+      int best = -1;
+      double most = -1.0;
+      for (const librecam::Marker& m : m_session.markers_at(m_slider->value())) {
+        if (!m.projected || m.lost || m.off) {
+          continue;
+        }
+        const double d = std::hypot(m.x - m.px, m.y - m.py);
+        if (d > most) {
+          most = d;
+          best = m.track_id;
+        }
+      }
+      if (best < 0) {
+        m_statusLabel->setText(tr("no solved point on this frame: solve first"));
+        return;
+      }
+      m_tracks->select(best);
+      m_statusLabel->setText(tr("point %1 is %2 px from the solve on this frame").arg(best).arg(most, 0, 'f', 2));
+    });
+  }
 
   // What the tracker looks at. F flips between the normal picture and the alternative chosen here,
   // at any moment; Track Selected Again (Shift+T) then follows the one tracker with it.
@@ -546,6 +573,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         refreshRegions();
       });
     }
+  }
+  {
+    QAction* solved = view->addAction(tr("Follow the &solved point instead"));
+    solved->setCheckable(true);
+    solved->setToolTip(tr("When following, keep the centre on where the solve puts the point, not where it was tracked."));
+    connect(solved, &QAction::toggled, this, [this](bool on) { m_view->setFollowSolved(on); });
   }
   m_watchAction = view->addAction(tr("&Watch tracking live"));
   m_watchAction->setCheckable(true);

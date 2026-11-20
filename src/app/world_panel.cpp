@@ -173,10 +173,122 @@ WorldPanel::WorldPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
     }
   });
 
+  // ---- Constraints ----
+  auto* constraints = new QGroupBox(tr("Measured distances, planes and directions"), this);
+  auto* cl = new QVBoxLayout(constraints);
+  auto* note = new QLabel(tr("Kept with the project and used by every solve. A distance fixes the scale. A plane or a "
+                             "direction is in the world's own frame, so it is used only when three survey points "
+                             "fix that frame."),
+                          constraints);
+  note->setWordWrap(true);
+  note->setProperty("role", "caption");
+  cl->addWidget(note);
+  auto* addRow = new QHBoxLayout();
+  m_constraintKind = new QComboBox(constraints);
+  m_constraintKind->addItem(tr("Distance between two points"), QStringLiteral("distance"));
+  m_constraintKind->addItem(tr("Points on the ground (Z = value)"), QStringLiteral("plane"));
+  m_constraintKind->addItem(tr("Two points in line with X"), QStringLiteral("x"));
+  m_constraintKind->addItem(tr("Two points in line with Y"), QStringLiteral("y"));
+  m_constraintKind->addItem(tr("Two points in line with Z"), QStringLiteral("z"));
+  m_constraintValue = spin(constraints, -1e9, 1e9, 1.0, 4, 0.1);
+  m_constraintValue->setToolTip(tr("The distance, or the height of the plane; unused for a direction."));
+  auto* addConstraintButton = new QPushButton(tr("Add for the selected points"), constraints);
+  addRow->addWidget(m_constraintKind);
+  addRow->addWidget(m_constraintValue);
+  addRow->addWidget(addConstraintButton);
+  cl->addLayout(addRow);
+  m_constraints = new QListWidget(constraints);
+  m_constraints->setMaximumHeight(90);
+  cl->addWidget(m_constraints);
+  auto* removeConstraintButton = new QPushButton(tr("Remove the chosen one"), constraints);
+  cl->addWidget(removeConstraintButton);
+  root->addWidget(constraints);
+  connect(addConstraintButton, &QPushButton::clicked, this, [this] { addConstraint(); });
+  connect(removeConstraintButton, &QPushButton::clicked, this, [this] { removeConstraint(); });
+
   m_status = new QLabel(this);
   m_status->setWordWrap(true);
   root->addWidget(m_status);
   reload();
+}
+
+void WorldPanel::loadConstraints() {
+  m_constraints->clear();
+  const nlohmann::json c = m_session.constraints();
+  for (const nlohmann::json& d : c.value("distances", nlohmann::json::array())) {
+    m_constraints->addItem(tr("distance %1 - %2 = %3")
+                               .arg(d.value("a", 0))
+                               .arg(d.value("b", 0))
+                               .arg(d.value("distance", 0.0)));
+  }
+  for (const nlohmann::json& p : c.value("planes", nlohmann::json::array())) {
+    m_constraints->addItem(tr("ground: %1 points at Z = %2").arg(p.value("tracks", std::vector<int>{}).size()).arg(p.value("offset", 0.0)));
+  }
+  for (const nlohmann::json& a : c.value("axes", nlohmann::json::array())) {
+    m_constraints->addItem(tr("line %1 - %2 along (%3, %4, %5)")
+                               .arg(a.value("a", 0))
+                               .arg(a.value("b", 0))
+                               .arg(a.at("direction").at(0).get<double>())
+                               .arg(a.at("direction").at(1).get<double>())
+                               .arg(a.at("direction").at(2).get<double>()));
+  }
+}
+
+void WorldPanel::addConstraint() {
+  const std::vector<int> ids = m_hooks.selection ? m_hooks.selection() : std::vector<int>{};
+  const QString kind = m_constraintKind->currentData().toString();
+  nlohmann::json c = m_session.constraints();
+  if (!c.is_object()) {
+    c = nlohmann::json::object();
+  }
+  if (kind == QLatin1String("plane")) {
+    if (ids.size() < 3) {
+      say(tr("Select three or more points on the ground first."));
+      return;
+    }
+    c["planes"].push_back({{"tracks", ids}, {"normal", {0.0, 0.0, 1.0}}, {"offset", m_constraintValue->value()}, {"sigma", 0.01}});
+  } else {
+    if (ids.size() != 2) {
+      say(tr("Select exactly two points first."));
+      return;
+    }
+    if (kind == QLatin1String("distance")) {
+      if (!(m_constraintValue->value() > 0.0)) {
+        say(tr("A distance is above zero."));
+        return;
+      }
+      c["distances"].push_back({{"a", ids[0]}, {"b", ids[1]}, {"distance", m_constraintValue->value()}, {"sigma", 0.01}});
+    } else {
+      const nlohmann::json direction = kind == QLatin1String("x") ? nlohmann::json{1.0, 0.0, 0.0}
+                                       : kind == QLatin1String("y") ? nlohmann::json{0.0, 1.0, 0.0}
+                                                                    : nlohmann::json{0.0, 0.0, 1.0};
+      c["axes"].push_back({{"a", ids[0]}, {"b", ids[1]}, {"direction", direction}, {"sigma_degrees", 0.5}});
+    }
+  }
+  m_session.set_constraints(std::move(c));
+  say(tr("added; solve again to use it"));
+  loadConstraints();
+}
+
+void WorldPanel::removeConstraint() {
+  int row = m_constraints->currentRow();
+  if (row < 0) {
+    return;
+  }
+  nlohmann::json c = m_session.constraints();
+  for (const char* key : {"distances", "planes", "axes"}) {
+    if (!c.contains(key)) {
+      continue;
+    }
+    auto& list = c[key];
+    if (row < static_cast<int>(list.size())) {
+      list.erase(list.begin() + row);
+      break;
+    }
+    row -= static_cast<int>(list.size());
+  }
+  m_session.set_constraints(std::move(c));
+  loadConstraints();
 }
 
 void WorldPanel::reload() {
@@ -187,6 +299,7 @@ void WorldPanel::reload() {
     m_proxies->addItem(QString::fromStdString(d.name));
   }
   loadSurvey();
+  loadConstraints();
 }
 
 void WorldPanel::loadSurvey() {

@@ -141,6 +141,8 @@ class PlateView : public QWidget {
   }
   /// While zoomed in, keep the selected track at the centre of the view as the frame changes.
   void setFollowSelected(bool follow);
+  /// Follow centres on where the solve puts the point (the cross) rather than the tracked position, when it has one.
+  void setFollowSolved(bool solved);
   [[nodiscard]] bool followSelected() const noexcept {
     return m_follow;
   }
@@ -300,6 +302,7 @@ class PlateView : public QWidget {
   QPointF m_pressAt;  // widget coordinates of the last left press on the plate
 
   // The selected tracker's boxes (half sizes) and a resize in progress.
+  bool m_followSolved = false;
   std::vector<OtherBox> m_otherBoxes;
   bool m_boxesVisible = true;
   struct Regions {

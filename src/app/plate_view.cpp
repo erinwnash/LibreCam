@@ -160,7 +160,11 @@ void PlateView::followIfNeeded() {
   }
   for (const librecam::Marker& m : m_markers) {
     if (m.track_id == m_selected) {
-      m_xf.centre_on({m.x + 0.5, m.y + 0.5});
+      if (m_followSolved && m.projected) {
+        m_xf.centre_on({m.px + 0.5, m.py + 0.5});
+      } else {
+        m_xf.centre_on({m.x + 0.5, m.y + 0.5});
+      }
       return;
     }
   }
@@ -184,6 +188,12 @@ void PlateView::zoomBy(double factor) {
   followIfNeeded();
   update();
   emit zoomChanged(m_xf.zoom());
+}
+
+void PlateView::setFollowSolved(bool solved) {
+  m_followSolved = solved;
+  followIfNeeded();
+  update();
 }
 
 void PlateView::setFollowSelected(bool follow) {

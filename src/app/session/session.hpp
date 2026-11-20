@@ -539,6 +539,11 @@ class Session {
   void set_survey_in_solve(bool on) { survey_in_solve_ = on; }
   [[nodiscard]] bool survey_in_solve() const { return survey_in_solve_; }
   [[nodiscard]] nlohmann::json survey_points() const;
+  /// Measured facts about the scene besides survey points, kept with the project and used by every solve:
+  /// {"distances": [{a, b, distance, sigma}], "planes": [{tracks, normal, offset, sigma}],
+  ///  "axes": [{a, b, direction, sigma_degrees}]}. An empty object clears them.
+  void set_constraints(nlohmann::json constraints);
+  [[nodiscard]] nlohmann::json constraints() const;
 
   /// Proxy geometry ("locator", "plane" or "box") in the world, kept with the project.
   [[nodiscard]] std::vector<Dummy> dummies() const;

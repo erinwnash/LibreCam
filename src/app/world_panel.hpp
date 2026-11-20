@@ -45,6 +45,10 @@ class WorldPanel : public QDialog {
   void storeSurvey();
   void addSurveyFromSelection();
   void fitToSurvey();
+  // Measured distances, planes and directions.
+  void addConstraint();
+  void removeConstraint();
+  void loadConstraints();
 
   librecam::Session& m_session;
   Hooks m_hooks;
@@ -60,6 +64,9 @@ class WorldPanel : public QDialog {
   QListWidget* m_proxies = nullptr;
   QTableWidget* m_survey = nullptr;
   bool m_loadingSurvey = false;
+  QListWidget* m_constraints = nullptr;
+  QComboBox* m_constraintKind = nullptr;
+  QDoubleSpinBox* m_constraintValue = nullptr;
   QPushButton* m_undo = nullptr;
   QPushButton* m_reset = nullptr;
   QLabel* m_status = nullptr;

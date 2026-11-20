@@ -32,7 +32,7 @@ struct KnownDistance {
 /// Tracks lie on a plane (unit normal, offset: normal . x = offset).
 struct PlaneConstraint {
   std::vector<int> tracks;
-  Vec3 normal = Vec3::UnitY();
+  Vec3 normal = Vec3::UnitZ();  ///< The ground in a Z-up world.
   double offset = 0.0;
   double sigma = 0.01;
 };

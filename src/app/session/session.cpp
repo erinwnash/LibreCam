@@ -1036,6 +1036,45 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
       pipeline_options.constraints.survey_points.push_back(s);
     }
   }
+  // Measured distances, planes and directions saved with the project. A distance needs no frame of reference; a
+  // plane or a direction is in the world's own frame, which only a survey of three points or more fixes, so
+  // those are used only then (the solve's own world is arbitrary and the fit would be bent to match it).
+  std::vector<std::string> constraint_notes;
+  {
+    const nlohmann::json saved = constraints();
+    const auto vec = [](const nlohmann::json& j) { return Vec3(j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>()); };
+    try {
+      for (const nlohmann::json& d : saved.value("distances", nlohmann::json::array())) {
+        pipeline_options.constraints.distances.push_back(
+            KnownDistance{d.at("a").get<int>(), d.at("b").get<int>(), d.at("distance").get<double>(), d.value("sigma", 0.01)});
+      }
+      const bool pinned = pipeline_options.constraints.pins_world();
+      const nlohmann::json no_list = nlohmann::json::array();
+      const auto planes = saved.value("planes", no_list);
+      const auto axes = saved.value("axes", no_list);
+      if (!pinned && (!planes.empty() || !axes.empty())) {
+        constraint_notes.push_back("planes and directions are not used: they need three survey points to say where the world is");
+      }
+      for (const nlohmann::json& p : (pinned ? planes : no_list)) {
+        PlaneConstraint plane;
+        plane.tracks = p.at("tracks").get<std::vector<int>>();
+        plane.normal = vec(p.at("normal")).normalized();
+        plane.offset = p.value("offset", 0.0);
+        plane.sigma = p.value("sigma", 0.01);
+        pipeline_options.constraints.planes.push_back(std::move(plane));
+      }
+      for (const nlohmann::json& a : (pinned ? axes : no_list)) {
+        AxisConstraint axis;
+        axis.track_a = a.at("a").get<int>();
+        axis.track_b = a.at("b").get<int>();
+        axis.direction = vec(a.at("direction")).normalized();
+        axis.sigma_degrees = a.value("sigma_degrees", 0.5);
+        pipeline_options.constraints.axes.push_back(axis);
+      }
+    } catch (const nlohmann::json::exception&) {
+      return Error{"the saved constraints could not be read"};
+    }
+  }
   auto solved = solve_pipeline(input, pipeline_options);
   if (!solved.ok()) {
     return solved.error();
@@ -1049,6 +1088,9 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   HealthReport working_health = solved.value().health;
   if (!left_out.empty()) {
     report.notes.push_back(std::to_string(left_out.size()) + " tracks are switched off (weight 0)");
+  }
+  for (const std::string& note : constraint_notes) {
+    report.notes.push_back(note);
   }
   if (profile_) {
     ProfileRefineOptions refine;
@@ -3080,6 +3122,26 @@ void Session::set_survey_points(nlohmann::json list) {
   } else {
     project_.extra["survey_points"] = std::move(list);
   }
+}
+
+void Session::set_constraints(nlohmann::json constraints) {
+  if (!project_.extra.is_object()) {
+    project_.extra = nlohmann::json::object();
+  }
+  const auto count = [&](const char* key) { return constraints.contains(key) && constraints.at(key).is_array() ? constraints.at(key).size() : 0U; };
+  if (!constraints.is_object() || count("distances") + count("planes") + count("axes") == 0) {
+    project_.extra.erase("constraints");
+  } else {
+    project_.extra["constraints"] = std::move(constraints);
+  }
+  edited_ = true;
+}
+
+nlohmann::json Session::constraints() const {
+  if (project_.extra.is_object() && project_.extra.contains("constraints") && project_.extra.at("constraints").is_object()) {
+    return project_.extra.at("constraints");
+  }
+  return nlohmann::json::object();
 }
 
 nlohmann::json Session::survey_points() const {

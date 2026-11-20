@@ -1781,3 +1781,45 @@ TEST_CASE("session: reset world undoes every world change; new points take the c
   CHECK(y_up.ok());
   CHECK(z_up.ok());
 }
+
+TEST_CASE("session: a measured distance saved with the project is used by the next solve", "[session][world][constraints]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  const auto& points = session.project().points;
+  REQUIRE(points.size() >= 2);
+  const int a = points[0].track_id;
+  const int b = points[1].track_id;
+  const double before = (points[0].position - points[1].position).norm();
+  REQUIRE(before > 1e-6);
+  session.set_constraints({{"distances", {{{"a", a}, {"b", b}, {"distance", 3.0 * before}, {"sigma", 0.001 * before}}}}});
+  CHECK(session.constraints().at("distances").size() == 1);
+  // A plane without three survey points is left out, with a note.
+  session.set_constraints({{"distances", {{{"a", a}, {"b", b}, {"distance", 3.0 * before}, {"sigma", 0.001 * before}}}},
+                           {"planes", {{{"tracks", {a, b}}, {"normal", {0, 0, 1}}, {"offset", 0.0}}}}});
+  const auto report = session.solve();
+  REQUIRE(report.ok());
+  double after = 0.0;
+  librecam::Vec3 pa;
+  librecam::Vec3 pb;
+  for (const auto& p : session.project().points) {
+    if (p.track_id == a) {
+      pa = p.position;
+    }
+    if (p.track_id == b) {
+      pb = p.position;
+    }
+  }
+  after = (pa - pb).norm();
+  CHECK(after == Catch::Approx(3.0 * before).epsilon(0.1));
+  bool noted = false;
+  for (const std::string& n : report.value().notes) {
+    noted = noted || n.find("planes and directions are not used") != std::string::npos;
+  }
+  CHECK(noted);
+  session.set_constraints(nlohmann::json::object());
+  CHECK(session.constraints().empty());
+}
