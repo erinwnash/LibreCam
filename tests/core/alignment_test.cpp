@@ -58,17 +58,17 @@ TEST_CASE("alignment: ground, origin, axis and scale are set from points", "[ali
   apply_alignment(project, alignment.value());
 
   for (int id = 1; id <= 10; ++id) {
-    CHECK(std::abs(point_of(project, id).y()) < 1e-9);  // On the ground.
+    CHECK(std::abs(point_of(project, id).z()) < 1e-9);  // On the ground (Z is up).
   }
   CHECK(point_of(project, 3).norm() < 1e-9);            // The origin.
   const Vec3 along = point_of(project, 7) - point_of(project, 3);
   CHECK(std::abs(along.norm() - 2.5) < 1e-9);           // Real-world scale.
   CHECK(std::abs(along.x() - 2.5) < 1e-9);              // Along +X.
-  CHECK(std::abs(along.z()) < 1e-9);
+  CHECK(std::abs(along.y()) < 1e-9);
   // Up is the side the cameras are on.
   double camera_height = 0.0;
   for (const FramePose& p : project.poses) {
-    camera_height += p.camera_from_world.inverse().translation().y();
+    camera_height += p.camera_from_world.inverse().translation().z();
   }
   CHECK(camera_height > 0.0);
 }

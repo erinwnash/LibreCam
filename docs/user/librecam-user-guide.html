@@ -625,15 +625,18 @@ changing it scales the proxy about its base, so it keeps standing where it is. <
 <p><b>Wire</b>, <b>Transparent</b> and <b>Solid</b> choose how proxies are drawn in the 3D view; the choice is remembered.
 <b>Colours</b> sets the colour of the proxy wireframe, of the proxy surfaces, and of the ground grid's lines.</p>
 <h3>Which way is up</h3>
-<p>Up is a setting of the project: it starts as the way the cameras are held, it is saved with the project, and it
+<p>The world is <b>Z up</b>: X and Y lie in the ground (left/right and front/back) and a ground alignment puts the
+ground on Z = 0. Every new solve is turned at once so the way the cameras are held is +Z, before you add anything
+to it. Exports are written for Y-up packages, so they are turned a quarter circle on the way out. Up is a
+setting of the project: it starts as the way the cameras are held, it is saved with the project, and it
 stays put when you move the world (turning the world carries it along). Proxies stand along it, the ground grid lies
 across it and the 3D view keeps it at the top. If a solve came out upside down, or cones and boxes hang the wrong
 way, press <b>Flip up</b>: up is reversed and every proxy turns over about its base (a cone keeps its point on its
 point), without moving the solve. <b>Up from cameras</b> turns the world by the smallest turn that puts the way the
-cameras are held on +Y, and up is then +Y. Both are undoable (Edit, world undo).</p>
+cameras are held on +Z, and up is then +Z. Both are undoable (Edit, world undo).</p>
 <h3>The ground</h3>
 <p>The <b>Ground</b> menu holds the grid's <b>Density</b> (lines per side; auto picks one from the scene) and
-<b>Size</b>, and <b>Tilt X</b>, <b>Turn Y</b> and <b>Tilt Z</b> in degrees with <b>Rotate the world by these</b>:
+<b>Size</b>, and <b>Tilt X</b>, <b>Turn Z</b> and <b>Tilt Z</b> in degrees with <b>Rotate the world by these</b>:
 that turns the whole world about the origin, so the ground can be levelled or turned and everything follows (up goes with it). The
 Ground button on the 3D view shows or hides the grid.</p>
 

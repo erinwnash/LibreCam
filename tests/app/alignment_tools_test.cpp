@@ -214,9 +214,9 @@ TEST_CASE("alignment_tools: apply alignment is undoable and redoable with live f
   CHECK_THAT(along.y(), WithinAbs(0.0, 1e-8));
   CHECK_THAT(along.z(), WithinAbs(0.0, 1e-8));
 
-  // Ground plane points lie on y = 0
+  // Ground plane points lie on z = 0 (Z is up)
   for (int id = 1; id <= 10; ++id) {
-    CHECK_THAT(get_point(project, id).y(), WithinAbs(0.0, 1e-8));
+    CHECK_THAT(get_point(project, id).z(), WithinAbs(0.0, 1e-8));
   }
 
   // Requirement 1: Undoable!
