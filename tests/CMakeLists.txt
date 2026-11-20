@@ -9,6 +9,7 @@ add_executable(librecam_tests
   stress/long_shot_test.cpp
   export/json_csv_test.cpp
   export/lens_export_test.cpp
+  export/proxy_mesh_test.cpp
   export/nuke_test.cpp
   export/s15_dump_test.cpp
   export/usd_test.cpp

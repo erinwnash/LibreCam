@@ -352,6 +352,12 @@ class MainWindow : public QMainWindow {
   /// Refine look at the result: the 3D points, test geometry, and each point's activation and weight.
   [[nodiscard]] bool trackingAllowed() const noexcept { return m_workspace == 0; }
   void refreshToolAvailability();
+  // QC: quick proxy geometry, which way is up, and the look of the ground and the proxies.
+  void buildQcBar();
+  void addProxy(const QString& kind);
+  void importProxy();
+  void refreshProxyList();
+  void refresh3D();  ///< Hand the 3D view the scene again, keeping what is selected
  public:
   /// Show workspace 1..4 (Track, Solve, Refine, Export), for scripted runs.
   void showWorkspace(int number) { applyWorkspace(std::clamp(number, 1, 4) - 1); }
@@ -420,7 +426,12 @@ class MainWindow : public QMainWindow {
   std::set<int> m_candidateSel;        // the ones picked to be taken out
   std::set<int> m_selectedSet;  // a marquee or lasso selection (the picked track is separate)
   QAction* m_isolateAction = nullptr;
-  std::set<QAction*> m_activationActions;  ///< Point actions that stay available outside the Track workspace.
+  std::set<QAction*> m_activationActions;
+  QToolBar* m_trackingBar2 = nullptr;      ///< Range, picture and quality: tracking only
+  QToolBar* m_qcBar = nullptr;             ///< Proxy and ground tools, shown in the QC workspace
+  QComboBox* m_proxyCombo = nullptr;
+  QDoubleSpinBox* m_proxySize = nullptr;
+  bool m_updatingProxy = false;  ///< Point actions that stay available outside the Track workspace.
   std::vector<QAction*> m_toolActions;  ///< The plate tools (select, add, marquee, lasso, regions), one group.
   QAction* m_modeActions[3] = {nullptr, nullptr, nullptr};  // pattern, blob, corner
   QAction* m_grabAction = nullptr;

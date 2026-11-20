@@ -1,6 +1,7 @@
 #include "scene_view.hpp"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QMenu>
@@ -10,6 +11,7 @@
 #include <QToolButton>
 #include <QWheelEvent>
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace LibreCam {
@@ -93,6 +95,9 @@ void SceneView::resizeEvent(QResizeEvent* event) {
 void SceneView::setScene(librecam::SceneData scene) {
   const bool first = !hasScene();  // a view the user has set up is kept while the scene is refreshed
   m_scene = std::move(scene);
+  if (m_scene.up.norm() > 0.5) {
+    m_up = m_scene.up.normalized();
+  }
   m_selected.clear();
   focusSceneSize();
   if (m_viewName == View::kCamera) {
@@ -274,7 +279,7 @@ void SceneView::orbit(double yaw, double pitch) {
     }
   }
   // Turntable: yaw about the world's up axis, pitch about the screen's horizontal axis.
-  const Eigen::AngleAxisd turn(-yaw, world_up());
+  const Eigen::AngleAxisd turn(-yaw, m_up);
   const Eigen::AngleAxisd tilt(pitch, librecam::Vec3::UnitX());
   m_rot = tilt.toRotationMatrix() * m_rot * turn.toRotationMatrix();
   m_viewName = View::kUser;
@@ -290,6 +295,33 @@ double SceneView::plateScale() const {
 
 bool SceneView::throughPlate() const {
   return m_viewName == View::kCamera && !m_background.isNull() && m_bgFocal > 0.0;
+}
+
+void SceneView::setProxyStyle(ProxyStyle style) {
+  m_proxyStyle = style;
+  update();
+}
+
+void SceneView::setProxyColours(const QColor& wire, const QColor& surface) {
+  m_wireColour = wire;
+  m_surfaceColour = surface;
+  update();
+}
+
+void SceneView::setGroundColour(const QColor& lines) {
+  m_groundColour = lines;
+  update();
+}
+
+void SceneView::setGroundGrid(int linesPerSide, double extentScale) {
+  m_groundLines = std::max(0, linesPerSide);
+  m_groundExtent = std::clamp(extentScale, 0.05, 100.0);
+  update();
+}
+
+double SceneView::viewDepth(const librecam::Vec3& world) const {
+  const librecam::Vec3 eye = m_target - m_rot.transpose() * librecam::Vec3(0.0, 0.0, m_dist);
+  return (m_rot * (world - eye)).z();
 }
 
 void SceneView::setBackground(const QImage& plate, double focalPx, double centreX, double centreY) {
@@ -387,9 +419,12 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
   }
   // The ground plane: a grid on y = 0, over a few units of the scene.
   if (m_showGround) {
-    const double step = std::pow(10.0, std::floor(std::log10(std::max(m_radius, 1e-6) / 2.0)));
-    const int half = std::clamp(static_cast<int>(std::ceil(1.6 * m_radius / step)), 2, 20);
-    painter.setPen(QPen(QColor(140, 150, 175, 90), 1.0));
+    const double extent = 1.6 * m_radius * m_groundExtent;
+    const double automatic = std::pow(10.0, std::floor(std::log10(std::max(m_radius, 1e-6) / 2.0)));
+    const int half = m_groundLines > 0 ? std::clamp(m_groundLines, 1, 200)
+                                       : std::clamp(static_cast<int>(std::ceil(extent / automatic)), 2, 20);
+    const double step = m_groundLines > 0 ? extent / half : extent / half;
+    painter.setPen(QPen(m_groundColour, 1.0));
     constexpr int kPieces = 16;  // in pieces, so a line that runs behind the eye loses only that part
     const auto grid_line = [&](const librecam::Vec3& from, const librecam::Vec3& to) {
       QPointF last;
@@ -432,45 +467,7 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
       }
     }
   }
-  // Proxy geometry: a box, a plane (flat, on the ground axes) or a locator (three crossed lines).
-  const std::vector<librecam::Dummy> no_dummies;
-  for (const librecam::Dummy& d : m_showProxies ? m_scene.dummies : no_dummies) {
-    const auto at = [&](double x, double y, double z) {
-      return d.world_from_dummy * librecam::Vec3(x * d.size.x() * 0.5, y * d.size.y() * 0.5, z * d.size.z() * 0.5);
-    };
-    const auto line = [&](const librecam::Vec3& p0, const librecam::Vec3& p1) {
-      QPointF s0;
-      QPointF s1;
-      if (toScreen(p0, s0) && toScreen(p1, s1)) {
-        painter.drawLine(s0, s1);
-      }
-    };
-    painter.setPen(QPen(QColor(240, 190, 70), 1.6));
-    if (d.kind == "box") {
-      for (int i = 0; i < 8; ++i) {
-        for (int axis = 0; axis < 3; ++axis) {
-          if ((i >> axis) & 1) {
-            continue;
-          }
-          const int j = i | (1 << axis);
-          line(at((i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : -1), at((j & 1) ? 1 : -1, (j & 2) ? 1 : -1, (j & 4) ? 1 : -1));
-        }
-      }
-    } else if (d.kind == "plane") {
-      line(at(-1, 0, -1), at(1, 0, -1));
-      line(at(1, 0, -1), at(1, 0, 1));
-      line(at(1, 0, 1), at(-1, 0, 1));
-      line(at(-1, 0, 1), at(-1, 0, -1));
-    } else {
-      line(at(-1, 0, 0), at(1, 0, 0));
-      line(at(0, -1, 0), at(0, 1, 0));
-      line(at(0, 0, -1), at(0, 0, 1));
-    }
-    QPointF label;
-    if (toScreen(d.world_from_dummy.translation(), label)) {
-      painter.drawText(label + QPointF(6.0, -6.0), QString::fromStdString(d.name));
-    }
-  }
+  drawProxies(painter);
 
   painter.setPen(QPen(QColor(110, 150, 230), 1.5));
   for (std::size_t i = 1; i < m_scene.cameras.size(); ++i) {
@@ -727,6 +724,203 @@ void SceneView::keyPressEvent(QKeyEvent* event) {
   update();
 }
 
+namespace {
+
+struct LocalMesh {
+  std::vector<librecam::Vec3> v;
+  std::vector<std::array<int, 3>> t;
+  std::vector<std::array<int, 2>> e;  ///< Lines for the wire view; empty: take the triangle edges
+};
+
+const LocalMesh& unit_box() {
+  static const LocalMesh m = [] {
+    LocalMesh out;
+    for (int i = 0; i < 8; ++i) {
+      out.v.emplace_back((i & 1) ? 0.5 : -0.5, (i & 2) ? 0.5 : -0.5, (i & 4) ? 0.5 : -0.5);
+    }
+    const int quads[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 2, 6, 4}, {1, 5, 7, 3}, {0, 4, 5, 1}, {2, 3, 7, 6}};
+    for (const auto& q : quads) {
+      out.t.push_back({q[0], q[1], q[2]});
+      out.t.push_back({q[0], q[2], q[3]});
+    }
+    for (int i = 0; i < 8; ++i) {
+      for (int axis = 0; axis < 3; ++axis) {
+        if (((i >> axis) & 1) == 0) {
+          out.e.push_back({i, i | (1 << axis)});
+        }
+      }
+    }
+    return out;
+  }();
+  return m;
+}
+
+// A cone standing on its point: the apex at the bottom (y = -0.5), the circle at the top (y = +0.5).
+const LocalMesh& unit_cone() {
+  static const LocalMesh m = [] {
+    LocalMesh out;
+    constexpr int kSides = 28;
+    out.v.emplace_back(0.0, -0.5, 0.0);  // 0: the apex
+    out.v.emplace_back(0.0, 0.5, 0.0);   // 1: the middle of the circle
+    for (int i = 0; i < kSides; ++i) {
+      const double a = 2.0 * 3.14159265358979323846 * i / kSides;
+      out.v.emplace_back(0.5 * std::cos(a), 0.5, 0.5 * std::sin(a));
+    }
+    for (int i = 0; i < kSides; ++i) {
+      const int a = 2 + i;
+      const int b = 2 + (i + 1) % kSides;
+      out.t.push_back({0, b, a});
+      out.t.push_back({1, a, b});
+      out.e.push_back({a, b});
+      if (i % 4 == 0) {
+        out.e.push_back({0, a});
+      }
+    }
+    return out;
+  }();
+  return m;
+}
+
+const LocalMesh& unit_plane() {
+  static const LocalMesh m = [] {
+    LocalMesh out;
+    out.v = {{-0.5, 0.0, -0.5}, {0.5, 0.0, -0.5}, {0.5, 0.0, 0.5}, {-0.5, 0.0, 0.5}};
+    out.t = {{0, 1, 2}, {0, 2, 3}};
+    out.e = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+    return out;
+  }();
+  return m;
+}
+
+}  // namespace
+
+void SceneView::drawProxies(QPainter& painter) {
+  if (!m_showProxies) {
+    return;
+  }
+  struct Tri {
+    QPointF p[3];
+    double depth = 0.0;
+    double shade = 1.0;
+  };
+  std::vector<Tri> tris;
+  const librecam::Vec3 towards_eye = m_rot.row(2).transpose();  // the direction the view looks along
+  const bool solid = m_proxyStyle != ProxyStyle::kWire;
+  constexpr std::size_t kMaxTriangles = 60000;  // a heavier mesh is drawn as lines only
+  std::size_t budget = kMaxTriangles;
+  for (const librecam::Dummy& d : m_scene.dummies) {
+    const auto at = [&](const librecam::Vec3& local) {
+      return d.world_from_dummy * librecam::Vec3(local.x() * d.size.x(), local.y() * d.size.y(), local.z() * d.size.z());
+    };
+    QPointF label;
+    painter.setPen(QPen(m_wireColour, 1.6));
+    if (d.kind == "locator") {
+      const auto line = [&](const librecam::Vec3& a, const librecam::Vec3& b) {
+        QPointF s0;
+        QPointF s1;
+        if (toScreen(at(a), s0) && toScreen(at(b), s1)) {
+          painter.drawLine(s0, s1);
+        }
+      };
+      line({-0.5, 0, 0}, {0.5, 0, 0});
+      line({0, -0.5, 0}, {0, 0.5, 0});
+      line({0, 0, -0.5}, {0, 0, 0.5});
+      if (toScreen(d.world_from_dummy.translation(), label)) {
+        painter.drawText(label + QPointF(6.0, -6.0), QString::fromStdString(d.name));
+      }
+      continue;
+    }
+    const LocalMesh* mesh = nullptr;
+    LocalMesh imported;
+    if (d.kind == "box") {
+      mesh = &unit_box();
+    } else if (d.kind == "cone") {
+      mesh = &unit_cone();
+    } else if (d.kind == "plane") {
+      mesh = &unit_plane();
+    } else if (d.kind == "mesh") {
+      const auto found = m_scene.meshes.find(d.asset);
+      if (found == m_scene.meshes.end() || !found->second) {
+        continue;  // the file could not be read: nothing to draw
+      }
+      imported.v = found->second->vertices;
+      imported.t = found->second->triangles;
+      mesh = &imported;
+    } else {
+      continue;
+    }
+    std::vector<librecam::Vec3> world(mesh->v.size());
+    std::vector<QPointF> screen(mesh->v.size());
+    std::vector<char> visible(mesh->v.size(), 0);
+    for (std::size_t i = 0; i < mesh->v.size(); ++i) {
+      world[i] = at(mesh->v[i]);
+      visible[i] = toScreen(world[i], screen[i]) ? 1 : 0;
+    }
+    // Lines: the whole thing in the wire view, the outline of the surfaces otherwise.
+    QColor line_colour = m_wireColour;
+    if (solid) {
+      line_colour.setAlpha(m_proxyStyle == ProxyStyle::kSolid ? 160 : 220);
+    }
+    painter.setPen(QPen(line_colour, solid ? 1.0 : 1.6));
+    const auto draw_edge = [&](int a, int b) {
+      if (visible[static_cast<std::size_t>(a)] && visible[static_cast<std::size_t>(b)]) {
+        painter.drawLine(screen[static_cast<std::size_t>(a)], screen[static_cast<std::size_t>(b)]);
+      }
+    };
+    if (!mesh->e.empty()) {
+      for (const auto& edge : mesh->e) {
+        draw_edge(edge[0], edge[1]);
+      }
+    } else if (!solid || mesh->t.size() > budget) {
+      for (const auto& tri : mesh->t) {
+        draw_edge(tri[0], tri[1]);
+        draw_edge(tri[1], tri[2]);
+        draw_edge(tri[2], tri[0]);
+      }
+    }
+    if (solid && mesh->t.size() <= budget) {
+      budget -= mesh->t.size();
+      for (const auto& tri : mesh->t) {
+        const std::size_t a = static_cast<std::size_t>(tri[0]);
+        const std::size_t b = static_cast<std::size_t>(tri[1]);
+        const std::size_t c = static_cast<std::size_t>(tri[2]);
+        if (!visible[a] || !visible[b] || !visible[c]) {
+          continue;
+        }
+        Tri out;
+        out.p[0] = screen[a];
+        out.p[1] = screen[b];
+        out.p[2] = screen[c];
+        out.depth = (viewDepth(world[a]) + viewDepth(world[b]) + viewDepth(world[c])) / 3.0;
+        const librecam::Vec3 n = (world[b] - world[a]).cross(world[c] - world[a]);
+        const double length = n.norm();
+        out.shade = length > 1e-12 ? 0.45 + 0.55 * std::abs(n.dot(towards_eye)) / length : 1.0;
+        tris.push_back(out);
+      }
+    }
+    if (toScreen(d.world_from_dummy.translation(), label)) {
+      painter.setPen(QPen(m_wireColour, 1.0));
+      painter.drawText(label + QPointF(6.0, -6.0), QString::fromStdString(d.name));
+    }
+  }
+  if (!tris.empty()) {
+    // Back to front, so nearer surfaces cover farther ones (and show them through when transparent).
+    std::sort(tris.begin(), tris.end(), [](const Tri& a, const Tri& b) { return a.depth > b.depth; });
+    const int alpha = m_proxyStyle == ProxyStyle::kSolid ? 255 : 90;
+    painter.setPen(Qt::NoPen);
+    for (const Tri& t : tris) {
+      QColor c = m_surfaceColour;
+      c.setRed(std::clamp(static_cast<int>(c.red() * t.shade), 0, 255));
+      c.setGreen(std::clamp(static_cast<int>(c.green() * t.shade), 0, 255));
+      c.setBlue(std::clamp(static_cast<int>(c.blue() * t.shade), 0, 255));
+      c.setAlpha(alpha);
+      painter.setBrush(c);
+      painter.drawPolygon(t.p, 3);
+    }
+    painter.setBrush(Qt::NoBrush);
+  }
+}
+
 void SceneView::contextMenuEvent(QContextMenuEvent* event) {
   QMenu menu(this);
   const bool any = !m_selected.empty();
@@ -747,6 +941,28 @@ void SceneView::contextMenuEvent(QContextMenuEvent* event) {
     emitSelection();
   });
   menu.addAction(tr("Frame the selection  (.)"), this, [this] { frameSelection(); });
+  menu.addSeparator();
+  // Proxy geometry, standing on the selected point (or on the origin when none is selected).
+  QMenu* add = menu.addMenu(tr("Add proxy on the selected point"));
+  for (const auto& [text, kind] : {std::pair<QString, QString>{tr("Box"), QStringLiteral("box")},
+                                   std::pair<QString, QString>{tr("Cone (point down)"), QStringLiteral("cone")},
+                                   std::pair<QString, QString>{tr("Locator (axes)"), QStringLiteral("locator")}}) {
+    add->addAction(text, this, [this, kind] { emit addProxyRequested(kind); });
+  }
+  menu.addAction(tr("Import proxy geometry (OBJ, FBX, Alembic)..."), this, [this] { emit importProxyRequested(); });
+  QMenu* styleMenu = menu.addMenu(tr("Proxy display"));
+  QActionGroup* styles = new QActionGroup(styleMenu);
+  for (const auto& [text, style] :
+       {std::pair<QString, ProxyStyle>{tr("Wireframe"), ProxyStyle::kWire},
+        std::pair<QString, ProxyStyle>{tr("Transparent solid"), ProxyStyle::kTransparent},
+        std::pair<QString, ProxyStyle>{tr("Solid"), ProxyStyle::kSolid}}) {
+    QAction* a = styleMenu->addAction(text, this, [this, style = style] { setProxyStyle(style); });
+    a->setCheckable(true);
+    a->setChecked(m_proxyStyle == style);
+    styles->addAction(a);
+  }
+  menu.addAction(tr("Flip up (turn the world upside down)"), this, [this] { emit flipUpRequested(); });
+  menu.addAction(tr("Up from the cameras"), this, [this] { emit upFromCamerasRequested(); });
   connect(off, &QAction::triggered, this, [this, ids] { emit switchOffRequested(ids); });
   connect(del, &QAction::triggered, this, [this, ids] { emit deleteRequested(ids); });
   menu.exec(event->globalPos());

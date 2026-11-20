@@ -20,6 +20,9 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
+#include <QToolButton>
+#include <QWidgetAction>
+#include <QColorDialog>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
@@ -596,7 +599,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_workspaceBar = new QTabBar(bar);
     m_workspaceBar->setDrawBase(false);
     m_workspaceBar->setExpanding(false);
-    for (const QString& name : {tr("Track"), tr("Solve"), tr("Refine"), tr("Export")}) {
+    for (const QString& name : {tr("Track"), tr("Solve"), tr("QC"), tr("Export")}) {
       m_workspaceBar->addTab(name);
     }
     bar->addWidget(m_workspaceBar);
@@ -1228,7 +1231,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   fillScriptsMenu();
 
   auto* windowMenu = menuBar()->addMenu(tr("&Window"));
-  const QString workspaceNames[4] = {tr("Track"), tr("Solve"), tr("Refine"), tr("Export")};
+  const QString workspaceNames[4] = {tr("Track"), tr("Solve"), tr("QC"), tr("Export")};
   for (int i = 0; i < 4; ++i) {
     QAction* a = windowMenu->addAction(tr("%1 workspace").arg(workspaceNames[i]));
     a->setShortcut(QKeySequence(Qt::ALT | static_cast<Qt::Key>(Qt::Key_1 + i)));
@@ -3602,6 +3605,287 @@ void MainWindow::updatePointActions() {
   refreshToolAvailability();
 }
 
+void MainWindow::refresh3D() {
+  m_scene->setScene(m_session.scene());
+  m_scene->setSelectedTracks(m_selectedSet);
+  refreshProxyList();
+}
+
+void MainWindow::refreshProxyList() {
+  if (m_proxyCombo == nullptr) {
+    return;
+  }
+  const QString keep = m_proxyCombo->currentText();
+  m_updatingProxy = true;
+  m_proxyCombo->clear();
+  for (const librecam::Dummy& d : m_session.dummies()) {
+    m_proxyCombo->addItem(QString::fromStdString(d.name));
+  }
+  const int at = m_proxyCombo->findText(keep);
+  if (at >= 0) {
+    m_proxyCombo->setCurrentIndex(at);
+  }
+  // The size shown is the selected proxy's height (a mesh's overall scale).
+  double shown = 1.0;
+  bool any = false;
+  for (const librecam::Dummy& d : m_session.dummies()) {
+    if (QString::fromStdString(d.name) == m_proxyCombo->currentText()) {
+      shown = d.size.y();
+      any = true;
+    }
+  }
+  m_proxySize->setValue(shown);
+  m_proxySize->setEnabled(any);
+  m_updatingProxy = false;
+}
+
+void MainWindow::addProxy(const QString& kind) {
+  if (m_session.project().points.empty()) {
+    m_statusLabel->setText(tr("Solve the shot first: proxies stand on solved points"));
+    return;
+  }
+  // On the selected point; with none selected, on the point nearest the middle of the picture, so it is seen.
+  int id = m_tracks->selectedId();
+  if (id < 0) {
+    id = m_session.point_in_view(m_slider->value());
+  }
+  const double s = m_session.suggested_proxy_size();
+  const auto added = m_session.add_proxy(kind.toStdString(), id, librecam::Vec3(s, s, s));
+  if (!added.ok()) {
+    m_statusLabel->setText(QString::fromStdString(added.error().message));
+    return;
+  }
+  refresh3D();
+  m_proxyCombo->setCurrentText(QString::fromStdString(added.value()));
+  refreshProxyList();
+  m_statusLabel->setText(tr("%1 added %2; set its size in the QC bar")
+                             .arg(QString::fromStdString(added.value()), id >= 0 ? tr("on point %1").arg(id) : tr("on the origin")));
+}
+
+void MainWindow::importProxy() {
+  if (m_session.project().points.empty()) {
+    m_statusLabel->setText(tr("Solve the shot first: proxies stand on solved points"));
+    return;
+  }
+  const QString path = QFileDialog::getOpenFileName(this, tr("Import proxy geometry"), {},
+                                                    tr("Geometry (*.obj *.fbx *.abc);;All files (*)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  const auto added = m_session.import_proxy(std::filesystem::path(path.toStdWString()), m_tracks->selectedId());
+  if (!added.ok()) {
+    m_statusLabel->setText(QString::fromStdString(added.error().message));
+    return;
+  }
+  refresh3D();
+  m_proxyCombo->setCurrentText(QString::fromStdString(added.value()));
+  refreshProxyList();
+  m_statusLabel->setText(tr("%1 imported from %2; set its scale in the QC bar").arg(QString::fromStdString(added.value()), path));
+}
+
+void MainWindow::buildQcBar() {
+  addToolBarBreak();
+  auto* bar = addToolBar(tr("QC"));
+  bar->setObjectName(QStringLiteral("qcbar"));
+  bar->setMovable(false);
+  bar->setFloatable(false);
+  bar->setToolButtonStyle(Qt::ToolButtonTextOnly);
+  m_qcBar = bar;
+  bar->addWidget(new QLabel(tr(" Proxies "), bar));
+  const auto adder = [this, bar](const QString& text, const QString& tip, const QString& kind) {
+    QAction* a = bar->addAction(text, this, [this, kind] { addProxy(kind); });
+    a->setToolTip(tip);
+  };
+  adder(tr("Box"), tr("Add a box standing on the selected point (or the origin)"), QStringLiteral("box"));
+  adder(tr("Cone"), tr("Add a cone, point down on the selected point, circle up"), QStringLiteral("cone"));
+  adder(tr("Locator"), tr("Add an axis locator at the selected point"), QStringLiteral("locator"));
+  bar->addAction(tr("Import..."), this, [this] { importProxy(); })
+      ->setToolTip(tr("Bring in OBJ, FBX or Alembic geometry; it stands on the selected point. Large or odd files are on you."));
+  bar->addSeparator();
+  m_proxyCombo = new QComboBox(bar);
+  m_proxyCombo->setMinimumContentsLength(10);
+  m_proxyCombo->setToolTip(tr("The proxy the size box and Delete work on"));
+  bar->addWidget(m_proxyCombo);
+  m_proxySize = new QDoubleSpinBox(bar);
+  m_proxySize->setRange(0.0001, 1.0e9);
+  m_proxySize->setDecimals(4);
+  m_proxySize->setSingleStep(0.1);
+  m_proxySize->setPrefix(tr("Size "));
+  m_proxySize->setKeyboardTracking(false);
+  m_proxySize->setToolTip(tr("The selected proxy's height; changing it scales the proxy about its base, so it keeps standing where it is."));
+  bar->addWidget(m_proxySize);
+  connect(m_proxySize, &QDoubleSpinBox::valueChanged, this, [this](double now) {
+    if (m_updatingProxy || m_proxyCombo->currentText().isEmpty()) {
+      return;
+    }
+    double was = 0.0;
+    for (const librecam::Dummy& d : m_session.dummies()) {
+      if (QString::fromStdString(d.name) == m_proxyCombo->currentText()) {
+        was = d.size.y();
+      }
+    }
+    if (was > 0.0 && now > 0.0) {
+      (void)m_session.scale_proxy(m_proxyCombo->currentText().toStdString(), now / was);
+      refresh3D();
+    }
+  });
+  bar->addAction(tr("Delete"), this, [this] {
+    if (!m_proxyCombo->currentText().isEmpty()) {
+      (void)m_session.remove_dummy(m_proxyCombo->currentText().toStdString());
+      refresh3D();
+    }
+  })->setToolTip(tr("Delete the selected proxy"));
+  bar->addSeparator();
+
+  // How proxies are drawn.
+  bar->addWidget(new QLabel(tr(" Show "), bar));
+  auto* styles = new QActionGroup(bar);
+  const SceneView::ProxyStyle chosen =
+      static_cast<SceneView::ProxyStyle>(QSettings().value("qc/style", static_cast<int>(SceneView::ProxyStyle::kTransparent)).toInt());
+  for (const auto& [text, style] : {std::pair<QString, SceneView::ProxyStyle>{tr("Wire"), SceneView::ProxyStyle::kWire},
+                                    std::pair<QString, SceneView::ProxyStyle>{tr("Transparent"), SceneView::ProxyStyle::kTransparent},
+                                    std::pair<QString, SceneView::ProxyStyle>{tr("Solid"), SceneView::ProxyStyle::kSolid}}) {
+    QAction* a = bar->addAction(text, this, [this, style = style] {
+      m_scene->setProxyStyle(style);
+      QSettings().setValue("qc/style", static_cast<int>(style));
+    });
+    a->setCheckable(true);
+    a->setChecked(chosen == style);
+    styles->addAction(a);
+  }
+  m_scene->setProxyStyle(chosen);
+  bar->addSeparator();
+
+  // Which way is up, at once.
+  bar->addAction(tr("Flip up"), this, [this] {
+    const auto done = m_session.flip_up();
+    m_statusLabel->setText(done.ok() ? tr("The world is turned upside down (Edit > Undo world move, or flip again)")
+                                     : QString::fromStdString(done.error().message));
+    refreshPanels();
+  })->setToolTip(tr("Turn the world upside down: for a solve that came out with the ground above the cameras"));
+  bar->addAction(tr("Up from cameras"), this, [this] {
+    const auto done = m_session.up_from_cameras();
+    m_statusLabel->setText(done.ok() ? tr("+Y is now the way the cameras are held") : QString::fromStdString(done.error().message));
+    refreshPanels();
+  })->setToolTip(tr("Make +Y up by the way the cameras are held"));
+
+  // The ground, and the colours.
+  auto* ground = new QToolButton(bar);
+  ground->setText(tr("Ground"));
+  ground->setPopupMode(QToolButton::InstantPopup);
+  auto* groundMenu = new QMenu(ground);
+  auto* panel = new QWidget(groundMenu);
+  auto* form = new QFormLayout(panel);
+  auto* lines = new QSpinBox(panel);
+  lines->setRange(0, 200);
+  lines->setSpecialValueText(tr("auto"));
+  lines->setValue(QSettings().value("qc/groundLines", 0).toInt());
+  lines->setToolTip(tr("Grid lines on each side of the origin: more lines, a finer grid"));
+  auto* extent = new QDoubleSpinBox(panel);
+  extent->setRange(0.1, 20.0);
+  extent->setSingleStep(0.25);
+  extent->setValue(QSettings().value("qc/groundExtent", 1.0).toDouble());
+  extent->setPrefix(QStringLiteral("x"));
+  const auto grid = [this, lines, extent] {
+    m_scene->setGroundGrid(lines->value(), extent->value());
+    QSettings saved;
+    saved.setValue("qc/groundLines", lines->value());
+    saved.setValue("qc/groundExtent", extent->value());
+  };
+  connect(lines, &QSpinBox::valueChanged, this, grid);
+  connect(extent, &QDoubleSpinBox::valueChanged, this, grid);
+  grid();
+  form->addRow(tr("Density (lines per side)"), lines);
+  form->addRow(tr("Size"), extent);
+  const auto angle = [panel](const QString& tip) {
+    auto* box = new QDoubleSpinBox(panel);
+    box->setRange(-180.0, 180.0);
+    box->setDecimals(2);
+    box->setSingleStep(0.25);
+    box->setSuffix(QStringLiteral(" deg"));
+    box->setToolTip(tip);
+    return box;
+  };
+  auto* rx = angle(tr("Tilt about the X axis: raises or lowers the far side of the ground"));
+  auto* ry = angle(tr("Turn about the vertical axis"));
+  auto* rz = angle(tr("Tilt about the Z axis: raises or lowers the right side of the ground"));
+  form->addRow(tr("Tilt X"), rx);
+  form->addRow(tr("Turn Y"), ry);
+  form->addRow(tr("Tilt Z"), rz);
+  auto* rotate = new QPushButton(tr("Rotate the world by these"), panel);
+  rotate->setToolTip(tr("Turn the world (cameras, points and proxies together) about the origin; undo with the world undo"));
+  form->addRow(rotate);
+  connect(rotate, &QPushButton::clicked, this, [this, rx, ry, rz] {
+    const auto done = m_session.rotate_world(librecam::Vec3(rx->value(), ry->value(), rz->value()));
+    m_statusLabel->setText(done.ok() ? tr("The world is turned; the ground follows") : QString::fromStdString(done.error().message));
+    if (done.ok()) {
+      rx->setValue(0.0);
+      ry->setValue(0.0);
+      rz->setValue(0.0);
+    }
+    refreshPanels();
+  });
+  auto* action = new QWidgetAction(groundMenu);
+  action->setDefaultWidget(panel);
+  groundMenu->addAction(action);
+  ground->setMenu(groundMenu);
+  bar->addWidget(ground);
+
+  auto* colours = new QToolButton(bar);
+  colours->setText(tr("Colours"));
+  colours->setPopupMode(QToolButton::InstantPopup);
+  auto* colourMenu = new QMenu(colours);
+  const auto pick = [this](const QString& key, const QColor& fallback, bool alpha, std::function<void(const QColor&)> apply) {
+    return [this, key, fallback, alpha, apply = std::move(apply)] {
+      const QColor now = QColor(QSettings().value(key, fallback.name(QColor::HexArgb)).toString());
+      const QColor chosen = QColorDialog::getColor(now, this, tr("Choose a colour"),
+                                                   alpha ? QColorDialog::ShowAlphaChannel : QColorDialog::ColorDialogOptions());
+      if (chosen.isValid()) {
+        QSettings().setValue(key, chosen.name(QColor::HexArgb));
+        apply(chosen);
+      }
+    };
+  };
+  const auto stored = [](const QString& key, const QColor& fallback) {
+    const QColor c(QSettings().value(key, fallback.name(QColor::HexArgb)).toString());
+    return c.isValid() ? c : fallback;
+  };
+  const QColor wireDefault(240, 190, 70);
+  const QColor surfaceDefault(90, 160, 230);
+  const QColor groundDefault(140, 150, 175, 90);
+  m_scene->setProxyColours(stored(QStringLiteral("qc/wire"), wireDefault), stored(QStringLiteral("qc/surface"), surfaceDefault));
+  m_scene->setGroundColour(stored(QStringLiteral("qc/ground"), groundDefault));
+  colourMenu->addAction(tr("Proxy wireframe..."), this, pick(QStringLiteral("qc/wire"), wireDefault, false, [this](const QColor& c) {
+                          m_scene->setProxyColours(c, m_scene->proxySurfaceColour());
+                        }));
+  colourMenu->addAction(tr("Proxy surfaces..."), this, pick(QStringLiteral("qc/surface"), surfaceDefault, false, [this](const QColor& c) {
+                          m_scene->setProxyColours(m_scene->proxyWireColour(), c);
+                        }));
+  colourMenu->addAction(tr("Ground lines..."), this, pick(QStringLiteral("qc/ground"), groundDefault, true, [this](const QColor& c) {
+                          m_scene->setGroundColour(c);
+                        }));
+  colours->setMenu(colourMenu);
+  bar->addWidget(colours);
+  bar->setVisible(false);
+
+  // The 3D view's right-click menu does the same.
+  connect(m_scene, &SceneView::addProxyRequested, this, [this](QString kind) { addProxy(kind); });
+  connect(m_scene, &SceneView::importProxyRequested, this, [this] { importProxy(); });
+  connect(m_scene, &SceneView::flipUpRequested, this, [this] {
+    (void)m_session.flip_up();
+    refreshPanels();
+  });
+  connect(m_scene, &SceneView::upFromCamerasRequested, this, [this] {
+    (void)m_session.up_from_cameras();
+    refreshPanels();
+  });
+  connect(m_proxyCombo, &QComboBox::currentTextChanged, this, [this] {
+    if (!m_updatingProxy) {
+      refreshProxyList();
+    }
+  });
+}
+
 void MainWindow::refreshToolAvailability() {
   const bool allowed = trackingAllowed();
   const bool open = m_session.has_sequence();
@@ -3622,6 +3906,41 @@ void MainWindow::refreshToolAvailability() {
     }
     if (m_grabAction != nullptr) {
       m_grabAction->setEnabled(false);
+    }
+  }
+  // The tracking tools are not shown at all outside the Track workspace (picking and the solve stay).
+  {
+    const auto show = [allowed](QAction* a) {
+      if (a != nullptr) {
+        a->setVisible(allowed);
+      }
+    };
+    for (QAction* a : m_pointActions) {
+      if (m_activationActions.count(a) == 0) {
+        a->setVisible(allowed);
+      }
+    }
+    for (QAction* a : {m_trackAction, m_runAction, m_retrackAction, m_extendAction, m_recoverAction, m_rangeAction, m_grabAction,
+                       m_trackBackAction, m_trackFwdAction, m_stepBackAction, m_stepFwdAction}) {
+      show(a);
+    }
+    for (QAction* a : m_modeActions) {
+      show(a);
+    }
+    for (QAction* a : m_toolActions) {
+      const auto tool = static_cast<PlateTool>(a->data().toInt());
+      const bool picks = tool == PlateTool::kSelect || tool == PlateTool::kMarqueeSelect || tool == PlateTool::kLassoSelect;
+      a->setVisible(allowed || picks);
+    }
+    if (m_trackingBar2 != nullptr) {
+      m_trackingBar2->setVisible(allowed);
+    }
+    if (m_trackingBar != nullptr) {
+      for (QAction* a : m_trackingBar->actions()) {
+        if (const auto* label = qobject_cast<QLabel*>(m_trackingBar->widgetForAction(a))) {
+          a->setVisible(allowed || label->text().trimmed() == tr("Tools"));
+        }
+      }
     }
   }
   for (QAction* a : m_modeActions) {
@@ -3699,6 +4018,9 @@ void MainWindow::applyWorkspace(int workspace) {
   // (the Plate button, through the solved camera). Every other workspace keeps the plate in the middle
   // and the 3D view in its dock.
   const bool refine = workspace == 2;
+  if (m_qcBar != nullptr) {
+    m_qcBar->setVisible(refine);
+  }
   // The timeline and the playbar belong to every workspace: the frame is what is being looked at in each.
   m_timelineDock->show();
   m_slider->show();
@@ -3731,7 +4053,7 @@ void MainWindow::applyWorkspace(int workspace) {
   }
   const char* hints[4] = {"Track: place points, auto-track, and edit them. Alt+2 is Solve.",
                           "Solve: choose how the camera is solved, and see why it works or does not. Tracking is in the Track workspace.",
-                          "Refine: the 3D view, with the plate behind it (Plate button). Weight or switch off points, then solve again. Tracking is in the Track workspace.",
+                          "QC: the 3D view with the plate behind it (Plate button). Add proxies, check which way is up, weight or switch off points, then solve again. Tracking is in the Track workspace.",
                           "Export: write the camera for your pipeline."};
   m_statusLabel->setText(tr(hints[workspace]));
   // The right-hand column: the Solve panel gets most of it in the Solve workspace (it is the whole panel
@@ -4186,6 +4508,7 @@ void MainWindow::refreshPanels() {
   m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_scene->setScene(m_session.scene());
   m_scene->setSelectedTracks(m_selectedSet);
+  refreshProxyList();
   updateUncertainty3D();
   if (m_errorPanel != nullptr && m_errorPanel->isVisible()) {
     m_errorPanel->reload();
@@ -4453,9 +4776,11 @@ void MainWindow::buildTrackingBar() {
     tools->addAction(a);
   }
 
+  buildQcBar();
   addToolBarBreak();
   auto* second = addToolBar(tr("Tracking range, picture and quality"));
   second->setObjectName(QStringLiteral("trackingbar2"));
+  m_trackingBar2 = second;
   second->setMovable(false);
   second->setFloatable(false);
   second->setToolButtonStyle(Qt::ToolButtonTextOnly);

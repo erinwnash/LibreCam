@@ -1669,19 +1669,22 @@ TEST_CASE("session: proxies stand on their point, scale about their base, and up
     return librecam::Dummy{};
   };
 
-  // A box has its lowest face on the point, not its middle.
+  // A box has its lowest face on the point, not its middle; up is the world's own (here, how the cameras are held).
+  const librecam::Vec3 up = session.up_direction();
+  CHECK(session.scene().up.dot(up) > 0.999);
   REQUIRE(session.add_proxy("box", id, librecam::Vec3(1.0, 2.0, 1.0)).ok());
   const librecam::Dummy box = find("box 1");
-  CHECK((box.world_from_dummy.translation() - (p + librecam::Vec3(0.0, 1.0, 0.0))).norm() < 1e-9);
+  CHECK((box.world_from_dummy.translation() - (p + up * 1.0)).norm() < 1e-9);
+  CHECK((box.world_from_dummy.so3() * librecam::Vec3::UnitY()).dot(up) > 0.999);  // its own +Y is up
   // A cone is centred too, so it stands with its point (the bottom) on the point and its circle up.
   REQUIRE(session.add_proxy("cone", id, librecam::Vec3(1.0, 3.0, 1.0)).ok());
-  CHECK((find("cone 1").world_from_dummy.translation() - (p + librecam::Vec3(0.0, 1.5, 0.0))).norm() < 1e-9);
+  CHECK((find("cone 1").world_from_dummy.translation() - (p + up * 1.5)).norm() < 1e-9);
   // A locator is the point itself.
   REQUIRE(session.add_proxy("locator", id, librecam::Vec3::Ones()).ok());
   CHECK((find("locator 1").world_from_dummy.translation() - p).norm() < 1e-9);
   // Without a point they stand on the origin; a mesh needs its file; unknown kinds are refused.
   REQUIRE(session.add_proxy("box", -1, librecam::Vec3(2.0, 2.0, 2.0)).ok());
-  CHECK((find("box 2").world_from_dummy.translation() - librecam::Vec3(0.0, 1.0, 0.0)).norm() < 1e-9);
+  CHECK((find("box 2").world_from_dummy.translation() - up * 1.0).norm() < 1e-9);
   CHECK_FALSE(session.add_proxy("mesh", id, librecam::Vec3::Ones()).ok());
   CHECK_FALSE(session.add_proxy("sphere", id, librecam::Vec3::Ones()).ok());
   CHECK_FALSE(session.add_proxy("box", 999999, librecam::Vec3::Ones()).ok());
@@ -1690,17 +1693,15 @@ TEST_CASE("session: proxies stand on their point, scale about their base, and up
   REQUIRE(session.scale_proxy("cone 1", 2.0).ok());
   const librecam::Dummy cone = find("cone 1");
   CHECK(cone.size.y() == Catch::Approx(6.0));
-  CHECK((cone.world_from_dummy.translation() - (p + librecam::Vec3(0.0, 3.0, 0.0))).norm() < 1e-9);
+  CHECK((cone.world_from_dummy.translation() - (p + up * 3.0)).norm() < 1e-9);
   CHECK_FALSE(session.scale_proxy("cone 1", 0.0).ok());
   CHECK_FALSE(session.scale_proxy("nope", 2.0).ok());
 
-  // Up: set from the cameras, flip, and back. The proxies above were stood on their points with +Y as up while
-  // the cameras were held the other way, so they turn with the world and hang below their points once +Y
-  // really is up: proxies are added after up is right.
-  const auto height_over_point = [&] {
+  // Up: set from the cameras, flip, and back. The proxies stood along the cameras' up, so they keep standing when
+  // the world is turned to put that up on +Y, and hang below their points when it is flipped.
+  const auto height_over_point = [&] {  // along +Y, the aligned world's up
     return find("box 1").world_from_dummy.translation().y() - session.project().points.front().position.y();
   };
-  CHECK(height_over_point() == Catch::Approx(1.0));
   const auto camera_up = [&] {
     librecam::Vec3 sum = librecam::Vec3::Zero();
     for (const auto& cam : session.scene().cameras) {
@@ -1711,10 +1712,10 @@ TEST_CASE("session: proxies stand on their point, scale about their base, and up
   REQUIRE(session.up_from_cameras().ok());
   CHECK(camera_up().y() > 0.99);
   CHECK(session.scene().up.y() == Catch::Approx(1.0));  // aligned now: +Y is up
-  CHECK(height_over_point() == Catch::Approx(-1.0));
+  CHECK(height_over_point() == Catch::Approx(1.0));  // it was stood along the cameras' up, which is now +Y
   REQUIRE(session.flip_up().ok());
   CHECK(camera_up().y() < -0.99);  // flipped: the cameras are upside down in the world
-  CHECK(height_over_point() == Catch::Approx(1.0));
+  CHECK(height_over_point() == Catch::Approx(-1.0));
   REQUIRE(session.flip_up().ok());
   CHECK(camera_up().y() > 0.99);
   // A proxy added once up is right stands up from its point.

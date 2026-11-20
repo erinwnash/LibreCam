@@ -21,6 +21,7 @@
 #include "librecam/export/dcc.hpp"
 #include "librecam/export/exporter.hpp"
 #include "librecam/export/lens_export.hpp"
+#include "librecam/export/proxy_mesh_io.hpp"
 #include "librecam/export/nuke.hpp"
 #include "librecam/passive_points.hpp"
 #include "librecam/export/usd.hpp"
@@ -3236,12 +3237,89 @@ Result<std::string> Session::add_proxy(const std::string& kind, int track_id, co
   d.asset = asset;
   // A box or a cone is centred on its transform, so it is raised by half its height to stand on the point;
   // a mesh has its origin at the middle of its base, a plane and a locator are flat or points already.
-  const Vec3 centre = (d.kind == "box" || d.kind == "cone") ? Vec3(base + Vec3::UnitY() * (0.5 * size.y())) : base;
-  d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(), centre);
+  // "Up" is the world's own (see up_direction): a proxy's +Y is turned to it, so a cone points down and a
+  // box stands up whichever way the solve happens to be oriented.
+  const Vec3 up = up_direction();
+  const Vec3 axis = Vec3::UnitY().cross(up);
+  Eigen::Matrix3d rotation = Eigen::Matrix3d::Identity();
+  if (axis.norm() < 1e-9) {
+    if (up.y() < 0.0) {
+      rotation = Eigen::AngleAxisd(std::numbers::pi, Vec3::UnitX()).toRotationMatrix();
+    }
+  } else {
+    rotation = Eigen::AngleAxisd(std::atan2(axis.norm(), Vec3::UnitY().dot(up)), axis.normalized()).toRotationMatrix();
+  }
+  const Vec3 centre = (d.kind == "box" || d.kind == "cone") ? Vec3(base + up * (0.5 * size.y())) : base;
+  d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(rotation), centre);
   all.push_back(std::move(d));
   set_dummies(project_, all);
   edited_ = true;
   return name;
+}
+
+int Session::point_in_view(int frame) const {
+  const auto pose = std::find_if(project_.poses.begin(), project_.poses.end(), [&](const FramePose& p) { return p.frame == frame; });
+  if (pose == project_.poses.end()) {
+    return -1;
+  }
+  int best = -1;
+  double best_offset = std::numeric_limits<double>::max();
+  for (const PointEntry& p : project_.points) {
+    const Vec3 c = pose->camera_from_world * p.position;
+    if (c.z() <= 1e-9) {
+      continue;
+    }
+    const double offset = (c.x() * c.x() + c.y() * c.y()) / (c.z() * c.z());  // how far off the axis
+    if (offset < best_offset) {
+      best_offset = offset;
+      best = p.track_id;
+    }
+  }
+  return best;
+}
+
+Vec3 Session::up_direction() const {
+  if (!alignment_history(project_).empty()) {
+    return Vec3::UnitY();
+  }
+  Vec3 up = Vec3::Zero();
+  for (const FramePose& pose : project_.poses) {
+    up += pose.camera_from_world.rotationMatrix().transpose() * -Vec3::UnitY();  // image y points down
+  }
+  return up.norm() > 1e-9 ? Vec3(up.normalized()) : Vec3(-Vec3::UnitY());
+}
+
+double Session::suggested_proxy_size() const {
+  if (project_.points.empty() || project_.poses.empty()) {
+    return 1.0;
+  }
+  const Vec3 eye = project_.poses.front().camera_from_world.inverse().translation();
+  std::vector<double> distances;
+  for (const PointEntry& p : project_.points) {
+    distances.push_back((p.position - eye).norm());
+  }
+  std::nth_element(distances.begin(), distances.begin() + static_cast<std::ptrdiff_t>(distances.size() / 2), distances.end());
+  const double median = distances[distances.size() / 2];
+  return median > 1e-9 ? 0.05 * median : 1.0;
+}
+
+Result<std::string> Session::import_proxy(const std::filesystem::path& file, int track_id) {
+  auto loaded = load_proxy_mesh(file);
+  if (!loaded.ok()) {
+    return loaded.error();
+  }
+  const ProxyMesh& mesh = loaded.value();
+  Vec3 lo = mesh.vertices.front();
+  Vec3 hi = mesh.vertices.front();
+  for (const Vec3& v : mesh.vertices) {
+    lo = lo.cwiseMin(v);
+    hi = hi.cwiseMax(v);
+  }
+  const double mesh_extent = std::max({hi.x() - lo.x(), hi.y() - lo.y(), hi.z() - lo.z()});
+  const double target = suggested_proxy_size();
+  const double fit = mesh_extent > 1e-12 ? target / mesh_extent : 1.0;
+  mesh_cache_[file.string()] = std::make_shared<const ProxyMesh>(std::move(loaded.value()));
+  return add_proxy("mesh", track_id, Vec3(fit, fit, fit), file.string());
 }
 
 Status Session::scale_proxy(const std::string& name, double factor) {
@@ -3694,16 +3772,22 @@ SceneData Session::scene() const {
     out.point_track.push_back(point.track_id);
   }
   out.dummies = dummies_of(project_);
-  // Up: +Y once the world has been aligned to a ground; before that, the way the cameras are held.
-  if (!alignment_history(project_).empty()) {
-    out.up = Vec3::UnitY();
-  } else {
-    Vec3 up = Vec3::Zero();
-    for (const SceneData::Camera& cam : out.cameras) {
-      up += cam.up;
+  for (const Dummy& d : out.dummies) {
+    if (d.kind != "mesh" || d.asset.empty() || out.meshes.count(d.asset) != 0) {
+      continue;
     }
-    out.up = up.norm() > 1e-9 ? Vec3(up.normalized()) : Vec3(-Vec3::UnitY());
+    auto cached = mesh_cache_.find(d.asset);
+    if (cached == mesh_cache_.end()) {
+      auto loaded = load_proxy_mesh(std::filesystem::path(d.asset));
+      cached = mesh_cache_
+                   .emplace(d.asset, loaded.ok() ? std::make_shared<const ProxyMesh>(std::move(loaded.value())) : nullptr)
+                   .first;
+    }
+    if (cached->second) {
+      out.meshes[d.asset] = cached->second;
+    }
   }
+  out.up = up_direction();
   return out;
 }
 

@@ -63,3 +63,11 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | Data | Licence | Source | Use |
 |---|---|---|---|
 | Camera Calibration Dataset with Two Scenarios: Fixed Camera and Fixed Pattern (Han, Cai, Wu; Zenodo 16728769; only the Sony Alpha 6400 members, the rest flagged junk) | CC-BY 4.0 (as stated on the record) | https://zenodo.org/records/16728769 | Plumbing checks of grid detection and lens calibration; kept local under `data/plates/`, never redistributed. See `docs/data/zenodo-calibration-16728769.md`. |
+
+## ufbx
+
+- What: a single-file FBX loader (third_party/ufbx), used to read FBX proxy geometry.
+- Source: https://github.com/ufbx/ufbx
+- Licence: MIT or public domain, chosen at will (the copy is third_party/ufbx/LICENSE). MIT is the one that applies here.
+- Used by: src/export/proxy_mesh_io.cpp
+

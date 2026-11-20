@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "librecam/alignment.hpp"
+#include "librecam/proxy_mesh.hpp"
 #include "librecam/image_source.hpp"
 #include "librecam/lens_stage.hpp"
 #include "librecam/pipeline.hpp"
@@ -199,6 +200,9 @@ struct SceneData {
   std::vector<bool> point_bad;  ///< Parallel to `points`.
   std::vector<int> point_track;  ///< The track each point was solved from, parallel to `points`.
   std::vector<Dummy> dummies;    ///< Proxy geometry placed in the world.
+  /// The geometry of the "mesh" proxies, by the file it was read from (see Dummy::asset); a file that could
+  /// not be read has no entry.
+  std::map<std::string, std::shared_ptr<const ProxyMesh>> meshes;
   /// Which way is up in the picture: +Y once the world has been aligned to a ground plane, else the cameras'
   /// own up (the average of the image-up directions).
   Vec3 up = -Vec3::UnitY();
@@ -541,6 +545,20 @@ class Session {
                                               const std::string& asset = {});
   /// Scales a proxy by `factor` about its base, so it keeps standing where it stood.
   [[nodiscard]] Status scale_proxy(const std::string& name, double factor);
+  /// A size that suits the shot for new proxy geometry: about 5 % of the typical distance from the camera to the
+  /// solved points (1 when nothing is solved). The units are those of the solve, which are arbitrary unless the
+  /// scale was set.
+  [[nodiscard]] double suggested_proxy_size() const;
+  /// Which way is up in the solved world: +Y once the world has been aligned to a ground, else the way the
+  /// cameras are held (the average image-up direction). New proxies stand along it.
+  [[nodiscard]] Vec3 up_direction() const;
+  /// The solved point nearest the middle of the picture on `frame`, in front of the camera: where a new proxy
+  /// goes when no point is picked. -1 when the frame has no camera or nothing is in front of it.
+  [[nodiscard]] int point_in_view(int frame) const;
+  /// Adds the geometry of an OBJ, FBX or Alembic file as a proxy standing on a solved point (the origin when
+  /// `track_id` is negative), scaled to suit the scene (a tenth of how far the points spread); the size can be
+  /// changed afterwards with scale_proxy. The file is read here and again whenever the scene is drawn.
+  [[nodiscard]] Result<std::string> import_proxy(const std::filesystem::path& file, int track_id);
   /// Turns the world upside down about the X axis: what was up is down. For a solve that came out inverted.
   /// Undoable with the world undo.
   [[nodiscard]] Status flip_up();
@@ -710,6 +728,7 @@ class Session {
     nlohmann::json extra;
   };
   std::vector<WorldUndo> world_undo_;
+  mutable std::map<std::string, std::shared_ptr<const ProxyMesh>> mesh_cache_;  ///< By file; null: unreadable
   bool survey_in_solve_ = true;
   [[nodiscard]] std::optional<Vec2> project_through_lens(const Sophus::SE3d& pose, const Vec3& point) const;
   /// Gray images of frames `first`..`last` in `gray_`, reading what is not there yet.
