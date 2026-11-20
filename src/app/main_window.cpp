@@ -895,6 +895,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(clearRegion, &QAction::triggered, this, [this] {
       m_session.set_autotrack_region({});
       m_view->setRegionOutline({});
+      m_view->setMoreRegionOutlines({});
       refreshCandidates();
       m_statusLabel->setText(tr("auto-track works over the whole plate"));
     });
@@ -2092,6 +2093,7 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
       outline.emplace_back(p.x(), p.y());
     }
     m_view->setRegionOutline(outline);
+    showRegions();
   } else {
     m_projectPath.clear();  // a new shot is not the project that was open: Save asks for a name
     m_backedUp = false;
@@ -2680,6 +2682,18 @@ void MainWindow::applyTrackingImage() {
   }
 }
 
+void MainWindow::showRegions() {
+  std::vector<std::vector<QPointF>> more;
+  for (const std::vector<librecam::Vec2>& r : m_session.autotrack_more_regions()) {
+    std::vector<QPointF> outline;
+    for (const librecam::Vec2& p : r) {
+      outline.emplace_back(p.x(), p.y());
+    }
+    more.push_back(std::move(outline));
+  }
+  m_view->setMoreRegionOutlines(std::move(more));
+}
+
 void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outline, bool additive) {
   if (!m_session.has_sequence() || outline.size() < 3) {
     return;
@@ -2690,10 +2704,15 @@ void MainWindow::onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outlin
     for (const QPointF& p : outline) {
       region.emplace_back(p.x(), p.y());
     }
-    m_session.set_autotrack_region(std::move(region), m_slider->value());
-    m_view->setRegionOutline(outline);
-    m_statusLabel->setText(tr("auto-track (T) will start features only inside this region, on frame %1, and follow "
-                              "them both ways (Clear region to undo)")
+    if (additive && !m_session.autotrack_region().empty()) {
+      m_session.add_autotrack_region(std::move(region));  // Shift: another region besides the ones drawn
+    } else {
+      m_session.set_autotrack_region(std::move(region), m_slider->value());
+      m_view->setRegionOutline(outline);
+    }
+    showRegions();
+    m_statusLabel->setText(tr("auto-track (T) will start features only inside the region(s), on frame %1, and follow "
+                              "them both ways (draw with Shift to add another; Clear region to undo)")
                                .arg(m_slider->value()));
     refreshCandidates();
     if (m_workflow->previewEnabled()) {

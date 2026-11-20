@@ -122,4 +122,4 @@ def test_proxies_and_up(plate, tmp_path):
     s.remove_proxy(box)
     assert len(s.proxies()) == 1
     with pytest.raises(Exception):
-        s.add_proxy("sphere")
+        s.add_proxy("teapot")

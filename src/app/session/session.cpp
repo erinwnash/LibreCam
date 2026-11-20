@@ -617,7 +617,14 @@ Status Session::set_tracking_image(const ProxySpec& spec) {
   return ok_status();
 }
 
+void Session::add_autotrack_region(std::vector<Vec2> outline) {
+  if (region_outline_.size() >= 3 && outline.size() >= 3) {
+    region_more_.push_back(std::move(outline));
+  }
+}
+
 void Session::set_autotrack_region(std::vector<Vec2> outline, int frame) {
+  region_more_.clear();
   region_outline_ = outline.size() >= 3 ? std::move(outline) : std::vector<Vec2>();
   region_blocked_.clear();  // a new region is a new set of candidates
   region_frame_ = region_outline_.empty() ? -1 : frame;
@@ -639,6 +646,13 @@ bool inside_polygon(const std::vector<Vec2>& polygon, const Vec2& p) {
 }
 
 }  // namespace
+
+bool Session::in_any_region(const Vec2& p) const {
+  if (inside_polygon(region_outline_, p)) {
+    return true;
+  }
+  return std::any_of(region_more_.begin(), region_more_.end(), [&](const std::vector<Vec2>& r) { return inside_polygon(r, p); });
+}
 
 Result<TrackSummary> Session::track_in_region(const track::AutotrackSettings& settings,
                                               const Progress& progress,
@@ -667,7 +681,7 @@ Result<TrackSummary> Session::track_in_region(const track::AutotrackSettings& se
       break;
     }
     if (p.x() < margin || p.y() < margin || p.x() > image.width - 1.0 - margin ||
-        p.y() > image.height - 1.0 - margin || !inside_polygon(region_outline_, p)) {
+        p.y() > image.height - 1.0 - margin || !in_any_region(p)) {
       continue;
     }
     seeds.push_back(p);
@@ -768,6 +782,12 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   region.blocked = region_blocked_;
   region.blocked_radius_px = std::max(4.0, 0.5 * settings.min_distance_px);
   options.regions.push_back(region);
+  for (const std::vector<Vec2>& more : region_more_) {  // further regions, after the first in priority
+    track::AutotrackRegion next = region;
+    next.spline_keys.clear();
+    next.spline_keys[first] = more;
+    options.regions.push_back(std::move(next));
+  }
   options.seed = seed;
   options.cancel = cancel;
   // Forward through the shot, features started as they are needed; a feature hidden for a while is
@@ -2404,8 +2424,8 @@ Result<std::vector<Vec2>> Session::preview_features(int frame,
         p.y() > image.height - 1.0 - margin) {
       continue;
     }
-    if (region_outline_.size() >= 3 && !inside_polygon(region_outline_, p)) {
-      continue;  // auto-track works only inside the region
+    if (region_outline_.size() >= 3 && !in_any_region(p)) {
+      continue;  // auto-track works only inside the region(s)
     }
     if (std::any_of(region_blocked_.begin(), region_blocked_.end(),
                     [&](const Vec2& b) { return (b - p).norm() < std::max(4.0, 0.5 * settings.min_distance_px); })) {
@@ -2719,6 +2739,12 @@ nlohmann::json Session::session_state() const {
   if (region_outline_.size() >= 3) {
     s["region"] = {{"frame", region_frame_}, {"outline", vec2_list(region_outline_)},
                    {"blocked", vec2_list(region_blocked_)}};
+    if (!region_more_.empty()) {
+      s["region"]["more"] = json::array();
+      for (const std::vector<Vec2>& more : region_more_) {
+        s["region"]["more"].push_back(vec2_list(more));
+      }
+    }
   }
   if (!matte_spec_.empty()) {
     s["matte"] = matte_spec_.generic_string();
@@ -2799,6 +2825,9 @@ void Session::restore_session_state(const nlohmann::json& s) {
     std::vector<Vec2> outline = vec2_from(s["region"].value("outline", json::array()));
     set_autotrack_region(std::move(outline), s["region"].value("frame", -1));
     region_blocked_ = vec2_from(s["region"].value("blocked", json::array()));
+    for (const json& more : s["region"].value("more", json::array())) {
+      add_autotrack_region(vec2_from(more));
+    }
   }
   matte_spec_ = s.contains("matte") && s["matte"].is_string() ? std::filesystem::path(s["matte"].get<std::string>())
                                                                : std::filesystem::path();

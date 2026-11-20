@@ -225,6 +225,7 @@ class MainWindow : public QMainWindow {
   /// The auto-track settings from the target point count, spacing and sensitivity, for the size of
   /// the open sequence.
   void applyAutotrackSettings();
+  void showRegions();  ///< Draw the auto-track regions after the first
   /// The dialog for the target number of points, their spacing and sensitivity, with a live preview
   /// of where features would be placed on the current frame.
   void autotrackDialog();

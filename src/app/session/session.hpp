@@ -308,6 +308,13 @@ class Session {
   /// that frame and only inside the outline, and each is followed both ways through the sequence.
   /// An empty outline, or fewer than three points, clears it. Trackers already placed are kept.
   void set_autotrack_region(std::vector<Vec2> outline, int frame = -1);
+  /// Adds another region to the one set: auto-track works inside any of them, the first drawn taking a feature
+  /// that lies in more than one. Needs a region to be set already.
+  void add_autotrack_region(std::vector<Vec2> outline);
+  /// The regions after the first, in the order they were added.
+  [[nodiscard]] const std::vector<std::vector<Vec2>>& autotrack_more_regions() const noexcept {
+    return region_more_;
+  }
   /// Takes these spots out of what auto-track starts (and of the preview), for the current region.
   void block_autotrack_points(const std::vector<Vec2>& spots) {
     region_blocked_.insert(region_blocked_.end(), spots.begin(), spots.end());
@@ -777,6 +784,8 @@ class Session {
   mutable std::mutex gray_mutex_;
   std::vector<Vec2> region_outline_;    ///< Auto-track is limited to inside this (plate pixels).
   std::string input_space_;  ///< Colour space the footage was opened as, for the saved project.
+  [[nodiscard]] bool in_any_region(const Vec2& p) const;
+  std::vector<std::vector<Vec2>> region_more_;  ///< Further regions; features start in any region
   std::vector<Vec2> region_blocked_;    ///< Candidates the person removed; cleared with the region.
   int region_frame_ = -1;               ///< The frame the outline was drawn on; features start there.
   std::optional<FrameRange> track_range_;  ///< The work range for tracking.

@@ -1689,7 +1689,7 @@ TEST_CASE("session: proxies stand on their point, scale about their base, and up
   REQUIRE(session.add_proxy("box", -1, librecam::Vec3(2.0, 2.0, 2.0)).ok());
   CHECK((find("box 2").world_from_dummy.translation() - up * 1.0).norm() < 1e-9);
   CHECK_FALSE(session.add_proxy("mesh", id, librecam::Vec3::Ones()).ok());
-  CHECK_FALSE(session.add_proxy("sphere", id, librecam::Vec3::Ones()).ok());
+  CHECK_FALSE(session.add_proxy("teapot", id, librecam::Vec3::Ones()).ok());
   CHECK_FALSE(session.add_proxy("box", 999999, librecam::Vec3::Ones()).ok());
 
   // Scaling keeps the base where it was.
@@ -1822,4 +1822,31 @@ TEST_CASE("session: a measured distance saved with the project is used by the ne
   CHECK(noted);
   session.set_constraints(nlohmann::json::object());
   CHECK(session.constraints().empty());
+}
+
+TEST_CASE("session: auto-track can have several regions; the first set replaces them all", "[session][region]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const auto square = [](double x, double y, double s) {
+    return std::vector<librecam::Vec2>{{x, y}, {x + s, y}, {x + s, y + s}, {x, y + s}};
+  };
+  session.add_autotrack_region(square(10, 10, 20));  // no region yet: nothing to add to
+  CHECK(session.autotrack_more_regions().empty());
+  session.set_autotrack_region(square(10, 10, 60), 1);
+  session.add_autotrack_region(square(100, 40, 50));
+  CHECK(session.autotrack_more_regions().size() == 1);
+  // The state saved with the project keeps both.
+  const auto saved = scratch.path / "regions.librecam.json";
+  REQUIRE(session.save(saved).ok());
+  librecam::Session again;
+  REQUIRE(again.load(saved).ok());
+  CHECK(again.autotrack_region().size() == 4);
+  CHECK(again.autotrack_more_regions().size() == 1);
+  // Features start in either.
+  const auto summary = session.track({}, 0, nullptr);
+  CHECK((summary.ok() || summary.error().message.find("no features") != std::string::npos));
+  session.set_autotrack_region({});
+  CHECK(session.autotrack_more_regions().empty());
 }

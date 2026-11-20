@@ -249,6 +249,11 @@ void PlateView::setRegionOutline(std::vector<QPointF> outline) {
   update();
 }
 
+void PlateView::setMoreRegionOutlines(std::vector<std::vector<QPointF>> outlines) {
+  m_moreRegionOutlines = std::move(outlines);
+  update();
+}
+
 void PlateView::setPreviewPoints(std::vector<QPointF> points) {
   m_preview = std::move(points);
   update();
@@ -1070,14 +1075,25 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
   }
 
   // The region auto-track is limited to: a dashed outline in plate coordinates.
-  if (m_regionOutline.size() >= 3) {
+  const auto draw_region = [&](const std::vector<QPointF>& points, int order) {
+    if (points.size() < 3) {
+      return;
+    }
     QPolygonF outline;
-    for (const QPointF& p : m_regionOutline) {
+    for (const QPointF& p : points) {
       outline << QPointF(target.left() + (p.x() + 0.5) * scale, target.top() + (p.y() + 0.5) * scale);
     }
     painter.setPen(QPen(QColor(255, 150, 40), 1.5, Qt::DashLine));
     painter.setBrush(QColor(255, 150, 40, 30));
     painter.drawPolygon(outline);
+    if (!m_moreRegionOutlines.empty()) {  // several regions: number them in priority order
+      painter.setPen(QColor(255, 190, 90));
+      painter.drawText(outline.boundingRect().topLeft() + QPointF(4.0, 14.0), QString::number(order));
+    }
+  };
+  draw_region(m_regionOutline, 1);
+  for (std::size_t i = 0; i < m_moreRegionOutlines.size(); ++i) {
+    draw_region(m_moreRegionOutlines[i], static_cast<int>(i) + 2);
   }
   // A marquee or lasso being drawn.
   if (m_shaping && m_shape.size() >= 2) {

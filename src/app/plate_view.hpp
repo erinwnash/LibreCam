@@ -87,6 +87,8 @@ class PlateView : public QWidget {
   void setBadges(const QString& left, const QString& right);
   /// The region auto-track is limited to (plate pixels); empty clears it. Drawn as a dashed outline.
   void setRegionOutline(std::vector<QPointF> outline);
+  /// Further auto-track regions (after the first), drawn the same way.
+  void setMoreRegionOutlines(std::vector<std::vector<QPointF>> outlines);
   void setImage(const QImage& image);
   void setMarkers(std::vector<librecam::Marker> markers);
   /// Draw where the solve puts each point (a small cross and the line to the marker: its error).
@@ -274,6 +276,7 @@ class PlateView : public QWidget {
   std::set<int> m_selectedSet;
   bool m_isolate = false;
   std::vector<QPointF> m_regionOutline;  // plate pixels
+  std::vector<std::vector<QPointF>> m_moreRegionOutlines;
   bool m_shaping = false;                // a marquee or lasso is being drawn
   std::vector<QPointF> m_shape;          // widget pixels
   std::vector<QPointF> m_preview;
