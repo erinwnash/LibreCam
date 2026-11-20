@@ -115,4 +115,15 @@ struct HalfSize {
 [[nodiscard]] HalfSize resized_half(BoxHandle handle, Point2 centre, Point2 pointer, HalfSize current,
                                     double minimum);
 
+/// A box after one side of it has been dragged: its half sizes and where its centre has moved to.
+struct BoxShape {
+  HalfSize half;
+  Point2 centre;
+};
+/// `handle` dragged to `pointer` with the opposite edge (or corner) held still, so only that side
+/// moves: the box changes size and its centre shifts by half the move. `centre` and `current` are
+/// the box before the drag.
+[[nodiscard]] BoxShape resized_one_sided(BoxHandle handle, Point2 centre, HalfSize current, Point2 pointer,
+                                         double minimum);
+
 }  // namespace LibreCam

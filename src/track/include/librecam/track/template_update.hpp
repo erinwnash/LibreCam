@@ -50,6 +50,11 @@ struct SequenceOptions {
   bool motion_blur = false;
   double shutter = 0.5;                  ///< Exposure as a fraction of the frame interval.
   Vec2 initial_velocity = Vec2::Zero();  ///< Pixels per step, used to predict the first match.
+  /// The pattern is taken and matched this far from the tracked point (the point is what is
+  /// reported). Lets a track follow a feature that is not the point itself, e.g. an edge beside it.
+  Vec2 pattern_offset = Vec2::Zero();
+  /// The search box is centred this far from the point's predicted position.
+  Vec2 search_offset = Vec2::Zero();
   /// Match each result back into the previous frame and report the distance to where it came
   /// from.
   bool forward_backward = true;

@@ -1559,3 +1559,59 @@ TEST_CASE("session: the picture the tracker sees comes back with the project, an
   CHECK(Session::picture_kind(other.tracking_image(), &still) == 0);
   CHECK_FALSE(still);
 }
+
+TEST_CASE("session: deleting every tracker in one step is undone in one step", "[session][edit][delete]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const std::size_t trackers = session.project().trackers.size();
+  const std::size_t tracks = session.project().tracks.size();
+  REQUIRE(trackers > 5);
+  for (const bool solved : {false, true}) {
+    CAPTURE(solved);
+    if (solved) {
+      REQUIRE(session.solve().ok());
+    }
+    std::vector<int> ids;
+    for (const auto& t : session.project().trackers) {
+      ids.push_back(t.id);
+    }
+    session.begin_edit_group();
+    for (const int id : ids) {
+      CHECK(session.remove_tracker(id).ok());
+    }
+    session.end_edit_group();
+    CHECK(session.project().trackers.empty());
+    CHECK(session.undo_edit());
+    CHECK(session.project().trackers.size() == trackers);
+    CHECK(session.project().tracks.size() == tracks);
+    CHECK(session.redo_edit());
+    CHECK(session.project().trackers.empty());
+    CHECK(session.undo_edit());
+    CHECK(session.project().trackers.size() == trackers);
+  }
+}
+
+TEST_CASE("session: the pattern can be offset from its point, followed, and put back", "[session][edit][offset]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const auto added = session.add_tracker(1, 100, 75);
+  REQUIRE(added.ok());
+  const int id = added.value();
+  CHECK_FALSE(session.set_pattern_offset(999, 1, 5, 5).ok());
+  REQUIRE(session.set_pattern_offset(id, 1, 8.0, -4.0).ok());
+  CHECK(session.tracker(id)->pattern_at(1).offset_x == 8.0);
+  CHECK(session.tracker(id)->pattern_at(5).offset_y == -4.0);  // in force until the next key with boxes
+  CHECK(session.tracker(id)->sample(1)->position.x() == 100.0);  // the point stays where it was
+  CHECK(session.tracker(id)->sample(1)->position.y() == 75.0);
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  CHECK(session.tracker(id)->sample(2).has_value());
+  REQUIRE(session.clear_pattern_offset(id, 1).ok());
+  CHECK(session.tracker(id)->pattern_at(1).offset_is_zero());
+  CHECK(session.undo_edit());
+  CHECK(session.tracker(id)->pattern_at(1).offset_x == 8.0);
+}

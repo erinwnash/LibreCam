@@ -42,8 +42,8 @@ GrayImage extract_pattern(const GrayImage& image, const Vec2& centre, int half_w
   return out;
 }
 
-std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int first, int last,
-                                          const Vec2& start, const SequenceOptions& options) {
+static std::vector<SequenceFrame> track_core(std::span<const GrayImage> frames, int first, int last,
+                                             const Vec2& start, const SequenceOptions& options) {
   std::vector<SequenceFrame> out;
   const int count = static_cast<int>(frames.size());
   if (first < 0 || first >= count || last < 0 || last >= count) {
@@ -105,7 +105,7 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
     const GrayImage pattern = pattern_of(latest, blur);
     const ZnccMatch match = pattern.width == 0 ? ZnccMatch{}
                                                : match_zncc(pattern, pattern_centre, frame_at(f),
-                                                            previous + velocity, options.matcher);
+                                                            previous + velocity + options.search_offset, options.matcher);
     result.score = match.score;
     if (!match.found) {
       out.push_back(result);
@@ -141,6 +141,19 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
         result.warp_refined = true;
         result.sigma_px = refined.position_sigma_px;
       }
+    }
+    // The search box is drawn on the point and a track must never leave it: the search window is
+    // centred on the prediction (previous position plus velocity) and refinement can add a little,
+    // so a match can sit further from the previous position than the box allows. That is a lost
+    // feature, not a move.
+    if (std::abs(result.position.x() - previous.x() - options.search_offset.x()) > options.matcher.search_half_width ||
+        std::abs(result.position.y() - previous.y() - options.search_offset.y()) > options.matcher.search_half_height) {
+      result.found = false;
+      out.push_back(result);
+      if (options.on_frame) {
+        options.on_frame(result);
+      }
+      break;
     }
     if (!match.refined && !result.warp_refined) {
       // Only a whole-pixel position (typically the pattern has reached the frame edge): that is
@@ -218,6 +231,31 @@ std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int
     if (options.on_frame) {
       options.on_frame(result);
     }
+  }
+  return out;
+}
+
+std::vector<SequenceFrame> track_sequence(std::span<const GrayImage> frames, int first, int last,
+                                          const Vec2& start, const SequenceOptions& options) {
+  const Vec2 offset = options.pattern_offset;
+  if (offset.x() == 0.0 && offset.y() == 0.0) {
+    return track_core(frames, first, last, start, options);
+  }
+  // The pattern sits `offset` from the point: follow the pattern's own centre, and report the
+  // point as that centre minus the offset.
+  const auto to_point = [&](SequenceFrame f) {
+    f.position -= offset;
+    f.warp.translation -= offset;
+    return f;
+  };
+  SequenceOptions inner = options;
+  inner.pattern_offset = Vec2::Zero();
+  if (options.on_frame) {
+    inner.on_frame = [&](const SequenceFrame& f) { options.on_frame(to_point(f)); };
+  }
+  std::vector<SequenceFrame> out = track_core(frames, first, last, start + offset, inner);
+  for (SequenceFrame& f : out) {
+    f = to_point(f);
   }
   return out;
 }

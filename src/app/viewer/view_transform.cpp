@@ -157,4 +157,41 @@ HalfSize resized_half(BoxHandle handle, Point2 centre, Point2 pointer, HalfSize 
   return out;
 }
 
+BoxShape resized_one_sided(BoxHandle handle, Point2 centre, HalfSize current, Point2 pointer, double minimum) {
+  double left = centre.x - current.width;
+  double right = centre.x + current.width;
+  double top = centre.y - current.height;
+  double bottom = centre.y + current.height;
+  const double least = 2.0 * minimum;  // the smallest whole box
+  switch (handle) {
+    case BoxHandle::kLeft:
+    case BoxHandle::kTopLeft:
+    case BoxHandle::kBottomLeft:
+      left = std::min(pointer.x, right - least);
+      break;
+    case BoxHandle::kRight:
+    case BoxHandle::kTopRight:
+    case BoxHandle::kBottomRight:
+      right = std::max(pointer.x, left + least);
+      break;
+    default:
+      break;
+  }
+  switch (handle) {
+    case BoxHandle::kTop:
+    case BoxHandle::kTopLeft:
+    case BoxHandle::kTopRight:
+      top = std::min(pointer.y, bottom - least);
+      break;
+    case BoxHandle::kBottom:
+    case BoxHandle::kBottomLeft:
+    case BoxHandle::kBottomRight:
+      bottom = std::max(pointer.y, top + least);
+      break;
+    default:
+      break;
+  }
+  return BoxShape{{0.5 * (right - left), 0.5 * (bottom - top)}, {0.5 * (left + right), 0.5 * (top + bottom)}};
+}
+
 }  // namespace LibreCam

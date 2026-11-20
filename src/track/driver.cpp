@@ -89,11 +89,17 @@ class Pass {
         last_good_(plan.from) {
     sequence_ = options.sequence;
     sequence_.before_frame = options.before_frame;
-    const ModeOptions sizes = mode_options_for(tracker);
+    // The boxes in force where this pass starts: a key may carry its own, offset or reshaped.
+    Tracker shape;
+    shape.pattern = tracker.pattern_at(plan.from.frame);
+    shape.search = tracker.search_at(plan.from.frame);
+    const ModeOptions sizes = mode_options_for(shape);
     sequence_.matcher.pattern_half_width = sizes.half_width;
     sequence_.matcher.pattern_half_height = sizes.half_height;
     sequence_.matcher.search_half_width = sizes.search_half_width;
     sequence_.matcher.search_half_height = sizes.search_half_height;
+    sequence_.pattern_offset = Vec2(shape.pattern.offset_x, shape.pattern.offset_y);
+    sequence_.search_offset = Vec2(shape.search.offset_x, shape.search.offset_y);
   }
 
   void run(std::vector<StopEvent>& stops) {

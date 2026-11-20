@@ -178,6 +178,14 @@ void bind_session(nb::module_& m) {
           nb::arg("search_half_w"), nb::arg("search_half_h"),
           "Give the key on a frame its own pattern and search boxes (half sizes in pixels).")
       .def(
+          "set_pattern_offset",
+          [](Session& s, int id, int frame, double dx, double dy) { check(s.set_pattern_offset(id, frame, dx, dy)); },
+          nb::arg("id"), nb::arg("frame"), nb::arg("dx"), nb::arg("dy"),
+          "Match the pattern dx, dy away from the point on a frame (it becomes a key); the point stays.")
+      .def(
+          "clear_pattern_offset", [](Session& s, int id, int frame) { check(s.clear_pattern_offset(id, frame)); },
+          nb::arg("id"), nb::arg("frame"), "Put the pattern back on the point; a fresh pattern is taken there.")
+      .def(
           "copy_boxes_to_all_keys", [](Session& s, int id, int frame) { check(s.copy_boxes_to_all_keys(id, frame)); },
           nb::arg("id"), nb::arg("frame"), "Give every key the boxes in force on a frame.")
       .def(

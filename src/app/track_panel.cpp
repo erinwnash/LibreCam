@@ -4,7 +4,9 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QEvent>
 #include <QHeaderView>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -117,6 +119,7 @@ TrackPanel::TrackPanel(QWidget* parent) : QWidget(parent) {
   m_table->setContextMenuPolicy(Qt::CustomContextMenu);
   m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
   m_table->verticalHeader()->setVisible(false);
+  m_table->installEventFilter(this);
   m_table->setSortingEnabled(true);  // click a header; worst error first is one click
   // Sorting moves rows under their hidden flags; the filter is applied again once it has.
   connect(m_table->horizontalHeader(), &QHeaderView::sortIndicatorChanged, this, [this] { applyFilter(); });
@@ -206,6 +209,17 @@ TrackPanel::TrackPanel(QWidget* parent) : QWidget(parent) {
       emit deleteRequested(selectedId());
     }
   });
+}
+
+bool TrackPanel::eventFilter(QObject* watched, QEvent* event) {
+  if (watched == m_table && event->type() == QEvent::ShortcutOverride) {
+    const auto* key = static_cast<QKeyEvent*>(event);
+    if (key->key() == Qt::Key_Left || key->key() == Qt::Key_Right) {
+      event->ignore();  // not the list's: a window shortcut may take it
+      return true;
+    }
+  }
+  return QWidget::eventFilter(watched, event);
 }
 
 int TrackPanel::selectedId() const {

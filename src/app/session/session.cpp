@@ -2255,8 +2255,11 @@ Status Session::set_tracker_regions(int id, const TrackerRegion& pattern, const 
   if (t == nullptr) {
     return Error{"no tracker " + std::to_string(id)};
   }
-  if (t->pattern.half_width == pattern.half_width && t->pattern.half_height == pattern.half_height &&
-      t->search.half_width == search.half_width && t->search.half_height == search.half_height) {
+  const auto same_box = [](const TrackerRegion& a, const TrackerRegion& b) {
+    return a.half_width == b.half_width && a.half_height == b.half_height && a.offset_x == b.offset_x &&
+           a.offset_y == b.offset_y;
+  };
+  if (same_box(t->pattern, pattern) && same_box(t->search, search)) {
     return ok_status();  // nothing changed: no undo step
   }
   remember(id);
@@ -2283,6 +2286,39 @@ Status Session::set_key_boxes(int id, int frame, const TrackerRegion& pattern, c
   remember(id);
   (void)t->set_key_boxes(frame, pattern, search);
   return ok_status();
+}
+
+Status Session::set_pattern_offset(int id, int frame, double dx, double dy) {
+  Tracker* t = ensure_tracker(id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(id)};
+  }
+  const auto here = t->sample(frame);
+  if (!here.has_value()) {
+    return Error{"the tracker has no position on frame " + std::to_string(frame) + " to offset the pattern from"};
+  }
+  if (!std::isfinite(dx) || !std::isfinite(dy)) {
+    return Error{"the offset is not a number"};
+  }
+  begin_edit_group();
+  remember(id);
+  if (here->state != TrackerState::kStart && here->state != TrackerState::kUserKey &&
+      here->state != TrackerState::kEnd) {
+    t->set_key(frame, here->position);  // the pattern changes here, so the frame is taken over
+  }
+  TrackerRegion pattern = t->pattern_at(frame);
+  const TrackerRegion search = t->search_at(frame);
+  pattern.offset_x = dx;
+  pattern.offset_y = dy;
+  (void)t->set_key_boxes(frame, pattern, search);
+  refresh_track(*t);
+  edited_ = true;
+  end_edit_group();
+  return ok_status();
+}
+
+Status Session::clear_pattern_offset(int id, int frame) {
+  return set_pattern_offset(id, frame, 0.0, 0.0);
 }
 
 Status Session::copy_boxes_to_all_keys(int id, int frame) {

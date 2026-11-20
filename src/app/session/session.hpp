@@ -593,6 +593,13 @@ class Session {
   /// has some. Same limits as set_tracker_regions. Undoable.
   [[nodiscard]] Status set_key_boxes(int id, int frame, const TrackerRegion& pattern,
                                      const TrackerRegion& search);
+  /// Moves the pattern box away from the point on `frame` (which becomes a key if it is not one): the
+  /// pattern is taken and matched `dx`, `dy` from the point, which stays where it is. Tracking from
+  /// here on follows the pattern. Undoable.
+  [[nodiscard]] Status set_pattern_offset(int id, int frame, double dx, double dy);
+  /// Puts the pattern back on the point on `frame`: the frame becomes a key at the tracked
+  /// position, so the next track takes a fresh pattern there. Undoable.
+  [[nodiscard]] Status clear_pattern_offset(int id, int frame);
   /// Gives every key of the tracker the boxes in force on `frame`. Undoable.
   [[nodiscard]] Status copy_boxes_to_all_keys(int id, int frame);
   /// Changes only how the tracker finds its feature (pattern, marker/blob, corner); its boxes, keys

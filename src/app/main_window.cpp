@@ -961,9 +961,41 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     overlays->addAction(m_followAction);
     overlays->addAction(m_watchAction);
   }
+  connect(m_view, &PlateView::patternOffsetChanged, this, [this](int id, double dx, double dy) {
+    const auto done = m_session.set_pattern_offset(id, m_slider->value(), dx, dy);
+    m_statusLabel->setText(done.ok() ? tr("tracker %1: pattern offset by %2, %3 from the point; the frame is a key. "
+                                          "Track on to follow it; right-click the point to put it back")
+                                           .arg(id)
+                                           .arg(dx, 0, 'f', 0)
+                                           .arg(dy, 0, 'f', 0)
+                                     : QString::fromStdString(done.error().message));
+    showFrame(m_slider->value());
+    refreshPanels();
+  });
+  connect(m_view, &PlateView::patternOffsetCleared, this, [this](int id) {
+    if (m_busy) {
+      return;
+    }
+    const auto done = m_session.clear_pattern_offset(id, m_slider->value());
+    if (!done.ok()) {
+      m_statusLabel->setText(QString::fromStdString(done.error().message));
+      return;
+    }
+    m_statusLabel->setText(tr("tracker %1: pattern back on the point, a new pattern is taken here; tracking on").arg(id));
+    showFrame(m_slider->value());
+    refreshPanels();
+    trackSelected(librecam::track::TrackDirection::kForward);
+  });
   connect(m_view, &PlateView::regionsChanged, this,
-          [this](int id, double patternW, double patternH, double searchW, double searchH) {
-            const auto done = m_session.set_tracker_regions(id, {patternW, patternH}, {searchW, searchH});
+          [this](int id, double patternW, double patternH, double searchW, double searchH, double patternDx,
+                 double patternDy, double searchDx, double searchDy) {
+            const librecam::TrackerRegion pattern{patternW, patternH, patternDx, patternDy};
+            const librecam::TrackerRegion search{searchW, searchH, searchDx, searchDy};
+            // Boxes a key carries are edited where they are; otherwise it is the tracker's own boxes.
+            const librecam::Tracker* tracker = m_session.tracker(id);
+            const auto keyFrame = tracker != nullptr ? tracker->boxes_frame_at(m_slider->value()) : std::nullopt;
+            const auto done = keyFrame ? m_session.set_key_boxes(id, *keyFrame, pattern, search)
+                                       : m_session.set_tracker_regions(id, pattern, search);
             m_statusLabel->setText(done.ok() ? tr("tracker %1: pattern %2 x %3, search %4 x %5 (Retrack to use them)")
                                                    .arg(id)
                                                    .arg(2.0 * patternW, 0, 'f', 0)
@@ -2179,8 +2211,14 @@ void MainWindow::showFrame(int frame) {
 }
 
 bool MainWindow::confirmDelete(int count) {
+  if (m_session.project().poses.empty() && count < 3) {
+    return true;  // a couple of points, nothing solved: Ctrl+Z is enough
+  }
   if (m_session.project().poses.empty()) {
-    return true;  // nothing is solved yet: nothing depends on them
+    const auto answer = QMessageBox::question(
+        this, tr("Delete points"), tr("Delete %1 points?\n\nCtrl+Z brings them back.").arg(count),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    return answer == QMessageBox::Yes;
   }
   const auto answer = QMessageBox::question(
       this, tr("Delete tracks"),
@@ -2211,8 +2249,11 @@ void MainWindow::refreshRegions() {
     m_view->clearRegions();
     return;
   }
-  m_view->setSelectedRegions(id, t->pattern.half_width, t->pattern.half_height, t->search.half_width,
-                             t->search.half_height);
+  const int frame = m_slider->value();
+  const librecam::TrackerRegion pattern = t->pattern_at(frame);
+  const librecam::TrackerRegion search = t->search_at(frame);
+  m_view->setSelectedRegions(id, pattern.half_width, pattern.half_height, search.half_width, search.half_height,
+                             pattern.offset_x, pattern.offset_y, search.offset_x, search.offset_y);
 }
 
 void MainWindow::syncModeActions() {

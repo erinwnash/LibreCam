@@ -26,7 +26,12 @@ Error fail(const std::string& message) {
 }
 
 json region_to_json(const TrackerRegion& region) {
-  return {{"half_width", region.half_width}, {"half_height", region.half_height}};
+  json out = {{"half_width", region.half_width}, {"half_height", region.half_height}};
+  if (!region.offset_is_zero()) {
+    out["offset_x"] = region.offset_x;
+    out["offset_y"] = region.offset_y;
+  }
+  return out;
 }
 
 bool region_from_json(const json& j, TrackerRegion& out) {
@@ -36,6 +41,11 @@ bool region_from_json(const json& j, TrackerRegion& out) {
   }
   out.half_width = j["half_width"].get<double>();
   out.half_height = j["half_height"].get<double>();
+  out.offset_x = j.value("offset_x", 0.0);
+  out.offset_y = j.value("offset_y", 0.0);
+  if (!std::isfinite(out.offset_x) || !std::isfinite(out.offset_y)) {
+    return false;
+  }
   return out.half_width > 0.0 && out.half_height > 0.0;
 }
 
@@ -188,6 +198,18 @@ const KeyBoxes* Tracker::boxes_in_force(int frame) const {
     }
   }
   return nullptr;
+}
+
+std::optional<int> Tracker::boxes_frame_at(int frame) const {
+  const auto key = [&](int f) { return f; };
+  for (auto it = key_boxes_.upper_bound(frame); it != key_boxes_.begin();) {
+    --it;
+    const auto sample = samples_.find(it->first);
+    if (sample != samples_.end() && is_anchor(sample->second.state)) {
+      return key(it->first);
+    }
+  }
+  return std::nullopt;
 }
 
 TrackerRegion Tracker::pattern_at(int frame) const {

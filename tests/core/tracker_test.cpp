@@ -263,6 +263,14 @@ TEST_CASE("tracker: a key can carry its own boxes, which apply until the next ke
   REQUIRE(again.ok());
   CHECK(again.value().pattern_at(10).half_width == 12.0);
   CHECK(again.value().all_key_boxes().size() == 1);
+  // An offset box survives the round trip too.
+  Tracker shifted;
+  shifted.pattern = {8.0, 8.0, 5.0, -3.0};
+  const auto shifted_again = Tracker::from_json(shifted.to_json());
+  REQUIRE(shifted_again.ok());
+  CHECK(shifted_again.value().pattern.offset_x == 5.0);
+  CHECK(shifted_again.value().pattern.offset_y == -3.0);
+  CHECK(shifted_again.value().search.offset_is_zero());
   // Dropping the key drops its boxes with it.
   CHECK(t.remove_key(10));
   CHECK(t.pattern_at(15).half_width == 8.0);

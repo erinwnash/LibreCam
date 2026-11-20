@@ -149,7 +149,8 @@ class PlateView : public QWidget {
   /// its marker with a handle on every edge and corner. Dragging a handle resizes the box about the
   /// marker; `regionsChanged` is emitted when the drag ends.
   void setSelectedRegions(int trackId, double patternHalfW, double patternHalfH, double searchHalfW,
-                          double searchHalfH);
+                          double searchHalfH, double patternOffsetX = 0.0, double patternOffsetY = 0.0,
+                          double searchOffsetX = 0.0, double searchOffsetY = 0.0);
   void clearRegions();
 
   /// A track's positions over a stretch of frames, for drawing its motion path.
@@ -208,7 +209,12 @@ class PlateView : public QWidget {
   void hint(const QString& text);
   /// The user finished resizing a tracker's boxes (half sizes, plate pixels).
   void regionsChanged(int trackId, double patternHalfW, double patternHalfH, double searchHalfW,
-                      double searchHalfH);
+                      double searchHalfH, double patternOffsetX, double patternOffsetY, double searchOffsetX,
+                      double searchOffsetY);
+  /// Ctrl-dragged the selected point: the pattern box now sits this far from the point (plate pixels).
+  void patternOffsetChanged(int trackId, double dx, double dy);
+  /// Right-clicked the selected point while its pattern is offset: put the pattern back on the point.
+  void patternOffsetCleared(int trackId);
   /// The zoom changed (1 is the plate fitted to the view).
   void zoomChanged(double zoom);
   /// A marquee or lasso was drawn with `tool`: its outline in plate pixels, and whether Shift was
@@ -285,7 +291,11 @@ class PlateView : public QWidget {
     int track = -1;
     HalfSize pattern;
     HalfSize search;
+    QPointF patternOffset;  ///< box centre relative to the point
+    QPointF searchOffset;
   } m_regions;
+  bool m_offsetDragging = false;  ///< Ctrl-dragging the point to offset its pattern
+  QPointF m_offsetStart;
   bool m_boxDragging = false;
   bool m_boxIsSearch = false;
   BoxHandle m_boxHandle = BoxHandle::kNone;

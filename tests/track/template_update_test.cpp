@@ -195,6 +195,10 @@ TEST_CASE("template_update: motion-blur-aware matching scores a blurred frame hi
   const Shot shot = render_shot(3, 1.0, 0.0, 9, step, 0.5 * step, 0.0);
   SequenceOptions plain = options_for(TemplateUpdate::kNone);
   plain.initial_velocity = shot.truth.at(1) - shot.truth.at(0);
+  // The feature moves 8 px a frame, so the search box has to be at least that wide: a track never
+  // leaves its search box.
+  plain.matcher.search_half_width = 10;
+  plain.matcher.search_half_height = 10;
   SequenceOptions aware = plain;
   aware.motion_blur = true;
   aware.shutter = 0.5;
@@ -242,4 +246,51 @@ TEST_CASE("template_update: a new pattern is taken where the match weakens, and 
   CAPTURE(with_regrab, without, regrabbed.size(), kept.size());
   CHECK(regrabbed.size() >= kept.size());
   CHECK(with_regrab <= without + 1e-9);
+}
+
+TEST_CASE("template_update: a match is never accepted outside the search box around the previous position",
+          "[track][template_update][search_box]") {
+  // The feature moves 6 px a frame and the tracker is told so (initial velocity): the prediction is
+  // exact and the feature sits well inside the window the matcher scans, but it is 6 px from the
+  // last position, outside the 4 px search box drawn on the point. It must be reported lost.
+  const Shot shot = render_shot(8, 1.0, 0.005, 3, 6.0, 0.0, 0.0);
+  SequenceOptions options = options_for(TemplateUpdate::kNone);
+  options.matcher.search_half_width = 4;
+  options.matcher.search_half_height = 4;
+  options.initial_velocity = Vec2(6.0, 0.0);
+  const auto result = track_sequence(shot.frames, 0, 7, start(), options);
+  REQUIRE(result.size() >= 2);
+  CHECK_FALSE(result[1].found);
+  for (std::size_t i = 1; i < result.size(); ++i) {
+    if (result[i].found) {
+      CHECK(std::abs(result[i].position.x() - result[i - 1].position.x()) <= 4.0);
+    }
+  }
+  // Inside the box it still tracks: same motion, box wide enough.
+  options.matcher.search_half_width = 8;
+  options.matcher.search_half_height = 8;
+  const auto wide = track_sequence(shot.frames, 0, 7, start(), options);
+  REQUIRE(wide.size() == 8);
+  CHECK(wide.back().found);
+}
+
+TEST_CASE("template_update: an offset pattern follows its feature and reports the point it is offset from",
+          "[track][template_update][offset]") {
+  const Shot shot = render_shot(30, 1.0, 0.005, 21);
+  SequenceOptions options = options_for(TemplateUpdate::kNone);
+  options.pattern_offset = Vec2(6.0, -4.0);
+  const Vec2 point = start() - options.pattern_offset;  // the pattern, offset from here, sits on the feature
+  std::size_t seen = 0;
+  options.on_frame = [&](const SequenceFrame& f) {
+    ++seen;
+    CHECK((f.position - (shot.truth.at(static_cast<std::size_t>(f.frame)) - Vec2(6.0, -4.0))).norm() < 0.2);
+  };
+  const auto result = track_sequence(shot.frames, 0, 29, point, options);
+  REQUIRE(result.size() == 30);
+  CHECK(seen == 29);
+  CHECK((result.front().position - point).norm() < 1e-9);  // the point, not the pattern, is what is reported
+  for (const SequenceFrame& f : result) {
+    REQUIRE(f.found);
+    CHECK((f.position - (shot.truth.at(static_cast<std::size_t>(f.frame)) - Vec2(6.0, -4.0))).norm() < 0.1);
+  }
 }

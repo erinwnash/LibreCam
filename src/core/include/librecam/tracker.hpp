@@ -40,10 +40,15 @@ struct TrackerSample {
   TrackerState state = TrackerState::kInvalid;
 };
 
-/// Axis-aligned rectangle centred on the tracker position, pixels.
+/// Axis-aligned rectangle, pixels. It is centred on the tracker position plus an offset: a box
+/// with one edge pulled out is a box of another size whose centre has moved, so one-sided edits
+/// and an offset pattern (matched away from the point, which stays where it is) are the same thing.
 struct TrackerRegion {
   double half_width = 0.0;
   double half_height = 0.0;
+  double offset_x = 0.0;  ///< Centre of the box relative to the tracked point.
+  double offset_y = 0.0;
+  [[nodiscard]] bool offset_is_zero() const { return offset_x == 0.0 && offset_y == 0.0; }
 };
 
 /// Pattern and search boxes a key carries when they differ from the tracker's own.
@@ -126,6 +131,8 @@ class Tracker {
   /// boxes, else the tracker's own.
   [[nodiscard]] TrackerRegion pattern_at(int frame) const;
   [[nodiscard]] TrackerRegion search_at(int frame) const;
+  /// The key whose boxes are in force on `frame`, or nothing when the tracker's own are.
+  [[nodiscard]] std::optional<int> boxes_frame_at(int frame) const;
   [[nodiscard]] const std::map<int, KeyBoxes>& all_key_boxes() const {
     return key_boxes_;
   }

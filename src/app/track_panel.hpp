@@ -26,6 +26,9 @@ class TrackPanel : public QWidget {
 
  public:
   explicit TrackPanel(QWidget* parent = nullptr);
+  /// The list leaves the left and right arrow keys to the window: its own handling of them (with
+  /// Shift, extending the selection) would otherwise win over "track one frame" and stepping.
+  bool eventFilter(QObject* watched, QEvent* event) override;
   void setRows(const std::vector<librecam::TrackRow>& rows);
   /// The track the details show: the current one of the selection, or -1 when nothing is selected.
   [[nodiscard]] int selectedId() const;

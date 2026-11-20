@@ -193,11 +193,14 @@ void PlateView::setFollowSelected(bool follow) {
 }
 
 void PlateView::setSelectedRegions(int trackId, double patternHalfW, double patternHalfH,
-                                   double searchHalfW, double searchHalfH) {
+                                   double searchHalfW, double searchHalfH, double patternOffsetX,
+                                   double patternOffsetY, double searchOffsetX, double searchOffsetY) {
   m_regions.valid = true;
   m_regions.track = trackId;
   m_regions.pattern = {patternHalfW, patternHalfH};
   m_regions.search = {searchHalfW, searchHalfH};
+  m_regions.patternOffset = QPointF(patternOffsetX, patternOffsetY);
+  m_regions.searchOffset = QPointF(searchOffsetX, searchOffsetY);
   update();
 }
 
@@ -289,8 +292,9 @@ std::optional<Rect2> PlateView::boxRect(bool search) const {
   const QRectF target = imageRect();
   const double scale = target.width() / m_image.width();
   const HalfSize half = search ? m_regions.search : m_regions.pattern;
-  const double cx = target.left() + (at->x() + 0.5) * scale;
-  const double cy = target.top() + (at->y() + 0.5) * scale;
+  const QPointF off = search ? m_regions.searchOffset : m_regions.patternOffset;
+  const double cx = target.left() + (at->x() + off.x() + 0.5) * scale;
+  const double cy = target.top() + (at->y() + off.y() + 0.5) * scale;
   return Rect2{cx - half.width * scale, cy - half.height * scale, 2.0 * half.width * scale,
                2.0 * half.height * scale};
 }
@@ -425,6 +429,11 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
     return;
   }
   if (event->button() == Qt::RightButton) {
+    if (m_regions.valid && m_editable && m_selected >= 0 && nearestMarker(event->position()) == m_selected &&
+        (m_regions.patternOffset.x() != 0.0 || m_regions.patternOffset.y() != 0.0)) {
+      emit patternOffsetCleared(m_selected);  // right-click on an offset point: back onto the point
+      return;
+    }
     emit contextRequested(nearestMarker(event->position()), toImage(event->position()),
                           event->globalPosition().toPoint());
     return;
@@ -488,6 +497,13 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
     return;
   }
   const int hit = nearestMarker(p);
+  if ((event->modifiers() & Qt::ControlModifier) != 0 && hit >= 0 && hit == m_selected && m_regions.valid &&
+      m_editable && selectedPosition().has_value()) {
+    // Ctrl-drag the selected point: the point stays, its pattern box moves away from it.
+    m_offsetDragging = true;
+    m_offsetStart = m_regions.patternOffset;
+    return;
+  }
   if (hit < 0 && m_tool == PlateTool::kSelect) {
     if (const int candidate = nearestPreview(p); candidate >= 0) {
       emit previewPicked(candidate, (event->modifiers() & Qt::ShiftModifier) != 0);
@@ -529,6 +545,17 @@ void PlateView::mouseMoveEvent(QMouseEvent* event) {
     refreshLoupe();
     return;
   }
+  if (m_offsetDragging) {
+    const auto point = selectedPosition();
+    if (!point.has_value()) {
+      m_offsetDragging = false;
+      return;
+    }
+    const QPointF q = toImage(event->position());
+    m_regions.patternOffset = QPointF(std::round(q.x() - point->x()), std::round(q.y() - point->y()));
+    update();
+    return;
+  }
   if (m_boxDragging) {
     const auto centre = selectedPosition();
     if (!centre.has_value()) {
@@ -537,7 +564,17 @@ void PlateView::mouseMoveEvent(QMouseEvent* event) {
     }
     const QPointF q = toImage(event->position());
     HalfSize& half = m_boxIsSearch ? m_regions.search : m_regions.pattern;
-    half = resized_half(m_boxHandle, {centre->x(), centre->y()}, {q.x(), q.y()}, half, 2.0);
+    QPointF& offset = m_boxIsSearch ? m_regions.searchOffset : m_regions.patternOffset;
+    if ((event->modifiers() & Qt::ControlModifier) != 0) {
+      // Ctrl: only the dragged side moves; the box changes size and its centre shifts.
+      const BoxShape shape = resized_one_sided(
+          m_boxHandle, {centre->x() + offset.x(), centre->y() + offset.y()}, half, {q.x(), q.y()}, 2.0);
+      half = shape.half;
+      offset = QPointF(shape.centre.x - centre->x(), shape.centre.y - centre->y());
+      update();
+      return;
+    }
+    half = resized_half(m_boxHandle, {centre->x() + offset.x(), centre->y() + offset.y()}, {q.x(), q.y()}, half, 2.0);
     // The pattern stays inside the search box: dragging one pushes against the other's size.
     if (m_boxIsSearch) {
       half.width = std::max(half.width, m_regions.pattern.width + 1.0);
@@ -653,10 +690,19 @@ void PlateView::mouseReleaseEvent(QMouseEvent* event) {
     }
     return;
   }
+  if (m_offsetDragging && event->button() == Qt::LeftButton) {
+    m_offsetDragging = false;
+    if (m_regions.patternOffset != m_offsetStart) {
+      emit patternOffsetChanged(m_regions.track, m_regions.patternOffset.x(), m_regions.patternOffset.y());
+    }
+    update();
+    return;
+  }
   if (m_boxDragging && event->button() == Qt::LeftButton) {
     m_boxDragging = false;
     emit regionsChanged(m_regions.track, m_regions.pattern.width, m_regions.pattern.height,
-                        m_regions.search.width, m_regions.search.height);
+                        m_regions.search.width, m_regions.search.height, m_regions.patternOffset.x(),
+                        m_regions.patternOffset.y(), m_regions.searchOffset.x(), m_regions.searchOffset.y());
     update();
     return;
   }
@@ -947,6 +993,15 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
         painter.drawText(at_text, name->second);
       }
     }
+  }
+
+  // An offset pattern is tied to its point by a line.
+  if (const auto point = selectedPosition();
+      point.has_value() && m_regions.valid && (m_regions.patternOffset.x() != 0.0 || m_regions.patternOffset.y() != 0.0)) {
+    painter.setPen(QPen(QColor(80, 235, 235), 1.0, Qt::DotLine));
+    painter.drawLine(QPointF(target.left() + (point->x() + 0.5) * scale, target.top() + (point->y() + 0.5) * scale),
+                     QPointF(target.left() + (point->x() + m_regions.patternOffset.x() + 0.5) * scale,
+                             target.top() + (point->y() + m_regions.patternOffset.y() + 0.5) * scale));
   }
 
   // The selected tracker's windows: the pattern it matches and the search area it looks in, each
