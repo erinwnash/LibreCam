@@ -105,7 +105,7 @@ void TrackTimeline::paintEvent(QPaintEvent* /*event*/) {
           c = QColor(90, 150, 230);
           break;
         case TrackerState::kInvalid:
-          c = QColor(220, 70, 70);
+          c = m_data->outdated.count(frame) != 0 ? QColor(160, 120, 210) : QColor(220, 70, 70);
           break;
       }
       const QRectF cell(kMargin + (frame - m_first) * cw, top, std::max(1.0, cw - (cw > 4 ? 1.0 : 0.0)), bar);
@@ -129,7 +129,8 @@ void TrackTimeline::paintEvent(QPaintEvent* /*event*/) {
     const Entry legend[] = {{QColor(240, 200, 60), tr("key")},
                             {QColor(70, 190, 110), tr("matched")},
                             {QColor(90, 150, 230), tr("filled in")},
-                            {QColor(220, 70, 70), tr("lost")}};
+                            {QColor(220, 70, 70), tr("lost")},
+                            {QColor(160, 120, 210), tr("stale")}};
     double x = kMargin;
     const int y = height() - 13;
     p.setPen(palette().color(QPalette::WindowText));

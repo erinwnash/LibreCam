@@ -530,6 +530,23 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_statusLabel->setText(on ? tr("following the selected track (Shift+F to stop)")
                               : tr("view held still while playing and stepping"));
   });
+  {
+    QMenu* boxes = view->addMenu(tr("Tracking &boxes"));
+    auto* group = new QActionGroup(boxes);
+    const QString names[3] = {tr("Selected point"), tr("All points"), tr("None")};
+    m_boxMode = QSettings().value("view/boxMode", 0).toInt();
+    for (int i = 0; i < 3; ++i) {
+      QAction* a = boxes->addAction(names[i]);
+      a->setCheckable(true);
+      a->setChecked(i == m_boxMode);
+      group->addAction(a);
+      connect(a, &QAction::triggered, this, [this, i] {
+        m_boxMode = i;
+        QSettings().setValue("view/boxMode", i);
+        refreshRegions();
+      });
+    }
+  }
   m_watchAction = view->addAction(tr("&Watch tracking live"));
   m_watchAction->setCheckable(true);
   m_watchAction->setChecked(true);
@@ -915,6 +932,26 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       applyWorkRange();
     });
     transport->addSeparator();
+    // What happens at the end of the range, and how fast.
+    m_playMode = new QComboBox(transport);
+    m_playMode->addItems({tr("Loop"), tr("Once"), tr("Ping-pong")});
+    m_playMode->setCurrentIndex(QSettings().value("play/mode", 0).toInt());
+    m_playMode->setToolTip(tr("At the end of the work range: start again, stop, or play back the other way."));
+    connect(m_playMode, &QComboBox::currentIndexChanged, this,
+            [](int i) { QSettings().setValue("play/mode", i); });
+    transport->addWidget(m_playMode);
+    m_playSpeed = new QSpinBox(transport);
+    m_playSpeed->setRange(5, 400);
+    m_playSpeed->setSingleStep(5);
+    m_playSpeed->setSuffix(QStringLiteral(" %"));
+    m_playSpeed->setValue(QSettings().value("play/speed", 100).toInt());
+    m_playSpeed->setToolTip(tr("Playback speed as a share of 24 frames a second."));
+    connect(m_playSpeed, &QSpinBox::valueChanged, this, [this](int percent) {
+      QSettings().setValue("play/speed", percent);
+      m_playTimer->setInterval(std::max(1, static_cast<int>(1000.0 / (24.0 * percent / 100.0))));
+    });
+    transport->addWidget(m_playSpeed);
+    transport->addSeparator();
     // Left and Right jump this many frames (the keyboard grid); Ctrl+Left and Ctrl+Right always one.
     m_stepBox = new QSpinBox(transport);
     m_stepBox->setRange(1, 100);
@@ -945,7 +982,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     key(tr("Previous point in the list"), QKeySequence(Qt::Key_Up), [this] { m_tracks->stepSelection(-1); });
     key(tr("Next point in the list"), QKeySequence(Qt::Key_Down), [this] { m_tracks->stepSelection(1); });
     m_playTimer = new QTimer(this);
-    m_playTimer->setInterval(1000 / 24);
+    m_playTimer->setInterval(std::max(1, static_cast<int>(1000.0 / (24.0 * m_playSpeed->value() / 100.0))));
     connect(m_playTimer, &QTimer::timeout, this, [this] { playTick(); });
   }
   buildTrackingBar();
@@ -2338,6 +2375,27 @@ void MainWindow::refreshRegions() {
   const int id = m_tracks->selectedId();
   const librecam::Tracker* t = id >= 0 ? m_session.tracker(id) : nullptr;
   syncModeActions();
+  m_view->setBoxesVisible(m_boxMode != 2);
+  {
+    std::vector<PlateView::OtherBox> others;
+    if (m_boxMode == 1 && m_session.has_sequence()) {
+      const int at = m_slider->value();
+      for (const librecam::Tracker& other : m_session.project().trackers) {
+        if (other.id == id) {
+          continue;
+        }
+        const auto sample = other.sample(at);
+        if (!sample.has_value() || !other.usable(at)) {
+          continue;
+        }
+        const librecam::TrackerRegion p = other.pattern_at(at);
+        const librecam::TrackerRegion s = other.search_at(at);
+        others.push_back({QPointF(sample->position.x(), sample->position.y()), p.half_width, p.half_height, s.half_width,
+                          s.half_height, QPointF(p.offset_x, p.offset_y), QPointF(s.offset_x, s.offset_y)});
+      }
+    }
+    m_view->setOtherBoxes(std::move(others));
+  }
   if (t == nullptr) {
     m_view->clearRegions();
     return;
@@ -2437,6 +2495,7 @@ void MainWindow::togglePlay() {
     return;
   }
   m_playWait = 0;
+  m_playDirection = 1;
   m_playTimer->start();
   m_playAction->setChecked(true);
 }
@@ -2450,7 +2509,21 @@ void MainWindow::playTick() {
   const int lo = m_in >= 0 ? m_in : m_session.first_frame();
   const int hi = m_out >= 0 ? m_out : m_session.last_frame();
   const int now = m_slider->value();
-  const int next = now + 1 > hi || now + 1 < lo ? lo : now + 1;  // loops over the work range
+  const int mode = m_playMode != nullptr ? m_playMode->currentIndex() : 0;  // 0 loop, 1 once, 2 ping-pong
+  int next = now + m_playDirection;
+  if (next > hi || next < lo) {
+    if (mode == 1) {
+      m_playTimer->stop();  // once: stop at the end
+      m_playAction->setChecked(false);
+      return;
+    }
+    if (mode == 2 && hi > lo) {
+      m_playDirection = -m_playDirection;  // ping-pong: turn round at the end
+      next = std::clamp(now + m_playDirection, lo, hi);
+    } else {
+      next = m_playDirection > 0 ? lo : hi;  // loop over the work range
+    }
+  }
   const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
   // The cache is filling ahead of the playhead; give it a moment to deliver the next frame rather
   // than stalling the picture on a slow synchronous decode, but not forever.
@@ -3102,6 +3175,9 @@ void MainWindow::updateTimeline() {
     data.name = tr("#%1 %2").arg(id).arg(QString::fromStdString(t->name));
     for (const auto& [frame, sample] : t->samples()) {
       data.states[frame] = sample.state;
+      if (sample.state == librecam::TrackerState::kInvalid && t->is_outdated(frame)) {
+        data.outdated.insert(frame);
+      }
     }
     data.disabled = t->disabled();
   } else {
@@ -3561,6 +3637,13 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
     group->addAction(tr("Take out of its group"), [this] { assignGroup(-1); });
     menu.addSeparator();
     menu.addAction(m_grabAction);
+    if (selection().size() == 1) {
+      menu.addAction(tr("Use this point's boxes for new points"), [this] {
+        const auto done = m_session.use_boxes_for_new_points(m_tracks->selectedId(), m_slider->value());
+        m_statusLabel->setText(done.ok() ? tr("new points will get these pattern and search boxes")
+                                         : QString::fromStdString(done.error().message));
+      });
+    }
     QMenu* kind = menu.addMenu(tr("Tracker type"));
     for (QAction* a : m_modeActions) {
       kind->addAction(a);
@@ -5396,7 +5479,8 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
   }
   nlohmann::json settings = {{"fps", m_exportPanel->fps()},
                              {"scale", m_exportPanel->scale()},
-                             {"rotation_order", m_exportPanel->rotationOrder().toStdString()}};
+                             {"rotation_order", m_exportPanel->rotationOrder().toStdString()},
+                             {"up_axis", m_exportPanel->upAxis()}};
   if (m_exportPanel->onlyWorkRange() && (m_in >= 0 || m_out >= 0)) {
     settings["frames"] = {m_in >= 0 ? m_in : m_session.first_frame(), m_out >= 0 ? m_out : m_session.last_frame()};
   }

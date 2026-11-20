@@ -30,6 +30,8 @@ class ExportPanel : public QWidget {
   [[nodiscard]] double fps() const;
   [[nodiscard]] double scale() const;
   [[nodiscard]] QString rotationOrder() const;
+  /// "y" or "z": which way is up in the file (the world here is Z up; most packages are Y up).
+  [[nodiscard]] std::string upAxis() const;
   [[nodiscard]] bool onlyWorkRange() const;
   /// The STMap options, shown for the "lens" format: "both", "undistort" or "redistort" (empty when
   /// neither map is ticked), the overscan in pixels, and whether only the current frame is written.
@@ -48,6 +50,7 @@ class ExportPanel : public QWidget {
   QDoubleSpinBox* m_fps = nullptr;
   QDoubleSpinBox* m_scale = nullptr;
   QComboBox* m_order = nullptr;
+  QComboBox* m_up = nullptr;
   QCheckBox* m_range = nullptr;
   QWidget* m_lensOptions = nullptr;  ///< STMap options, visible only for the lens format
   QCheckBox* m_undistort = nullptr;

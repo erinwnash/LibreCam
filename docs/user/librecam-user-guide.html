@@ -192,6 +192,7 @@ None of this changes what the tracker reads; for that, see <a href="#timage">The
 <tr><td>First / last frame</td><td><kbd>Home</kbd> / <kbd>End</kbd></td></tr>
 <tr><td>Previous / next key of the selected point</td><td><kbd>Page Up</kbd> / <kbd>Page Down</kbd></td></tr>
 <tr><td>Scrub</td><td>Drag the frame slider, or click/drag in the Tracks timeline</td></tr>
+<tr><td>What happens at the end, and how fast</td><td>The <b>Loop / Once / Ping-pong</b> box on the transport: start again, stop, or play back the other way. The <b>%</b> box sets the speed as a share of 24 frames a second.</td></tr>
 <tr><td>Work range</td><td><kbd>[</kbd> sets In, <kbd>]</kbd> sets Out at the current frame; <b>Clear</b> removes it. Tracking only works between In and Out.</td></tr>
 </table>
 
@@ -284,6 +285,10 @@ centre shifts, so either box can be any rectangle, not only one centred on the p
 is reported, solved and exported is still the point. <b>Right-click the point</b> to put the pattern back on it:
 a fresh pattern is taken on that frame and the point is tracked on forward. Frames tracked before the change keep
 the pattern they were tracked with.</p>
+<h3>Showing the boxes</h3>
+<p><b>View &gt; Tracking boxes</b> chooses whose boxes are drawn on the plate: the <b>selected point</b> (the
+default; its edges can be dragged), <b>all points</b> (the others faint) or <b>none</b>. Right-click a point and
+<b>Use this point's boxes for new points</b> to make its pattern and search sizes the ones new points start with.</p>
 <h3>Boxes on a key</h3>
 <p>A key can carry its own pattern and search boxes, which apply from that frame until the next key that has
 some. <b>Point &gt; Curves &gt; Copy the boxes to every key</b> gives every key of the selected points the boxes in
@@ -370,7 +375,8 @@ Buttons: <b>Track again</b> (<kbd>Shift+T</kbd>) and <b>Delete</b>.</p>
 <!-- ================================================================== -->
 <h2 id="timeline">12. The Tracks timeline</h2>
 <p>The bottom dock lists the tracks by group, with a row for the selected track showing its frames:
-yellow keys, green matched, blue filled in, red lost, hatched switched off. The current frame and the
+yellow keys, green matched, blue filled in, red lost, violet stale (lost frames that a change to a key has made out
+of date: track them again), hatched switched off. The current frame and the
 cache are marked.</p>
 <table>
 <tr><th>Action</th><th>How</th></tr>
@@ -559,11 +565,12 @@ that. Select points first, on the plate, in the lists or in the 3D view.</p>
 <table>
 <tr><th>Action</th><th>Needs</th><th>Effect</th></tr>
 <tr><td>Make the selected point the origin</td><td>1 point</td><td>Moves camera and points so it sits at 0, 0, 0; orientation kept.</td></tr>
-<tr><td>They are the ground (y = 0)</td><td>3 or more points</td><td>Levels the world so the points lie on the ground plane. Options: origin at the first selected point (else their middle); +X from the first to the second selected point; scale: the first two selected points are a given distance apart.</td></tr>
+<tr><td>They are the ground (z = 0)</td><td>3 or more points</td><td>Levels the world so the points lie on the ground plane. Options: origin at the first selected point (else their middle); +X from the first to the second selected point; scale: the first two selected points are a given distance apart.</td></tr>
 </table>
 <h3>Move the camera and all points together</h3>
 <p>Type a <b>Position</b>, <b>Orientation</b> (degrees, X then Y then Z about the origin) and <b>Scale</b>, then Apply.
-Each Apply builds on the last. <b>Undo last world change</b> steps back.</p>
+Each Apply builds on the last. <b>Undo last world change</b> steps back; <b>Reset world</b> undoes every world
+change since the solve (including a camera path edited by hand).</p>
 <h3>Survey points</h3>
 <p>If points were measured on set, <b>Add the selected point(s)</b> lists them (starting from where the solve puts them), then
 type each one's measured X, Y, Z and accuracy; the list is kept with the project. <b>Fit the world to the survey</b> (three or
@@ -645,7 +652,8 @@ Ground button on the 3D view shows or hides the grid.</p>
 <p>Use the <b>Export</b> panel (format, folder, <b>Export...</b>) or <b>File &gt; Export Camera...</b>. Solve the shot first.
 The panel also sets the <b>frame rate</b> written into USD, Alembic and compositor scripts, the <b>scale</b> of the
 3D-package scripts (one world unit becomes this many units there), the <b>rotation order</b> of a chan file, and
-<b>only the work range</b>.</p>
+<b>only the work range</b>. <b>Up axis</b> says which way is up in the written file: Y up for most packages (the
+default; the world here is Z up and is turned a quarter circle on the way out) or Z up as in the 3D view.</p>
 <table>
 <tr><th>Format id</th><th>Writes</th></tr>
 <tr><td><code>json</code>, <code>csv</code>, <code>chan</code></td><td>Camera path, points and lens as plain data, for scripts and other tools</td></tr>

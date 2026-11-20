@@ -53,6 +53,11 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
   m_order->setCurrentText(QSettings().value("export/rotationOrder", QStringLiteral("ZXY")).toString());
   m_order->setToolTip(tr("Rotation order of the chan file."));
   form->addRow(tr("Rotation order"), m_order);
+  m_up = new QComboBox(this);
+  m_up->addItems({tr("Y up (most packages)"), tr("Z up (as in the 3D view)")});
+  m_up->setCurrentIndex(QSettings().value("export/upAxis", 0).toInt());
+  m_up->setToolTip(tr("Which way is up in the written file. The world in LibreCam is Z up."));
+  form->addRow(tr("Up axis"), m_up);
   m_range = new QCheckBox(tr("Only the work range"), this);
   m_range->setToolTip(tr("Write only the frames between In and Out."));
   form->addRow(m_range);
@@ -94,6 +99,7 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
     m_fps->setEnabled(!lens_format);
     m_scale->setEnabled(!lens_format);
     m_order->setEnabled(!lens_format);
+    m_up->setEnabled(!lens_format);
     m_range->setEnabled(!lens_format);
   });
 
@@ -127,6 +133,7 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
     saved.setValue("export/fps", m_fps->value());
     saved.setValue("export/scale", m_scale->value());
     saved.setValue("export/rotationOrder", m_order->currentText());
+    saved.setValue("export/upAxis", m_up->currentIndex());
     saved.setValue("export/stmapUndistort", m_undistort->isChecked());
     saved.setValue("export/stmapRedistort", m_redistort->isChecked());
     saved.setValue("export/stmapOverscan", m_overscan->value());
@@ -167,6 +174,10 @@ double ExportPanel::fps() const {
 
 double ExportPanel::scale() const {
   return m_scale->value();
+}
+
+std::string ExportPanel::upAxis() const {
+  return m_up->currentIndex() == 1 ? "z" : "y";
 }
 
 QString ExportPanel::rotationOrder() const {

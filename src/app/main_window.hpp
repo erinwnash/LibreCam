@@ -409,6 +409,10 @@ class MainWindow : public QMainWindow {
   QDoubleSpinBox* m_exposure = nullptr;
   QTimer* m_playTimer = nullptr;
   QAction* m_playAction = nullptr;
+  QComboBox* m_playMode = nullptr;  ///< loop / once / ping-pong
+  QSpinBox* m_playSpeed = nullptr;  ///< percent of 24 frames a second
+  int m_playDirection = 1;          ///< +1 forward, -1 back (ping-pong turns it)
+  int m_boxMode = 0;  ///< tracking boxes drawn on the plate: 0 selected point, 1 all points, 2 none
   int m_playWait = 0;  // ticks spent waiting for the cache to deliver the next frame
   int m_in = -1;       // work range ends; -1 is the end of the sequence
   int m_out = -1;

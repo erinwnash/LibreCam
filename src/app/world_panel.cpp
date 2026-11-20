@@ -89,8 +89,19 @@ WorldPanel::WorldPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
     }
     reload();
   });
+  m_reset = new QPushButton(tr("Reset world"), move);
+  m_reset->setToolTip(tr("Undo every world change since the solve: the world as the solve left it, Z up."));
+  connect(m_reset, &QPushButton::clicked, this, [this] {
+    const int steps = m_session.reset_world();
+    say(steps > 0 ? tr("%1 world change(s) undone").arg(steps) : tr("nothing to reset"));
+    if (m_hooks.changed) {
+      m_hooks.changed();
+    }
+    reload();
+  });
   applyRow->addWidget(apply);
   applyRow->addWidget(m_undo);
+  applyRow->addWidget(m_reset);
   ml->addRow(applyRow);
   root->addWidget(move);
 
@@ -170,6 +181,7 @@ WorldPanel::WorldPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
 
 void WorldPanel::reload() {
   m_undo->setEnabled(m_session.can_undo_world());
+  m_reset->setEnabled(m_session.can_undo_world());
   m_proxies->clear();
   for (const librecam::Dummy& d : m_session.dummies()) {
     m_proxies->addItem(QString::fromStdString(d.name));

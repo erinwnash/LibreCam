@@ -298,7 +298,7 @@ void GroupTimeline::paintEvent(QPaintEvent* /*event*/) {
             c = QColor(111, 134, 174);
             break;
           case TrackerState::kInvalid:
-            c = QColor(213, 94, 0);
+            c = m_data->outdated.count(frame) != 0 ? QColor(160, 120, 210) : QColor(213, 94, 0);
             break;
         }
         p.fillRect(QRectF(x_of(frame), top + 6, std::max(1.0, cw - (cw > 4 ? 1.0 : 0.0)), kRowHeight - 12), c);

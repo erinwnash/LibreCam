@@ -284,9 +284,20 @@ void PlateView::clearRegions() {
   update();
 }
 
+void PlateView::setOtherBoxes(std::vector<OtherBox> boxes) {
+  m_otherBoxes = std::move(boxes);
+  update();
+}
+
+void PlateView::setBoxesVisible(bool visible) {
+  m_boxesVisible = visible;
+  m_boxDragging = false;
+  update();
+}
+
 std::optional<Rect2> PlateView::boxRect(bool search) const {
   const auto at = selectedPosition();
-  if (!m_regions.valid || !at.has_value() || m_image.isNull()) {
+  if (!m_boxesVisible || !m_regions.valid || !at.has_value() || m_image.isNull()) {
     return std::nullopt;
   }
   const QRectF target = imageRect();
@@ -1002,6 +1013,23 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawLine(QPointF(target.left() + (point->x() + 0.5) * scale, target.top() + (point->y() + 0.5) * scale),
                      QPointF(target.left() + (point->x() + m_regions.patternOffset.x() + 0.5) * scale,
                              target.top() + (point->y() + m_regions.patternOffset.y() + 0.5) * scale));
+  }
+
+  // The other trackers' boxes, faint, when they are asked for.
+  if (!m_otherBoxes.empty() && !m_image.isNull()) {
+    painter.setBrush(Qt::NoBrush);
+    for (const OtherBox& b : m_otherBoxes) {
+      for (const bool search : {true, false}) {
+        const double hw = search ? b.searchW : b.patternW;
+        const double hh = search ? b.searchH : b.patternH;
+        const QPointF off = search ? b.searchOffset : b.patternOffset;
+        const double cx = target.left() + (b.at.x() + off.x() + 0.5) * scale;
+        const double cy = target.top() + (b.at.y() + off.y() + 0.5) * scale;
+        painter.setPen(QPen(search ? QColor(90, 170, 255, 110) : QColor(80, 235, 235, 130), 1.0,
+                            search ? Qt::DashLine : Qt::SolidLine));
+        painter.drawRect(QRectF(cx - hw * scale, cy - hh * scale, 2.0 * hw * scale, 2.0 * hh * scale));
+      }
+    }
   }
 
   // The selected tracker's windows: the pattern it matches and the search area it looks in, each

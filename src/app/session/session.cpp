@@ -1158,11 +1158,25 @@ Result<int> Session::add_tracker(int frame, double x, double y) {
   Tracker tracker;
   tracker.id = id;
   tracker.name = "manual " + std::to_string(id);
+  tracker.pattern = default_pattern_;
+  tracker.search = default_search_;
   // A key, not a start: a hand-placed point is tracked from here both ways, and the user decides
   // where it begins and ends.
   tracker.set_key(frame, Vec2(x, y));
   project_.trackers.push_back(std::move(tracker));
   return id;
+}
+
+Status Session::use_boxes_for_new_points(int tracker_id, int frame) {
+  const Tracker* t = tracker(tracker_id);
+  if (t == nullptr) {
+    return Error{"no tracker " + std::to_string(tracker_id)};
+  }
+  const TrackerRegion p = t->pattern_at(frame);
+  const TrackerRegion s = t->search_at(frame);
+  default_pattern_ = TrackerRegion{.half_width = p.half_width, .half_height = p.half_height};
+  default_search_ = TrackerRegion{.half_width = s.half_width, .half_height = s.half_height};
+  return ok_status();
 }
 
 Status Session::remove_tracker(int id) {
@@ -3209,6 +3223,14 @@ bool Session::undo_world() {
   return true;
 }
 
+int Session::reset_world() {
+  int steps = 0;
+  while (undo_world()) {
+    ++steps;
+  }
+  return steps;
+}
+
 std::vector<Dummy> Session::dummies() const {
   return dummies_of(project_);
 }
@@ -3889,8 +3911,12 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   }
   // The world here is Z up; the exporters (and the packages they write for) take a Y-up world, so they are handed
   // a copy turned a quarter circle about X: (x, y, z) becomes (x, z, -y), ground still at the bottom.
+  // settings["up_axis"] = "z" hands them the Z-up world as it is (for a package that is Z up, such as Blender).
+  nlohmann::json passed = settings.is_object() ? settings : nlohmann::json::object();
+  const bool keep_z_up = passed.value("up_axis", std::string("y")) == "z";
+  passed.erase("up_axis");
   Project y_up = project_;
-  if (!is_legacy_y_up(project_)) {
+  if (!is_legacy_y_up(project_) && !keep_z_up) {
     Similarity to_y_up;
     to_y_up.rotation = Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vec3::UnitX()).toRotationMatrix();
     apply_alignment(y_up, to_y_up);
@@ -3912,8 +3938,7 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   if (candidates.ok() && !candidates.value().empty()) {
     input.filmback = candidates.value().front().filmback;
   }
-  auto outcome = run_export(registry, exporter_id, input,
-                            settings.is_object() ? settings : nlohmann::json::object(), directory);
+  auto outcome = run_export(registry, exporter_id, input, passed, directory);
   if (!outcome.ok()) {
     return outcome.error();
   }

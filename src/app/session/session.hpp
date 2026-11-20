@@ -427,6 +427,9 @@ class Session {
   /// A manual tracker starting at (x, y) on `frame`; the next track() follows it through the
   /// sequence. Returns its id, or an error outside the frame or without a sequence.
   [[nodiscard]] Result<int> add_tracker(int frame, double x, double y);
+  /// Points added from now on get the pattern and search boxes this tracker has on `frame` (sizes only; an
+  /// offset is a property of the point it was set on). Not saved with the project.
+  [[nodiscard]] Status use_boxes_for_new_points(int tracker_id, int frame);
 
   /// Moves the tracker to `position` on `frame` and makes that frame a key the tracker will not
   /// overwrite. The frames between it and the keys on either side are left to be tracked again
@@ -522,6 +525,9 @@ class Session {
   /// One point sets the ground: the world moves so that the point is the origin (0, 0, 0). Undoable.
   [[nodiscard]] Status set_origin_at_point(int track_id);
   [[nodiscard]] bool undo_world();
+  /// Undoes every world change since the solve (moves, turns, scale, alignments, flips, camera path edits):
+  /// the world as the solve left it, with Z up. Returns how many steps were undone (0 when none).
+  int reset_world();
   [[nodiscard]] bool can_undo_world() const noexcept {
     return !world_undo_.empty();
   }
@@ -731,6 +737,8 @@ class Session {
     nlohmann::json extra;
   };
   std::vector<WorldUndo> world_undo_;
+  TrackerRegion default_pattern_{.half_width = 8.0, .half_height = 8.0};   ///< for new points
+  TrackerRegion default_search_{.half_width = 32.0, .half_height = 32.0};
   mutable std::map<std::string, std::shared_ptr<const ProxyMesh>> mesh_cache_;  ///< By file; null: unreadable
   bool survey_in_solve_ = true;
   [[nodiscard]] std::optional<Vec2> project_through_lens(const Sophus::SE3d& pose, const Vec3& point) const;

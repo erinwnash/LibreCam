@@ -152,6 +152,20 @@ class PlateView : public QWidget {
                           double searchHalfH, double patternOffsetX = 0.0, double patternOffsetY = 0.0,
                           double searchOffsetX = 0.0, double searchOffsetY = 0.0);
   void clearRegions();
+  /// The boxes of the other trackers, drawn faint (the "all" setting of View > Tracking boxes). Positions are
+  /// plate pixels on the frame being shown.
+  struct OtherBox {
+    QPointF at;
+    double patternW = 0.0;
+    double patternH = 0.0;
+    double searchW = 0.0;
+    double searchH = 0.0;
+    QPointF patternOffset;
+    QPointF searchOffset;
+  };
+  void setOtherBoxes(std::vector<OtherBox> boxes);
+  /// Hides the selected tracker's boxes as well (the "none" setting). They cannot be dragged while hidden.
+  void setBoxesVisible(bool visible);
 
   /// A track's positions over a stretch of frames, for drawing its motion path.
   struct MotionPath {
@@ -286,6 +300,8 @@ class PlateView : public QWidget {
   QPointF m_pressAt;  // widget coordinates of the last left press on the plate
 
   // The selected tracker's boxes (half sizes) and a resize in progress.
+  std::vector<OtherBox> m_otherBoxes;
+  bool m_boxesVisible = true;
   struct Regions {
     bool valid = false;
     int track = -1;

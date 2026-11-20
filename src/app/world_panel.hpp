@@ -61,6 +61,7 @@ class WorldPanel : public QDialog {
   QTableWidget* m_survey = nullptr;
   bool m_loadingSurvey = false;
   QPushButton* m_undo = nullptr;
+  QPushButton* m_reset = nullptr;
   QLabel* m_status = nullptr;
 };
 

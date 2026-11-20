@@ -4,6 +4,7 @@
 #include <QWidget>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,8 @@ struct TimelineData {
   QString name;
   std::map<int, librecam::TrackerState> states;
   std::vector<librecam::FrameRange> disabled;
+  /// Lost frames made stale by a key edit (they are to be tracked again); drawn apart from the real losses.
+  std::set<int> outdated;
 };
 
 /// Frame strip for the one track being edited, and nothing for the others: a cell per frame
