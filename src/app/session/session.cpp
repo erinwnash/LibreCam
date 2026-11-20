@@ -785,11 +785,14 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   region.exclusion = matte_;  // an occluding matte, when one is set
   region.blocked = region_blocked_;
   region.blocked_radius_px = std::max(4.0, 0.5 * settings.min_distance_px);
+  region.point_group = region_group(0);
   options.regions.push_back(region);
+  std::size_t region_index = 1;
   for (const std::vector<Vec2>& more : region_more_) {  // further regions, after the first in priority
     track::AutotrackRegion next = region;
     next.spline_keys.clear();
     next.spline_keys[first] = more;
+    next.point_group = region_group(region_index++);
     options.regions.push_back(std::move(next));
   }
   options.seed = seed;
@@ -1034,8 +1037,20 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   // Tracks the user weighted 0 stay in the project but take no part in the solve.
   Project input = project_;
   std::vector<Track> left_out;
+  // Points in an object group are not part of the camera's static scene: they are kept out of the camera solve and
+  // solved afterwards as rigid bodies against the solved camera.
+  std::set<int> object_ids;
+  for (const Tracker& t : project_.trackers) {
+    if (t.point_group != 0) {
+      object_ids.insert(t.id);
+    }
+  }
+  std::vector<Track> object_tracks;
   for (auto it = input.tracks.begin(); it != input.tracks.end();) {
-    if (it->weight <= 0.0) {
+    if (object_ids.count(it->id) != 0) {
+      object_tracks.push_back(std::move(*it));
+      it = input.tracks.erase(it);
+    } else if (it->weight <= 0.0) {
       left_out.push_back(std::move(*it));
       it = input.tracks.erase(it);
     } else {
@@ -1190,6 +1205,13 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   for (Track& t : left_out) {
     working.tracks.push_back(std::move(t));
   }
+  const std::size_t objects_kept = object_tracks.size();
+  for (Track& t : object_tracks) {
+    working.tracks.push_back(std::move(t));
+  }
+  if (objects_kept > 0) {
+    report.notes.push_back(std::to_string(objects_kept) + " tracks belong to object groups: left out of the camera solve, solved as moving bodies");
+  }
   std::sort(working.tracks.begin(), working.tracks.end(),
             [](const Track& a, const Track& b) { return a.id < b.id; });
   project_ = std::move(working);
@@ -1230,6 +1252,12 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
       report.notes.push_back("scaled by " + std::to_string(factor) + " to match " + std::to_string(ratios.size()) +
                              " measured distance(s)");
     }
+  }
+  if (objects_kept > 0) {
+    objects_sig_ = "-";  // placed against the finished (and aligned) camera, here and again after any world move
+    const std::vector<ObjectSolution>& placed = object_solutions();
+    report.notes.push_back(std::to_string(placed.size()) + " object group(s) placed" +
+                           (objects_note_.empty() ? std::string() : "; " + objects_note_));
   }
   record_version(report);
   return report;
@@ -2468,6 +2496,210 @@ std::map<int, std::string> Session::track_colours() const {
     }
   }
   return out;
+}
+
+std::vector<Session::PointGroup> Session::point_groups() const {
+  std::vector<PointGroup> out;
+  const auto it = project_.extra.find("point_groups");
+  if (it == project_.extra.end() || !it->is_array()) {
+    return out;
+  }
+  for (const auto& g : *it) {
+    if (!g.is_object() || !g.contains("id") || !g["id"].is_number_integer()) {
+      continue;
+    }
+    PointGroup pg;
+    pg.id = g["id"].get<int>();
+    pg.name = g.value("name", std::string("object"));
+    pg.scale_a = g.value("scale_a", 0);
+    pg.scale_b = g.value("scale_b", 0);
+    pg.scale_distance = g.value("scale_distance", 0.0);
+    if (pg.id > 0) {
+      out.push_back(std::move(pg));
+    }
+  }
+  return out;
+}
+
+namespace {
+nlohmann::json groups_json(const std::vector<Session::PointGroup>& groups) {
+  nlohmann::json list = nlohmann::json::array();
+  for (const Session::PointGroup& g : groups) {
+    list.push_back({{"id", g.id}, {"name", g.name}, {"scale_a", g.scale_a}, {"scale_b", g.scale_b}, {"scale_distance", g.scale_distance}});
+  }
+  return list;
+}
+}  // namespace
+
+Result<int> Session::add_point_group(const std::string& name) {
+  if (name.empty()) {
+    return Error{"a group needs a name"};
+  }
+  std::vector<PointGroup> groups = point_groups();
+  int id = 1;
+  for (const PointGroup& g : groups) {
+    if (g.name == name) {
+      return Error{"there is a group called \"" + name + "\" already"};
+    }
+    id = std::max(id, g.id + 1);
+  }
+  PointGroup made;
+  made.id = id;
+  made.name = name;
+  groups.push_back(std::move(made));
+  project_.extra["point_groups"] = groups_json(groups);
+  edited_ = true;
+  return id;
+}
+
+Status Session::remove_point_group(int id) {
+  std::vector<PointGroup> groups = point_groups();
+  const auto found = std::find_if(groups.begin(), groups.end(), [&](const PointGroup& g) { return g.id == id; });
+  if (found == groups.end()) {
+    return Error{"no group " + std::to_string(id)};
+  }
+  groups.erase(found);
+  project_.extra["point_groups"] = groups_json(groups);
+  for (Tracker& t : project_.trackers) {
+    if (t.point_group == id) {
+      t.point_group = 0;
+    }
+  }
+  nlohmann::json regions = project_.extra.value("region_groups", nlohmann::json::array());
+  if (regions.is_array()) {
+    for (auto& r : regions) {
+      if (r.is_number_integer() && r.get<int>() == id) {
+        r = 0;
+      }
+    }
+    project_.extra["region_groups"] = regions;
+  }
+  edited_ = true;
+  return ok_status();
+}
+
+Status Session::assign_point_group(const std::vector<int>& tracker_ids, int group) {
+  if (group != 0) {
+    const auto groups = point_groups();
+    if (std::none_of(groups.begin(), groups.end(), [&](const PointGroup& g) { return g.id == group; })) {
+      return Error{"no group " + std::to_string(group)};
+    }
+  }
+  begin_edit_group();
+  int changed = 0;
+  for (const int id : tracker_ids) {
+    Tracker* t = ensure_tracker(id);
+    if (t != nullptr && t->point_group != group) {
+      remember(id);
+      t->point_group = group;
+      ++changed;
+    }
+  }
+  end_edit_group();
+  if (changed > 0) {
+    edited_ = true;
+  }
+  return ok_status();
+}
+
+Status Session::set_group_scale(int group, int track_a, int track_b, double distance) {
+  std::vector<PointGroup> groups = point_groups();
+  const auto found = std::find_if(groups.begin(), groups.end(), [&](const PointGroup& g) { return g.id == group; });
+  if (found == groups.end()) {
+    return Error{"no group " + std::to_string(group)};
+  }
+  if (distance < 0.0 || !std::isfinite(distance) || (distance > 0.0 && (track_a == track_b || track_a <= 0 || track_b <= 0))) {
+    return Error{"a size is the distance between two different points"};
+  }
+  found->scale_a = distance > 0.0 ? track_a : 0;
+  found->scale_b = distance > 0.0 ? track_b : 0;
+  found->scale_distance = distance;
+  project_.extra["point_groups"] = groups_json(groups);
+  edited_ = true;
+  return ok_status();
+}
+
+Status Session::set_region_group(std::size_t region, int group) {
+  if (group != 0) {
+    const auto groups = point_groups();
+    if (std::none_of(groups.begin(), groups.end(), [&](const PointGroup& g) { return g.id == group; })) {
+      return Error{"no group " + std::to_string(group)};
+    }
+  }
+  nlohmann::json list = project_.extra.value("region_groups", nlohmann::json::array());
+  if (!list.is_array()) {
+    list = nlohmann::json::array();
+  }
+  while (list.size() <= region) {
+    list.push_back(0);
+  }
+  list[region] = group;
+  project_.extra["region_groups"] = std::move(list);
+  edited_ = true;
+  return ok_status();
+}
+
+int Session::region_group(std::size_t region) const {
+  const auto it = project_.extra.find("region_groups");
+  if (it == project_.extra.end() || !it->is_array() || region >= it->size() || !(*it)[region].is_number_integer()) {
+    return 0;
+  }
+  return (*it)[region].get<int>();
+}
+
+const std::vector<ObjectSolution>& Session::object_solutions() const {
+  const std::vector<PointGroup> groups = point_groups();
+  std::string sig = std::to_string(project_.poses.size()) + "|";
+  for (const FramePose& p : project_.poses) {
+    const Vec3 t = p.camera_from_world.translation();
+    sig += std::to_string(t.x() + 3.0 * t.y() + 7.0 * t.z()) + ",";
+  }
+  std::vector<TrackGroup> track_groups;
+  std::vector<ObjectScale> scales;
+  for (const PointGroup& g : groups) {
+    TrackGroup tg;
+    tg.name = g.name;
+    tg.kind = GroupKind::kObject;
+    for (const Tracker& t : project_.trackers) {
+      if (t.point_group == g.id) {
+        tg.tracks.push_back(t.id);
+      }
+    }
+    sig += "|" + g.name + ":";
+    for (const int id : tg.tracks) {
+      sig += std::to_string(id) + ",";
+    }
+    sig += std::to_string(g.scale_a) + "," + std::to_string(g.scale_b) + "," + std::to_string(g.scale_distance);
+    if (g.scale_distance > 0.0) {
+      scales.push_back(ObjectScale{g.scale_a, g.scale_b, g.scale_distance});
+    }
+    if (!tg.tracks.empty()) {
+      track_groups.push_back(std::move(tg));
+    }
+  }
+  if (sig == objects_sig_) {
+    return objects_;
+  }
+  objects_sig_ = sig;
+  objects_.clear();
+  objects_note_.clear();
+  if (track_groups.empty() || project_.poses.empty()) {
+    return objects_;
+  }
+  ObjectOptions options;
+  options.scales = std::move(scales);
+  auto solved = solve_objects(project_, track_groups, options);
+  if (solved.ok()) {
+    objects_ = std::move(solved.value());
+  } else {
+    objects_note_ = solved.error().message;
+  }
+  return objects_;
+}
+
+std::string Session::object_note() const {
+  (void)object_solutions();
+  return objects_note_;
 }
 
 Status Session::set_fps(double fps) {
@@ -4217,6 +4449,18 @@ SceneData Session::scene() const {
     out.points.push_back(point.position);
     out.point_bad.push_back(bad.contains(point.track_id));
     out.point_track.push_back(point.track_id);
+  }
+  for (const ObjectSolution& o : object_solutions()) {
+    SceneData::Object obj;
+    obj.name = o.name;
+    obj.scale_known = o.scale_known;
+    for (const ObjectMotionFrame& m : o.motion) {
+      obj.motion.emplace_back(m.frame, m.world_from_object);
+    }
+    for (const PointEntry& p : o.points) {
+      obj.points.push_back(p.position);
+    }
+    out.objects.push_back(std::move(obj));
   }
   out.dummies = dummies_of(project_);
   for (const Dummy& d : out.dummies) {

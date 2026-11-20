@@ -21,6 +21,7 @@
 #include "librecam/proxy_mesh.hpp"
 #include "librecam/image_source.hpp"
 #include "librecam/lens_stage.hpp"
+#include "librecam/object_group.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/proxy.hpp"
 #include "librecam/project.hpp"
@@ -189,6 +190,15 @@ struct SolveVersion {
 
 /// The solved scene for the 3D view, in world coordinates.
 struct SceneData {
+  /// An object group solved as a rigid body: its points in its own frame, and where that frame is in the
+  /// world on each frame it was placed.
+  struct Object {
+    std::string name;
+    std::vector<std::pair<int, Sophus::SE3d>> motion;  ///< (frame, world_from_object), frame order.
+    std::vector<Vec3> points;
+    bool scale_known = false;
+  };
+  std::vector<Object> objects;
   struct Camera {
     int frame = 0;
     Vec3 centre = Vec3::Zero();
@@ -673,6 +683,33 @@ class Session {
   /// The shot's frame rate (frames a second; 24 until set). Kept with the project; playback and the
   /// exporters use it.
   [[nodiscard]] Status set_fps(double fps);
+
+  // ----- Point groups: the camera's own scene (group 0) and object groups (rigid bodies that move) -----
+  struct PointGroup {
+    int id = 0;
+    std::string name;
+    int scale_a = 0;  ///< Two of its points whose distance is known (0: none).
+    int scale_b = 0;
+    double scale_distance = 0.0;
+  };
+  /// The object groups made so far (group 0, the camera's scene, is not listed). Saved with the project.
+  [[nodiscard]] std::vector<PointGroup> point_groups() const;
+  [[nodiscard]] Result<int> add_point_group(const std::string& name);
+  /// Deletes the group; its points go back to the camera's scene.
+  [[nodiscard]] Status remove_point_group(int id);
+  /// Moves these points into the group (0: the camera's scene). One undo step.
+  [[nodiscard]] Status assign_point_group(const std::vector<int>& tracker_ids, int group);
+  /// A known size for an object: the distance between two of its points, in world units.
+  [[nodiscard]] Status set_group_scale(int group, int track_a, int track_b, double distance);
+  /// Points that auto-track creates inside region `region` (0 is the first outline, 1.. the further ones) go
+  /// to this group. Kept with the project.
+  [[nodiscard]] Status set_region_group(std::size_t region, int group);
+  [[nodiscard]] int region_group(std::size_t region) const;
+  /// The object groups solved as moving rigid bodies against the solved camera. They are solved with the
+  /// camera (Solve) and again, from the same tracks, if the world moves. Empty when there are none or the
+  /// camera is not solved; `object_note()` says why an object could not be placed.
+  [[nodiscard]] const std::vector<ObjectSolution>& object_solutions() const;
+  [[nodiscard]] std::string object_note() const;
   [[nodiscard]] double fps() const;
   /// A colour of the user's choosing for one point's marker ("#rrggbb"; empty goes back to the shared
   /// marker colours). Saved with the project. It colours only the drawing, never the solve.
@@ -844,6 +881,9 @@ class Session {
   std::set<int> moving_judged_;          ///< Tracks already judged for moving by themselves.
   std::vector<Undo> undo_;
   bool edited_ = false;
+  mutable std::vector<ObjectSolution> objects_;
+  mutable std::string objects_sig_ = "-";
+  mutable std::string objects_note_;
   Project project_;
   std::optional<HealthReport> health_;
   std::optional<ProjectLens> profile_;

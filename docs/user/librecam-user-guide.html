@@ -302,6 +302,16 @@ of it and the exporters write it. Right-click points: <b>Hide these points</b> t
 <b>Show all points</b>. <b>Calc &gt; Quick look at the errors after edits</b> triangulates the solved points again from the
 tracks as they are now, through the cameras as they are, and measures each track's error anew, so you see what an edit
 did without solving; the solve is still marked out of date.</p>
+<h3>Moving objects: object groups</h3>
+<p>A car crossing the shot is not part of the static scene the camera is solved from. Select its points and
+right-click &gt; <b>Object group</b> &gt; <b>New object group...</b>. Solve then leaves those points out of the camera
+solve and solves each group as a rigid body that moves, against the solved camera; the objects are drawn in the 3D
+view in a colour of their own, at the place they have on the current frame. Without a known size the object's scale is a
+guess (a car's size and its distance trade off in one view): select two of its points and use <b>Calc &gt; Object
+groups... &gt; Size from the two selected points</b> to give their distance. The same dialog lets you choose, for each
+auto-track region, the group its new points go to (draw regions with Shift to get several), and removes a group (its
+points return to the camera's scene). If an object cannot be placed (too few points, too little movement) the solve
+notes say why.</p>
 <h3>Refining a solve</h3>
 <p><b>Calc &gt; Refine from the current solve</b> runs one more adjustment that starts from the cameras and points already
 solved, with the tracks as they are now (points switched off stay out, tracks with no solved point yet are

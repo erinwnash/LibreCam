@@ -1811,6 +1811,49 @@ TEST_CASE("session: reset world undoes every world change; new points take the c
   CHECK(first_frame >= 1000);
 }
 
+TEST_CASE("session: object groups keep their points out of the camera solve", "[session][groups]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  CHECK(session.point_groups().empty());
+  const auto made = session.add_point_group("car");
+  REQUIRE(made.ok());
+  CHECK_FALSE(session.add_point_group("car").ok());
+  CHECK_FALSE(session.add_point_group("").ok());
+  CHECK_FALSE(session.assign_point_group({1}, 99).ok());
+
+  std::vector<int> ids;
+  for (const auto& t : session.project().trackers) {
+    ids.push_back(t.id);
+  }
+  REQUIRE(ids.size() > 6);
+  const std::vector<int> moved{ids[0], ids[1], ids[2]};
+  REQUIRE(session.assign_point_group(moved, made.value()).ok());
+  CHECK(session.tracker(ids[0])->point_group == made.value());
+  REQUIRE(session.set_region_group(0, made.value()).ok());
+  CHECK(session.region_group(0) == made.value());
+  CHECK(session.region_group(3) == 0);
+  CHECK_FALSE(session.set_group_scale(made.value(), ids[0], ids[0], 2.0).ok());
+  REQUIRE(session.set_group_scale(made.value(), ids[0], ids[1], 2.0).ok());
+  CHECK(session.point_groups().front().scale_distance == Catch::Approx(2.0));
+
+  const auto solved = session.solve();
+  REQUIRE(solved.ok());
+  for (const auto& p : session.project().points) {
+    CHECK(p.track_id != ids[0]);  // not part of the camera's scene
+    CHECK(p.track_id != ids[1]);
+    CHECK(p.track_id != ids[2]);
+  }
+  (void)session.scene();  // the objects are drawn from this; a group that could not be placed says why
+
+  REQUIRE(session.remove_point_group(made.value()).ok());
+  CHECK(session.tracker(ids[0])->point_group == 0);
+  CHECK(session.region_group(0) == 0);
+  CHECK(session.point_groups().empty());
+}
+
 TEST_CASE("session: refine starts from the solution and keeps the world", "[session][solve][refine]") {
   Scratch scratch;
   write_plate(scratch.path);

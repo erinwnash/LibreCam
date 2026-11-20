@@ -466,6 +466,36 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawPoint(a);
   }
 
+  // Object groups: each rigid body's points where it is on this frame (the nearest frame it was placed on),
+  // in a colour of its own, with its name at its first point.
+  {
+    static const QColor kObjectColours[] = {QColor(240, 120, 200), QColor(120, 190, 255), QColor(255, 210, 90), QColor(170, 140, 255)};
+    int index = 0;
+    for (const librecam::SceneData::Object& object : m_scene.objects) {
+      const QColor colour = kObjectColours[index++ % 4];
+      const std::pair<int, Sophus::SE3d>* at = nullptr;
+      for (const auto& placed : object.motion) {
+        if (at == nullptr || std::abs(placed.first - m_frame) < std::abs(at->first - m_frame)) {
+          at = &placed;
+        }
+      }
+      if (at == nullptr) {
+        continue;
+      }
+      painter.setPen(QPen(colour, 4.0, Qt::SolidLine, Qt::RoundCap));
+      bool named = false;
+      for (const librecam::Vec3& local : object.points) {
+        if (toScreen(at->second * local, a)) {
+          painter.drawPoint(a);
+          if (!named) {
+            painter.drawText(a + QPointF(6.0, -6.0), QString::fromStdString(object.name));
+            named = true;
+          }
+        }
+      }
+    }
+  }
+
   // Uncertainty ellipsoids of the solved points, when asked for.
   if (!m_extraLines.empty()) {
     painter.setPen(QPen(QColor(90, 160, 255, 140), 1.0));

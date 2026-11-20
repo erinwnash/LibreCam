@@ -102,6 +102,7 @@ class MainWindow : public QMainWindow {
   void trackOnly();
   void solveOnly();
   void refineSolve();
+  void objectGroupsDialog();
   void quickLook();
   /// Tracks the selected track again between its keys.
   void retrackSelected();

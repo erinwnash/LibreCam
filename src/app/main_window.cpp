@@ -239,6 +239,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     }
     statusLine(done.ok() ? tr("frame rate %1").arg(fps) : QString::fromStdString(done.error().message));
   });
+  calc->addAction(tr("&Object groups..."), this, [this] { objectGroupsDialog(); });
   calc->addAction(tr("&Quick look at the errors after edits"), this, [this] { quickLook(); });
   m_refineAction = calc->addAction(tr("&Refine from the current solve"), this, [this] { refineSolve(); });
   m_runAction = calc->addAction(tr("Track and Solve"), QKeySequence(Qt::Key_R), this,
@@ -3756,6 +3757,38 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
       });
     }
     {
+      // Object groups: points on something that moves by itself are kept out of the camera solve and solved as a
+      // rigid body against the solved camera.
+      const std::vector<int> picked = selection();
+      QMenu* objects = menu.addMenu(tr("Object group"));
+      const auto assign = [this, picked](int group) {
+        const auto done = m_session.assign_point_group(picked, group);
+        statusLine(done.ok() ? (group == 0 ? tr("%1 point(s) back in the camera's scene; solve again").arg(picked.size())
+                                           : tr("%1 point(s) in the object group; solve again to place the object").arg(picked.size()))
+                             : QString::fromStdString(done.error().message));
+        refreshPanels();
+      };
+      objects->addAction(tr("The camera's scene (not an object)"), [assign] { assign(0); });
+      for (const librecam::Session::PointGroup& g : m_session.point_groups()) {
+        objects->addAction(QString::fromStdString(g.name), [assign, id = g.id] { assign(id); });
+      }
+      objects->addSeparator();
+      objects->addAction(tr("New object group..."), [this, assign] {
+        bool accepted = false;
+        const QString name = QInputDialog::getText(this, tr("New object group"), tr("Name of the moving object:"),
+                                                   QLineEdit::Normal, QString(), &accepted).trimmed();
+        if (!accepted || name.isEmpty()) {
+          return;
+        }
+        const auto made = m_session.add_point_group(name.toStdString());
+        if (!made.ok()) {
+          statusLine(QString::fromStdString(made.error().message));
+          return;
+        }
+        assign(made.value());
+      });
+    }
+    {
       const std::vector<int> picked = selection();
       const bool allFrozen = !picked.empty() && std::all_of(picked.begin(), picked.end(), [this](int id) { return m_session.track_frozen(id); });
       QAction* freeze = menu.addAction(tr("Do not track these points"));
@@ -5214,6 +5247,81 @@ void MainWindow::quickLook() {
   showFrame(m_slider->value());
   statusLine(tr("quick look: %1 point(s) placed again from the edited tracks, errors measured anew (solve or refine to make it real)")
                  .arg(done.value()));
+}
+
+void MainWindow::objectGroupsDialog() {
+  if (m_busy || !m_session.has_sequence()) {
+    return;
+  }
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Object groups"));
+  auto* form = new QFormLayout(&dialog);
+  const std::vector<librecam::Session::PointGroup> groups = m_session.point_groups();
+  form->addRow(new QLabel(tr("Points on something that moves by itself go in an object group: they are kept out of the "
+                             "camera solve, then solved as a rigid body against the solved camera. Put points in a group "
+                             "with right-click > Object group; Solve places the objects.")));
+  if (groups.empty()) {
+    form->addRow(new QLabel(tr("No object groups yet.")));
+  }
+  for (const librecam::Session::PointGroup& g : groups) {
+    int members = 0;
+    for (const librecam::Tracker& t : m_session.project().trackers) {
+      members += t.point_group == g.id ? 1 : 0;
+    }
+    auto* row = new QWidget(&dialog);
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(0, 0, 0, 0);
+    h->addWidget(new QLabel(tr("%1 points%2").arg(members).arg(g.scale_distance > 0.0
+                                                                   ? tr(", size %1 between points %2 and %3").arg(g.scale_distance).arg(g.scale_a).arg(g.scale_b)
+                                                                   : tr(", size not known (scale guessed)")),
+                            row), 1);
+    auto* size = new QPushButton(tr("Size from the two selected points..."), row);
+    connect(size, &QPushButton::clicked, &dialog, [this, id = g.id] {
+      const std::vector<int> picked = selection();
+      if (picked.size() != 2) {
+        statusLine(tr("Select exactly two points of the object, then ask for its size"));
+        return;
+      }
+      bool accepted = false;
+      const double distance = QInputDialog::getDouble(this, tr("Size of the object"), tr("Distance between the two points (world units, 0 for unknown):"),
+                                                       1.0, 0.0, 1.0e9, 4, &accepted);
+      if (accepted) {
+        const auto done = m_session.set_group_scale(id, picked[0], picked[1], distance);
+        statusLine(done.ok() ? tr("size kept; solve again to use it") : QString::fromStdString(done.error().message));
+      }
+    });
+    h->addWidget(size);
+    auto* remove = new QPushButton(tr("Remove"), row);
+    connect(remove, &QPushButton::clicked, &dialog, [this, id = g.id, &dialog] {
+      (void)m_session.remove_point_group(id);
+      refreshPanels();
+      dialog.accept();
+    });
+    h->addWidget(remove);
+    form->addRow(QString::fromStdString(g.name), row);
+  }
+  // PAR-56: where the points of each auto-track region go.
+  const std::size_t regionCount = 1 + m_session.autotrack_more_regions().size();
+  std::vector<QComboBox*> combos;
+  for (std::size_t r = 0; r < regionCount; ++r) {
+    auto* combo = new QComboBox(&dialog);
+    combo->addItem(tr("the camera's scene"), 0);
+    for (const librecam::Session::PointGroup& g : groups) {
+      combo->addItem(QString::fromStdString(g.name), g.id);
+    }
+    combo->setCurrentIndex(std::max(0, combo->findData(m_session.region_group(r))));
+    combos.push_back(combo);
+    form->addRow(regionCount == 1 ? tr("Points auto-track finds go to") : tr("Region %1 points go to").arg(r + 1), combo);
+  }
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  form->addRow(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  if (dialog.exec() == QDialog::Accepted) {
+    for (std::size_t r = 0; r < combos.size(); ++r) {
+      (void)m_session.set_region_group(r, combos[r]->currentData().toInt());
+    }
+  }
 }
 
 void MainWindow::refineSolve() {
