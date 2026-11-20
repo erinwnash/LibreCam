@@ -1508,9 +1508,9 @@ bool AlignmentTools::compute_horizon_parameters(int frame, double& out_y, double
     return false;
   }
 
-  Vec3 up_w = Vec3::UnitY();
+  Vec3 up_w = Vec3::UnitZ();
   if (is_aligned()) {
-    up_w = Vec3::UnitY();
+    up_w = Vec3::UnitZ();
   } else if (spec_.ground_tracks.size() >= 3) {
     std::vector<Vec3> pts;
     for (int tid : spec_.ground_tracks) {
