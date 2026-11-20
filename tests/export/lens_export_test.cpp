@@ -279,3 +279,11 @@ TEST_CASE("lens_export: it goes through run_export beside a report", "[lens_expo
   CHECK(out.value().report.files.size() == 4);
   fs::remove_all(dir, ec);
 }
+
+TEST_CASE("lens export: the exporter is registered under the id the panel and the menu use", "[export][lens]") {
+  ExporterRegistry registry;
+  REQUIRE(register_lens_exporter(registry).ok());
+  CHECK(registry.ids() == std::vector<std::string>{"lens"});
+  CHECK(registry.find("lens") != nullptr);
+  CHECK_FALSE(register_lens_exporter(registry).ok());  // an id can be taken once
+}

@@ -19,6 +19,7 @@
 #include "librecam/export/basic.hpp"
 #include "librecam/export/dcc.hpp"
 #include "librecam/export/exporter.hpp"
+#include "librecam/export/lens_export.hpp"
 #include "librecam/export/nuke.hpp"
 #include "librecam/passive_points.hpp"
 #include "librecam/export/usd.hpp"
@@ -3610,12 +3611,14 @@ std::vector<std::string> Session::exporter_ids() {
   (void)register_usd_exporter(registry);
   (void)register_alembic_exporter(registry);
   (void)register_nuke_exporter(registry);
+  (void)register_lens_exporter(registry);
   return registry.ids();
 }
 
 Result<std::vector<std::filesystem::path>> Session::export_to(
     const std::string& exporter_id, const std::filesystem::path& directory, const nlohmann::json& settings) const {
-  if (project_.poses.empty()) {
+  // The lens maps need the lens, not a solve (unless the lens changes from frame to frame).
+  if (project_.poses.empty() && exporter_id != "lens") {
     return Error{"nothing is solved yet"};
   }
   ExporterRegistry registry;
@@ -3629,6 +3632,9 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
     return s.error();
   }
   if (auto s = register_nuke_exporter(registry); !s.ok()) {
+    return s.error();
+  }
+  if (auto s = register_lens_exporter(registry); !s.ok()) {
     return s.error();
   }
   if (auto s = register_dcc_exporters(registry); !s.ok()) {

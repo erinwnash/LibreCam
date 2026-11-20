@@ -258,4 +258,8 @@ Result<ExportResult> LensExporter::run(const ExportInput& input,
   return result;
 }
 
+Status register_lens_exporter(ExporterRegistry& registry) {
+  return registry.add(std::make_unique<LensExporter>());
+}
+
 }  // namespace librecam

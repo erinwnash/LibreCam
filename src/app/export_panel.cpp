@@ -10,6 +10,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
 namespace LibreCam {
@@ -57,6 +58,45 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
   form->addRow(m_range);
   layout->addLayout(form);
 
+  // STMaps: the lens as 32-bit float EXR lookup maps, for a compositor.
+  m_lensOptions = new QWidget(this);
+  auto* lens = new QFormLayout(m_lensOptions);
+  lens->setContentsMargins(0, 0, 0, 0);
+  m_undistort = new QCheckBox(tr("Undistort map (distorted plate to straight)"), m_lensOptions);
+  m_undistort->setChecked(QSettings().value("export/stmapUndistort", true).toBool());
+  m_redistort = new QCheckBox(tr("Redistort map (straight render back onto the plate)"), m_lensOptions);
+  m_redistort->setChecked(QSettings().value("export/stmapRedistort", true).toBool());
+  m_overscan = new QSpinBox(m_lensOptions);
+  m_overscan->setRange(0, 4000);
+  m_overscan->setSuffix(tr(" px"));
+  m_overscan->setValue(QSettings().value("export/stmapOverscan", 0).toInt());
+  m_overscan->setToolTip(tr("Pixels added on every side of each map, so a render with overscan can be redistorted."));
+  m_single = new QCheckBox(tr("Only the current frame"), m_lensOptions);
+  m_single->setChecked(QSettings().value("export/stmapSingle", true).toBool());
+  m_single->setToolTip(tr("A lens that is the same on every frame gets one map of each kind either way; a zoom or "
+                          "focus shot gets one per frame, or just this frame's."));
+  auto* stmapNote = new QLabel(tr("32-bit float EXR, linear data: red and green hold the lookup position, 0 to 1. "
+                                  "The lens profile and the OFX parameter file are written with them."),
+                               m_lensOptions);
+  stmapNote->setWordWrap(true);
+  stmapNote->setProperty("role", "caption");
+  lens->addRow(m_undistort);
+  lens->addRow(m_redistort);
+  lens->addRow(tr("Overscan"), m_overscan);
+  lens->addRow(m_single);
+  lens->addRow(stmapNote);
+  layout->addWidget(m_lensOptions);
+  m_lensOptions->setVisible(false);
+  connect(m_format, &QComboBox::currentTextChanged, this, [this](const QString& id) {
+    const bool lens_format = id == QLatin1String("lens");
+    m_lensOptions->setVisible(lens_format);
+    // The frame rate, scale and rotation order belong to the camera formats, not to the maps.
+    m_fps->setEnabled(!lens_format);
+    m_scale->setEnabled(!lens_format);
+    m_order->setEnabled(!lens_format);
+    m_range->setEnabled(!lens_format);
+  });
+
   m_note = new QLabel(this);
   m_note->setWordWrap(true);
   m_note->setProperty("role", "caption");
@@ -87,6 +127,10 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
     saved.setValue("export/fps", m_fps->value());
     saved.setValue("export/scale", m_scale->value());
     saved.setValue("export/rotationOrder", m_order->currentText());
+    saved.setValue("export/stmapUndistort", m_undistort->isChecked());
+    saved.setValue("export/stmapRedistort", m_redistort->isChecked());
+    saved.setValue("export/stmapOverscan", m_overscan->value());
+    saved.setValue("export/stmapSingle", m_single->isChecked());
     emit exportRequested(m_format->currentText(), dir);
   });
   setReady(false, tr("Solve the shot first."));
@@ -99,6 +143,22 @@ void ExportPanel::setFormats(const QStringList& ids) {
   if (at >= 0) {
     m_format->setCurrentIndex(at);
   }
+  m_lensOptions->setVisible(m_format->currentText() == QLatin1String("lens"));
+}
+
+std::string ExportPanel::lensKind() const {
+  if (m_undistort->isChecked() && m_redistort->isChecked()) {
+    return "both";
+  }
+  return m_undistort->isChecked() ? "undistort" : m_redistort->isChecked() ? "redistort" : "";
+}
+
+int ExportPanel::lensOverscan() const {
+  return m_overscan->value();
+}
+
+bool ExportPanel::lensSingleFrame() const {
+  return m_single->isChecked();
 }
 
 double ExportPanel::fps() const {

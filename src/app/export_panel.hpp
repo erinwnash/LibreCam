@@ -3,12 +3,14 @@
 #include <QString>
 #include <QStringList>
 #include <QWidget>
+#include <string>
 
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
+class QSpinBox;
 class QPushButton;
 
 namespace LibreCam {
@@ -29,6 +31,11 @@ class ExportPanel : public QWidget {
   [[nodiscard]] double scale() const;
   [[nodiscard]] QString rotationOrder() const;
   [[nodiscard]] bool onlyWorkRange() const;
+  /// The STMap options, shown for the "lens" format: "both", "undistort" or "redistort" (empty when
+  /// neither map is ticked), the overscan in pixels, and whether only the current frame is written.
+  [[nodiscard]] std::string lensKind() const;
+  [[nodiscard]] int lensOverscan() const;
+  [[nodiscard]] bool lensSingleFrame() const;
 
  signals:
   void exportRequested(const QString& formatId, const QString& directory);
@@ -42,6 +49,11 @@ class ExportPanel : public QWidget {
   QDoubleSpinBox* m_scale = nullptr;
   QComboBox* m_order = nullptr;
   QCheckBox* m_range = nullptr;
+  QWidget* m_lensOptions = nullptr;  ///< STMap options, visible only for the lens format
+  QCheckBox* m_undistort = nullptr;
+  QCheckBox* m_redistort = nullptr;
+  QSpinBox* m_overscan = nullptr;
+  QCheckBox* m_single = nullptr;
 };
 
 }  // namespace LibreCam

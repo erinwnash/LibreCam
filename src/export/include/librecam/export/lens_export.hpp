@@ -41,4 +41,7 @@ class LensExporter final : public Exporter {
                                          const nlohmann::json& settings) const override;
 };
 
+/// Adds the "lens" exporter (STMaps, OFX parameters and the lens profile).
+[[nodiscard]] Status register_lens_exporter(ExporterRegistry& registry);
+
 }  // namespace librecam

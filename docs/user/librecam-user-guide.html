@@ -642,13 +642,15 @@ file's positions do and can be tracked again. One <b>Undo</b> takes the whole im
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export panel with a format chosen.</div>
 
 <h3>STMaps</h3>
-<p><b>File &gt; Write Undistort / Redistort STMaps (EXR)...</b> writes the lens as STMaps for a compositor: one that
-straightens the plate and one that puts a straight render back onto it. They are 32-bit float EXR files with linear
-data (red and green hold the lookup position as 0 to 1), the size of the plate plus the overscan you ask for.
-Choose which of the two to write, the overscan in pixels, and whether to write only the current frame or every
-frame; a lens that is the same on every frame gets one map of each kind either way, a zoom or focus shot gets one
-per frame. The shot must have a fitted lens (<b>Calc &gt; Lens</b> or a solve) and be solved. The same files are
-written by the <b>lens</b> format of the Export panel, together with the lens profile and the OFX parameter file.</p>
+<p>Choose the <b>lens</b> format in the Export panel (the Export workspace, <kbd>Alt+4</kbd>, or the Export card at
+the bottom of every workspace) and the card shows the STMap options: the <b>undistort</b> map (distorted plate to
+straight), the <b>redistort</b> map (a straight render back onto the plate), the <b>overscan</b> in pixels, and
+<b>only the current frame</b> or every frame. <b>File &gt; Write Undistort / Redistort STMaps (EXR)...</b> asks the
+same questions and writes the same files. They are 32-bit float EXR files with linear data (red and green hold the
+lookup position, 0 to 1), the size of the plate plus the overscan. A lens that is the same on every frame gets one
+map of each kind either way; a zoom or focus shot gets one per frame, or just this frame's. The lens profile and the
+OFX parameter file are written beside the maps. A fitted lens is needed (<b>Calc &gt; Lens</b> or a solve); a solve
+is needed only when the lens changes from frame to frame.</p>
 
 <!-- ================================================================== -->
 <h2 id="project">21. Projects, saving and autosave</h2>
@@ -673,7 +675,7 @@ another project asks first.</p>
 <tr><td><b>Track</b></td><td>The plate with the tracking tools: placing points, auto-track, tracking, key and box editing.</td></tr>
 <tr><td><b>Solve</b></td><td>The plate, with the solved scene drawn on it: where the camera puts every point (the orange crosses) and the proxy geometry you added. The Solve panel has all its settings. Nothing here tracks or adds points.</td></tr>
 <tr><td><b>Refine</b></td><td>The 3D view fills the middle, looking through the solved camera, with the plate behind it (button <b>Plate</b>), the ground plane (<b>Ground</b>) and the proxy geometry (<b>Proxies</b>). The Point inspector is in front: weight points, switch them or their frames off and on, group them, then solve again. Nothing here tracks or adds points.</td></tr>
-<tr><td><b>Export</b></td><td>The Export panel.</td></tr>
+<tr><td><b>Export</b></td><td>The Export panel, given the room beside the timeline: pick a format and a folder. The <b>lens</b> format writes the STMaps.</td></tr>
 </table>
 <p>The timeline, the frame slider and the playbar stay in every workspace. In Solve and Refine the tracking
 tools, tracker types, key and box editing and the Retrack button are switched off; point picking, switching points

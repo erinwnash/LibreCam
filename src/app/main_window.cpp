@@ -1604,10 +1604,6 @@ void MainWindow::writeStMapsDialog() {
     m_statusLabel->setText(tr("There is no lens distortion yet: fit it (Calc > Lens, or solve) and the maps follow it"));
     return;
   }
-  if (m_session.project().poses.empty()) {
-    m_statusLabel->setText(tr("Solve the shot first: the lens is written out with the solved camera"));
-    return;
-  }
   QDialog dialog(this);
   dialog.setWindowTitle(tr("Write STMaps"));
   auto* form = new QFormLayout(&dialog);
@@ -3738,11 +3734,28 @@ void MainWindow::applyWorkspace(int workspace) {
                           "Refine: the 3D view, with the plate behind it (Plate button). Weight or switch off points, then solve again. Tracking is in the Track workspace.",
                           "Export: write the camera for your pipeline."};
   m_statusLabel->setText(tr(hints[workspace]));
+  if (workspace == 3) {
+    // Export: the Export panel, given the room (the timeline keeps its share beside it).
+    m_exportDock->show();
+    m_exportDock->raise();
+    resizeDocks({m_timelineDock, m_exportDock}, {420, 760}, Qt::Horizontal);
+    m_statusLabel->setText(tr("Export: pick a format and a folder. The lens format writes the undistort and redistort STMaps (EXR)."));
+  }
   refreshToolAvailability();
   updatePointActions();
   if (m_session.has_sequence()) {
     showFrame(m_slider->value());  // the plate is editable only where tracking is
   }
+  // After the docks have settled: lay out the middle again and keep the timeline from being squeezed away
+  // (a change of workspace or of window size must not leave the playbar and timeline hidden).
+  QTimer::singleShot(0, this, [this] {
+    m_centralLayout->invalidate();
+    m_centralLayout->activate();
+    m_timelineDock->show();
+    if (m_timelineDock->height() < 110) {
+      resizeDocks({m_timelineDock}, {170}, Qt::Vertical);
+    }
+  });
 }
 
 librecam::PipelineOptions MainWindow::pipelineOptionsFor(const SolveChoices& c) {
@@ -3789,7 +3802,8 @@ void MainWindow::updateWorkflow() {
                       health.has_value() ? tr("%1 tracks look bad").arg(health->bad_tracks.size()) : tr("Adjust if needed"));
   m_workflow->setStep(WorkflowPanel::kExport, false, tr("For your pipeline"));
   m_workflow->setAutotrack(m_target, m_sensitivity, m_spacing);
-  m_exportPanel->setReady(!project.poses.empty(), tr("Solve the shot first."));
+  m_exportPanel->setReady(!project.poses.empty() || project.lens.has_value(),
+                          tr("Solve the shot first (the lens format also works with just a fitted lens)."));
   m_movingAction->setEnabled(!m_busy && open && !project.tracks.empty());
   m_workflow->setMatteActive(m_session.has_exclusion_matte());
   m_infoLabel->setText(open ? tr("%1 x %2  |  frames %3-%4")
@@ -5015,6 +5029,31 @@ void MainWindow::setUndistorted(bool on) {
 }
 
 bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
+  if (exporterId == QLatin1String("lens")) {
+    // STMaps: which maps, how much overscan, this frame or all of them.
+    const std::string kind = m_exportPanel->lensKind();
+    if (kind.empty()) {
+      m_statusLabel->setText(tr("Tick at least one map to write"));
+      return false;
+    }
+    nlohmann::json lens_settings = {{"kind", kind}, {"overscan", m_exportPanel->lensOverscan()}};
+    if (m_exportPanel->lensSingleFrame()) {
+      lens_settings["frames"] = {m_slider->value(), m_slider->value()};
+    }
+    const auto maps = m_session.export_to("lens", directory.toStdString(), lens_settings);
+    if (!maps.ok()) {
+      m_statusLabel->setText(QString::fromStdString(maps.error().message));
+      return false;
+    }
+    QStringList names;
+    for (const auto& path : maps.value()) {
+      if (path.extension() == ".exr") {
+        names << QString::fromStdWString(path.filename().wstring());
+      }
+    }
+    m_statusLabel->setText(tr("STMaps written to %1: %2").arg(directory).arg(names.join(QStringLiteral(", "))));
+    return true;
+  }
   nlohmann::json settings = {{"fps", m_exportPanel->fps()},
                              {"scale", m_exportPanel->scale()},
                              {"rotation_order", m_exportPanel->rotationOrder().toStdString()}};
