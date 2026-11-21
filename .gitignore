@@ -15,3 +15,6 @@ out/
 __pycache__/
 *.pyc
 data/plates/
+
+# Personal workflow notes (never committed)
+docs/distortionWorkflow_*.md

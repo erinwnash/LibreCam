@@ -9,6 +9,7 @@
 #include "extra_tools.hpp"
 #include "librecam/output_guard.hpp"
 #include "script_console.hpp"
+#include "value_undo.hpp"
 #include "lens/db_browser.hpp"
 #include "sensor_catalog.hpp"
 #include "lens_window.hpp"
@@ -115,6 +116,9 @@ QIcon transport_icon(const QLatin1String& kind) {
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
+  m_valueUndo = new ValueUndo(this);  // first: it watches every box that is shown from here on
+  m_valueUndo->setStepSource([](const void* s) { return static_cast<const librecam::Session*>(s)->edit_step_counter(); },
+                             &m_session);
   auto* central = new QWidget(this);
   m_centralWidget = central;
   auto* layout = new QVBoxLayout(central);
@@ -2127,6 +2131,7 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
     statusLine(QString::fromStdString(opened.error().message));
     return false;
   }
+  m_valueUndo->clear();  // the boxes show another shot's values now
   m_slider->setRange(m_session.first_frame(), m_session.last_frame());
   m_slider->setEnabled(true);
   m_timeline->setRange(m_session.first_frame(), m_session.last_frame());
@@ -3019,7 +3024,17 @@ void MainWindow::undoOrRedo(bool redo) {
   if (m_busy) {
     return;
   }
-  const bool done = redo ? m_session.redo_edit() : m_session.undo_edit();
+  // A parameter box changed after the newest point edit is taken back first; otherwise the point edit is.
+  bool done = false;
+  if (redo) {
+    done = m_session.can_redo() ? m_session.redo_edit() : m_valueUndo->redo();
+  } else {
+    done = (m_valueUndo->canUndo() && m_valueUndo->newestStep() >= m_session.undo_top_step()) ? m_valueUndo->undo()
+                                                                                              : m_session.undo_edit();
+    if (!done) {
+      done = m_valueUndo->undo();
+    }
+  }
   statusLine(done ? (redo ? tr("redone") : tr("undone")) : (redo ? tr("nothing to redo") : tr("nothing to undo")));
   // A point an undo or redo took away may still be selected.
   std::vector<int> still;
@@ -4877,8 +4892,8 @@ void MainWindow::refreshPanels() {
   m_tracks->setRows(rows);
   updateGroups(rows);
   updateTimeline();
-  m_undoAction->setEnabled(!m_busy && m_session.can_undo());
-  m_redoAction->setEnabled(!m_busy && m_session.can_redo());
+  m_undoAction->setEnabled(!m_busy);  // point edits and parameter boxes both undo: it says when there is nothing
+  m_redoAction->setEnabled(!m_busy);
   m_undistortAction->setEnabled(m_session.project().lens.has_value());
   m_writePlateAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
@@ -5270,8 +5285,8 @@ void MainWindow::setBusy(bool busy) {
   m_movingAction->setEnabled(open && !busy && !m_session.project().tracks.empty());
   m_rangeAction->setEnabled(open && !busy);
   m_view->setEditable(!busy && trackingAllowed());
-  m_undoAction->setEnabled(!busy && m_session.can_undo());
-  m_redoAction->setEnabled(!busy && m_session.can_redo());
+  m_undoAction->setEnabled(!busy);
+  m_redoAction->setEnabled(!busy);
   m_deselectAction->setEnabled(!busy);  // Esc cancels while a step runs, and deselects otherwise
   m_solvePanel->setBusy(busy || !open);
   updatePointActions();
@@ -5737,6 +5752,7 @@ bool MainWindow::openProject(const QString& path) {
     startPrefetch();
     return false;
   }
+  m_valueUndo->clear();
   m_projectPath = path;
   m_backedUp = false;
   addRecent(path);

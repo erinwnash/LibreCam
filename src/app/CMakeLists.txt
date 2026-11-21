@@ -117,6 +117,8 @@ add_executable(librecam_gui
   frame_prefetcher.hpp
   main_window.cpp
   main_window.hpp
+  value_undo.cpp
+  value_undo.hpp
   plate_view.cpp
   quality_strip.cpp
   quality_strip.hpp

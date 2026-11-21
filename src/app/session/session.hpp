@@ -516,6 +516,14 @@ class Session {
   [[nodiscard]] bool can_undo() const noexcept {
     return !undo_.empty();
   }
+  /// The number of the newest edit step made so far (it only grows), and of the step an undo would take back
+  /// (0 when there is none). The window orders its parameter-box undo against these.
+  [[nodiscard]] int edit_step_counter() const noexcept {
+    return step_counter_;
+  }
+  [[nodiscard]] int undo_top_step() const noexcept {
+    return undo_.empty() ? 0 : undo_.back().step;
+  }
   /// Puts back the last step undone. Any new edit forgets what could be redone.
   bool redo_edit();
   [[nodiscard]] bool can_redo() const noexcept {

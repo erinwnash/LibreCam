@@ -464,6 +464,7 @@ class MainWindow : public QMainWindow {
   QAction* m_extendAction = nullptr;
   QAction* m_movingAction = nullptr;
   QAction* m_rangeAction = nullptr;
+  class ValueUndo* m_valueUndo = nullptr;  ///< Undo for parameter boxes; stops the wheel changing unclicked ones
   QAction* m_undoAction = nullptr;
   QAction* m_redoAction = nullptr;
   QMenu* m_curvesMenu = nullptr;
