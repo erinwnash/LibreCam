@@ -118,6 +118,7 @@ Result<SolveProblem> build_problem(const Project& project, const ProblemOptions&
 
   sp.intrinsics = ParamBlock::from_intrinsics(
       Intrinsics{project.camera.fx, project.camera.fy, project.camera.cx, project.camera.cy});
+  sp.pixel_aspect = camera_pixel_aspect(project.camera);  // an anamorphic plate: fy / fx is the squeeze, not 1
   if (project.camera.source == ParamSource::kKnown) {
     sp.intrinsics.fix(0);  // a focal length the user gave is held, as a known lens is
     sp.intrinsics.fix(1);

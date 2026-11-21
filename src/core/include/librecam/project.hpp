@@ -31,6 +31,14 @@ struct CameraDef {
   nlohmann::json extra = nlohmann::json::object();  ///< Unknown fields, preserved on round trip.
 };
 
+/// The ratio of the two focal lengths, fy / fx, that the pixels of the plate imply: 1 for square pixels, the squeeze
+/// for an anamorphic plate (the lens records the scene squeezed horizontally by s, so fx = f / s and fy = f), the
+/// pixel aspect for non-square video. It is kept in `camera.extra["pixel_aspect"]`, so project files carry it with no
+/// schema change and older readers keep it as an unknown field. 1 when absent or not a sensible value.
+[[nodiscard]] double camera_pixel_aspect(const CameraDef& camera);
+/// Stores the ratio (1 removes it). Values outside 0.25 to 4 are ignored.
+void set_camera_pixel_aspect(CameraDef& camera, double aspect);
+
 /// The lens the observations were seen through (schema 1.3). Absent means an ideal plate. `params`
 /// follow the model's own order and units (see `LensModel::parameters`); `source` says whether they
 /// were given (kKnown), guessed or fitted from the tracks (kEstimated), or solved in a refine

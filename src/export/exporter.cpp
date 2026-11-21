@@ -9,6 +9,7 @@
 #include <system_error>
 #include <utility>
 
+#include "librecam/output_guard.hpp"
 #include "librecam/version.hpp"
 
 namespace librecam {
@@ -29,27 +30,6 @@ bool plain_file_name(const std::string& name) {
   return !name.empty() && name != "." && name != ".." &&
          name.find_first_of("/\\") == std::string::npos && name.find('\0') == std::string::npos &&
          name.find(':') == std::string::npos;
-}
-
-Status write_atomic(const fs::path& path, const std::string& bytes) {
-  const fs::path tmp = path.string() + ".part";
-  {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return Error{"Cannot write '" + path.string() + "'."};
-    }
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    if (!out) {
-      return Error{"Writing '" + path.string() + "' failed."};
-    }
-  }
-  std::error_code ec;
-  fs::rename(tmp, path, ec);
-  if (ec) {
-    fs::remove(tmp, ec);
-    return Error{"Cannot finish writing '" + path.string() + "'."};
-  }
-  return ok_status();
 }
 
 }  // namespace
@@ -141,6 +121,9 @@ ExportReport make_report(const ExportInput& input, const std::string& exporter_i
     }
   }
 
+  for (const std::string& note : input.notes) {
+    r.warnings.push_back(note);
+  }
   r.filmback_width_mm = input.filmback.width_mm();
   r.filmback_height_mm = input.filmback.height_mm();
   r.filmback_state = input.filmback.state();
@@ -230,30 +213,27 @@ Result<ExportOutcome> run_export(const ExporterRegistry& registry, const std::st
   report.target = result.report.target;
   report.target_verified = result.report.target_verified;
   for (std::string& w : result.report.warnings) {
-    report.warnings.push_back(std::move(w));
+    if (std::ranges::find(report.warnings, w) == report.warnings.end()) {  // the common warnings are in both
+      report.warnings.push_back(std::move(w));
+    }
   }
   for (const ExportFile& f : result.files) {
     report.files.push_back(f.name);
   }
 
-  std::error_code ec;
-  fs::create_directories(directory, ec);
-  if (ec) {
-    return Error{"Cannot create '" + directory.string() + "': " + ec.message()};
-  }
+  // Everything goes through the output guard in one call: each file is checked first (new, or listed in the folder's
+  // manifest and unchanged since LibreCam wrote it), and nothing is written if any check fails.
   ExportOutcome outcome;
+  std::vector<ManagedFile> managed;
   for (const ExportFile& f : result.files) {
-    const fs::path path = directory / f.name;
-    if (const Status s = write_atomic(path, f.bytes); !s.ok()) {
-      return Error{s.error().message};
-    }
-    outcome.files.push_back(path);
+    managed.push_back(ManagedFile{f.name, f.bytes});
+    outcome.files.push_back(directory / f.name);
   }
-  const fs::path report_path = directory / kReportFileName;
-  if (const Status s = write_atomic(report_path, report.to_json().dump(2) + "\n"); !s.ok()) {
+  managed.push_back(ManagedFile{kReportFileName, report.to_json().dump(2) + "\n"});
+  outcome.files.push_back(directory / kReportFileName);
+  if (const Status s = write_managed_files(directory, managed); !s.ok()) {
     return Error{s.error().message};
   }
-  outcome.files.push_back(report_path);
   outcome.report = std::move(report);
   return outcome;
 }

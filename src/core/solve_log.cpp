@@ -1,5 +1,7 @@
 #include "librecam/solve_log.hpp"
 
+#include "librecam/output_guard.hpp"
+
 #include <picosha2.h>
 
 #include <fstream>
@@ -184,14 +186,10 @@ Result<json> write_solve_log(const SolveProblem& input, const SolverOptions& opt
                              const SolveOutput& output, const std::filesystem::path& sidecar_dir) {
   const std::string hash = hash_problem(input);
   const std::string sidecar_name = "problem-" + hash.substr(0, 16) + ".json";
-  std::error_code ec;
-  std::filesystem::create_directories(sidecar_dir, ec);
-  {
-    std::ofstream out(sidecar_dir / sidecar_name, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return fail("cannot write sidecar " + (sidecar_dir / sidecar_name).string());
-    }
-    out << problem_to_json(input).dump();
+  // Through the output guard: the sidecar is new, or the same problem written here before by LibreCam.
+  if (const Status written = write_managed_files(sidecar_dir, {ManagedFile{sidecar_name, problem_to_json(input).dump()}});
+      !written.ok()) {
+    return fail(written.error().message);
   }
 
   const SolveSummary& s = output.summary;

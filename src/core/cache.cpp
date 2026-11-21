@@ -1,4 +1,5 @@
 #include "librecam/cache.hpp"
+#include "librecam/output_guard.hpp"
 
 #include <picosha2.h>
 
@@ -126,7 +127,7 @@ void DiskCache::evict_locked() {
         entries_.begin(), entries_.end(),
         [](const auto& a, const auto& b) { return a.second.used < b.second.used; });
     std::error_code ec;
-    fs::remove(path_of(oldest->first), ec);
+    (void)remove_own_file(path_of(oldest->first), OutputKind::kAppOwned);
     bytes_ -= oldest->second.bytes;
     entries_.erase(oldest);
     ++stats_.evictions;
@@ -172,7 +173,7 @@ std::optional<ProxyImage> DiskCache::get(const CacheKey& key) {
     }
     in.close();
     std::error_code ec;  // Damaged or truncated: a miss, and out of the way.
-    fs::remove(path, ec);
+    (void)remove_own_file(path, OutputKind::kAppOwned);
     const auto it = entries_.find(digest);
     if (it != entries_.end()) {
       bytes_ -= it->second.bytes;
@@ -196,28 +197,16 @@ Status DiskCache::put(const CacheKey& key, const ProxyImage& image) {
   const std::string digest = key.digest();
   const std::lock_guard<std::mutex> lock(mutex_);
   const fs::path final_path = path_of(digest);
-  fs::path temp = final_path;
-  temp += ".tmp" + std::to_string(++clock_);
-  {
-    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return fail("cache: cannot write " + temp.string());
-    }
-    const std::int32_t size[2] = {image.width, image.height};
-    out.write(kMagic, sizeof(kMagic));
-    out.write(reinterpret_cast<const char*>(size), sizeof(size));
-    out.write(reinterpret_cast<const char*>(image.pixels.data()),
-              static_cast<std::streamsize>(image.pixels.size() * sizeof(float)));
-    if (!out) {
-      return fail("cache: failed while writing " + temp.string());
-    }
+  const std::int32_t size[2] = {image.width, image.height};
+  std::string data;
+  data.append(kMagic, sizeof(kMagic));
+  data.append(reinterpret_cast<const char*>(size), sizeof(size));
+  data.append(reinterpret_cast<const char*>(image.pixels.data()), image.pixels.size() * sizeof(float));
+  // The cache is the application's own folder: through the output guard (never an input, never a link).
+  if (const Status written = write_file_guarded(final_path, data, OutputKind::kAppOwned); !written.ok()) {
+    return fail("cache: " + written.error().message);
   }
-  std::error_code ec;
-  fs::rename(temp, final_path, ec);
-  if (ec) {
-    fs::remove(temp, ec);
-    return fail("cache: cannot replace " + final_path.string());
-  }
+  ++clock_;
   const auto it = entries_.find(digest);
   if (it != entries_.end()) {
     bytes_ -= it->second.bytes;

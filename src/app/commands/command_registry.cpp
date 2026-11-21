@@ -1,5 +1,7 @@
 #include "commands/command_registry.hpp"
 
+#include "librecam/output_guard.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -410,12 +412,8 @@ bool CommandRegistry::load_user_keymap(const std::string& path) {
 }
 
 bool CommandRegistry::save_user_keymap(const std::string& path) const {
-  std::ofstream file(path);
-  if (!file.is_open()) {
-    return false;
-  }
-  file << export_keymap_json();
-  return true;
+  // The user's own keymap: through the output guard (never an input of an open sequence, never a link).
+  return write_file_guarded(path, export_keymap_json(), OutputKind::kAppOwned).ok();
 }
 
 bool CommandRegistry::import_keymap(const std::string& path) {

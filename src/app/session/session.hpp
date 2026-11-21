@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "librecam/alignment.hpp"
+#include "librecam/distortion_adjust.hpp"
 #include "librecam/proxy_mesh.hpp"
 #include "librecam/image_source.hpp"
 #include "librecam/lens_stage.hpp"
@@ -409,6 +410,44 @@ class Session {
   };
   void set_camera_entry(const CameraEntry& entry);
   [[nodiscard]] CameraEntry camera_entry() const;
+
+  /// The squeeze of the plate (anamorphic, or the pixel aspect of non-square video): fy / fx of the camera, 1 for square
+  /// pixels. It is part of the camera from the moment the plate is opened, because the solve, the lens fit and the
+  /// exports all depend on it. `source` says where it came from: "default" (nothing known: square), "metadata" (the
+  /// plate's own PixelAspectRatio), "user", or "detected" (found in the tracks at a solve). Only a user value or the
+  /// plate's metadata is treated as given; the others are guesses and stay flagged.
+  struct SqueezeEntry {
+    double value = 1.0;
+    std::string source = "default";
+    double confidence = 0.0;
+  };
+  [[nodiscard]] SqueezeEntry squeeze() const;
+  /// Sets the squeeze (0.25 to 4). The vertical focal length is kept and the horizontal one follows; a solve made
+  /// before is out of date.
+  void set_squeeze(double value, const std::string& source, double confidence = 1.0);
+
+  /// Where the lens distortion starts and how each term is treated (the Distortion page's settings, kept
+  /// with the project). `start` is one rough value per lens term (model order; missing = neutral), `states`
+  /// one of 0 fixed, 1 fine adjust, 2 unknown per term (empty: the first radial term unknown, the rest
+  /// fixed). Every solve's lens step uses this, so what is set here feeds back into the solve.
+  struct DistortionSetup {
+    std::string model = "auto";  ///< "auto": brown_conrady for a spherical plate, anamorphic for a squeezed one
+    std::vector<double> start;
+    std::vector<int> states;
+  };
+  void set_distortion_setup(const DistortionSetup& setup);
+  [[nodiscard]] DistortionSetup distortion_setup() const;
+  /// Adjusts the distortion from the tracks of the current solution (see adjust_distortion), keeps the
+  /// result as the current solution and as a version. `progress` hears every attempt; `cancel` keeps the best
+  /// so far.
+  [[nodiscard]] Result<DistortionAdjustResult> fit_distortion(
+      const std::function<void(const DistortionAttempt&)>& progress, const std::atomic<bool>* cancel);
+  /// Checks whatever lens the project carries against its tracks (from any source), without changing it.
+  [[nodiscard]] Result<DistortionCheck> distortion_check(const std::atomic<bool>* cancel = nullptr) const;
+  /// The last adjustment made on this session (not saved with the project).
+  [[nodiscard]] const std::optional<DistortionAdjustResult>& last_distortion() const noexcept {
+    return distortion_last_;
+  }
 
   /// A measured lens (from a grid). It is the starting point and soft prior of the next solve, not
   /// the answer: a lens re-mounted since the grid was shot sits a little differently, so the shot is
@@ -899,6 +938,7 @@ class Session {
   mutable std::vector<ObjectSolution> objects_;
   mutable std::string objects_sig_ = "-";
   mutable std::string objects_note_;
+  std::optional<DistortionAdjustResult> distortion_last_;
   Project project_;
   std::optional<HealthReport> health_;
   std::optional<ProjectLens> profile_;

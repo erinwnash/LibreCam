@@ -48,21 +48,23 @@ namespace detail {
 
 namespace {
 
-// Residual (fy / fx - 1) / sigma on the pinhole block [fx, fy, cx, cy].
+// Residual (fy / fx - aspect) / sigma on the pinhole block [fx, fy, cx, cy]. The aspect is 1 for square pixels and
+// the squeeze for an anamorphic plate.
 struct PixelAspectCost {
-  explicit PixelAspectCost(double sigma) : sigma_(sigma) {}
+  PixelAspectCost(double sigma, double aspect) : sigma_(sigma), aspect_(aspect) {}
 
   template <typename T>
   bool operator()(const T* intrinsics, T* residual) const {
-    residual[0] = (intrinsics[1] / intrinsics[0] - T(1.0)) / T(sigma_);
+    residual[0] = (intrinsics[1] / intrinsics[0] - T(aspect_)) / T(sigma_);
     return true;
   }
 
-  static ceres::CostFunction* create(double sigma) {
-    return new ceres::AutoDiffCostFunction<PixelAspectCost, 1, 4>(new PixelAspectCost(sigma));
+  static ceres::CostFunction* create(double sigma, double aspect) {
+    return new ceres::AutoDiffCostFunction<PixelAspectCost, 1, 4>(new PixelAspectCost(sigma, aspect));
   }
 
   double sigma_;
+  double aspect_;
 };
 
 // Hold individual intrinsics fixed: whole block constant, or a subset manifold.
@@ -241,7 +243,7 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
       }
     }
     if (input.pixel_aspect_sigma > 0.0) {
-      problem.AddResidualBlock(PixelAspectCost::create(input.pixel_aspect_sigma), nullptr, data);
+      problem.AddResidualBlock(PixelAspectCost::create(input.pixel_aspect_sigma, input.pixel_aspect), nullptr, data);
     }
   };
   add_intrinsics_terms(input.intrinsics, built->intrinsics.data());

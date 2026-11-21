@@ -68,6 +68,7 @@ Graph with_source(const NodeRegistry& reg, const std::string& node, const json& 
 
 std::filesystem::path temp_dir(const char* name) {
   const auto dir = std::filesystem::temp_directory_path() / name;
+  std::filesystem::remove_all(dir);  // files left by an earlier run are not ours to overwrite (the output guard)
   std::filesystem::create_directories(dir);
   return dir;
 }

@@ -3,6 +3,7 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 
+#include "librecam/output_guard.hpp"
 #include "librecam/stmap.hpp"
 
 // The file side of the STMaps: the pixels and metadata written to and read from an EXR. Split from
@@ -88,22 +89,17 @@ Status write_stmap(const StmapRequest& rq, const std::string& path) {
   const int w = grid.width;
   const int h = grid.height;
   const std::vector<float>& pixels = grid.rgba;
-  OIIO::ImageSpec spec(w, h, 4, OIIO::TypeDesc::FLOAT);
-  spec.channelnames = {"R", "G", "B", "A"};
-  spec.alpha_channel = 3;
-  spec.attribute("compression", "zip");
-  spec.attribute(kMetaAttr, to_json(meta));
-  spec.attribute("librecam:lens_model", meta.lens_model_id);
-
-  std::unique_ptr<OIIO::ImageOutput> out = OIIO::ImageOutput::create(path);
-  if (!out) return fail("cannot create writer for '" + path + "': " + OIIO::geterror());
-  if (!out->open(path, spec)) return fail("cannot open '" + path + "': " + out->geterror());
-  if (!out->write_image(OIIO::TypeDesc::FLOAT, pixels.data())) {
-    const std::string err = out->geterror();
-    out->close();
-    return fail("write failed for '" + path + "': " + err);
+  // Through the output guard: tagged as ours, never over an input or a file LibreCam did not make. The STMap's own
+  // metadata rides along as attributes.
+  ImageWriteOptions options;
+  options.compression = "zip";
+  options.float32 = true;
+  options.attributes[kMetaAttr] = to_json(meta);
+  options.attributes["librecam:lens_model"] = meta.lens_model_id;
+  const Status written = write_tagged_pixels(path, w, h, pixels, options);
+  if (!written.ok()) {
+    return fail(written.error().message);
   }
-  if (!out->close()) return fail("close failed for '" + path + "': " + out->geterror());
   return ok_status();
 }
 

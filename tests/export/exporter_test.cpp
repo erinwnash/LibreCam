@@ -191,13 +191,17 @@ TEST_CASE("exporter: running writes the files and the report beside them", "[exp
   CHECK(written["sensor"]["state"] == "user");
   CHECK(written["files"] == json::array({"out.txt"}));
   CHECK(out.value().report.files == std::vector<std::string>{"out.txt"});
-  // No temporary files are left behind.
+  // No temporary files are left behind: the files, the report, and the manifest of what LibreCam wrote here (the
+  // output guard replaces a file later only if it is listed there and unchanged).
   int count = 0;
   for (const auto& e : fs::directory_iterator(dir.path / "nested")) {
-    (void)e;
+    CHECK(e.path().filename().string().rfind(".librecam-", 0) != 0);  // no temporary file
     ++count;
   }
-  CHECK(count == 2);
+  CHECK(count == 3);
+  const json manifest = json::parse(slurp(dir.path / "nested" / ".librecam_manifest.json"));
+  CHECK(manifest["files"].contains("out.txt"));
+  CHECK(manifest["files"].contains(kReportFileName));
 }
 
 TEST_CASE("exporter: the same export gives the same report", "[exporter]") {

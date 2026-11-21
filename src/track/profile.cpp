@@ -1,5 +1,7 @@
 #include "librecam/track/profile.hpp"
 
+#include "librecam/output_guard.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -263,10 +265,12 @@ Result<TrackingProfile> parse_tracking_profile(std::string_view json_text) {
 }
 
 Status save_tracking_profile(const std::filesystem::path& path, const TrackingProfile& profile) {
-  std::ofstream file(path, std::ios::binary);
-  file << serialize_tracking_profile(profile) << "\n";
-  if (!file) {
-    return fail("cannot write " + path.string());
+  // Through the output guard: never over an input, and an existing file is replaced only if it is a tracking profile.
+  const Status written = write_file_guarded(
+      path, serialize_tracking_profile(profile) + "\n", OutputKind::kProfile,
+      [](const std::filesystem::path& existing) { return is_json_with_keys(existing, {"schema_version", "algorithm"}); });
+  if (!written.ok()) {
+    return fail(written.error().message);
   }
   return ok_status();
 }

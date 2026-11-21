@@ -21,6 +21,7 @@
 
 #include "librecam/alignment.hpp"
 #include "librecam/camera_model.hpp"
+#include "librecam/output_guard.hpp"
 #include "librecam/geometry.hpp"
 #include "librecam/image_source.hpp"
 #include "librecam/lens_model.hpp"
@@ -598,60 +599,11 @@ Status write_preview_image(const std::filesystem::path& path, const ImageFrame& 
     return fail("Invalid image dimensions or empty pixel data");
   }
 
-  std::filesystem::path parent = path.parent_path();
-  if (!parent.empty()) {
-    std::error_code ec;
-    std::filesystem::create_directories(parent, ec);
-    if (ec) {
-      return fail("Failed to create parent directory: " + ec.message());
-    }
-  }
-
-  const std::string path_str = path.string();
-  std::unique_ptr<OIIO::ImageOutput> out = OIIO::ImageOutput::create(path_str);
-  if (!out) {
-    return fail("Cannot create writer for '" + path_str + "': " + OIIO::geterror());
-  }
-
-  std::string ext = path.extension().string();
-  std::ranges::transform(ext, ext.begin(),
-                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-  const bool is_exr = (ext == ".exr");
-  if (is_exr) {
-    OIIO::ImageSpec spec(frame.width, frame.height, 4, OIIO::TypeDesc::FLOAT);
-    spec.channelnames = {"R", "G", "B", "A"};
-    spec.alpha_channel = 3;
-    spec.attribute("compression", "zip");
-    if (!out->open(path_str, spec)) {
-      return fail("Cannot open '" + path_str + "': " + out->geterror());
-    }
-    if (!out->write_image(OIIO::TypeDesc::FLOAT, frame.rgba.data())) {
-      const std::string err = out->geterror();
-      out->close();
-      return fail("Write failed for '" + path_str + "': " + err);
-    }
-  } else {
-    std::vector<uint8_t> u8_data(static_cast<std::size_t>(frame.width) *
-                                 static_cast<std::size_t>(frame.height) * 4);
-    for (std::size_t i = 0; i < frame.rgba.size(); ++i) {
-      u8_data[i] = static_cast<uint8_t>(std::clamp(frame.rgba[i] * 255.0f + 0.5f, 0.0f, 255.0f));
-    }
-    OIIO::ImageSpec spec(frame.width, frame.height, 4, OIIO::TypeDesc::UINT8);
-    spec.channelnames = {"R", "G", "B", "A"};
-    spec.alpha_channel = 3;
-    if (!out->open(path_str, spec)) {
-      return fail("Cannot open '" + path_str + "': " + out->geterror());
-    }
-    if (!out->write_image(OIIO::TypeDesc::UINT8, u8_data.data())) {
-      const std::string err = out->geterror();
-      out->close();
-      return fail("Write failed for '" + path_str + "': " + err);
-    }
-  }
-
-  if (!out->close()) {
-    return fail("Close failed for '" + path_str + "': " + out->geterror());
+  // Through the output guard: tagged as ours, never over an input or an image LibreCam did not make (see
+  // output_guard.hpp). EXR keeps the floats; other formats store what the format holds.
+  const Status written = write_tagged_image(path, frame);
+  if (!written.ok()) {
+    return fail(written.error().message);
   }
   return ok_status();
 }

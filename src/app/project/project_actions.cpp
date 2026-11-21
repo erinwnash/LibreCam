@@ -11,6 +11,7 @@
 #include <system_error>
 #include <utility>
 
+#include "librecam/output_guard.hpp"
 #include "model/selection.hpp"
 #include "model/undo.hpp"
 
@@ -129,21 +130,8 @@ bool RecentProjects::save_to_file(const std::filesystem::path& path) const {
       return false;
     }
   }
-  const std::filesystem::path tmp = path.string() + ".tmp";
-  {
-    std::ofstream out(tmp, std::ios::trunc);
-    if (!out) {
-      return false;
-    }
-    out << serialize_json();
-    if (!out) {
-      out.close();
-      std::filesystem::remove(tmp, ec);
-      return false;
-    }
-  }
-  std::filesystem::rename(tmp, path, ec);
-  return !ec;
+  // The application's own list: through the output guard (never an input of an open sequence, never a link).
+  return write_file_guarded(path, serialize_json(), OutputKind::kAppOwned).ok();
 }
 
 bool RecentProjects::load_from_file(const std::filesystem::path& path) {
@@ -322,39 +310,11 @@ Status ProjectActions::atomic_save(const std::filesystem::path& path, const Proj
     }
   }
 
-  static std::atomic<std::uint64_t> s_temp_counter{0};
-  const auto now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
-  const std::string tmp_name = path.filename().string() + ".tmp." + std::to_string(now_ns) + "." +
-                               std::to_string(++s_temp_counter);
-  const std::filesystem::path tmp_path =
-      parent.empty() ? std::filesystem::path(tmp_name) : (parent / tmp_name);
-
-  {
-    std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return Error{"cannot open temp file for writing: " + tmp_path.string()};
-    }
-    const std::string serialized = serialize_project(project);
-    out << serialized;
-    if (!out) {
-      out.close();
-      std::filesystem::remove(tmp_path, ec);
-      return Error{"failed while writing project: " + tmp_path.string()};
-    }
-    out.flush();
-    if (!out) {
-      out.close();
-      std::filesystem::remove(tmp_path, ec);
-      return Error{"failed while flushing project: " + tmp_path.string()};
-    }
-  }
-
-  std::filesystem::rename(tmp_path, path, ec);
-  if (ec) {
-    std::filesystem::remove(tmp_path, ec);
-    return Error{"atomic rename failed for " + path.string() + ": " + ec.message()};
-  }
-  return ok_status();
+  // Through the output guard (temporary file, then commit): never over an input of an open sequence, and an existing
+  // file is replaced only if it is itself a LibreCam project.
+  return write_file_guarded(
+      path, serialize_project(project), OutputKind::kProject,
+      [](const std::filesystem::path& existing) { return is_json_with_keys(existing, {"schema_version", "camera"}); });
 }
 
 Result<Project> ProjectActions::safe_load(const std::filesystem::path& path) {
@@ -487,13 +447,6 @@ bool ProjectActions::trigger_autosave() {
   const std::filesystem::path target_path =
       current_path_.has_value() ? autosave_path_for(*current_path_) : untitled_autosave_path();
 
-  static std::atomic<std::uint64_t> s_autosave_counter{0};
-  const auto now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
-  const std::filesystem::path tmp_path =
-      options_.autosave_directory /
-      (target_path.filename().string() + ".tmp." + std::to_string(now_ns) + "." +
-       std::to_string(++s_autosave_counter));
-
   nlohmann::json root;
   root["librecam_autosave"]["version"] = 1;
   root["librecam_autosave"]["original_path"] =
@@ -507,28 +460,8 @@ bool ProjectActions::trigger_autosave() {
   root["librecam_autosave"]["session_id"] = session_id_;
   root["project"] = nlohmann::json::parse(serialize_project(project_));
 
-  {
-    std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return false;
-    }
-    out << root.dump(2);
-    if (!out) {
-      out.close();
-      std::filesystem::remove(tmp_path, ec);
-      return false;
-    }
-    out.flush();
-    if (!out) {
-      out.close();
-      std::filesystem::remove(tmp_path, ec);
-      return false;
-    }
-  }
-
-  std::filesystem::rename(tmp_path, target_path, ec);
-  if (ec) {
-    std::filesystem::remove(tmp_path, ec);
+  // The autosave is the application's own file in its own folder: through the output guard all the same.
+  if (!write_file_guarded(target_path, root.dump(2), OutputKind::kAppOwned).ok()) {
     return false;
   }
 
@@ -659,7 +592,7 @@ bool ProjectActions::recover(const RecoveryInfo& info, RecoveryDecision decision
     return false;
   }
   if (decision == RecoveryDecision::kDiscard) {
-    std::filesystem::remove(info.autosave_path, ec);
+    (void)remove_own_file(info.autosave_path, OutputKind::kAppOwned);
     if (!info.project_path.empty() && std::filesystem::exists(info.project_path, ec)) {
       auto res = safe_load(info.project_path);
       if (!res.ok()) {
@@ -733,18 +666,18 @@ bool ProjectActions::recover(const RecoveryInfo& info, RecoveryDecision decision
 void ProjectActions::discard_autosave(const std::filesystem::path& project_path) {
   std::error_code ec;
   const std::filesystem::path p1 = autosave_path_for(project_path);
-  std::filesystem::remove(p1, ec);
+  (void)remove_own_file(p1, OutputKind::kAppOwned);
   const std::filesystem::path p2 =
       project_path.parent_path() / ("." + project_path.filename().string() + ".autosave");
-  std::filesystem::remove(p2, ec);
+  (void)remove_own_file(p2, OutputKind::kAppOwned);
   const std::filesystem::path p3 = project_path.string() + ".autosave";
-  std::filesystem::remove(p3, ec);
+  (void)remove_own_file(p3, OutputKind::kAppOwned);
 }
 
 void ProjectActions::cleanup_session_autosaves() {
   if (!current_autosave_path_.empty()) {
     std::error_code ec;
-    std::filesystem::remove(current_autosave_path_, ec);
+    (void)remove_own_file(current_autosave_path_, OutputKind::kAppOwned);
     current_autosave_path_.clear();
   }
   if (current_path_.has_value()) {

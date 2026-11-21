@@ -113,6 +113,28 @@ Mat3 nearest_rotation(const Mat3& m) {
 }  // namespace
 
 Result<NodalResult> solve_nodal(const Project& project, const NodalOptions& options) {
+  // An anamorphic plate (fy / fx = s): the rotation-only solve works with one focal length, so the pixels are
+  // desqueezed on the way in (u' = cx + s (u - cx), which makes the camera square: fx = fy) and the result is
+  // mapped back. The geometry is the same either way; only the pixel grid is stretched.
+  if (const double aspect = camera_pixel_aspect(project.camera); std::abs(aspect - 1.0) > 1e-9) {
+    Project square = project;
+    set_camera_pixel_aspect(square.camera, 1.0);
+    square.camera.fx = project.camera.fy;  // the vertical focal length is the spherical-equivalent one
+    for (Track& t : square.tracks) {
+      for (Observation& o : t.observations) {
+        o.uv.x() = project.camera.cx + aspect * (o.uv.x() - project.camera.cx);
+      }
+    }
+    auto solved = solve_nodal(square, options);
+    if (!solved.ok()) {
+      return solved;
+    }
+    NodalResult out = std::move(solved.value());
+    out.project.tracks = project.tracks;
+    out.project.camera.extra = project.camera.extra;
+    out.project.camera.fx = out.project.camera.fy / aspect;
+    return out;
+  }
   NodalResult result;
   result.project = project;
   const Intrinsics k0{project.camera.fx, project.camera.fy, project.camera.cx, project.camera.cy};

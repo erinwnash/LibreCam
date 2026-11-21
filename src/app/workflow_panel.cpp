@@ -156,9 +156,10 @@ WorkflowPanel::WorkflowPanel(QWidget* parent) : QWidget(parent) {
   // ---- Workflow
   auto* workflow = new CollapsibleSection(tr("Workflow"), QStringLiteral("workflow"), true, page);
   layout->addWidget(workflow);
-  const QString titles[kStepCount] = {tr("Import"), tr("Track"), tr("Solve"), tr("Review"), tr("Export")};
+  const QString titles[kStepCount] = {tr("Import"), tr("Track"),  tr("Solve"),
+                                      tr("Distortion"), tr("Review"), tr("Export")};
   const QString hints[kStepCount] = {tr("Plate or sequence"), tr("Auto or manual"), tr("Camera and scene"),
-                                     tr("Adjust if needed"), tr("For your pipeline")};
+                                     tr("Lens from the tracks"), tr("Adjust if needed"), tr("For your pipeline")};
   m_stepGroup = new QButtonGroup(this);
   m_stepGroup->setExclusive(true);
   for (int i = 0; i < kStepCount; ++i) {

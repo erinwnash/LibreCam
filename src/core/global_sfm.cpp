@@ -68,10 +68,11 @@ Result<SfmResult> solve_global(const Project& project, const GlobalSfmOptions& o
   }
   const SfmOptions& sfm = options.sfm;
   if (sfm.refine_intrinsics) {
-    const auto focal = estimate_focal_from_tracks(project.tracks, project.camera.image_width,
-                                                  project.camera.image_height);
+    const auto focal = estimate_focal_from_project(project);
     if (focal.ok() && !focal.value().low_confidence && focal.value().focal_px > 0.0) {
-      k.fx = k.fy = focal.value().focal_px;
+      const double aspect = camera_pixel_aspect(project.camera);  // anamorphic: fx = fy / squeeze
+      k.fy = focal.value().focal_px;
+      k.fx = k.fy / aspect;
     }
   }
   detail::FrameObservationMap observations;

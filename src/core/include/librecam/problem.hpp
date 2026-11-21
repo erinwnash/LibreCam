@@ -45,6 +45,9 @@ struct SolveProblem {
   /// Soft square-pixel constraint: when positive, (fy / fx - 1) / sigma is a residual. Cameras with
   /// unknown sensors are assumed to have square pixels; this keeps fx and fy from absorbing noise.
   double pixel_aspect_sigma = 0.0;
+  /// The ratio fy / fx the square-pixel constraint pulls towards: 1 for square pixels, the squeeze for an anamorphic
+  /// plate (see camera_pixel_aspect). Set by build_problem from the project's camera.
+  double pixel_aspect = 1.0;
   std::vector<ProblemObservation> observations;
   /// Rolling shutter: rows are exposed at different times (see RollingShutterReprojectionCost).
   /// Not combined with a lens block.

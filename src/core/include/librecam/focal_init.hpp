@@ -49,4 +49,9 @@ Result<FocalEstimate> estimate_focal_from_tracks(const std::vector<Track>& track
                                                  int image_height,
                                                  const FocalInitOptions& options = {});
 
+/// The same for a project's camera. An anamorphic plate (camera_pixel_aspect s not 1) is desqueezed first (the tracks
+/// stretched horizontally by s about the lens centre), because the estimate assumes square pixels; the focal length
+/// returned is then the vertical one, fy (and fx = fy / s).
+Result<FocalEstimate> estimate_focal_from_project(const Project& project, const FocalInitOptions& options = {});
+
 }  // namespace librecam

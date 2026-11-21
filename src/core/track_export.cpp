@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <fstream>
+
+#include "librecam/output_guard.hpp"
 #include <locale>
 #include <map>
 #include <set>
@@ -462,21 +464,19 @@ Result<ExportedFile> export_points(const Project& project, PointFormat format,
 
 Status write_exported(const std::filesystem::path& directory,
                       const std::vector<ExportedFile>& files) {
-  std::error_code ec;
-  std::filesystem::create_directories(directory, ec);
-  if (ec) {
-    return fail("cannot create " + directory.string() + ": " + ec.message());
-  }
+  std::vector<ManagedFile> managed;
   for (const ExportedFile& file : files) {
     const std::filesystem::path name(file.name);
     if (name.empty() || name != name.filename() || file.name == "." || file.name == "..") {
       return fail("export file name \"" + file.name + "\" is not a plain file name");
     }
-    std::ofstream out(directory / name, std::ios::binary | std::ios::trunc);
-    out << file.text;
-    if (!out) {
-      return fail("cannot write " + (directory / name).string());
-    }
+    managed.push_back(ManagedFile{file.name, file.text});
+  }
+  // Through the output guard: each file is new, or one LibreCam wrote here and nobody has changed; all are checked
+  // before any is written.
+  const Status written = write_managed_files(directory, managed);
+  if (!written.ok()) {
+    return fail(written.error().message);
   }
   return ok_status();
 }

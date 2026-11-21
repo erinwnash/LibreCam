@@ -6,9 +6,12 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cstdint>
 #include <string_view>
 #include <system_error>
 #include <utility>
+
+#include "librecam/output_guard.hpp"
 
 namespace librecam {
 
@@ -233,7 +236,20 @@ Result<ImageFrame> read_image_file(const fs::path& path) {
 }
 
 ImageSource::ImageSource(std::map<int, fs::path> files, const ImageSourceOptions& options)
-    : files_(std::move(files)), capacity_(options.cache_frames) {}
+    : files_(std::move(files)), capacity_(options.cache_frames) {
+  // The frames of an open sequence are inputs: nothing may be written to them while it is open.
+  guard_owner_ = "image-source:" + std::to_string(reinterpret_cast<std::uintptr_t>(this));
+  std::vector<fs::path> paths;
+  paths.reserve(files_.size());
+  for (const auto& [frame, path] : files_) {
+    paths.push_back(path);
+  }
+  protect_inputs(guard_owner_, paths);
+}
+
+ImageSource::~ImageSource() {
+  release_inputs(guard_owner_);
+}
 
 int ImageSource::first_frame() const {
   return files_.empty() ? 0 : files_.begin()->first;
@@ -390,37 +406,9 @@ Result<std::unique_ptr<ImageSource>> open_image_source(const fs::path& spec,
 }
 
 Status write_image(const std::filesystem::path& path, const ImageFrame& frame) {
-  if (frame.width <= 0 || frame.height <= 0 ||
-      frame.rgba.size() != static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height) * 4U) {
-    return Error{"cannot write an empty or inconsistent image"};
-  }
-  std::error_code ec;
-  if (path.has_parent_path()) {
-    std::filesystem::create_directories(path.parent_path(), ec);
-    if (ec) {
-      return Error{"cannot create " + path.parent_path().string() + ": " + ec.message()};
-    }
-  }
-  const std::string name = path.string();
-  std::unique_ptr<OIIO::ImageOutput> out = OIIO::ImageOutput::create(name);
-  if (!out) {
-    return Error{"cannot write '" + name + "': " + OIIO::geterror()};
-  }
-  OIIO::ImageSpec spec(frame.width, frame.height, 4, OIIO::TypeDesc::FLOAT);
-  spec.channelnames = {"R", "G", "B", "A"};
-  spec.alpha_channel = 3;
-  if (!out->open(name, spec)) {
-    return Error{"cannot open '" + name + "': " + out->geterror()};
-  }
-  if (!out->write_image(OIIO::TypeDesc::FLOAT, frame.rgba.data())) {
-    const std::string why = out->geterror();
-    out->close();
-    return Error{"writing '" + name + "' failed: " + why};
-  }
-  if (!out->close()) {
-    return Error{"closing '" + name + "' failed: " + out->geterror()};
-  }
-  return ok_status();
+  // Every image LibreCam writes goes through the output guard: tagged as ours, never over an input, never over a file
+  // it did not make (see output_guard.hpp).
+  return write_tagged_image(path, frame);
 }
 
 }  // namespace librecam

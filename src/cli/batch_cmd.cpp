@@ -30,7 +30,10 @@
 #include <string>
 #include <vector>
 
+#include <sstream>
+
 #include "librecam/batch/job_file.hpp"
+#include "librecam/output_guard.hpp"
 #include "librecam/version.hpp"
 
 // track_cmd.cpp
@@ -223,8 +226,8 @@ int run_batch_command(const std::vector<std::string>& argv) {
     const auto start = std::chrono::steady_clock::now();
     int code = kExitFailed;
     std::string thrown;
+    std::ostringstream log;
     {
-      std::ofstream log(job.log_path);
       std::streambuf* previous = std::cerr.rdbuf(log.rdbuf());  // the run's progress goes to its log
       try {
         code = run_track_command(arguments, solve);
@@ -234,8 +237,21 @@ int run_batch_command(const std::vector<std::string>& argv) {
       }
       std::cerr.rdbuf(previous);
     }
+    // The log is written through the output guard: new, or a log LibreCam wrote there and nobody has changed.
+    bool logged = false;
+    {
+      const fs::path log_dir = job.log_path.parent_path().empty() ? fs::path(".") : job.log_path.parent_path();
+      const auto written = librecam::write_managed_files(
+          log_dir, {librecam::ManagedFile{job.log_path.filename().string(), log.str()}});
+      if (written.ok()) {
+        logged = true;
+      } else {
+        code = kExitFailed;
+        thrown = thrown.empty() ? written.error().message : thrown;
+      }
+    }
     const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    const json events = read_log(job.log_path);
+    const json events = logged ? read_log(job.log_path) : json::object();
     record["exit_code"] = code;
     record["seconds"] = took;
     if (events.contains("tracked")) {
@@ -303,9 +319,14 @@ int run_batch_command(const std::vector<std::string>& argv) {
   if (!options.dry_run) {
     const fs::path where =
         options.summary.empty() ? fs::path(options.run_file + ".summary.json") : fs::path(options.summary);
-    std::ofstream out(where);
-    out << summary.dump(2) << "\n";
-    std::cout << "summary: " << where.generic_string() << "\n";
+    const fs::path summary_dir = where.parent_path().empty() ? fs::path(".") : where.parent_path();
+    const auto written =
+        librecam::write_managed_files(summary_dir, {librecam::ManagedFile{where.filename().string(), summary.dump(2) + "\n"}});
+    if (written.ok()) {
+      std::cout << "summary: " << where.generic_string() << "\n";
+    } else {
+      std::cerr << "error: " << written.error().message << "\n";
+    }
   }
   std::cout << finished << " done, " << warned << " with warnings, " << failed << " failed, " << skipped
             << " skipped in " << seconds_text(total) << "\n";

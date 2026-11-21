@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "command_palette.hpp"
+#include "distortion_panel.hpp"
 #include "export_panel.hpp"
 #include "frame_prefetcher.hpp"
 #include "group_timeline.hpp"
@@ -299,6 +300,12 @@ class MainWindow : public QMainWindow {
   bool saveProjectTo(const QString& path);
   /// Hands the sensor and lens typed in the Solve panel to the session (kept with the project, used by exports).
   void pushCameraEntry();
+  /// The Distortion page: its start and states go to the session (every solve's lens step uses them); the
+  /// adjustment from the tracks runs as a job with its attempts shown; the check is the lens against the tracks.
+  void pushDistortionSetup();
+  void adjustDistortion();
+  void checkDistortion();
+  void refreshDistortion();
   /// The session has work that is not in the project file (or there is no file yet).
   [[nodiscard]] bool hasUnsavedWork();
   /// Asks to save when there is unsaved work; false when the person cancels (or the save fails).
@@ -367,8 +374,8 @@ class MainWindow : public QMainWindow {
   void refreshProxyList();
   void refresh3D();  ///< Hand the 3D view the scene again, keeping what is selected
  public:
-  /// Show workspace 1..4 (Track, Solve, Refine, Export), for scripted runs.
-  void showWorkspace(int number) { applyWorkspace(std::clamp(number, 1, 4) - 1); }
+  /// Show workspace 1..5 (Track, Solve, Distortion, QC, Export), for scripted runs.
+  void showWorkspace(int number) { applyWorkspace(std::clamp(number, 1, 5) - 1); }
  private:
   /// The workflow steps, the solve summary and the export button follow the session.
   void updateWorkflow();
@@ -491,6 +498,8 @@ class MainWindow : public QMainWindow {
   QDockWidget* m_leftDock = nullptr;
   QDockWidget* m_tracksDock = nullptr;
   QDockWidget* m_solveDock = nullptr;
+  QDockWidget* m_distortionDock = nullptr;
+  DistortionPanel* m_distortionPanel = nullptr;
   QDockWidget* m_exportDock = nullptr;
   QDockWidget* m_curvesDock = nullptr;
   CurveWindow* m_curveWindow = nullptr;

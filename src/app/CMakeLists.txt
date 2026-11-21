@@ -148,8 +148,10 @@ add_executable(librecam_gui
   group_timeline.cpp
   group_timeline.hpp
   solve_panel.cpp
+  distortion_panel.cpp
   sensor_catalog.cpp
   solve_panel.hpp
+  distortion_panel.hpp
   workflow_panel.cpp
   workflow_panel.hpp
 )

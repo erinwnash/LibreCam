@@ -1,6 +1,7 @@
 #include "librecam/project.hpp"
 
 #include "librecam/json_guard.hpp"
+#include "librecam/output_guard.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -13,6 +14,32 @@
 namespace librecam {
 
 using nlohmann::json;
+
+double camera_pixel_aspect(const CameraDef& camera) {
+  if (!camera.extra.is_object()) {
+    return 1.0;
+  }
+  const auto it = camera.extra.find("pixel_aspect");
+  if (it == camera.extra.end() || !it->is_number()) {
+    return 1.0;
+  }
+  const double v = it->get<double>();
+  return std::isfinite(v) && v >= 0.25 && v <= 4.0 ? v : 1.0;
+}
+
+void set_camera_pixel_aspect(CameraDef& camera, double aspect) {
+  if (!(std::isfinite(aspect) && aspect >= 0.25 && aspect <= 4.0)) {
+    return;
+  }
+  if (!camera.extra.is_object()) {
+    camera.extra = nlohmann::json::object();
+  }
+  if (std::abs(aspect - 1.0) < 1e-9) {
+    camera.extra.erase("pixel_aspect");
+  } else {
+    camera.extra["pixel_aspect"] = aspect;
+  }
+}
 
 const char* to_string(ParamSource s) {
   switch (s) {
@@ -297,21 +324,13 @@ Result<Project> load_project(const std::filesystem::path& path) {
 }
 
 Status save_project(const std::filesystem::path& path, const Project& project) {
-  const std::filesystem::path tmp = path.string() + ".tmp";
-  {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return fail("cannot open for writing: " + tmp.string());
-    }
-    out << serialize_project(project);
-    if (!out) {
-      return fail("failed while writing: " + tmp.string());
-    }
-  }
-  std::error_code ec;
-  std::filesystem::rename(tmp, path, ec);
-  if (ec) {
-    return fail("cannot replace " + path.string() + ": " + ec.message());
+  // Through the output guard: never over an input of an open sequence, and an existing file is replaced only if it
+  // is itself a LibreCam project (a file of anyone else's with this name is left alone).
+  const Status written = write_file_guarded(
+      path, serialize_project(project), OutputKind::kProject,
+      [](const std::filesystem::path& existing) { return is_json_with_keys(existing, {"schema_version", "camera"}); });
+  if (!written.ok()) {
+    return fail(written.error().message);
   }
   return ok_status();
 }

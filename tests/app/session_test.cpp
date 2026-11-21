@@ -348,10 +348,13 @@ TEST_CASE("session: a track weight is kept, saved, and 0 leaves the track out of
     if (r.id == id) {
       found = true;
       CHECK(r.weight == 0.0);
-      CHECK_FALSE(r.solved);
+      // It took no part in the solve (the solve's own point count leaves it out); it may still be placed in
+      // the scene afterwards as a passive point, which is what "solved" means in the row.
     }
   }
   CHECK(found);
+  REQUIRE(session.health().has_value());
+  CHECK(session.health()->points < static_cast<int>(tracks));
 
   // The weight survives a save and a load.
   const fs::path file = scratch.path / "project.json";
@@ -1862,6 +1865,134 @@ TEST_CASE("session: the sensor and lens the user entered are kept, held by the s
   session.set_approximate_focal(1234.0);
   CHECK(session.project().camera.fx == Catch::Approx(1234.0));
   CHECK(session.project().camera.source != librecam::ParamSource::kKnown);
+}
+
+TEST_CASE("session: the distortion setup is kept, fits from the tracks, and feeds back into the solve",
+          "[session][distortion]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK(session.distortion_setup().model == "auto");  // nothing set: the plate decides (spherical or anamorphic)
+  CHECK(session.distortion_setup().states.empty());
+  CHECK_FALSE(session.fit_distortion({}, nullptr).ok());  // nothing solved yet
+
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  const std::size_t versions = session.solve_versions().size();
+
+  // The adjustment from the tracks, with progress, kept as the current solution and as a version.
+  int attempts = 0;
+  const auto fitted = session.fit_distortion([&attempts](const librecam::DistortionAttempt&) { ++attempts; }, nullptr);
+  REQUIRE(fitted.ok());
+  CHECK(attempts > 5);
+  REQUIRE(session.project().lens.has_value());
+  CHECK(session.solve_versions().size() == versions + 1);
+  CHECK(session.last_distortion().has_value());
+  const auto check = session.distortion_check();
+  REQUIRE(check.ok());
+  CHECK(check.value().observations > 0);
+
+  // A fixed term in the setup is applied as given by the next solve: the fix feeds back.
+  librecam::Session::DistortionSetup setup;
+  setup.start = {0.03, 0.0, 0.0, 0.0};
+  setup.states = {0, 0, 0, 0};
+  session.set_distortion_setup(setup);
+  REQUIRE(session.solve().ok());
+  REQUIRE(session.project().lens.has_value());
+  CHECK(session.project().lens->params.at(0) == Catch::Approx(0.03));
+
+  // Kept with the project.
+  const fs::path saved = scratch.path / "distortion.json";
+  REQUIRE(session.save(saved).ok());
+  librecam::Session reopened;
+  REQUIRE(reopened.load(saved).ok());
+  CHECK(reopened.distortion_setup().start.at(0) == Catch::Approx(0.03));
+  CHECK(reopened.distortion_setup().states == std::vector<int>({0, 0, 0, 0}));
+}
+
+TEST_CASE("session: an anamorphic plate says so at ingest and the squeeze is part of the camera",
+          "[session][anamorphic]") {
+  Scratch scratch;
+  fs::create_directories(scratch.path);
+  for (int f = 1; f <= 2; ++f) {
+    char name[64];
+    std::snprintf(name, sizeof(name), "squeezed.%04d.exr", f);
+    const std::vector<float> px(static_cast<std::size_t>(64) * 32 * 4, 0.5F);
+    auto out = OIIO::ImageOutput::create((scratch.path / name).string());
+    REQUIRE(out);
+    OIIO::ImageSpec spec(64, 32, 4, OIIO::TypeDesc::FLOAT);
+    spec.attribute("PixelAspectRatio", 2.0F);  // what a camera or scanner writes for a 2x squeezed plate
+    REQUIRE(out->open((scratch.path / name).string(), spec));
+    REQUIRE(out->write_image(OIIO::TypeDesc::FLOAT, px.data()));
+    REQUIRE(out->close());
+  }
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const auto squeeze = session.squeeze();
+  CHECK(squeeze.value == Catch::Approx(2.0));
+  CHECK(squeeze.source == "metadata");
+  const librecam::CameraDef& camera = session.project().camera;
+  CHECK(camera.fy / camera.fx == Catch::Approx(2.0));  // fx = f / squeeze, fy = f
+
+  // Kept with the project.
+  const fs::path saved = scratch.path.parent_path() / (scratch.path.filename().string() + "_squeeze.json");
+  REQUIRE(session.save(saved).ok());
+  librecam::Session reopened;
+  REQUIRE(reopened.load(saved).ok());
+  CHECK(reopened.squeeze().value == Catch::Approx(2.0));
+  CHECK(reopened.squeeze().source == "metadata");
+  std::error_code ec;
+  fs::remove(saved, ec);
+
+  // The user can overrule it, and the vertical focal length stays.
+  const double fy = camera.fy;
+  session.set_squeeze(1.0, "user");
+  CHECK(session.squeeze().value == 1.0);
+  CHECK(session.squeeze().source == "user");
+  CHECK(session.project().camera.fx == Catch::Approx(fy));
+  CHECK(session.project().camera.fy == Catch::Approx(fy));
+}
+
+TEST_CASE("session: a squeezed plate is exported desqueezed, and the report says so", "[session][anamorphic][export]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK(session.squeeze().value == 1.0);  // a plate with no pixel aspect in it is square
+  CHECK(session.squeeze().source == "default");
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  session.set_squeeze(2.0, "user");  // declared afterwards: only the way it is exported changes
+
+  const auto written = session.export_to("nuke", scratch.path / "nk");
+  REQUIRE(written.ok());
+  std::string script;
+  std::string report;
+  for (const auto& file : written.value()) {
+    std::ifstream in(file);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (file.extension() == ".nk") {
+      script = text;
+    } else if (file.filename() == "export_report.json") {
+      report = text;
+    }
+  }
+  REQUIRE_FALSE(script.empty());
+  CHECK(script.find("format \"" + std::to_string(2 * kW) + " " + std::to_string(kH)) != std::string::npos);
+  CHECK(report.find("desqueezed") != std::string::npos);
+
+  // Asked not to, it exports the plate as recorded.
+  const auto raw = session.export_to("nuke", scratch.path / "nk_raw", {{"desqueeze", false}});
+  REQUIRE(raw.ok());
+  std::string raw_script;
+  for (const auto& file : raw.value()) {
+    if (file.extension() == ".nk") {
+      std::ifstream in(file);
+      raw_script.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+  }
+  CHECK(raw_script.find("format \"" + std::to_string(kW) + " " + std::to_string(kH)) != std::string::npos);
 }
 
 TEST_CASE("session: object groups keep their points out of the camera solve", "[session][groups]") {

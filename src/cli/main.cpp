@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "librecam/gpu/device.hpp"
+#include "librecam/output_guard.hpp"
 #include "librecam/problem.hpp"
 #include "librecam/project.hpp"
 #include "librecam/solve_log.hpp"
@@ -202,8 +203,13 @@ int run_solve(const std::vector<std::string>& argv) {
       std::cerr << "error: " << log.error().message << "\n";
       return kExitInput;
     }
-    std::ofstream log_file(std::filesystem::path(args.log_dir) / "solve_log.json");
-    log_file << log.value().dump(2) << "\n";
+    // Through the output guard: new, or a log LibreCam wrote here and nobody has changed.
+    if (const auto written = librecam::write_managed_files(
+            std::filesystem::path(args.log_dir), {librecam::ManagedFile{"solve_log.json", log.value().dump(2) + "\n"}});
+        !written.ok()) {
+      std::cerr << "error: " << written.error().message << "\n";
+      return kExitInput;
+    }
     progress({{"event", "log_written"}, {"dir", args.log_dir}});
   }
   const auto saved = librecam::save_project(args.output_path, out);

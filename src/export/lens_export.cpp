@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "librecam/lens_profile.hpp"
+#include "librecam/output_guard.hpp"
 #include "librecam/stmap.hpp"
 
 namespace librecam {
@@ -91,8 +92,9 @@ Result<std::string> stmap_bytes(const StmapRequest& request) {
     buffer << in.rdbuf();
     bytes = buffer.str();
   }
-  std::error_code ec;
-  fs::remove(path, ec);
+  // The temporary map is ours (written just now, tagged): removed through the guard, which only ever removes
+  // a file it can show LibreCam made.
+  (void)remove_own_file(path, OutputKind::kImage);
   if (!written.ok()) {
     return Error{written.error().message};
   }

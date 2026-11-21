@@ -1,5 +1,6 @@
 #include "librecam/json_guard.hpp"
 #include "librecam/lens_profile.hpp"
+#include "librecam/output_guard.hpp"
 
 #include <charconv>
 #include <fstream>
@@ -246,23 +247,13 @@ Result<LensProfile> load_lens_profile(const std::filesystem::path& path) {
 }
 
 Status save_lens_profile(const std::filesystem::path& path, const LensProfile& profile) {
-  const std::filesystem::path tmp = path.string() + ".tmp";
-  {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return fail("cannot open for lens profile writing: " + tmp.string());
-    }
-    out << serialize_lens_profile(profile);
-    if (!out) {
-      return fail("failed while writing lens profile: " + tmp.string());
-    }
-  }
-  std::error_code ec;
-  std::filesystem::rename(tmp, path, ec);
-  if (ec) {
-    const std::string reason = ec.message();
-    std::filesystem::remove(tmp, ec);
-    return fail("cannot replace lens profile " + path.string() + ": " + reason);
+  // Through the output guard: never over an input, and an existing file is replaced only if it is a lens profile.
+  const Status written = write_file_guarded(
+      path, serialize_lens_profile(profile), OutputKind::kProfile, [](const std::filesystem::path& existing) {
+        return is_json_with_keys(existing, {"schema_version", "model", "parameters"});
+      });
+  if (!written.ok()) {
+    return fail(written.error().message);
   }
   return ok_status();
 }

@@ -20,6 +20,7 @@ NodeRegistry make_registry() {
 /// Writes shot.0001.exr .. shot.0003.exr; every pixel of frame n is (n, n, n, 1) / 10.
 std::string make_shot(const char* dir_name) {
   const auto dir = std::filesystem::temp_directory_path() / dir_name;
+  std::filesystem::remove_all(dir);  // files left by an earlier run are not ours to overwrite (the output guard)
   std::filesystem::create_directories(dir);
   for (int frame = 1; frame <= 3; ++frame) {
     ImageFrame image;

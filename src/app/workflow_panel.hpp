@@ -27,7 +27,7 @@ class WorkflowPanel : public QWidget {
   Q_OBJECT
 
  public:
-  enum Step { kImport, kTrack, kSolve, kReview, kExport, kStepCount };
+  enum Step { kImport, kTrack, kSolve, kDistortion, kReview, kExport, kStepCount };
 
   /// How the tracker's picture is adjusted before it is followed (and shown): levels, and for the
   /// band-pass and edge pictures the two blurs and the gain of the display.

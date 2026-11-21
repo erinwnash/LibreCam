@@ -190,6 +190,22 @@ class AnamorphicLensModel final : public LensModel {
     if (params == nullptr || !squeeze_ok(params)) {
       return ValidityDomain{};
     }
+    // The scan below depends only on the parameter values, and distort() asks for it once for every point at every
+    // solver iteration: remember the last answer. It is kept per thread, so the model stays safe to share.
+    thread_local std::array<double, kAnamorphicParameterCount> cached_key{};
+    thread_local ValidityDomain cached_value{};
+    thread_local bool cached = false;
+    if (cached && std::equal(cached_key.begin(), cached_key.end(), params)) {
+      return cached_value;
+    }
+    cached_value = scan_validity_domain(params);
+    std::copy(params, params + kAnamorphicParameterCount, cached_key.begin());
+    cached = true;
+    return cached_value;
+  }
+
+  /// The radial and angular scan for the largest disc on which the lens map stays invertible.
+  ValidityDomain scan_validity_domain(const double* params) const {
     const Unpacked a = unpack(params);
     double last_good = 0.0;
     double max_d = 0.0;

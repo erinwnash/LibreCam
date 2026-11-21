@@ -37,6 +37,10 @@ add_executable(librecam_tests
   core/nonrigid_test.cpp
   core/lens_bundle_test.cpp
   core/lens_stage_test.cpp
+  core/distortion_adjust_test.cpp
+  core/output_guard_test.cpp
+  core/output_audit_test.cpp
+  core/anamorphic_workflow_test.cpp
   core/lens_fisheye_test.cpp
   core/lens_inverse_test.cpp
   core/lens_model_test.cpp

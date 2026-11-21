@@ -45,6 +45,9 @@ struct ExportInput {
   ZoomCurve zoom;
   Filmback filmback;             ///< Its state says known, estimated or user.
   std::vector<int> tracker_ids;  ///< The selection; empty means all.
+  /// Things the caller did to the data that the person reading the files must know (a squeezed plate exported
+  /// desqueezed, for example). They go into the report's warnings, so every exporter's output carries them.
+  std::vector<std::string> notes;
 };
 
 struct ExportFile {

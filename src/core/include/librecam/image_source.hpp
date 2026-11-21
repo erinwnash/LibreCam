@@ -60,6 +60,8 @@ class ImageSource {
  public:
   /// `files` maps frame number to file; it must not be empty.
   ImageSource(std::map<int, std::filesystem::path> files, const ImageSourceOptions& options);
+  /// The files of an open sequence are inputs: while it exists, nothing is ever written to them (output_guard.hpp).
+  ~ImageSource();
   ImageSource(const ImageSource&) = delete;
   ImageSource& operator=(const ImageSource&) = delete;
 
@@ -80,6 +82,7 @@ class ImageSource {
   using Entry = std::pair<int, std::shared_ptr<const ImageFrame>>;
 
   std::map<int, std::filesystem::path> files_;
+  std::string guard_owner_;  ///< Name under which the files are registered as inputs.
   std::size_t capacity_;
   mutable std::mutex mutex_;
   mutable std::list<Entry> recent_;  ///< Most recently used first.

@@ -23,6 +23,7 @@ struct SolveChoices {
   int focal = 0;                ///< 0 solve it from the shot, 1 hold the value, 2 variable (a zoom)
   double known_focal_px = 0.0;  ///< above 0: the focal length is known (pixels)
   bool focal_approximate = false;  ///< the focal length above is only a starting value: the solve may move it
+  double squeeze = 0.0;            ///< anamorphic squeeze (fx = f / squeeze); 0: not given, look for it in the shot
   bool fit_lens = true;         ///< estimate lens distortion and keep it when it earns its place
   bool remove_bad = false;      ///< solve again without the tracks judged bad
   bool deactivate_moving = true;  ///< first switch off tracks that move by themselves
@@ -67,6 +68,9 @@ class SolvePanel : public QWidget {
   [[nodiscard]] double focalMm() const;
   [[nodiscard]] bool focalApproximate() const;
   void setFocalMm(double mm, bool approximate);
+  /// Shows the camera's squeeze: 0 (or a default of 1) as "detect from the shot"; otherwise the value, with where it
+  /// came from ("metadata", "user", "detected") in the tooltip. No change is signalled.
+  void setSqueeze(double value, const QString& source);
   /// One line per kept solve, oldest first.
   void setVersions(const QStringList& lines);
   void setBusy(bool busy);
@@ -93,6 +97,8 @@ class SolvePanel : public QWidget {
   QDoubleSpinBox* m_known = nullptr;
   QDoubleSpinBox* m_focalMm = nullptr;
   QCheckBox* m_approx = nullptr;  ///< "Approximate": the focal length is a starting value, not held
+  QComboBox* m_squeezePreset = nullptr;
+  QDoubleSpinBox* m_squeeze = nullptr;  ///< Anamorphic squeeze; 0 = detect from the shot.
   QComboBox* m_sensorPreset = nullptr;
   QDoubleSpinBox* m_sensorMm = nullptr;      ///< Sensor width (x), mm.
   QDoubleSpinBox* m_sensorHeightMm = nullptr;  ///< Sensor height (y), mm.

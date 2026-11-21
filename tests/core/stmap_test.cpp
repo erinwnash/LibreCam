@@ -3,7 +3,9 @@
 #include <OpenImageIO/imageio.h>
 
 #include <algorithm>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -56,7 +58,13 @@ bool sample(const std::vector<float>& img, int w, int h, double x, double y, dou
 }
 
 std::filesystem::path temp_dir() {
-  const auto d = std::filesystem::temp_directory_path() / "librecam_stmap_test";
+  // A folder of its own per call: files left by an earlier run are not ours to overwrite (the output guard refuses
+  // an untagged file), so each test starts clean.
+  static std::atomic<int> counter{0};
+  const auto d = std::filesystem::temp_directory_path() /
+                 ("librecam_stmap_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                  "_" + std::to_string(counter.fetch_add(1)));
+  std::filesystem::remove_all(d);
   std::filesystem::create_directories(d);
   return d;
 }

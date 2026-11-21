@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QStandardItemModel>
 #include <QVBoxLayout>
+#include <cmath>
 
 #include "theme/tokens.hpp"
 
@@ -138,6 +139,43 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
       from_millimetres();
     }
   });
+  // The squeeze of the plate: an anamorphic lens records the scene squeezed horizontally, so the camera's horizontal
+  // focal length is the vertical one divided by it. The plate's own metadata sets it when it can; otherwise the solve
+  // looks for it in the tracks. 1.0 is a spherical lens.
+  m_squeezePreset = new QComboBox(this);
+  m_squeezePreset->addItem(tr("Detect from the shot"), 0.0);
+  m_squeezePreset->addItem(tr("1.0  (spherical)"), 1.0);
+  m_squeezePreset->addItem(tr("1.25x"), 1.25);
+  m_squeezePreset->addItem(tr("1.33x"), 1.33);
+  m_squeezePreset->addItem(tr("1.5x"), 1.5);
+  m_squeezePreset->addItem(tr("1.8x"), 1.8);
+  m_squeezePreset->addItem(tr("2.0x"), 2.0);
+  m_squeezePreset->addItem(tr("Other"), -1.0);
+  m_squeezePreset->setToolTip(tr("Anamorphic squeeze. Detect looks for it in the tracks when the shot is solved (and "
+                                 "calls it a guess). Choose the ratio when you know it: the plate's pixels are then "
+                                 "treated as that much narrower than they are tall."));
+  m_squeeze = new QDoubleSpinBox(this);
+  m_squeeze->setRange(0.0, 4.0);
+  m_squeeze->setDecimals(3);
+  m_squeeze->setSingleStep(0.05);
+  m_squeeze->setSpecialValueText(tr("detect"));
+  m_squeeze->setSuffix(tr("x"));
+  connect(m_squeezePreset, &QComboBox::activated, this, [this](int row) {
+    const double v = m_squeezePreset->itemData(row).toDouble();
+    if (v >= 0.0) {
+      m_squeeze->setValue(v);
+    }
+  });
+  connect(m_squeeze, &QDoubleSpinBox::editingFinished, this, [this] {
+    const double v = m_squeeze->value();
+    for (int i = 0; i < m_squeezePreset->count(); ++i) {
+      if (std::abs(m_squeezePreset->itemData(i).toDouble() - v) < 1e-9 && m_squeezePreset->itemData(i).toDouble() >= 0.0) {
+        m_squeezePreset->setCurrentIndex(i);
+        return;
+      }
+    }
+    m_squeezePreset->setCurrentIndex(m_squeezePreset->count() - 1);  // "Other"
+  });
   m_lens = new QCheckBox(tr("Estimate lens distortion"), this);
   m_lens->setChecked(true);
   m_bad = new QCheckBox(tr("Solve again without bad tracks"), this);
@@ -163,6 +201,12 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   form->addRow(tr("Sensor x (width)"), m_sensorMm);
   form->addRow(tr("Sensor y (height)"), m_sensorHeightMm);
   form->addRow(tr("Focal in pixels (derived)"), m_known);
+  {
+    auto* squeeze_row = new QHBoxLayout();
+    squeeze_row->addWidget(m_squeezePreset, 1);
+    squeeze_row->addWidget(m_squeeze);
+    form->addRow(tr("Squeeze (anamorphic)"), squeeze_row);
+  }
   form->addRow(tr("Shutter"), m_shutter);
   const auto stateCombo = [this](const QString& tip) {
     auto* box = new QComboBox(this);
@@ -258,6 +302,7 @@ SolveChoices SolvePanel::choices() const {
   c.focal = m_focalMode->currentIndex();
   c.known_focal_px = m_known->value();
   c.focal_approximate = m_approx->isChecked();
+  c.squeeze = m_squeeze->value();
   c.fit_lens = m_lens->isChecked();
   c.remove_bad = m_bad->isChecked();
   c.deactivate_moving = m_moving->isChecked();
@@ -318,6 +363,32 @@ void SolvePanel::setSensorMm(double width, double height) {
   }
   m_sensorMm->setValue(width);
   m_sensorHeightMm->setValue(height);
+}
+
+void SolvePanel::setSqueeze(double value, const QString& source) {
+  const QSignalBlocker block_preset(m_squeezePreset);
+  const QSignalBlocker block_value(m_squeeze);
+  // A plate nobody said anything about is square and shown as "detect": the solve will look for a squeeze.
+  const bool unknown = source == QLatin1String("default") && std::abs(value - 1.0) < 1e-9;
+  m_squeeze->setValue(unknown ? 0.0 : value);
+  int row = m_squeezePreset->count() - 1;  // "Other"
+  for (int i = 0; i < m_squeezePreset->count(); ++i) {
+    const double v = m_squeezePreset->itemData(i).toDouble();
+    if (v >= 0.0 && std::abs(v - (unknown ? 0.0 : value)) < 1e-9) {
+      row = i;
+      break;
+    }
+  }
+  m_squeezePreset->setCurrentIndex(row);
+  QString where;
+  if (source == QLatin1String("metadata")) {
+    where = tr("from the plate's own pixel aspect");
+  } else if (source == QLatin1String("detected")) {
+    where = tr("detected from the tracks (a guess)");
+  } else if (source == QLatin1String("user")) {
+    where = tr("as you set it");
+  }
+  m_squeeze->setToolTip(where.isEmpty() ? QString() : tr("Squeeze %1").arg(where));
 }
 
 double SolvePanel::focalMm() const {

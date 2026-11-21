@@ -17,6 +17,10 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QVBoxLayout>
+#include <filesystem>
+#include <string_view>
+
+#include "librecam/output_guard.hpp"
 
 namespace LibreCam {
 
@@ -119,9 +123,16 @@ ScriptConsole::ScriptConsole(std::function<bool(const QString&)> saveProject, QW
   });
   connect(saveFile, &QPushButton::clicked, this, [this] {
     const QString path = QFileDialog::getSaveFileName(this, tr("Save script"), scriptsDirectory(), "*.py");
-    QFile f(path);
-    if (!path.isEmpty() && f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-      f.write(m_code->toPlainText().toUtf8());
+    if (!path.isEmpty()) {
+      // The dialog has asked about replacing a file; the write goes through the output guard all the same (never an
+      // input of an open sequence, never a link or a folder).
+      const QByteArray text = m_code->toPlainText().toUtf8();
+      const auto saved = librecam::write_file_guarded(
+          std::filesystem::path(path.toStdWString()),
+          std::string_view(text.constData(), static_cast<std::size_t>(text.size())), librecam::OutputKind::kAppOwned);
+      if (!saved.ok()) {
+        append(tr("the script was not saved: %1\n").arg(QString::fromStdString(saved.error().message)), true);
+      }
     }
   });
 }
@@ -142,13 +153,14 @@ void ScriptConsole::runCode() {
     return;
   }
   const QString path = dir.path() + "/console.py";
-  QFile f(path);
-  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-    append(tr("cannot write the script\n"), true);
+  const QByteArray text = QByteArray(kPrelude) + m_code->toPlainText().toUtf8() + "\n";
+  const auto written = librecam::write_file_guarded(
+      std::filesystem::path(path.toStdWString()),
+      std::string_view(text.constData(), static_cast<std::size_t>(text.size())), librecam::OutputKind::kAppOwned);
+  if (!written.ok()) {
+    append(tr("cannot write the script: %1\n").arg(QString::fromStdString(written.error().message)), true);
     return;
   }
-  f.write(QByteArray(kPrelude) + m_code->toPlainText().toUtf8() + "\n");
-  f.close();
   start(path);
 }
 
@@ -170,7 +182,7 @@ void ScriptConsole::start(const QString& scriptPath) {
   }
   const QString project = dir.path() + "/project.json";
   m_resultPath = dir.path() + "/result.json";
-  QFile::remove(m_resultPath);
+  (void)librecam::remove_own_file(std::filesystem::path(m_resultPath.toStdWString()), librecam::OutputKind::kAppOwned);
   if (!m_saveProject(project)) {
     append(tr("the project could not be saved for the script\n"), true);
     return;

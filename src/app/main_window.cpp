@@ -7,6 +7,7 @@
 #include <QUrl>
 
 #include "extra_tools.hpp"
+#include "librecam/output_guard.hpp"
 #include "script_console.hpp"
 #include "lens/db_browser.hpp"
 #include "sensor_catalog.hpp"
@@ -669,7 +670,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_workspaceBar = new QTabBar(bar);
     m_workspaceBar->setDrawBase(false);
     m_workspaceBar->setExpanding(false);
-    for (const QString& name : {tr("Track"), tr("Solve"), tr("QC"), tr("Export")}) {
+    for (const QString& name : {tr("Track"), tr("Solve"), tr("Distortion"), tr("QC"), tr("Export")}) {
       m_workspaceBar->addTab(name);
     }
     bar->addWidget(m_workspaceBar);
@@ -721,6 +722,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_tracks = new TrackPanel(this);
   m_workflow = new WorkflowPanel(this);
   m_solvePanel = new SolvePanel(this);
+  m_distortionPanel = new DistortionPanel(this);
   m_solvePanel->setSensorPresets(loadSensorPresets());
   m_exportPanel = new ExportPanel(this);
   m_health = m_solvePanel->diagnosis();
@@ -770,6 +772,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_sceneDock = makeDock(tr("3D view"), QStringLiteral("scene"), m_scene, Qt::RightDockWidgetArea);
   splitDockWidget(m_solveDock, m_sceneDock, Qt::Vertical);  // 3D under Solve, then the inspector as a tab with Solve
   tabifyDockWidget(m_solveDock, m_tracksDock);
+  m_distortionDock = makeDock(tr("Distortion"), QStringLiteral("distortion"), m_distortionPanel, Qt::RightDockWidgetArea);
+  tabifyDockWidget(m_solveDock, m_distortionDock);
   m_solveDock->raise();
   m_timelineDock = makeDock(tr("Tracks"), QStringLiteral("timeline"), m_timeline, Qt::BottomDockWidgetArea);
   m_exportDock = makeDock(tr("Export"), QStringLiteral("export"), m_exportPanel, Qt::BottomDockWidgetArea);
@@ -1187,7 +1191,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       openSequenceDialog();
       return;
     }
-    go(step == WorkflowPanel::kTrack ? 0 : step == WorkflowPanel::kSolve ? 1 : step == WorkflowPanel::kReview ? 2 : 3);
+    go(step == WorkflowPanel::kTrack        ? 0
+       : step == WorkflowPanel::kSolve      ? 1
+       : step == WorkflowPanel::kDistortion ? 2
+       : step == WorkflowPanel::kReview     ? 3
+                                            : 4);
   });
   connect(m_workflow, &WorkflowPanel::autotrackRequested, this, [this] { trackOnly(); });
   connect(m_workflow, &WorkflowPanel::autotrackSettingsChanged, this, [this](int target, double sensitivity) {
@@ -1314,6 +1322,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_solvePanel, &SolvePanel::solveRequested, this, [this] { solveOnly(); });
   connect(m_solvePanel, &SolvePanel::restoreRequested, this, [this](int i) { restoreSolve(i); });
   connect(m_solvePanel, &SolvePanel::compareRequested, this, [this](int i) { compareSolve(i); });
+  // The Distortion page: its setup is the session's (every solve's lens step starts from it); the grid and line
+  // tools are the existing lens window.
+  connect(m_distortionPanel, &DistortionPanel::setupChanged, this, [this] { pushDistortionSetup(); });
+  connect(m_distortionPanel, &DistortionPanel::adjustRequested, this, [this] { adjustDistortion(); });
+  connect(m_distortionPanel, &DistortionPanel::checkRequested, this, [this] { checkDistortion(); });
+  connect(m_distortionPanel, &DistortionPanel::solveRequested, this, [this] { solveOnly(); });
+  connect(m_distortionPanel, &DistortionPanel::cancelRequested, this, [this] { cancelStep(); });
+  connect(m_distortionPanel, &DistortionPanel::gridRequested, this, [this] { openLensWindow(); });
+  connect(m_distortionPanel, &DistortionPanel::linesRequested, this, [this] { openLensWindow(); });
   connect(m_exportPanel, &ExportPanel::exportRequested, this,
           [this](const QString& id, const QString& dir) { exportTo(id, dir); });
 
@@ -1322,14 +1339,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   fillScriptsMenu();
 
   auto* windowMenu = menuBar()->addMenu(tr("&Window"));
-  const QString workspaceNames[4] = {tr("Track"), tr("Solve"), tr("QC"), tr("Export")};
-  for (int i = 0; i < 4; ++i) {
+  const QString workspaceNames[5] = {tr("Track"), tr("Solve"), tr("Distortion"), tr("QC"), tr("Export")};
+  for (int i = 0; i < 5; ++i) {
     QAction* a = windowMenu->addAction(tr("%1 workspace").arg(workspaceNames[i]));
     a->setShortcut(QKeySequence(Qt::ALT | static_cast<Qt::Key>(Qt::Key_1 + i)));
     connect(a, &QAction::triggered, this, [go, i] { go(i); });
   }
   windowMenu->addSeparator();
-  for (QDockWidget* dock : {m_leftDock, m_solveDock, m_tracksDock, m_sceneDock, m_timelineDock, m_exportDock}) {
+  for (QDockWidget* dock : {m_leftDock, m_solveDock, m_distortionDock, m_tracksDock, m_sceneDock, m_timelineDock, m_exportDock}) {
     windowMenu->addAction(dock->toggleViewAction());
   }
   for (QToolBar* bar : findChildren<QToolBar*>()) {
@@ -1480,9 +1497,21 @@ void MainWindow::autosaveTick() {
   }
   // The file as it was when it was opened is kept once, beside it, before work is written over it.
   if (!m_backedUp) {
+    // Through the output guard: an earlier backup is replaced only if it is itself a LibreCam project; anything else
+    // that happens to be called .bak is left alone (no backup is made, and the status line says so).
     const QString backup = m_projectPath + QStringLiteral(".bak");
-    QFile::remove(backup);
-    QFile::copy(m_projectPath, backup);
+    QFile original(m_projectPath);
+    if (original.open(QIODevice::ReadOnly)) {
+      const QByteArray bytes = original.readAll();
+      original.close();
+      const auto kept = librecam::write_file_guarded(
+          std::filesystem::path(backup.toStdWString()), std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())),
+          librecam::OutputKind::kProject,
+          [](const std::filesystem::path& existing) { return librecam::is_json_with_keys(existing, {"schema_version", "camera"}); });
+      if (!kept.ok()) {
+        statusLine(tr("no backup was made: %1").arg(QString::fromStdString(kept.error().message)));
+      }
+    }
     m_backedUp = true;
   }
   if (saveProjectTo(m_projectPath)) {
@@ -2146,11 +2175,26 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
   m_slider->setValue(m_session.first_frame());
   showFrame(m_session.first_frame());
   refreshPanels();
-  statusLine(tr("%1 frames, %2 x %3, shown as %4")
-                             .arg(m_session.last_frame() - m_session.first_frame() + 1)
-                             .arg(m_session.project().camera.image_width)
-                             .arg(m_session.project().camera.image_height)
-                             .arg(QString::fromStdString(m_display.describe(m_displaySettings))));
+  QString opened_message = tr("%1 frames, %2 x %3, shown as %4")
+                               .arg(m_session.last_frame() - m_session.first_frame() + 1)
+                               .arg(m_session.project().camera.image_width)
+                               .arg(m_session.project().camera.image_height)
+                               .arg(QString::fromStdString(m_display.describe(m_displaySettings)));
+  if (!keepProject) {
+    // An anamorphic plate is part of the workflow from here: the file's own pixel aspect sets the squeeze; without
+    // one, the solve looks for it in the tracks, and a wide plate gets a hint.
+    const librecam::Session::SqueezeEntry squeeze = m_session.squeeze();
+    m_solvePanel->setSqueeze(squeeze.value, QString::fromStdString(squeeze.source));
+    const int width = m_session.project().camera.image_width;
+    const int height = m_session.project().camera.image_height;
+    if (squeeze.source == "metadata") {
+      opened_message += tr("  |  anamorphic: the plate's pixel aspect is %1, so it is treated as a %1x squeeze (Solve panel)")
+                            .arg(squeeze.value, 0, 'g', 4);
+    } else if (height > 0 && static_cast<double>(width) / height >= 1.9) {
+      opened_message += tr("  |  if this plate is anamorphic, set its squeeze in the Solve panel (or the solve will look for it)");
+    }
+  }
+  statusLine(opened_message);
   if (!keepProject) {
     markSaved();  // a shot just opened has nothing to save yet
   }
@@ -3837,7 +3881,7 @@ void MainWindow::onSelectionChanged(const QList<int>& ids) {
   updatePaths(m_slider->value());
   updateQualityStrip();
   // The right-hand panel follows the selection: picking a point shows its inspector.
-  if (!ids.isEmpty() && (m_workspace == 0 || m_workspace == 2) && m_tracksDock != nullptr) {
+  if (!ids.isEmpty() && (m_workspace == 0 || m_workspace == 3) && m_tracksDock != nullptr) {
     m_tracksDock->raise();
   }
 }
@@ -4305,21 +4349,21 @@ void MainWindow::applyWorkspace(int workspace) {
     const QSignalBlocker block(m_workspaceBar);
     m_workspaceBar->setCurrentIndex(workspace);
   }
-  const WorkflowPanel::Step steps[4] = {WorkflowPanel::kTrack, WorkflowPanel::kSolve, WorkflowPanel::kReview,
-                                        WorkflowPanel::kExport};
+  const WorkflowPanel::Step steps[5] = {WorkflowPanel::kTrack, WorkflowPanel::kSolve, WorkflowPanel::kDistortion,
+                                        WorkflowPanel::kReview, WorkflowPanel::kExport};
   m_workflow->setCurrent(steps[workspace]);
   // Track keeps the tools beside the plate; the others give that room to the plate and their own panel.
   m_leftDock->setVisible(workspace == 0);
   // The Solve card is compact beside the plate and the whole panel in the Solve workspace; Refine
   // brings the point inspector forward, which is where weights and per-track errors are.
   m_solvePanel->setCompact(workspace != 1);
-  QDockWidget* front = workspace == 2 ? m_tracksDock : m_solveDock;
+  QDockWidget* front = workspace == 3 ? m_tracksDock : workspace == 2 ? m_distortionDock : m_solveDock;
   front->show();
   front->raise();
   // Refine looks at the solved scene: the 3D view takes the middle, with the plate behind it on request
   // (the Plate button, through the solved camera). Every other workspace keeps the plate in the middle
   // and the 3D view in its dock.
-  const bool refine = workspace == 2;
+  const bool refine = workspace == 3;  // QC
   if (m_qcBar != nullptr) {
     m_qcBar->setVisible(refine);
   }
@@ -4353,8 +4397,9 @@ void MainWindow::applyWorkspace(int workspace) {
       m_proxiesAction->setChecked(true);
     }
   }
-  const char* hints[4] = {"Track: place points, auto-track, and edit them. Alt+2 is Solve.",
+  const char* hints[5] = {"Track: place points, auto-track, and edit them. Alt+2 is Solve.",
                           "Solve: choose how the camera is solved, and see why it works or does not. Tracking is in the Track workspace.",
+                          "Distortion: start from a rough lens, let the tracks show how it bends, and check the result against them. Solve again to use it.",
                           "QC: the 3D view with the plate behind it (Plate button). Add proxies, check which way is up, weight or switch off points, then solve again. Tracking is in the Track workspace.",
                           "Export: write the camera for your pipeline."};
   statusLine(tr(hints[workspace]));
@@ -4363,7 +4408,7 @@ void MainWindow::applyWorkspace(int workspace) {
   {
     const int total = m_solveDock->height() + m_sceneDock->height();
     if (total > 200 && m_sceneDock->isVisible()) {
-      if (workspace == 1) {
+      if (workspace == 1 || workspace == 2) {
         resizeDocks({m_solveDock, m_sceneDock}, {total * 3 / 4, total / 4}, Qt::Vertical);
       } else {
         resizeDocks({m_solveDock, m_sceneDock}, {total / 3, total - total / 3}, Qt::Vertical);
@@ -4371,9 +4416,11 @@ void MainWindow::applyWorkspace(int workspace) {
     }
     if (workspace == 1) {
       resizeDocks({m_solveDock}, {480}, Qt::Horizontal);
+    } else if (workspace == 2) {
+      resizeDocks({m_distortionDock}, {480}, Qt::Horizontal);
     }
   }
-  if (workspace == 3) {
+  if (workspace == 4) {
     // Export: the Export panel, given the room (the timeline keeps its share beside it).
     m_exportDock->show();
     m_exportDock->raise();
@@ -4451,6 +4498,7 @@ void MainWindow::updateWorkflow() {
                                   .arg(m_session.first_frame())
                                   .arg(m_session.last_frame())
                             : QString());
+  refreshDistortion();
   updateSolveSummary();
 }
 
@@ -5167,6 +5215,7 @@ void MainWindow::buildTrackingBar() {
 
 void MainWindow::setBusy(bool busy) {
   m_busy = busy;
+  m_distortionPanel->setBusy(busy);
   m_session.set_working(busy);
   if (!busy && m_workflow->previewEnabled()) {
     m_previewTimer->start();  // the preview was held back while the job read the frames
@@ -5350,6 +5399,17 @@ void MainWindow::startStep(bool track, bool solve) {
   const SolveChoices choices = m_solvePanel->choices();
   if (!m_busy) {
     pushCameraEntry();
+    pushDistortionSetup();  // the solve's lens step starts from what the Distortion page says
+    // The squeeze comes before the focal length (the focal length given is the vertical one; fx follows from it).
+    // A ratio chosen in the panel is the user's; "detect" hands it back to the solve unless the file gave one.
+    const librecam::Session::SqueezeEntry current = m_session.squeeze();
+    if (choices.squeeze > 0.0) {
+      if (std::abs(current.value - choices.squeeze) > 1e-9) {
+        m_session.set_squeeze(choices.squeeze, "user");
+      }
+    } else if (current.source == "user") {
+      m_session.set_squeeze(1.0, "default", 0.0);
+    }
   }
   if (solve && !m_busy) {
     if (choices.focal_approximate && choices.known_focal_px > 0.0) {
@@ -5461,6 +5521,9 @@ void MainWindow::startJob(Work work, bool modal) {
           statusLine(result.message);
           showFrame(m_slider->value());
           refreshPanels();
+          if (const auto squeeze = m_session.squeeze(); squeeze.source == "detected") {
+            m_solvePanel->setSqueeze(squeeze.value, QStringLiteral("detected"));  // found in the tracks by the solve
+          }
           emit stepFinished(result.ok, result.message);
         },
         Qt::QueuedConnection);
@@ -5684,6 +5747,17 @@ bool MainWindow::openProject(const QString& path) {
     m_solvePanel->setImageWidth(m_session.project().camera.image_width);
     m_solvePanel->setSensorMm(entry.sensor_width_mm, entry.sensor_height_mm);
     m_solvePanel->setFocalMm(entry.focal_mm, entry.approximate);
+    const librecam::Session::SqueezeEntry squeeze = m_session.squeeze();
+    m_solvePanel->setSqueeze(squeeze.value, QString::fromStdString(squeeze.source));
+  }
+  {
+    // And the rough lens and the term states of the Distortion page.
+    const librecam::Session::DistortionSetup setup = m_session.distortion_setup();
+    DistortionChoices choices;
+    choices.model = QString::fromStdString(setup.model);
+    choices.start = setup.start;
+    choices.states = setup.states;
+    m_distortionPanel->setChoices(choices);
   }
   {
     // The tracking options came back with the project: the panel shows them.
@@ -5818,6 +5892,96 @@ bool MainWindow::loadLensProfile(const QString& path) {
 
 void MainWindow::setUndistorted(bool on) {
   m_undistortAction->setChecked(on);
+}
+
+void MainWindow::pushDistortionSetup() {
+  const DistortionChoices c = m_distortionPanel->choices();
+  librecam::Session::DistortionSetup setup;
+  setup.model = c.model.toStdString();
+  setup.start = c.start;
+  setup.states = c.states;
+  m_session.set_distortion_setup(setup);
+}
+
+void MainWindow::adjustDistortion() {
+  if (m_busy) {
+    return;
+  }
+  if (m_session.project().poses.empty() || m_session.project().points.empty()) {
+    statusLine(tr("Solve the camera first: the distortion is adjusted from the solved tracks"));
+    return;
+  }
+  pushDistortionSetup();
+  m_distortionPanel->clearAttempts();
+  startJob([this](const librecam::Session::Progress&) -> JobResult {
+    const auto fitted = m_session.fit_distortion(
+        [this](const librecam::DistortionAttempt& a) {
+          QMetaObject::invokeMethod(this, [this, a] { m_distortionPanel->addAttempt(a); }, Qt::QueuedConnection);
+        },
+        &m_cancel);
+    if (!fitted.ok()) {
+      return {false, librecam::is_cancelled(fitted.error()) ? cancelledText() : QString::fromStdString(fitted.error().message)};
+    }
+    const librecam::DistortionAdjustResult& r = fitted.value();
+    QMetaObject::invokeMethod(
+        this, [this, check = r.check] { m_distortionPanel->showCheck(check); }, Qt::QueuedConnection);
+    return {true, tr("%1: deviation %2 px with the lens, %3 px with none (%4 attempts)")
+                      .arg(r.cancelled ? tr("distortion adjustment stopped, best so far kept") : tr("distortion adjusted"))
+                      .arg(r.rms_px, 0, 'f', 3)
+                      .arg(r.rms_pinhole_px, 0, 'f', 3)
+                      .arg(r.attempts.size())};
+  });
+}
+
+void MainWindow::checkDistortion() {
+  if (m_busy) {
+    return;
+  }
+  startJob([this](const librecam::Session::Progress&) -> JobResult {
+    const auto c = m_session.distortion_check(&m_cancel);
+    QMetaObject::invokeMethod(
+        this,
+        [this, c] {
+          if (c.ok()) {
+            m_distortionPanel->showCheck(c.value());
+          } else {
+            m_distortionPanel->showCheckMessage(QString::fromStdString(c.error().message));
+          }
+        },
+        Qt::QueuedConnection);
+    if (!c.ok()) {
+      return {false, librecam::is_cancelled(c.error()) ? cancelledText() : QString::fromStdString(c.error().message)};
+    }
+    return {true, tr("the lens was checked against the tracks")};
+  });
+}
+
+void MainWindow::refreshDistortion() {
+  // A squeezed (anamorphic) plate gets the anamorphic lens terms on this page.
+  m_distortionPanel->setSqueezed(std::abs(librecam::camera_pixel_aspect(m_session.project().camera) - 1.0) > 1e-9);
+  const auto& lens = m_session.project().lens;
+  QString text = tr("No lens yet. Solve the camera first.");
+  QString detail = tr("Lens from the tracks");
+  if (lens) {
+    QStringList terms;
+    if (auto made = librecam::make_lens_model(lens->model); made.ok() && made.value()->parameter_count() == static_cast<int>(lens->params.size())) {
+      for (int i = 0; i < made.value()->parameter_count(); ++i) {
+        const std::string_view term_name = made.value()->parameter_name(i);
+        if (lens->model == "anamorphic" && term_name != "kx1" && term_name != "kx2" && term_name != "ky1" &&
+            term_name != "ky2" && term_name != "cyl_x" && term_name != "cyl_y") {
+          continue;  // the anamorphic model's other parameters are not distortion terms
+        }
+        terms << QStringLiteral("%1 %2")
+                     .arg(QString::fromStdString(std::string(made.value()->parameter_name(i))))
+                     .arg(lens->params[static_cast<std::size_t>(i)], 0, 'f', 4);
+      }
+    }
+    const QString kind = lens->source == librecam::ParamSource::kKnown ? tr("given") : tr("an estimate");
+    text = tr("Lens now: %1, %2 (%3)").arg(QString::fromStdString(lens->model), terms.join(QStringLiteral(", ")), kind);
+    detail = QString::fromStdString(lens->model);
+  }
+  m_distortionPanel->setLensNow(text);
+  m_workflow->setStep(WorkflowPanel::kDistortion, lens.has_value(), detail);
 }
 
 void MainWindow::pushCameraEntry() {

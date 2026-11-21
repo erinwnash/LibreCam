@@ -388,4 +388,22 @@ Result<FocalEstimate> estimate_focal_from_tracks(const std::vector<Track>& track
   return estimate;
 }
 
+Result<FocalEstimate> estimate_focal_from_project(const Project& project, const FocalInitOptions& options) {
+  const double aspect = camera_pixel_aspect(project.camera);
+  if (std::abs(aspect - 1.0) < 1e-9) {
+    return estimate_focal_from_tracks(project.tracks, project.camera.image_width, project.camera.image_height,
+                                      options);
+  }
+  // Anamorphic: stretch the plate horizontally so the pixels are square, estimate there, and hand back the vertical
+  // focal length (the spherical-equivalent one).
+  std::vector<Track> square = project.tracks;
+  for (Track& t : square) {
+    for (Observation& o : t.observations) {
+      o.uv.x() = project.camera.cx + aspect * (o.uv.x() - project.camera.cx);
+    }
+  }
+  const int width = static_cast<int>(std::lround(static_cast<double>(project.camera.image_width) * aspect));
+  return estimate_focal_from_tracks(square, width, project.camera.image_height, options);
+}
+
 }  // namespace librecam

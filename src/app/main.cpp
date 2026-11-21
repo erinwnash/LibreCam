@@ -35,7 +35,11 @@
 #include <utility>
 #include <vector>
 
+#include <QImage>
+#include <filesystem>
+
 #include "crash_report.hpp"
+#include "librecam/output_guard.hpp"
 #include "main_window.hpp"
 #include "theme/tokens.hpp"
 #include "theme/tokens.hpp"
@@ -283,7 +287,22 @@ int main(int argc, char* argv[]) {
               QApplication::sendEvent(window.sceneView(), &press);
             }
             QApplication::processEvents();
-            window.grab().save(parser.value(shotOpt));
+            // The screenshot is an output image like any other: through the output guard, tagged as ours, never over an
+            // input or a file LibreCam did not make.
+            const QImage shot = window.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+            std::vector<float> pixels(static_cast<std::size_t>(shot.width()) * static_cast<std::size_t>(shot.height()) * 4U);
+            for (int y = 0; y < shot.height(); ++y) {
+              const uchar* line = shot.constScanLine(y);
+              for (int i = 0; i < shot.width() * 4; ++i) {
+                pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(shot.width()) * 4U) + static_cast<std::size_t>(i)] =
+                    static_cast<float>(line[i]) / 255.0F;
+              }
+            }
+            const auto shot_written = librecam::write_tagged_pixels(
+                std::filesystem::path(parser.value(shotOpt).toStdWString()), shot.width(), shot.height(), pixels);
+            if (!shot_written.ok()) {
+              std::cerr << "librecam: " << shot_written.error().message << "\n";
+            }
           }
           app.exit(0);
         });

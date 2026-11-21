@@ -1,5 +1,6 @@
 #include "librecam/json_guard.hpp"
 #include "librecam/calib_profile.hpp"
+#include "librecam/output_guard.hpp"
 
 #include <array>
 #include <cctype>
@@ -308,21 +309,13 @@ Result<CalibrationProfile> load_calibration_profile(const std::filesystem::path&
 
 Status save_calibration_profile(const std::filesystem::path& path,
                                 const CalibrationProfile& profile) {
-  const std::filesystem::path tmp = path.string() + ".tmp";
-  {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return fail("cannot open for writing: " + tmp.string());
-    }
-    out << serialize_calibration_profile(profile);
-    if (!out) {
-      return fail("failed while writing: " + tmp.string());
-    }
-  }
-  std::error_code ec;
-  std::filesystem::rename(tmp, path, ec);
-  if (ec) {
-    return fail("cannot replace " + path.string() + ": " + ec.message());
+  // Through the output guard: never over an input, and an existing file is replaced only if it is a calibration
+  // profile.
+  const Status written = write_file_guarded(
+      path, serialize_calibration_profile(profile), OutputKind::kProfile,
+      [](const std::filesystem::path& existing) { return is_json_with_keys(existing, {"schema_version", "anonymised"}); });
+  if (!written.ok()) {
+    return fail(written.error().message);
   }
   return ok_status();
 }

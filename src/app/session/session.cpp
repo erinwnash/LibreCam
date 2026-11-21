@@ -25,6 +25,7 @@
 #include "librecam/export/dcc.hpp"
 #include "librecam/export/exporter.hpp"
 #include "librecam/export/lens_export.hpp"
+#include "librecam/squeeze_detect.hpp"
 #include "librecam/export/proxy_mesh_io.hpp"
 #include "librecam/export/nuke.hpp"
 #include "librecam/passive_points.hpp"
@@ -71,6 +72,28 @@ Error no_sequence() {
 Session::Session() = default;
 Session::~Session() = default;
 
+namespace {
+
+/// The pixel aspect the plate's own metadata states (EXR "pixelAspectRatio" and the like), when it is a sensible
+/// number other than 1; 1 when the file says nothing or says square.
+double pixel_aspect_from_metadata(const nlohmann::json& metadata) {
+  if (!metadata.is_object()) {
+    return 1.0;
+  }
+  for (const char* name : {"PixelAspectRatio", "pixelAspectRatio", "pixel_aspect_ratio"}) {
+    const auto it = metadata.find(name);
+    if (it != metadata.end() && it->is_number()) {
+      const double v = it->get<double>();
+      if (std::isfinite(v) && v >= 0.25 && v <= 4.0 && std::abs(v - 1.0) > 0.01) {
+        return v;
+      }
+    }
+  }
+  return 1.0;
+}
+
+}  // namespace
+
 Status Session::open_sequence(const std::filesystem::path& spec,
                               std::optional<std::pair<int, int>> frame_range) {
   ImageSourceOptions options;
@@ -86,12 +109,21 @@ Status Session::open_sequence(const std::filesystem::path& spec,
   Project fresh;
   fresh.camera.image_width = first.value()->width;
   fresh.camera.image_height = first.value()->height;
-  // No focal length is known: a moderate lens is assumed and carried as an estimate.
-  fresh.camera.fx = std::max(first.value()->width, first.value()->height);
-  fresh.camera.fy = fresh.camera.fx;
+  // The squeeze is part of the camera from the start: an anamorphic plate says so in its own metadata (the pixel
+  // aspect of the file). Without that it is square, and the solve looks for a squeeze in the tracks.
+  const double squeeze = pixel_aspect_from_metadata(first.value()->metadata);
+  // No focal length is known: a moderate lens is assumed and carried as an estimate. It is a vertical focal length
+  // of the desqueezed picture (width times the squeeze), with fx following from the squeeze.
+  fresh.camera.fy =
+      std::max(static_cast<double>(first.value()->width) * squeeze, static_cast<double>(first.value()->height));
+  fresh.camera.fx = fresh.camera.fy / squeeze;
   fresh.camera.cx = 0.5 * (first.value()->width - 1.0);
   fresh.camera.cy = 0.5 * (first.value()->height - 1.0);
   fresh.camera.source = ParamSource::kEstimated;
+  if (std::abs(squeeze - 1.0) > 1e-9) {
+    set_camera_pixel_aspect(fresh.camera, squeeze);
+    fresh.extra["squeeze"] = {{"source", "metadata"}, {"confidence", 1.0}};
+  }
   source_ = std::move(opened.value());
   spec_ = spec;
   project_ = std::move(fresh);
@@ -1027,6 +1059,35 @@ Result<int> Session::apply_exclusion_matte() {
   return frames;
 }
 
+namespace {
+
+DistortionAdjustOptions distortion_adjust_options(const Session::DistortionSetup& setup, bool squeezed) {
+  DistortionAdjustOptions o;
+  // "auto": the plate decides. A squeezed (anamorphic) plate gets the anamorphic lens, whose two radial terms bend the
+  // axes differently; the squeeze itself is in the camera's pixel aspect, so the lens's own squeeze term stays 1.
+  o.model = (setup.model.empty() || setup.model == "auto") ? (squeezed ? "anamorphic" : "brown_conrady") : setup.model;
+  o.start = setup.start;
+  for (const int s : setup.states) {
+    o.states.push_back(s == 0 ? ParamPreset::kFixed : s == 1 ? ParamPreset::kFineAdjust : ParamPreset::kUnknown);
+  }
+  return o;
+}
+
+/// "none" when every term is negligible, "radial1" when only the first is used, "radial2" otherwise.
+std::string distortion_label(const std::vector<double>& params) {
+  bool any = false;
+  bool beyond_first = false;
+  for (std::size_t i = 0; i < params.size(); ++i) {
+    if (std::abs(params[i]) > 1e-4) {
+      any = true;
+      beyond_first = beyond_first || i > 0;
+    }
+  }
+  return !any ? "none" : beyond_first ? "radial2" : "radial1";
+}
+
+}  // namespace
+
 Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens) {
   if (!source_) {
     return no_sequence();
@@ -1059,6 +1120,18 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   }
   if (input.tracks.empty()) {
     return Error{"every track is switched off (weight 0)"};
+  }
+  // An anamorphic plate whose squeeze nobody gave and whose file did not say: look for it in the tracks. A confident
+  // find at a standard ratio is used for this solve and kept as a guess (flagged "detected"); a weak one changes nothing.
+  std::optional<SqueezeEstimate> found_squeeze;
+  if (squeeze().source == "default") {
+    const auto estimate = detect_squeeze(input.tracks, input.camera.image_width, input.camera.image_height);
+    if (estimate.ok() && !estimate.value().low_confidence && estimate.value().snapped &&
+        std::abs(estimate.value().squeeze - 1.0) > 0.1) {
+      found_squeeze = estimate.value();
+      set_camera_pixel_aspect(input.camera, found_squeeze->squeeze);
+      input.camera.fx = input.camera.fy / found_squeeze->squeeze;
+    }
   }
   PipelineOptions pipeline_options = options;
   if (survey_in_solve_ && pipeline_options.constraints.survey_points.empty()) {
@@ -1127,6 +1200,14 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   for (const std::string& note : constraint_notes) {
     report.notes.push_back(note);
   }
+  if (found_squeeze) {
+    report.notes.push_back("the tracks show an anamorphic squeeze of " + std::to_string(found_squeeze->squeeze) +
+                           "x (confidence " + std::to_string(found_squeeze->confidence) +
+                           "); it was used for this solve and is a guess: set the squeeze in the Solve panel if it is wrong");
+  } else if (const double aspect = camera_pixel_aspect(input.camera); std::abs(aspect - 1.0) > 1e-9) {
+    report.notes.push_back("solved with a pixel aspect (squeeze) of " + std::to_string(aspect) + "x, " +
+                           (squeeze().source == "metadata" ? "from the plate's own metadata" : "as set"));
+  }
   if (profile_) {
     ProfileRefineOptions refine;
     refine.solver.cancel = options.cancel;
@@ -1152,22 +1233,37 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
               : "the lens profile agrees with this shot");
     }
   } else if (fit_lens) {
-    LensStageOptions stage;
-    stage.solver.cancel = options.cancel;
-    auto lens = calibrate_lens(working, stage);
+    // The distortion starts from the Distortion page's rough lens and states (or the defaults: the main radial
+    // term searched for from nothing) and is adjusted from the tracks: a coarse scan, then everything together.
+    DistortionAdjustOptions adjust = distortion_adjust_options(distortion_setup(), std::abs(camera_pixel_aspect(input.camera) - 1.0) > 1e-9);
+    adjust.solver.cancel = options.cancel;
+    auto lens = librecam::adjust_distortion(working, adjust);
     if (!lens.ok() && is_cancelled(lens.error())) {
       return lens.error();
     }
+    if (lens.ok() && lens.value().cancelled) {
+      return cancelled_error();
+    }
     if (!lens.ok()) {
-      report.notes.push_back("lens fit skipped: " + lens.error().message);
-    } else if (lens.value().applied) {
-      report.rms_px = lens.value().rms_px;
-      working = std::move(lens.value().project);
-      report.lens = lens.value().chosen;
-      report.notes.push_back("lens distortion estimated (" + lens.value().chosen +
-                             "); it is a fit from the tracks, not a measurement");
+      report.notes.push_back("distortion adjustment skipped: " + lens.error().message);
     } else {
-      report.notes.push_back("no lens distortion needed to explain the tracks");
+      DistortionAdjustResult& r = lens.value();
+      report.rms_px = r.rms_px;
+      report.lens = distortion_label(r.params);
+      std::string terms;
+      for (std::size_t i = 0; i < r.params.size(); ++i) {
+        terms += (i == 0 ? "" : ", ") + std::to_string(r.params[i]);
+      }
+      report.notes.push_back("distortion adjusted from the tracks (" + terms + "): " + std::to_string(r.rms_px) +
+                             " px against " + std::to_string(r.rms_pinhole_px) +
+                             " px with no lens; an estimate from the tracks, not a measurement");
+      for (const std::string& note : r.notes) {
+        report.notes.push_back(note);
+      }
+      for (const std::string& note : r.check.notes) {
+        report.notes.push_back(note);
+      }
+      working = std::move(r.project);
     }
   }
   if (fit_lens && !working.lens.has_value()) {
@@ -1227,6 +1323,9 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   std::sort(working.tracks.begin(), working.tracks.end(),
             [](const Track& a, const Track& b) { return a.id < b.id; });
   project_ = std::move(working);
+  if (found_squeeze) {
+    project_.extra["squeeze"] = {{"source", "detected"}, {"confidence", found_squeeze->confidence}};
+  }
   health_ = std::move(working_health);
   edited_ = false;
   // A fresh solve has no idea which way is up. Put the world right now, before anything is built on it: Z is up
@@ -2430,10 +2529,34 @@ Status Session::restore_solve_version(int index) {
   return ok_status();
 }
 
+Session::SqueezeEntry Session::squeeze() const {
+  SqueezeEntry entry;
+  entry.value = camera_pixel_aspect(project_.camera);
+  if (const auto it = project_.extra.find("squeeze"); it != project_.extra.end() && it->is_object()) {
+    entry.source = it->value("source", entry.source);
+    entry.confidence = it->value("confidence", 0.0);
+  }
+  return entry;
+}
+
+void Session::set_squeeze(double value, const std::string& source, double confidence) {
+  if (!(std::isfinite(value) && value >= 0.25 && value <= 4.0)) {
+    return;
+  }
+  const double before = camera_pixel_aspect(project_.camera);
+  if (std::abs(before - value) > 1e-9) {
+    project_.camera.fx = project_.camera.fy / value;  // the vertical focal length stays; the horizontal one follows
+    edited_ = true;                                   // a solve made with the old squeeze no longer fits the camera
+  }
+  set_camera_pixel_aspect(project_.camera, value);
+  project_.extra["squeeze"] = {{"source", source}, {"confidence", confidence}};
+}
+
 void Session::set_known_focal(double focal_px) {
   if (focal_px > 0.0) {
-    project_.camera.fx = focal_px;
+    // The focal length given is the vertical one (the spherical-equivalent lens); fx follows from the squeeze.
     project_.camera.fy = focal_px;
+    project_.camera.fx = focal_px / camera_pixel_aspect(project_.camera);
     project_.camera.source = ParamSource::kKnown;
   } else if (project_.camera.source == ParamSource::kKnown) {
     project_.camera.source = ParamSource::kEstimated;  // the box was cleared: the solve may find the focal length
@@ -2442,8 +2565,8 @@ void Session::set_known_focal(double focal_px) {
 
 void Session::set_approximate_focal(double focal_px) {
   if (focal_px > 0.0) {
-    project_.camera.fx = focal_px;
     project_.camera.fy = focal_px;
+    project_.camera.fx = focal_px / camera_pixel_aspect(project_.camera);
     project_.camera.source = ParamSource::kEstimated;
   }
 }
@@ -2471,6 +2594,81 @@ Session::CameraEntry Session::camera_entry() const {
   entry.focal_mm = it->value("focal_mm", 0.0);
   entry.approximate = it->value("approximate", false);
   return entry;
+}
+
+void Session::set_distortion_setup(const DistortionSetup& setup) {
+  project_.extra["distortion_setup"] = {{"model", setup.model}, {"start", setup.start}, {"states", setup.states}};
+}
+
+Session::DistortionSetup Session::distortion_setup() const {
+  DistortionSetup setup;
+  const auto it = project_.extra.find("distortion_setup");
+  if (it == project_.extra.end() || !it->is_object()) {
+    return setup;
+  }
+  try {
+    setup.model = it->value("model", setup.model);
+    setup.start = it->value("start", std::vector<double>{});
+    setup.states = it->value("states", std::vector<int>{});
+  } catch (const nlohmann::json::exception&) {
+    return DistortionSetup{};  // a damaged entry is the defaults, not an error
+  }
+  return setup;
+}
+
+Result<DistortionAdjustResult> Session::fit_distortion(const std::function<void(const DistortionAttempt&)>& progress,
+                                                       const std::atomic<bool>* cancel) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (project_.poses.empty() || project_.points.empty()) {
+    return Error{"solve first: the distortion is adjusted from the solved tracks"};
+  }
+  DistortionAdjustOptions adjust = distortion_adjust_options(distortion_setup(), std::abs(camera_pixel_aspect(project_.camera) - 1.0) > 1e-9);
+  adjust.solver.cancel = cancel;
+  adjust.on_attempt = progress;
+  // Tracks switched off take no part in the fit; they keep their places afterwards.
+  Project input = project_;
+  std::erase_if(input.tracks, [](const Track& t) { return t.weight <= 0.0; });
+  auto fitted = librecam::adjust_distortion(input, adjust);
+  if (!fitted.ok()) {
+    return fitted.error();
+  }
+  DistortionAdjustResult result = std::move(fitted.value());
+  Project working = std::move(result.project);
+  working.tracks = project_.tracks;
+  for (const PointEntry& old : project_.points) {
+    const bool kept = std::any_of(working.points.begin(), working.points.end(),
+                                  [&](const PointEntry& p) { return p.track_id == old.track_id; });
+    if (!kept) {
+      working.points.push_back(old);
+    }
+  }
+  const Vec3 up = up_direction();
+  project_ = std::move(working);
+  store_up(up);
+  edited_ = false;
+  (void)reestimate();  // the per-track errors and the health figures follow the new lens
+  const int frames = static_cast<int>(project_.poses.size());
+  SolveReport report{frames, frames, static_cast<int>(project_.points.size()), result.rms_px, {}};
+  report.lens = distortion_label(result.params);
+  report.notes.push_back(result.cancelled ? "distortion adjustment stopped; the best attempt so far was kept"
+                                          : "distortion adjusted from the tracks");
+  record_version(report);
+  result.project = Project{};  // the session holds the current one; keep only the figures
+  distortion_last_ = result;
+  return result;
+}
+
+Result<DistortionCheck> Session::distortion_check(const std::atomic<bool>* cancel) const {
+  if (project_.poses.empty() || project_.points.empty()) {
+    return Error{"solve first: the lens is checked against the solved tracks"};
+  }
+  Project input = project_;
+  std::erase_if(input.tracks, [](const Track& t) { return t.weight <= 0.0; });
+  SolverOptions solver;
+  solver.cancel = cancel;
+  return librecam::check_distortion(input, solver);
 }
 
 Status Session::set_track_weight(int id, double weight) {
@@ -4586,6 +4784,26 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
     to_y_up.rotation = Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vec3::UnitX()).toRotationMatrix();
     apply_alignment(y_up, to_y_up);
   }
+  // A squeezed (anamorphic) plate is exported desqueezed unless settings["desqueeze"] is false: the image is taken as
+  // stretched horizontally by the squeeze, so the picture is square-pixel (width times the squeeze, same height), the
+  // camera is the spherical equivalent (fx = fy), tracks and lens maps are in that stretched picture. Poses and points
+  // do not change; every exporter then works as for any square plate. The report says it was done.
+  const double squeeze_ratio = camera_pixel_aspect(project_.camera);
+  const bool desqueeze = passed.value("desqueeze", true);
+  passed.erase("desqueeze");
+  double applied_squeeze = 1.0;
+  if (desqueeze && std::abs(squeeze_ratio - 1.0) > 1e-9) {
+    applied_squeeze = squeeze_ratio;
+    y_up.camera.image_width = static_cast<int>(std::lround(static_cast<double>(project_.camera.image_width) * squeeze_ratio));
+    y_up.camera.fx = project_.camera.fx * squeeze_ratio;  // equals fy for a squeeze that was solved as fy / fx
+    y_up.camera.cx = project_.camera.cx * squeeze_ratio;
+    set_camera_pixel_aspect(y_up.camera, 1.0);
+    for (Track& t : y_up.tracks) {
+      for (Observation& o : t.observations) {
+        o.uv.x() *= squeeze_ratio;
+      }
+    }
+  }
   // "frame_offset": the numbers the files carry are the plate's plus this (a shot that starts at 1001 in the comp,
   // and 0 here). The "frames" range is in the plate's own numbers, so it moves with them.
   if (passed.contains("frame_offset")) {
@@ -4608,6 +4826,15 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   }
   ExportInput input;
   input.project = &y_up;
+  if (applied_squeeze != 1.0) {
+    input.notes.push_back("This plate is anamorphic (squeeze " + std::to_string(applied_squeeze) +
+                          "x) and was exported desqueezed: every pixel value in these files is for the plate stretched "
+                          "horizontally to " + std::to_string(y_up.camera.image_width) + " x " +
+                          std::to_string(y_up.camera.image_height) +
+                          " with square pixels. Desqueeze the plate to that size (a Reformat in Nuke) before using the "
+                          "camera, the tracks or the lens maps. The focal length is the vertical (nominal) one and the "
+                          "horizontal aperture is the sensor width times the squeeze.");
+  }
   if (const auto lens = active_lens(project_)) {
     input.lens = lens->model;
     input.lens_params = lens->params;
@@ -4617,19 +4844,21 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
                                 : Provenance::kEstimated;
   }
   FilmbackHints hints;
-  hints.image_width = project_.camera.image_width;
-  hints.image_height = project_.camera.image_height;
+  hints.image_width = y_up.camera.image_width;  // the picture as exported (stretched, for a squeezed plate)
+  hints.image_height = y_up.camera.image_height;
   auto candidates = candidate_filmbacks(hints);
   if (candidates.ok() && !candidates.value().empty()) {
     input.filmback = candidates.value().front().filmback;  // a guess from the image shape: flagged estimated
   }
-  // The sensor the user entered is used as given, never a guess.
+  // The sensor the user entered is used as given, never a guess. For a desqueezed export the entered sensor is the
+  // gate the plate was recorded on, and the spherical-equivalent camera sees it stretched by the squeeze: the
+  // horizontal aperture is the sensor width times the squeeze, the vertical one is unchanged.
   if (const CameraEntry entry = camera_entry(); entry.sensor_width_mm > 0.0) {
-    const double aspect = project_.camera.image_height > 0
-                              ? static_cast<double>(project_.camera.image_width) / project_.camera.image_height
+    const double aspect = y_up.camera.image_height > 0
+                              ? static_cast<double>(y_up.camera.image_width) / y_up.camera.image_height
                               : 1.0;
-    input.filmback = Filmback::user(entry.sensor_width_mm,
-                                    entry.sensor_height_mm > 0.0 ? entry.sensor_height_mm : entry.sensor_width_mm / aspect);
+    const double width_mm = entry.sensor_width_mm * applied_squeeze;
+    input.filmback = Filmback::user(width_mm, entry.sensor_height_mm > 0.0 ? entry.sensor_height_mm : width_mm / aspect);
   }
   auto outcome = run_export(registry, exporter_id, input, passed, directory);
   if (!outcome.ok()) {

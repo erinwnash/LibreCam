@@ -2,6 +2,8 @@
 
 #include "panes/workspaces.hpp"
 
+#include "librecam/output_guard.hpp"
+
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -190,11 +192,10 @@ bool WorkspaceStore::writeBack() {
   if (!parent.empty()) {
     std::filesystem::create_directories(parent, ignored);  // The per-user folder may not exist yet.
   }
-  std::ofstream out(path_, std::ios::trunc);
-  if (!out) {
+  // The application's own file: through the output guard (never an input of an open sequence, never a link).
+  if (!librecam::write_file_guarded(path_, doc.dump(), librecam::OutputKind::kAppOwned).ok()) {
     return false;
   }
-  out << doc.dump();
   dirty_ = false;
   return true;
 }

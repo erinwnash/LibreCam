@@ -134,6 +134,7 @@ bool bundle_adjust(const std::map<int, FrameObs>& observations, Model& model, co
     }
   } else {
     sp.pixel_aspect_sigma = 1e-3;
+    sp.pixel_aspect = k.fx > 0.0 ? k.fy / k.fx : 1.0;  // the aspect the camera starts with: 1, or the squeeze
     sp.intrinsics.fix(2);
     sp.intrinsics.fix(3);
   }
@@ -443,10 +444,11 @@ Result<SfmResult> solve_from_tracks(const Project& project, const SfmOptions& op
   }
   if (options.refine_intrinsics) {
     // The tracks alone say roughly what the focal length is; start from that, not the guess.
-    const auto focal = estimate_focal_from_tracks(project.tracks, project.camera.image_width,
-                                                  project.camera.image_height);
+    const auto focal = estimate_focal_from_project(project);
     if (focal.ok() && !focal.value().low_confidence && focal.value().focal_px > 0.0) {
-      k0.fx = k0.fy = focal.value().focal_px;
+      const double aspect = camera_pixel_aspect(project.camera);  // anamorphic: fx = fy / squeeze
+      k0.fy = focal.value().focal_px;
+      k0.fx = k0.fy / aspect;
       result.diagnostics.push_back(
           {"focal_from_tracks",
            "starting focal length " + std::to_string(k0.fx) + " px estimated from the tracks", -1,
