@@ -297,6 +297,8 @@ class MainWindow : public QMainWindow {
   void saveProjectDialog();
   void saveNextVersion();
   bool saveProjectTo(const QString& path);
+  /// Hands the sensor and lens typed in the Solve panel to the session (kept with the project, used by exports).
+  void pushCameraEntry();
   /// The session has work that is not in the project file (or there is no file yet).
   [[nodiscard]] bool hasUnsavedWork();
   /// Asks to save when there is unsaved work; false when the person cancels (or the save fails).

@@ -394,6 +394,21 @@ class Session {
   [[nodiscard]] Status restore_solve_version(int index);
   /// The camera's focal length is known (pixels): the solve starts from it and, held, keeps it.
   void set_known_focal(double focal_px);
+  /// The focal length is only roughly known (pixels): the solve starts from it and is free to move it.
+  void set_approximate_focal(double focal_px);
+
+  /// What the user entered about the camera body and lens: the sensor's size and the lens focal length,
+  /// in millimetres (0 = not given). Kept with the project. The exports use the sensor size as given
+  /// instead of guessing one from the image shape; `approximate` records that the focal length is a
+  /// starting value, not a measurement.
+  struct CameraEntry {
+    double sensor_width_mm = 0.0;
+    double sensor_height_mm = 0.0;
+    double focal_mm = 0.0;
+    bool approximate = false;
+  };
+  void set_camera_entry(const CameraEntry& entry);
+  [[nodiscard]] CameraEntry camera_entry() const;
 
   /// A measured lens (from a grid). It is the starting point and soft prior of the next solve, not
   /// the answer: a lens re-mounted since the grid was shot sits a little differently, so the shot is

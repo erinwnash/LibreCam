@@ -4399,7 +4399,7 @@ void MainWindow::applyWorkspace(int workspace) {
 
 librecam::PipelineOptions MainWindow::pipelineOptionsFor(const SolveChoices& c) {
   librecam::PipelineOptions o;
-  o.self_calibrate = c.focal != 1;  // held: the focal length given is kept
+  o.self_calibrate = c.focal != 1 || c.focal_approximate;  // held: kept as given; approximate: a starting value
   o.variable_focal = c.focal == 2;
   o.remove_bad_tracks = c.remove_bad;
   o.rolling_shutter_readout = c.rolling_shutter;
@@ -5348,8 +5348,15 @@ void MainWindow::trackAndSolve() {
 void MainWindow::startStep(bool track, bool solve) {
   // How to solve is read from the Solve panel when the step starts.
   const SolveChoices choices = m_solvePanel->choices();
-  if (solve && !m_busy && choices.known_focal_px > 0.0) {
-    m_session.set_known_focal(choices.known_focal_px);
+  if (!m_busy) {
+    pushCameraEntry();
+  }
+  if (solve && !m_busy) {
+    if (choices.focal_approximate && choices.known_focal_px > 0.0) {
+      m_session.set_approximate_focal(choices.known_focal_px);  // a starting value the solve may move
+    } else {
+      m_session.set_known_focal(choices.known_focal_px);  // 0 (unknown) releases a focal length typed earlier
+    }
   }
   startJob([this, track, solve, choices](const librecam::Session::Progress& progress) -> JobResult {
     QString message;
@@ -5671,6 +5678,14 @@ bool MainWindow::openProject(const QString& path) {
   m_backedUp = false;
   addRecent(path);
   {
+    // The sensor and lens entered earlier come back into the Solve panel (the width first: the focal length in
+    // pixels is worked out from it).
+    const librecam::Session::CameraEntry entry = m_session.camera_entry();
+    m_solvePanel->setImageWidth(m_session.project().camera.image_width);
+    m_solvePanel->setSensorMm(entry.sensor_width_mm, entry.sensor_height_mm);
+    m_solvePanel->setFocalMm(entry.focal_mm, entry.approximate);
+  }
+  {
     // The tracking options came back with the project: the panel shows them.
     const librecam::TrackingOptions& o = m_session.tracking_options();
     m_workflow->setTrackingOptions(o.reacquire, o.backward_pass);
@@ -5733,6 +5748,7 @@ void MainWindow::markSaved() {
 }
 
 bool MainWindow::saveProjectTo(const QString& path) {
+  pushCameraEntry();
   m_session.set_input_space(m_inputCombo->currentText().toStdString());
   const auto saved = m_session.save(path.toStdString());
   if (!saved.ok()) {
@@ -5804,7 +5820,19 @@ void MainWindow::setUndistorted(bool on) {
   m_undistortAction->setChecked(on);
 }
 
+void MainWindow::pushCameraEntry() {
+  // The sensor and lens the user typed go to the session, which keeps them with the project and gives them to the
+  // exports in place of a guessed sensor.
+  librecam::Session::CameraEntry entry;
+  entry.sensor_width_mm = m_solvePanel->sensorWidthMm();
+  entry.sensor_height_mm = m_solvePanel->sensorHeightMm();
+  entry.focal_mm = m_solvePanel->focalMm();
+  entry.approximate = m_solvePanel->focalApproximate();
+  m_session.set_camera_entry(entry);
+}
+
 bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
+  pushCameraEntry();
   if (exporterId == QLatin1String("lens")) {
     // STMaps: which maps, how much overscan, this frame or all of them.
     const std::string kind = m_exportPanel->lensKind();

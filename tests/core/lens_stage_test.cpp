@@ -95,6 +95,21 @@ TEST_CASE("lens_stage: an undistorted plate keeps no lens", "[core][lens_stage]"
   CHECK_FALSE(r.value().project.lens.has_value());
 }
 
+TEST_CASE("lens_stage: a known focal length is held while the lens is fitted", "[core][lens_stage]") {
+  Project p = project_through_lens(-0.1, 0.0, 3);
+  p.camera.fx *= 1.04;  // a typed focal length that is a little off: the user's value, not the tracks'
+  p.camera.fy = p.camera.fx;
+  p.camera.source = ParamSource::kKnown;
+  const double typed = p.camera.fx;
+  LensStageOptions options;
+  options.solver = solver();
+  const auto r = calibrate_lens(p, options);
+  REQUIRE(r.ok());
+  CHECK(r.value().project.camera.fx == typed);
+  CHECK(r.value().project.camera.fy == typed);
+  CHECK(r.value().project.camera.source == ParamSource::kKnown);
+}
+
 TEST_CASE("lens_stage: a known lens is left alone", "[core][lens_stage]") {
   Project p = project_through_lens(-0.1, 0.0, 5);
   const auto model = brown();

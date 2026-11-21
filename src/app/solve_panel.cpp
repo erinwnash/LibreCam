@@ -113,12 +113,17 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   m_sensorHeightMm->setSuffix(tr(" mm"));
   m_sensorHeightMm->setSpecialValueText(tr("unknown"));
   m_sensorHeightMm->setToolTip(tr("The height (y) of the sensor or film gate."));
+  m_approx = new QCheckBox(tr("Approximate"), this);
+  m_approx->setToolTip(tr("Tick when the focal length is only roughly known: the solve starts from it and is free to "
+                          "move it. Unticked, a focal length you enter is held exactly as typed. Leave the focal "
+                          "length empty to have it worked out from the shot alone."));
   const auto from_millimetres = [this] {
     if (m_focalMm->value() > 0.0 && m_sensorMm->value() > 0.0 && m_imageWidth > 0) {
       m_known->setValue(m_focalMm->value() * m_imageWidth / m_sensorMm->value());
-      m_focalMode->setCurrentIndex(1);  // a known focal length is held
+      m_focalMode->setCurrentIndex(m_approx->isChecked() ? 0 : 1);  // exact: held; approximate: solved from here
     }
   };
+  connect(m_approx, &QCheckBox::toggled, this, [from_millimetres](bool) { from_millimetres(); });
   connect(m_focalMm, &QDoubleSpinBox::editingFinished, this, from_millimetres);
   connect(m_sensorMm, &QDoubleSpinBox::editingFinished, this, [this, from_millimetres] {
     m_sensorPreset->setCurrentIndex(0);  // typed by hand: a custom size
@@ -148,7 +153,12 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   m_shutter->setToolTip(tr("Rolling shutter: the readout time from the top row to the bottom, in frame periods."));
   form->addRow(tr("Camera"), m_mode);
   form->addRow(tr("Focal length"), m_focalMode);
-  form->addRow(tr("Lens focal length"), m_focalMm);
+  {
+    auto* focal_row = new QHBoxLayout();
+    focal_row->addWidget(m_focalMm, 1);
+    focal_row->addWidget(m_approx);
+    form->addRow(tr("Lens focal length"), focal_row);
+  }
   form->addRow(tr("Sensor"), m_sensorPreset);
   form->addRow(tr("Sensor x (width)"), m_sensorMm);
   form->addRow(tr("Sensor y (height)"), m_sensorHeightMm);
@@ -247,6 +257,7 @@ SolveChoices SolvePanel::choices() const {
   c.mode = m_mode->currentIndex();
   c.focal = m_focalMode->currentIndex();
   c.known_focal_px = m_known->value();
+  c.focal_approximate = m_approx->isChecked();
   c.fit_lens = m_lens->isChecked();
   c.remove_bad = m_bad->isChecked();
   c.deactivate_moving = m_moving->isChecked();
@@ -307,6 +318,27 @@ void SolvePanel::setSensorMm(double width, double height) {
   }
   m_sensorMm->setValue(width);
   m_sensorHeightMm->setValue(height);
+}
+
+double SolvePanel::focalMm() const {
+  return m_focalMm->value();
+}
+
+bool SolvePanel::focalApproximate() const {
+  return m_approx->isChecked();
+}
+
+void SolvePanel::setFocalMm(double mm, bool approximate) {
+  {
+    const QSignalBlocker block(m_approx);
+    m_approx->setChecked(approximate);
+  }
+  m_focalMm->setValue(mm);
+  // The sensor and image width must already be in the panel (restoring a saved entry sets them first).
+  if (mm > 0.0 && m_sensorMm->value() > 0.0 && m_imageWidth > 0) {
+    m_known->setValue(mm * m_imageWidth / m_sensorMm->value());
+    m_focalMode->setCurrentIndex(approximate ? 0 : 1);
+  }
 }
 
 double SolvePanel::sensorHeightMm() const {

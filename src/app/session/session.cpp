@@ -2435,7 +2435,42 @@ void Session::set_known_focal(double focal_px) {
     project_.camera.fx = focal_px;
     project_.camera.fy = focal_px;
     project_.camera.source = ParamSource::kKnown;
+  } else if (project_.camera.source == ParamSource::kKnown) {
+    project_.camera.source = ParamSource::kEstimated;  // the box was cleared: the solve may find the focal length
   }
+}
+
+void Session::set_approximate_focal(double focal_px) {
+  if (focal_px > 0.0) {
+    project_.camera.fx = focal_px;
+    project_.camera.fy = focal_px;
+    project_.camera.source = ParamSource::kEstimated;
+  }
+}
+
+void Session::set_camera_entry(const CameraEntry& entry) {
+  const auto positive = [](double v) { return std::isfinite(v) && v > 0.0; };
+  if (!positive(entry.sensor_width_mm) && !positive(entry.sensor_height_mm) && !positive(entry.focal_mm)) {
+    project_.extra.erase("camera_entry");
+    return;
+  }
+  project_.extra["camera_entry"] = {{"sensor_width_mm", positive(entry.sensor_width_mm) ? entry.sensor_width_mm : 0.0},
+                                    {"sensor_height_mm", positive(entry.sensor_height_mm) ? entry.sensor_height_mm : 0.0},
+                                    {"focal_mm", positive(entry.focal_mm) ? entry.focal_mm : 0.0},
+                                    {"approximate", entry.approximate}};
+}
+
+Session::CameraEntry Session::camera_entry() const {
+  CameraEntry entry;
+  const auto it = project_.extra.find("camera_entry");
+  if (it == project_.extra.end() || !it->is_object()) {
+    return entry;
+  }
+  entry.sensor_width_mm = it->value("sensor_width_mm", 0.0);
+  entry.sensor_height_mm = it->value("sensor_height_mm", 0.0);
+  entry.focal_mm = it->value("focal_mm", 0.0);
+  entry.approximate = it->value("approximate", false);
+  return entry;
 }
 
 Status Session::set_track_weight(int id, double weight) {
@@ -4586,7 +4621,15 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   hints.image_height = project_.camera.image_height;
   auto candidates = candidate_filmbacks(hints);
   if (candidates.ok() && !candidates.value().empty()) {
-    input.filmback = candidates.value().front().filmback;
+    input.filmback = candidates.value().front().filmback;  // a guess from the image shape: flagged estimated
+  }
+  // The sensor the user entered is used as given, never a guess.
+  if (const CameraEntry entry = camera_entry(); entry.sensor_width_mm > 0.0) {
+    const double aspect = project_.camera.image_height > 0
+                              ? static_cast<double>(project_.camera.image_width) / project_.camera.image_height
+                              : 1.0;
+    input.filmback = Filmback::user(entry.sensor_width_mm,
+                                    entry.sensor_height_mm > 0.0 ? entry.sensor_height_mm : entry.sensor_width_mm / aspect);
   }
   auto outcome = run_export(registry, exporter_id, input, passed, directory);
   if (!outcome.ok()) {

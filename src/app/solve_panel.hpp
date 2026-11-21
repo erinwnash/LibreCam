@@ -22,6 +22,7 @@ struct SolveChoices {
   int mode = 0;                 ///< 0 automatic, 1 free camera, 2 planar, 3 nodal
   int focal = 0;                ///< 0 solve it from the shot, 1 hold the value, 2 variable (a zoom)
   double known_focal_px = 0.0;  ///< above 0: the focal length is known (pixels)
+  bool focal_approximate = false;  ///< the focal length above is only a starting value: the solve may move it
   bool fit_lens = true;         ///< estimate lens distortion and keep it when it earns its place
   bool remove_bad = false;      ///< solve again without the tracks judged bad
   bool deactivate_moving = true;  ///< first switch off tracks that move by themselves
@@ -62,6 +63,10 @@ class SolvePanel : public QWidget {
   /// The sensor size in the boxes now, in millimetres (0 when not given).
   [[nodiscard]] double sensorWidthMm() const;
   [[nodiscard]] double sensorHeightMm() const;
+  /// The lens focal length in the box (mm; 0 when not given) and whether it is marked approximate.
+  [[nodiscard]] double focalMm() const;
+  [[nodiscard]] bool focalApproximate() const;
+  void setFocalMm(double mm, bool approximate);
   /// One line per kept solve, oldest first.
   void setVersions(const QStringList& lines);
   void setBusy(bool busy);
@@ -87,6 +92,7 @@ class SolvePanel : public QWidget {
   QComboBox* m_focalMode = nullptr;
   QDoubleSpinBox* m_known = nullptr;
   QDoubleSpinBox* m_focalMm = nullptr;
+  QCheckBox* m_approx = nullptr;  ///< "Approximate": the focal length is a starting value, not held
   QComboBox* m_sensorPreset = nullptr;
   QDoubleSpinBox* m_sensorMm = nullptr;      ///< Sensor width (x), mm.
   QDoubleSpinBox* m_sensorHeightMm = nullptr;  ///< Sensor height (y), mm.

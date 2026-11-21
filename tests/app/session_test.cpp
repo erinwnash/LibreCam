@@ -1811,6 +1811,59 @@ TEST_CASE("session: reset world undoes every world change; new points take the c
   CHECK(first_frame >= 1000);
 }
 
+TEST_CASE("session: the sensor and lens the user entered are kept, held by the solve and used by the export",
+          "[session][camera][export]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const double width_px = session.project().camera.image_width;
+
+  CHECK(session.camera_entry().sensor_width_mm == 0.0);  // nothing entered: nothing claimed
+  librecam::Session::CameraEntry entry;
+  entry.sensor_width_mm = 54.12;
+  entry.sensor_height_mm = 25.58;
+  entry.focal_mm = 50.0;
+  session.set_camera_entry(entry);
+  session.set_known_focal(entry.focal_mm * width_px / entry.sensor_width_mm);
+
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  // The solve, lens fit included, left the typed focal length alone.
+  CHECK(session.project().camera.fx == Catch::Approx(entry.focal_mm * width_px / entry.sensor_width_mm));
+  CHECK(session.project().camera.source == librecam::ParamSource::kKnown);
+
+  const auto written = session.export_to("nuke", scratch.path / "nk");
+  REQUIRE(written.ok());
+  std::string script;
+  for (const auto& file : written.value()) {
+    if (file.extension() == ".nk") {
+      std::ifstream in(file);
+      script.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+  }
+  REQUIRE_FALSE(script.empty());
+  const auto number_after = [&script](const std::string& key) {
+    const auto at = script.find(" " + key + " ");
+    return at == std::string::npos ? -1.0 : std::stod(script.substr(at + key.size() + 2));
+  };
+  CHECK(number_after("focal") == Catch::Approx(50.0).margin(0.01));
+  CHECK(number_after("haperture") == Catch::Approx(54.12).margin(0.001));
+
+  // Kept with the project.
+  const fs::path saved = scratch.path / "entry.json";
+  REQUIRE(session.save(saved).ok());
+  librecam::Session reopened;
+  REQUIRE(reopened.load(saved).ok());
+  CHECK(reopened.camera_entry().sensor_width_mm == Catch::Approx(54.12));
+  CHECK(reopened.camera_entry().focal_mm == Catch::Approx(50.0));
+
+  // An approximate focal length is a starting value: the solve is free to move it.
+  session.set_approximate_focal(1234.0);
+  CHECK(session.project().camera.fx == Catch::Approx(1234.0));
+  CHECK(session.project().camera.source != librecam::ParamSource::kKnown);
+}
+
 TEST_CASE("session: object groups keep their points out of the camera solve", "[session][groups]") {
   Scratch scratch;
   write_plate(scratch.path);

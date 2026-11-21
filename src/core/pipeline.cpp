@@ -76,8 +76,10 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   PipelineResult out;
   HealthReport& health = out.health;
   // The focal state, when the user set one, decides whether the focal length is solved.
+  // A focal length the user gave (camera source known) is never replaced by a solved one.
   const bool self_calibrate =
-      options.camera.focal ? *options.camera.focal != ParamPreset::kFixed : options.self_calibrate;
+      tracks.camera.source != ParamSource::kKnown &&
+      (options.camera.focal ? *options.camera.focal != ParamPreset::kFixed : options.self_calibrate);
   std::set<int> frames;
   for (const Track& t : tracks.tracks) {
     for (const Observation& o : t.observations) {

@@ -475,7 +475,7 @@ Project apply_solution(const Project& base, const SolveOutput& output) {
   p.camera.fy = k[1];
   p.camera.cx = k[2];
   p.camera.cy = k[3];
-  p.camera.source = ParamSource::kSolved;
+  p.camera.source = base.camera.source == ParamSource::kKnown ? ParamSource::kKnown : ParamSource::kSolved;
   // A lens fitted in the solve is carried with the project; a given (known) one is left as it was.
   if (sp.lens.model && sp.lens.model->id() != "identity" &&
       !(p.lens && p.lens->source == ParamSource::kKnown)) {
