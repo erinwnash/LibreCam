@@ -95,7 +95,7 @@ and the 3D positions of the features it followed. You then export that camera an
 <table>
 <tr><th>Area</th><th>Where</th><th>What it is for</th></tr>
 <tr><td>Menu bar</td><td>Top</td><td>File, Edit, Calc, Tracker, Point, View, Window. See <a href="#menus">Menu reference</a>.</td></tr>
-<tr><td>Workspaces bar</td><td>Under the menu</td><td>Tabs <b>Track</b>, <b>Solve</b>, <b>QC</b>, <b>Export</b> (<kbd>Alt+1</kbd>..<kbd>Alt+4</kbd>). Each brings the right panels forward. They are views of the same project, not steps of a wizard; use any at any time.</td></tr>
+<tr><td>Workspaces bar</td><td>Under the menu</td><td>Tabs <b>Track</b>, <b>Solve</b>, <b>Distortion</b>, <b>QC</b>, <b>Export</b> (<kbd>Alt+1</kbd>..<kbd>Alt+5</kbd>). Each brings the right panels forward. They are views of the same project, not steps of a wizard; use any at any time.</td></tr>
 <tr><td>Display toolbar</td><td>Under the workspaces</td><td>Colour: Input (what the pixel values are encoded as), Display, View, Exposure (stops) and Channel (colour, luma, R, G, B). Changes only what you see, not what is tracked.</td></tr>
 <tr><td>Overlays toolbar</td><td>Toolbar row</td><td>Motion paths, path length (± frames), paths of all points, the <b>Show</b> point filter, Follow and Watch live.</td></tr>
 <tr><td>Viewer (the plate)</td><td>Centre</td><td>The current frame with markers, tracker boxes, paths, regions and the loupe.</td></tr>
@@ -644,8 +644,53 @@ Solve panel) puts it in its own window, for example on a second display.</p>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the 3D view with the point cloud, camera path, frustum and a box proxy.</div>
 
 <!-- ================================================================== -->
+<h2 id="distortion">Distortion: the lens from the tracks</h2>
+<p>Every real lens bends the picture a little, so every solve ends with a lens. The <b>Distortion</b> workspace
+(<kbd>Alt+3</kbd>, between Solve and QC) is where you steer it, and it is the same method a solve's lens step uses:
+what you set here feeds back into the next solve.</p>
+<h3>Where it starts</h3>
+<p>Pick the lens model (<b>Automatic</b> uses a radial lens for a spherical plate and the anamorphic lens for a squeezed
+one), give each term a rough value, and say what it may do: <b>Fixed</b> (held at the value), <b>Fine adjust</b>
+(refined near it) or <b>Unknown</b> (searched for). The main radial term is Unknown by default; leave the higher terms
+fixed until the check shows the edges need them. <b>Typical lens</b> fills in a rough starting value.</p>
+<h3>From the tracks</h3>
+<p><b>Adjust from the tracks</b> tries lenses over a range around the start, refits the camera for each, keeps the one the
+tracked points agree with best, then adjusts everything together. Each attempt appears in the list as it is made, with
+its deviation in pixels and the best so far. Cancel keeps the best attempt. A long shot is scanned on a sample of its
+frames and tracks and the winner is refitted on all of it. If you gave the focal length, it is held throughout; if not,
+it is solved too, and it can trade against the distortion, so hold it when you know it.</p>
+<h3>Check against the tracks</h3>
+<p>Whatever the lens came from (this page, a grid, drawn lines, a database record, numbers you typed) the tracks have the
+last word. <b>Check the lens against the tracks</b> refits the camera with the lens and without it and shows the verdict
+(supported, not shown either way, or contradicted), the deviation with and without, a table of rings out from the centre
+(distortion grows towards the edges, so that is where a lens should help), and notes: tracks that do not reach the
+edges, or a lens map that folds back before the corners.</p>
+<h3>A grid or straight lines</h3>
+<p>A grid shot of the same lens is the most precise start, and straight edges in the plate are the backup. The page's
+buttons open the grid, line and handle tools; either way, run the check afterwards.</p>
+
+<!-- ================================================================== -->
+<h2 id="anamorphic">Anamorphic plates</h2>
+<p>An anamorphic lens records the scene squeezed horizontally, so the camera's horizontal focal length is the vertical one
+divided by the squeeze. LibreCam treats the squeeze as part of the camera from the moment the plate is opened.</p>
+<ul>
+<li><b>From the file.</b> If the plate carries a pixel aspect (EXR <code>pixelAspectRatio</code> and the like), that
+is the squeeze, and the status bar says so when the sequence opens.</li>
+<li><b>From the shot.</b> With nothing in the file, the Solve panel's <b>Squeeze</b> says <i>Detect from the shot</i>: at the first solve the
+tracks are searched for a squeeze, and a confident find at a standard ratio (1.25, 1.33, 1.5, 1.8, 2.0) is used and
+marked as a guess.</li>
+<li><b>From you.</b> Choose the ratio in the Solve panel when you know it. Your value always stands.</li>
+</ul>
+<p>The solve then keeps fy / fx at the squeeze instead of pulling the pixels square, the focal length you enter is the
+vertical (nominal) one, and the Distortion page switches to the anamorphic lens, whose two axes bend separately.
+<b>Exports are desqueezed by default:</b> the exported picture is the plate stretched to width times the squeeze with square
+pixels, the camera is the spherical equivalent, and the report gives the size to desqueeze your plate to before using the
+camera, tracks or lens maps. Check an anamorphic export against a real scene before relying on it: the convention a
+compositor expects has not been verified.</p>
+
+<!-- ================================================================== -->
 <h2 id="qc">QC: proxies, up and the ground</h2>
-<p>The <b>QC</b> workspace (<kbd>Alt+3</kbd>) is for looking at the solve in 3D and setting up the world. Its
+<p>The <b>QC</b> workspace (<kbd>Alt+4</kbd>) is for looking at the solve in 3D and setting up the world. Its
 bar sits under the toolbars; the same actions are in the 3D view's right-click menu. The tracking tools (tracking,
 adding points, keys, boxes, tracker types and the work range) are not shown in Solve or QC; point picking
 (Select, Marquee, Lasso), Isolate, switching points on and off in the solve, and Solve stay.</p>
@@ -722,7 +767,7 @@ file's positions do and can be tracked again. One <b>Undo</b> takes the whole im
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export panel with a format chosen.</div>
 
 <h3>STMaps</h3>
-<p>Choose the <b>lens</b> format in the Export panel (the Export workspace, <kbd>Alt+4</kbd>, or the Export card at
+<p>Choose the <b>lens</b> format in the Export panel (the Export workspace, <kbd>Alt+5</kbd>, or the Export card at
 the bottom of every workspace) and the card shows the STMap options: the <b>undistort</b> map (distorted plate to
 straight), the <b>redistort</b> map (a straight render back onto the plate), the <b>overscan</b> in pixels, and
 <b>only the current frame</b> or every frame. <b>File &gt; Write Undistort / Redistort STMaps (EXR)...</b> asks the
@@ -763,7 +808,7 @@ on and off in the solve (<kbd>X</kbd>, <kbd>D</kbd>, <kbd>Shift+D</kbd>, frames 
 delete stay available. Go back to Track (<kbd>Alt+1</kbd>) to track.</p>
 <table>
 <tr><th>Item</th><th>Where</th></tr>
-<tr><td>Track / Solve / QC / Export workspace</td><td>Workspaces bar, or <kbd>Alt+1</kbd>..<kbd>Alt+4</kbd></td></tr>
+<tr><td>Track / Solve / Distortion / QC / Export workspace</td><td>Workspaces bar, or <kbd>Alt+1</kbd>..<kbd>Alt+5</kbd></td></tr>
 <tr><td>Show or hide a panel or toolbar</td><td>Window menu (Workflow, Solve, Point inspector, 3D view, Tracks, Export; Display, Tools, Overlays, Transport toolbars)</td></tr>
 <tr><td>Detach the 3D view</td><td>Window &gt; Detach the 3D view</td></tr>
 <tr><td>Command search</td><td><kbd>Ctrl+K</kbd>: type part of a command's name and run it</td></tr>
@@ -915,7 +960,7 @@ numpy and the <code>librecam</code> module, which is built with <code>-DLIBRECAM
 <tr><td><kbd>Shift+P</kbd></td><td>Motion paths</td></tr>
 <tr><td><kbd>Ctrl+0</kbd> / <kbd>Ctrl+1</kbd> / <kbd>Ctrl +</kbd> / <kbd>Ctrl -</kbd></td><td>Fit / 100% / zoom in / zoom out</td></tr>
 <tr><td>Numpad <kbd>1</kbd>..<kbd>9</kbd></td><td>Plate: nudge the selected point (with <kbd>Ctrl</kbd>, a tenth of a pixel). 3D view: views (1, 3, 7, 5, 0)</td></tr>
-<tr><td><kbd>Alt+1</kbd>..<kbd>Alt+4</kbd></td><td>Workspaces</td></tr>
+<tr><td><kbd>Alt+1</kbd>..<kbd>Alt+5</kbd></td><td>Workspaces</td></tr>
 <tr><td><kbd>Ctrl+K</kbd></td><td>Command search</td></tr>
 <tr><td><kbd>Ctrl+O</kbd> / <kbd>Ctrl+S</kbd> / <kbd>Ctrl+Shift+S</kbd> / <kbd>Ctrl+Alt+S</kbd> / <kbd>Ctrl+Q</kbd></td><td>Open sequence / save / save as / save next version / quit</td></tr>
 </table>
