@@ -203,6 +203,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     showFrame(m_slider->value());
   });
   m_removeDepthAction->setEnabled(false);
+  file->addAction(tr("Check the Depth Pass Against the &Solve..."), this, [this] { depthAlignReport(); });
   file->addSeparator();
   m_writePlateAction = file->addAction(tr("Write &Undistorted Plate..."), this, [this] { writePlateDialog(); });
   m_redistortAction = file->addAction(tr("&Redistort a Render..."), this, [this] { redistortDialog(); });
@@ -2562,6 +2563,54 @@ void MainWindow::depthPassDialog() {
   m_removeDepthAction->setEnabled(true);
   m_depthAction->setChecked(true);
   showFrame(m_slider->value());
+}
+
+void MainWindow::depthAlignReport() {
+  const auto result = m_session.align_depth_pass();
+  if (!result.ok()) {
+    statusLine(QString::fromStdString(result.error().message));
+    QMessageBox::information(this, tr("Depth pass against the solve"), QString::fromStdString(result.error().message));
+    return;
+  }
+  const librecam::DepthAlignment& a = result.value();
+  QString summary = tr("Estimate only: nothing in the solve was changed.\n\n%1 of %2 frames fit the solve.")
+                        .arg(a.frames_ok)
+                        .arg(a.frames.size());
+  if (a.frames_ok > 0) {
+    summary += tr("\nTypical scale (pass value per solve unit): %1\nWander over the shot: about %2 %")
+                   .arg(a.median_scale, 0, 'g', 4)
+                   .arg(a.scale_spread * 100.0, 0, 'f', 1);
+  }
+  if (a.likely_meaning) {
+    summary += tr("\nLikely meaning: %1").arg(QString::fromLatin1(librecam::depth_meaning_name(*a.likely_meaning)));
+  }
+  if (a.findings.empty()) {
+    summary += tr("\n\nNothing stands out.");
+  } else {
+    summary += tr("\n");
+    for (const auto& f : a.findings) {
+      summary += "\n- " + QString::fromStdString(f);
+    }
+  }
+  QString perFrame;
+  for (const auto& f : a.frames) {
+    perFrame += tr("frame %1: ").arg(f.frame);
+    if (f.fit.ok) {
+      perFrame += tr("scale %1, mismatch %2 %, %3 of %4 points%5\n")
+                      .arg(f.fit.scale, 0, 'g', 4)
+                      .arg(f.fit.relative_residual * 100.0, 0, 'f', 1)
+                      .arg(f.fit.inliers)
+                      .arg(f.fit.samples)
+                      .arg(f.scale_jump ? tr(" (scale jumps here)") : QString());
+    } else {
+      perFrame += QString::fromStdString(f.fit.note) + "\n";
+    }
+  }
+  std::fprintf(stderr, "depth pass alignment (estimated):\n%s\n", perFrame.toLocal8Bit().constData());
+  statusLine(tr("depth pass checked against the solve: %1 of %2 frames fit").arg(a.frames_ok).arg(a.frames.size()));
+  QMessageBox box(QMessageBox::Information, tr("Depth pass against the solve"), summary, QMessageBox::Ok, this);
+  box.setDetailedText(perFrame);
+  box.exec();
 }
 
 void MainWindow::showFrame(int frame) {

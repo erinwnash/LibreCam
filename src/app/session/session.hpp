@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "librecam/alignment.hpp"
+#include "librecam/depth_align.hpp"
 #include "librecam/depth_pass.hpp"
 #include "librecam/distortion_adjust.hpp"
 #include "librecam/proxy_mesh.hpp"
@@ -442,6 +443,9 @@ class Session {
     return depth_problem_;
   }
   [[nodiscard]] Result<std::shared_ptr<const DepthMap>> depth_frame(int plate_frame) const;
+  /// How the open depth pass agrees with the solved points, frame by frame (a scale per frame, the scale over the
+  /// shot, jumps, and a likely mislabel). An estimate; changes nothing. An error when there is no pass or no solve yet.
+  [[nodiscard]] Result<DepthAlignment> align_depth_pass() const;
 
   /// Where the lens distortion starts and how each term is treated (the Distortion page's settings, kept
   /// with the project). `start` is one rough value per lens term (model order; missing = neutral), `states`

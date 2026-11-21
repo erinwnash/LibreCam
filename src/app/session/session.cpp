@@ -2593,6 +2593,21 @@ Result<std::shared_ptr<const DepthMap>> Session::depth_frame(int plate_frame) co
   return depth_->frame(plate_frame);
 }
 
+Result<DepthAlignment> Session::align_depth_pass() const {
+  if (!depth_) {
+    return Error{"no depth pass is loaded"};
+  }
+  if (project_.points.empty() || project_.poses.empty()) {
+    return Error{"there is no solve to compare the depth pass with yet"};
+  }
+  DepthAlignment a = librecam::align_depth_pass(project_, *depth_, project_.camera.image_width,
+                                                project_.camera.image_height);
+  if (a.frames.empty()) {
+    return Error{"no frame has both the depth pass and solved points: check the frame offset"};
+  }
+  return a;
+}
+
 void Session::set_known_focal(double focal_px) {
   if (focal_px > 0.0) {
     // The focal length given is the vertical one (the spherical-equivalent lens); fx follows from the squeeze.

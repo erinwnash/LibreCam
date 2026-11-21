@@ -293,6 +293,7 @@ class MainWindow : public QMainWindow {
   int m_markerColours = 0;
   void openProjectDialog();
   void depthPassDialog();
+  void depthAlignReport();
   /// The plate coloured by the depth pass when that is on and the pass has the frame; the plate itself otherwise.
   QImage depthOverlaid(const QImage& plate, int frame);
   /// Save writes over the project file already in use (asks for a name the first time), Save As asks

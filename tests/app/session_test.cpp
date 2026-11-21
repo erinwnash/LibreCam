@@ -2232,3 +2232,13 @@ TEST_CASE("session: a bad depth pass leaves the session as it was", "[session][d
   CHECK(session.depth_pass() == nullptr);
   CHECK_FALSE(session.depth_pass_spec().has_value());
 }
+
+TEST_CASE("session: checking a depth pass against the solve says why when it cannot", "[session][depth]") {
+  Scratch scratch;
+  write_plate(scratch.path / "plate");
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path / "plate").ok());
+  const auto none = session.align_depth_pass();
+  REQUIRE_FALSE(none.ok());
+  CHECK(none.error().message.find("no depth pass") != std::string::npos);
+}
