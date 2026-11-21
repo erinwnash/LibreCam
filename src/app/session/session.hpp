@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "librecam/alignment.hpp"
+#include "librecam/depth_pass.hpp"
 #include "librecam/distortion_adjust.hpp"
 #include "librecam/proxy_mesh.hpp"
 #include "librecam/image_source.hpp"
@@ -425,6 +426,22 @@ class Session {
   /// Sets the squeeze (0.25 to 4). The vertical focal length is kept and the horizontal one follows; a solve made
   /// before is out of date.
   void set_squeeze(double value, const std::string& source, double confidence = 1.0);
+
+  /// A depth pass the user brought, matched to plate frames by number (and an offset). The user says what its
+  /// numbers mean (see DepthPassSpec). The setup is kept in the project; the files are read-only inputs while the pass
+  /// is open. Nothing is made from it yet but the picture of it: everything derived later is an estimate.
+  [[nodiscard]] Status set_depth_pass(const DepthPassSpec& spec);
+  void clear_depth_pass();
+  [[nodiscard]] const DepthPass* depth_pass() const {
+    return depth_.get();
+  }
+  /// The setup kept in the project, also when its files could not be opened (a moved folder).
+  [[nodiscard]] std::optional<DepthPassSpec> depth_pass_spec() const;
+  /// Why a saved pass could not be reopened by `load` (empty when it was, or there is none).
+  [[nodiscard]] const std::string& depth_pass_problem() const {
+    return depth_problem_;
+  }
+  [[nodiscard]] Result<std::shared_ptr<const DepthMap>> depth_frame(int plate_frame) const;
 
   /// Where the lens distortion starts and how each term is treated (the Distortion page's settings, kept
   /// with the project). `start` is one rough value per lens term (model order; missing = neutral), `states`
@@ -932,6 +949,8 @@ class Session {
   int step_counter_ = 0;
   int open_step_ = 0;
   int group_depth_ = 0;
+  std::shared_ptr<DepthPass> depth_;  ///< Open depth pass, if any; its files are registered as inputs.
+  std::string depth_problem_;
   std::vector<SolveVersion> versions_;
   TrackingOptions tracking_options_;
   void watch(track::DriverOptions& driver);  ///< Make a run report its positions as live marks.

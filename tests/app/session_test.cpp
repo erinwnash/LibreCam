@@ -2,6 +2,7 @@
 // read the markers back per frame. This is the path the desktop window drives.
 #include "session/session.hpp"
 
+#include "librecam/image_source.hpp"
 #include "librecam/lens_model.hpp"
 
 #include <OpenImageIO/imageio.h>
@@ -2139,4 +2140,95 @@ TEST_CASE("session: auto-track can have several regions; the first set replaces 
   CHECK((summary.ok() || summary.error().message.find("no features") != std::string::npos));
   session.set_autotrack_region({});
   CHECK(session.autotrack_more_regions().empty());
+}
+
+// ---- Side-loaded depth pass ----
+
+namespace {
+
+void write_depth_run(const fs::path& dir, int first, int last, float base) {
+  for (int f = first; f <= last; ++f) {
+    librecam::ImageFrame img;
+    img.width = 4;
+    img.height = 3;
+    img.rgba.assign(4U * 3U * 4U, 1.0F);
+    for (std::size_t i = 0; i < 12; ++i) {
+      img.rgba[i * 4] = base + static_cast<float>(f);
+    }
+    char name[64];
+    std::snprintf(name, sizeof(name), "d.%04d.exr", f);
+    REQUIRE(librecam::write_image(dir / name, img).ok());
+  }
+}
+
+}  // namespace
+
+TEST_CASE("session: a depth pass is loaded beside the plate, saved with the project and read-only",
+          "[session][depth]") {
+  Scratch scratch;
+  write_plate(scratch.path / "plate");
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path / "plate").ok());
+  CHECK(session.depth_pass() == nullptr);
+  CHECK_FALSE(session.depth_frame(session.first_frame()).ok());
+
+  write_depth_run(scratch.path / "depth", session.first_frame(), session.last_frame(), 10.0F);
+  librecam::DepthPassSpec spec;
+  spec.path = (scratch.path / "depth").string();
+  REQUIRE(session.set_depth_pass(spec).ok());
+  REQUIRE(session.depth_pass() != nullptr);
+  const auto map = session.depth_frame(session.first_frame());
+  REQUIRE(map.ok());
+  CHECK(map.value()->value[0] == Catch::Approx(10.0F + static_cast<float>(session.first_frame())));
+  CHECK(session.depth_pass_spec().has_value());
+
+  // The files are the user's: nothing may be written over them while the pass is open.
+  librecam::ImageFrame other;
+  other.width = 1;
+  other.height = 1;
+  other.rgba = {0.0F, 0.0F, 0.0F, 1.0F};
+  char name[64];
+  std::snprintf(name, sizeof(name), "d.%04d.exr", session.first_frame());
+  CHECK_FALSE(librecam::write_image(scratch.path / "depth" / name, other).ok());
+
+  REQUIRE(session.save(scratch.path / "p.json").ok());
+  librecam::Session again;
+  REQUIRE(again.load(scratch.path / "p.json").ok());
+  REQUIRE(again.depth_pass() != nullptr);  // reopened from the saved setup
+  CHECK(again.depth_pass_spec()->path == spec.path);
+
+  session.clear_depth_pass();
+  CHECK(session.depth_pass() == nullptr);
+  CHECK_FALSE(session.depth_pass_spec().has_value());
+}
+
+TEST_CASE("session: a saved depth pass whose files are gone keeps its setup and says so", "[session][depth]") {
+  Scratch scratch;
+  write_plate(scratch.path / "plate");
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path / "plate").ok());
+  write_depth_run(scratch.path / "depth", session.first_frame(), session.last_frame(), 1.0F);
+  librecam::DepthPassSpec spec;
+  spec.path = (scratch.path / "depth").string();
+  REQUIRE(session.set_depth_pass(spec).ok());
+  REQUIRE(session.save(scratch.path / "p.json").ok());
+  session.clear_depth_pass();
+  fs::remove_all(scratch.path / "depth");
+  librecam::Session again;
+  REQUIRE(again.load(scratch.path / "p.json").ok());  // the project still opens
+  CHECK(again.depth_pass() == nullptr);
+  CHECK(again.depth_pass_spec().has_value());  // and the setup is kept for when the files are back
+  CHECK_FALSE(again.depth_pass_problem().empty());
+}
+
+TEST_CASE("session: a bad depth pass leaves the session as it was", "[session][depth]") {
+  Scratch scratch;
+  write_plate(scratch.path / "plate");
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path / "plate").ok());
+  librecam::DepthPassSpec spec;
+  spec.path = (scratch.path / "nothing").string();
+  CHECK_FALSE(session.set_depth_pass(spec).ok());
+  CHECK(session.depth_pass() == nullptr);
+  CHECK_FALSE(session.depth_pass_spec().has_value());
 }

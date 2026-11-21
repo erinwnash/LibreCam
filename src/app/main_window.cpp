@@ -194,6 +194,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   file->addAction(tr("Export 2D &Tracks or 3D Points..."), this, [this] { exportTracksDialog(); });
   file->addAction(tr("&Import 2D Tracks..."), this, [this] { importTracksDialog(); });
   file->addSeparator();
+  file->addAction(tr("Load &Depth Pass Beside the Plate..."), this, [this] { depthPassDialog(); });
+  m_removeDepthAction = file->addAction(tr("Remove the Depth Pass"), this, [this] {
+    m_session.clear_depth_pass();
+    m_depthAction->setChecked(false);
+    m_removeDepthAction->setEnabled(false);
+    statusLine(tr("depth pass removed; its files were never changed"));
+    showFrame(m_slider->value());
+  });
+  m_removeDepthAction->setEnabled(false);
+  file->addSeparator();
   m_writePlateAction = file->addAction(tr("Write &Undistorted Plate..."), this, [this] { writePlateDialog(); });
   m_redistortAction = file->addAction(tr("&Redistort a Render..."), this, [this] { redistortDialog(); });
   m_writePlateAction->setEnabled(false);
@@ -659,6 +669,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     QSettings().setValue("view/names", on);
     showFrame(m_slider->value());
   });
+  m_depthAction = view->addAction(tr("&Depth pass on the plate"));
+  m_depthAction->setCheckable(true);
+  m_depthAction->setToolTip(tr("Colours the plate by the depth pass loaded beside it: warm is near, cool is far, grey is "
+                               "no depth. A picture of what you brought, not a measurement."));
+  connect(m_depthAction, &QAction::toggled, this, [this] { showFrame(m_slider->value()); });
   view->addSeparator();
 
   // The workspaces: connected views of one session, not steps of a wizard. Each brings its panels
@@ -2395,6 +2410,160 @@ QImage MainWindow::plateImage(int frame, bool undistorted, QString* problem) {
   return image_of(made);
 }
 
+QImage MainWindow::depthOverlaid(const QImage& plate, int frame) {
+  if (m_depthAction == nullptr || !m_depthAction->isChecked() || m_session.depth_pass() == nullptr) {
+    return plate;
+  }
+  const auto map = m_session.depth_frame(frame);
+  if (!map.ok() || map.value()->valid_count == 0) {
+    return plate;  // no depth for this frame: the plate as it is
+  }
+  const librecam::DepthMap& d = *map.value();
+  // The ramp spans the middle of the values (2nd to 98th percentile) so a few far outliers do not flatten it.
+  std::vector<float> sorted;
+  sorted.reserve(d.valid_count);
+  for (std::size_t i = 0; i < d.value.size(); ++i) {
+    if (d.valid[i] != 0) {
+      sorted.push_back(d.value[i]);
+    }
+  }
+  std::sort(sorted.begin(), sorted.end());
+  const float lo = sorted[sorted.size() * 2 / 100];
+  const float hi = sorted[std::min(sorted.size() - 1, sorted.size() * 98 / 100)];
+  const bool nearIsLarge = m_session.depth_pass()->spec().meaning == librecam::DepthMeaning::kInverse;
+  QImage out = plate.convertToFormat(QImage::Format_ARGB32);
+  const int w = out.width();
+  const int h = out.height();
+  const double span = std::max(1e-9, static_cast<double>(hi - lo));
+  for (int y = 0; y < h; ++y) {
+    auto* row = reinterpret_cast<QRgb*>(out.scanLine(y));
+    for (int x = 0; x < w; ++x) {
+      float v = 0.0F;
+      if (!d.sample((x + 0.5) * m_session.project().camera.image_width / w, (y + 0.5) * m_session.project().camera.image_height / h,
+                    m_session.project().camera.image_width, m_session.project().camera.image_height, v)) {
+        continue;  // no depth here: the plate shows through
+      }
+      double t = std::clamp((static_cast<double>(v) - lo) / span, 0.0, 1.0);
+      if (nearIsLarge) {
+        t = 1.0 - t;
+      }
+      const QColor c = QColor::fromHsvF(0.72 * t, 0.85, 1.0);  // red (near) to blue (far)
+      const QColor p = QColor::fromRgb(row[x]);
+      row[x] = qRgb((p.red() + c.red()) / 2, (p.green() + c.green()) / 2, (p.blue() + c.blue()) / 2);
+    }
+  }
+  return out;
+}
+
+void MainWindow::depthPassDialog() {
+  if (!m_session.has_sequence() || m_busy) {
+    statusLine(tr("Open the plate first"));
+    return;
+  }
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Depth pass beside the plate"));
+  auto* form = new QFormLayout(&dialog);
+  form->addRow(new QLabel(tr("Bring your own depth images, however you made them. LibreCam only reads them (never writes to\n"
+                             "them), shows them as a cue and treats everything from them as an estimate. The licence of\n"
+                             "whatever made them is yours to check."),
+                          &dialog));
+  auto* path = new QLineEdit(&dialog);
+  path->setPlaceholderText(tr("a folder, a pattern like depth.####.exr, or one file of the run"));
+  auto* browse = new QPushButton(tr("File..."), &dialog);
+  auto* folder = new QPushButton(tr("Folder..."), &dialog);
+  auto* pathRow = new QHBoxLayout();
+  pathRow->addWidget(path, 1);
+  pathRow->addWidget(browse);
+  pathRow->addWidget(folder);
+  form->addRow(tr("Depth images"), pathRow);
+  connect(browse, &QPushButton::clicked, &dialog, [&] {
+    const QString f = QFileDialog::getOpenFileName(&dialog, tr("One file of the depth pass"));
+    if (!f.isEmpty()) {
+      path->setText(f);
+    }
+  });
+  connect(folder, &QPushButton::clicked, &dialog, [&] {
+    const QString f = QFileDialog::getExistingDirectory(&dialog, tr("Folder of the depth pass"));
+    if (!f.isEmpty()) {
+      path->setText(f);
+    }
+  });
+  auto* meaning = new QComboBox(&dialog);
+  meaning->addItem(tr("Depth along the optical axis (Z)"), static_cast<int>(librecam::DepthMeaning::kZ));
+  meaning->addItem(tr("Distance along each pixel's ray"), static_cast<int>(librecam::DepthMeaning::kRayDistance));
+  meaning->addItem(tr("Inverse depth or disparity (bigger is nearer)"), static_cast<int>(librecam::DepthMeaning::kInverse));
+  meaning->addItem(tr("Relative depth, scale and shift unknown"), static_cast<int>(librecam::DepthMeaning::kRelative));
+  form->addRow(tr("The numbers are"), meaning);
+  auto* unit = new QComboBox(&dialog);
+  unit->addItem(tr("metres"), 1.0);
+  unit->addItem(tr("centimetres"), 0.01);
+  unit->addItem(tr("millimetres"), 0.001);
+  unit->addItem(tr("feet"), 0.3048);
+  unit->setToolTip(tr("What one unit of the file is, for depth and ray distance. Scene units that are not metres: pick "
+                      "the nearest and fix the scale later from a survey or a known distance."));
+  form->addRow(tr("Unit"), unit);
+  auto* invalid = new QLineEdit(&dialog);
+  invalid->setPlaceholderText(tr("none (zero, NaN and infinity are always empty)"));
+  form->addRow(tr("Value meaning \"no depth\""), invalid);
+  auto* far = new QLineEdit(&dialog);
+  far->setPlaceholderText(tr("none; in the file's unit, for the sky"));
+  form->addRow(tr("Nothing beyond"), far);
+  auto* offset = new QSpinBox(&dialog);
+  offset->setRange(-100000, 100000);
+  offset->setToolTip(tr("Plate frame + this = the depth file's frame number."));
+  form->addRow(tr("Frame offset"), offset);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  form->addRow(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  if (const auto existing = m_session.depth_pass_spec()) {  // start from what is set
+    path->setText(QString::fromStdString(existing->path));
+    meaning->setCurrentIndex(std::max(0, meaning->findData(static_cast<int>(existing->meaning))));
+    offset->setValue(existing->frame_offset);
+    if (existing->invalid_value) {
+      invalid->setText(QString::number(*existing->invalid_value));
+    }
+    if (existing->far_cutoff) {
+      far->setText(QString::number(*existing->far_cutoff));
+    }
+    for (int i = 0; i < unit->count(); ++i) {
+      if (std::abs(unit->itemData(i).toDouble() - existing->unit_in_metres) < 1e-9) {
+        unit->setCurrentIndex(i);
+      }
+    }
+  }
+  if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  librecam::DepthPassSpec spec;
+  spec.path = path->text().trimmed().toStdString();
+  spec.meaning = static_cast<librecam::DepthMeaning>(meaning->currentData().toInt());
+  spec.unit_in_metres = unit->currentData().toDouble();
+  spec.frame_offset = offset->value();
+  bool ok = false;
+  if (const double v = invalid->text().toDouble(&ok); ok) {
+    spec.invalid_value = v;
+  }
+  if (const double v = far->text().toDouble(&ok); ok) {
+    spec.far_cutoff = v;
+  }
+  const auto done = m_session.set_depth_pass(spec);
+  if (!done.ok()) {
+    statusLine(QString::fromStdString(done.error().message));
+    return;
+  }
+  const auto* pass = m_session.depth_pass();
+  const bool covers = pass->has_frame(m_session.first_frame()) && pass->has_frame(m_session.last_frame());
+  statusLine(covers ? tr("depth pass loaded; View > Depth pass on the plate shows it")
+                    : tr("depth pass loaded, but it does not cover every plate frame (%1 to %2 of the plate): check the "
+                         "frame offset")
+                          .arg(pass->first_plate_frame())
+                          .arg(pass->last_plate_frame()));
+  m_removeDepthAction->setEnabled(true);
+  m_depthAction->setChecked(true);
+  showFrame(m_slider->value());
+}
+
 void MainWindow::showFrame(int frame) {
   if (!m_session.has_sequence()) {
     return;
@@ -2406,7 +2575,7 @@ void MainWindow::showFrame(int frame) {
     statusLine(problem);
     return;
   }
-  m_view->setImage(shown);
+  m_view->setImage(depthOverlaid(shown, frame));
   {
     // The 3D view's Camera view can show this frame behind the points, through the solved camera.
     const librecam::CameraDef& cam = m_session.project().camera;
@@ -4895,6 +5064,7 @@ void MainWindow::refreshPanels() {
   m_undoAction->setEnabled(!m_busy);  // point edits and parameter boxes both undo: it says when there is nothing
   m_redoAction->setEnabled(!m_busy);
   m_undistortAction->setEnabled(m_session.project().lens.has_value());
+  m_removeDepthAction->setEnabled(m_session.depth_pass_spec().has_value());
   m_writePlateAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_scene->setScene(m_session.scene());

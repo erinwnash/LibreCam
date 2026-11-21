@@ -65,6 +65,7 @@ add_library(librecam_core STATIC
   gauge.cpp
   identifiability.cpp
   image_source.cpp
+  depth_pass.cpp
   lens_block.cpp
   lens_residual.cpp
   lens_stage.cpp

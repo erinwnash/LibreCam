@@ -292,6 +292,9 @@ class MainWindow : public QMainWindow {
   void cycleMarkerColours(int step);
   int m_markerColours = 0;
   void openProjectDialog();
+  void depthPassDialog();
+  /// The plate coloured by the depth pass when that is on and the pass has the frame; the plate itself otherwise.
+  QImage depthOverlaid(const QImage& plate, int frame);
   /// Save writes over the project file already in use (asks for a name the first time), Save As asks
   /// for one, Save Next Version raises the version number in the name and writes that.
   void saveProject();
@@ -469,6 +472,8 @@ class MainWindow : public QMainWindow {
   QAction* m_redoAction = nullptr;
   QMenu* m_curvesMenu = nullptr;
   QAction* m_namesAction = nullptr;
+  QAction* m_depthAction = nullptr;        ///< View: colour the plate by the depth pass
+  QAction* m_removeDepthAction = nullptr;
   QAction* m_proxiesAction = nullptr;
   QAction* m_uncertaintyAction = nullptr;
   QDockWidget* m_lensDock = nullptr;

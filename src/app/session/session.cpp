@@ -127,6 +127,8 @@ Status Session::open_sequence(const std::filesystem::path& spec,
   source_ = std::move(opened.value());
   spec_ = spec;
   project_ = std::move(fresh);
+  depth_.reset();  // a new project: the old shot's depth pass does not belong to it
+  depth_problem_.clear();
   health_.reset();
   reset_gray();
   clear_undo();
@@ -2552,6 +2554,45 @@ void Session::set_squeeze(double value, const std::string& source, double confid
   project_.extra["squeeze"] = {{"source", source}, {"confidence", confidence}};
 }
 
+Status Session::set_depth_pass(const DepthPassSpec& spec) {
+  auto opened = DepthPass::open(spec);
+  if (!opened.ok()) {
+    return opened.error();  // the pass in place, if any, stays
+  }
+  depth_ = std::shared_ptr<DepthPass>(std::move(opened.value()));
+  depth_problem_.clear();
+  project_.extra["depth_pass"] = depth_spec_to_json(spec);
+  edited_ = true;
+  return ok_status();
+}
+
+void Session::clear_depth_pass() {
+  depth_.reset();  // lets go of the files
+  depth_problem_.clear();
+  if (project_.extra.erase("depth_pass") > 0) {
+    edited_ = true;
+  }
+}
+
+std::optional<DepthPassSpec> Session::depth_pass_spec() const {
+  const auto it = project_.extra.find("depth_pass");
+  if (it == project_.extra.end()) {
+    return std::nullopt;
+  }
+  auto spec = depth_spec_from_json(*it);
+  if (!spec.ok()) {
+    return std::nullopt;
+  }
+  return std::move(spec.value());
+}
+
+Result<std::shared_ptr<const DepthMap>> Session::depth_frame(int plate_frame) const {
+  if (!depth_) {
+    return Error{"no depth pass is loaded"};
+  }
+  return depth_->frame(plate_frame);
+}
+
 void Session::set_known_focal(double focal_px) {
   if (focal_px > 0.0) {
     // The focal length given is the vertical one (the spherical-equivalent lens); fx follows from the squeeze.
@@ -3614,6 +3655,18 @@ Status Session::load(const std::filesystem::path& path) {
   world_undo_.clear();
   clear_undo();
   health_.reset();
+  // A depth pass saved with the project is reopened. If its files have moved the project still opens, keeps the
+  // setup, and says what went wrong.
+  depth_.reset();
+  depth_problem_.clear();
+  if (const auto spec = depth_pass_spec()) {
+    auto opened = DepthPass::open(*spec);
+    if (opened.ok()) {
+      depth_ = std::shared_ptr<DepthPass>(std::move(opened.value()));
+    } else {
+      depth_problem_ = opened.error().message;
+    }
+  }
   if (project_.extra.contains("session")) {
     const json state = project_.extra["session"];
     project_.extra.erase("session");  // held by the session now; save writes it again
