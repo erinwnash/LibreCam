@@ -76,14 +76,17 @@ void write_depth(const fs::path& file, const std::vector<float>& values) {
 }
 
 // A pass where pixel (x, y) carries the wall's depth; one file per frame with its own scale.
-void write_wall_pass(const fs::path& dir, int frames, double (*scale_of)(int frame), bool as_inverse) {
+// `patch_of(frame)`, when given, multiplies the one pixel (23, 16) that a track of wall_project sits on.
+void write_wall_pass(const fs::path& dir, int frames, double (*scale_of)(int frame), bool as_inverse,
+                     double (*patch_of)(int frame) = nullptr) {
   for (int f = 1; f <= frames; ++f) {
     std::vector<float> v(static_cast<std::size_t>(kW) * static_cast<std::size_t>(kH));
     for (int y = 0; y < kH; ++y) {
       for (int x = 0; x < kW; ++x) {
         const double z = wall_z(x);
+        const double patch = (patch_of != nullptr && x == 23 && y == 16) ? patch_of(f) : 1.0;
         v[static_cast<std::size_t>(y) * kW + static_cast<std::size_t>(x)] =
-            static_cast<float>(as_inverse ? 1.0 / (scale_of(f) * z) : scale_of(f) * z);
+            static_cast<float>(patch * (as_inverse ? 1.0 / (scale_of(f) * z) : scale_of(f) * z));
       }
     }
     char name[32];
@@ -242,4 +245,97 @@ TEST_CASE("depth_align: frames the pass lacks, or with no solved points, are lef
   const DepthAlignment none = align_depth_pass(Project{}, *pass.value(), kW, kH);
   CHECK(none.frames.empty());
   CHECK(none.frames_ok == 0);
+}
+
+namespace {
+double doubled(int) {
+  return 2.0;
+}
+double growing(int frame) {
+  return 1.0 + 0.1 * frame;
+}
+// The id of the track at pixel (23, 16) in wall_project: columns step 5 from 3, rows step 6 from 4.
+int patched_track() {
+  int id = 1;
+  for (int y = 4; y < kH; y += 6) {
+    for (int x = 3; x < kW; x += 5) {
+      if (x == 23 && y == 16) {
+        return id;
+      }
+      ++id;
+    }
+  }
+  return -1;
+}
+}  // namespace
+
+TEST_CASE("depth_cues: a clean pass flags no track", "[core][depth]") {
+  ScratchDir dir("cues_clean");
+  write_wall_pass(dir.path, 12, steady, false);
+  DepthPassSpec spec;
+  spec.path = (dir.path / "d.####.exr").string();
+  auto pass = DepthPass::open(spec);
+  REQUIRE(pass.ok());
+  const Project project = wall_project(12);
+  const DepthAlignment a = align_depth_pass(project, *pass.value(), kW, kH);
+  const DepthTrackCues cues = depth_track_cues(project, *pass.value(), kW, kH, a);
+  CHECK(cues.provenance == "estimated");
+  CHECK(cues.tracks.size() > 20);
+  CHECK(cues.disagreeing == 0);
+  CHECK(cues.moving_like == 0);
+}
+
+TEST_CASE("depth_cues: a track the pass puts at twice the depth disagrees, and does not look moving", "[core][depth]") {
+  ScratchDir dir("cues_offset");
+  write_wall_pass(dir.path, 12, steady, false, doubled);
+  DepthPassSpec spec;
+  spec.path = (dir.path / "d.####.exr").string();
+  auto pass = DepthPass::open(spec);
+  REQUIRE(pass.ok());
+  const Project project = wall_project(12);
+  const DepthAlignment a = align_depth_pass(project, *pass.value(), kW, kH);
+  const DepthTrackCues cues = depth_track_cues(project, *pass.value(), kW, kH, a);
+  CHECK(cues.disagreeing == 1);
+  CHECK(cues.moving_like == 0);
+  bool seen = false;
+  for (const auto& t : cues.tracks) {
+    if (t.track_id == patched_track()) {
+      seen = true;
+      CHECK(t.disagrees);
+      CHECK_FALSE(t.moving_like);
+      CHECK_FALSE(t.note.empty());
+    } else {
+      CHECK_FALSE(t.disagrees);
+    }
+  }
+  CHECK(seen);
+}
+
+TEST_CASE("depth_cues: a track whose depth drifts against the static scene looks moving", "[core][depth]") {
+  ScratchDir dir("cues_moving");
+  write_wall_pass(dir.path, 12, steady, false, growing);
+  DepthPassSpec spec;
+  spec.path = (dir.path / "d.####.exr").string();
+  auto pass = DepthPass::open(spec);
+  REQUIRE(pass.ok());
+  const Project project = wall_project(12);
+  const DepthAlignment a = align_depth_pass(project, *pass.value(), kW, kH);
+  const DepthTrackCues cues = depth_track_cues(project, *pass.value(), kW, kH, a);
+  CHECK(cues.moving_like == 1);
+  for (const auto& t : cues.tracks) {
+    CHECK(t.moving_like == (t.track_id == patched_track()));
+  }
+}
+
+TEST_CASE("depth_cues: a track seen in too few frames gets no verdict", "[core][depth]") {
+  ScratchDir dir("cues_short");
+  write_wall_pass(dir.path, 4, steady, false, doubled);
+  DepthPassSpec spec;
+  spec.path = (dir.path / "d.####.exr").string();
+  auto pass = DepthPass::open(spec);
+  REQUIRE(pass.ok());
+  const Project project = wall_project(4);
+  const DepthAlignment a = align_depth_pass(project, *pass.value(), kW, kH);
+  const DepthTrackCues cues = depth_track_cues(project, *pass.value(), kW, kH, a);
+  CHECK(cues.tracks.empty());
 }

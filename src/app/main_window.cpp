@@ -2606,6 +2606,20 @@ void MainWindow::depthAlignReport() {
       perFrame += QString::fromStdString(f.fit.note) + "\n";
     }
   }
+  if (const auto cues = m_session.depth_track_cues(a); cues.ok()) {
+    const librecam::DepthTrackCues& c = cues.value();
+    summary += tr("\n\nTracks (%1 judged): %2 disagree with the pass, %3 look like they move against the scene. "
+                  "These are cues only; no track was changed or disabled.")
+                   .arg(c.tracks.size())
+                   .arg(c.disagreeing)
+                   .arg(c.moving_like);
+    perFrame += tr("\nTracks flagged by the pass (mismatch over %1 %):\n").arg(c.threshold * 100.0, 0, 'f', 0);
+    for (const auto& t : c.tracks) {
+      if (t.disagrees || t.moving_like) {
+        perFrame += tr("track %1: %2\n").arg(t.track_id).arg(QString::fromStdString(t.note));
+      }
+    }
+  }
   std::fprintf(stderr, "depth pass alignment (estimated):\n%s\n", perFrame.toLocal8Bit().constData());
   statusLine(tr("depth pass checked against the solve: %1 of %2 frames fit").arg(a.frames_ok).arg(a.frames.size()));
   QMessageBox box(QMessageBox::Information, tr("Depth pass against the solve"), summary, QMessageBox::Ok, this);

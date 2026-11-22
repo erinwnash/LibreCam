@@ -182,6 +182,7 @@ struct RawObservation {
   Vec2 uv;
   double z = 0.0;
   double ray = 0.0;
+  int track = -1;
 };
 
 // Every usable observation of a solved point, by frame, with its depth in that frame's camera.
@@ -212,7 +213,7 @@ std::map<int, std::vector<RawObservation>> observations_by_frame(const Project& 
       if (!(c.z() > 0.0) || !std::isfinite(c.z())) {
         continue;
       }
-      out[o.frame].push_back({o.uv, c.z(), c.norm()});
+      out[o.frame].push_back({o.uv, c.z(), c.norm(), t.id});
     }
   }
   return out;
@@ -233,6 +234,7 @@ std::vector<DepthSample> samples_from(const std::vector<RawObservation>& raw, co
     s.z = r.z;
     s.ray = r.ray;
     s.value = static_cast<double>(v);
+    s.track_id = r.track;
     out.push_back(s);
   }
   return out;
@@ -474,6 +476,81 @@ DepthAlignment align_depth_pass(const Project& project, const DepthPass& pass, i
     }
   }
   return declared;
+}
+
+DepthTrackCues depth_track_cues(const Project& project, const DepthPass& pass, int plate_width, int plate_height,
+                                const DepthAlignment& alignment) {
+  constexpr std::size_t kMinFrames = 5;
+  constexpr std::size_t kMinFramesDrift = 9;
+  constexpr double kTrackMin = 0.08;  // estimated: a track must be off by this much of the typical depth to count
+  DepthTrackCues out;
+  const auto raw = observations_by_frame(project);
+  std::vector<double> frame_sigmas;
+  for (const auto& f : alignment.frames) {
+    if (f.fit.ok) {
+      frame_sigmas.push_back(f.fit.relative_residual);
+    }
+  }
+  out.threshold = std::max(3.0 * median_of(frame_sigmas), kTrackMin);
+  // Per track: (frame, mismatch) in frame order, because the frames come in order.
+  std::map<int, std::vector<std::pair<int, double>>> by_track;
+  for (const auto& f : alignment.frames) {
+    if (!f.fit.ok || !pass.has_frame(f.frame)) {
+      continue;
+    }
+    const auto obs = raw.find(f.frame);
+    auto map = pass.frame(f.frame);
+    if (obs == raw.end() || !map.ok()) {
+      continue;
+    }
+    const auto samples = samples_from(obs->second, *map.value(), plate_width, plate_height);
+    std::vector<double> absv;
+    for (const auto& s : samples) {
+      absv.push_back(std::abs(s.value));
+    }
+    const double typical = median_of(absv);
+    if (!(typical > 0.0)) {
+      continue;
+    }
+    for (const auto& s : samples) {
+      const double predicted = f.fit.scale * model_of(alignment.meaning, s) + f.fit.shift;
+      by_track[s.track_id].push_back({f.frame, (s.value - predicted) / typical});
+    }
+  }
+  for (const auto& [id, list] : by_track) {
+    if (list.size() < kMinFrames) {
+      continue;
+    }
+    DepthTrackCue cue;
+    cue.track_id = id;
+    cue.frames = static_cast<int>(list.size());
+    std::vector<double> signed_off;
+    std::vector<double> abs_off;
+    for (const auto& p : list) {
+      signed_off.push_back(p.second);
+      abs_off.push_back(std::abs(p.second));
+    }
+    cue.median_offset = median_of(signed_off);
+    cue.disagrees = median_of(abs_off) > out.threshold;
+    if (list.size() >= kMinFramesDrift) {
+      const std::size_t third = list.size() / 3;
+      const double early = median_of(std::vector<double>(signed_off.begin(), signed_off.begin() + third));
+      const double late = median_of(std::vector<double>(signed_off.end() - third, signed_off.end()));
+      cue.moving_like = std::abs(late - early) > out.threshold;
+    }
+    if (cue.moving_like) {
+      cue.note = "its depth changes against the static scene over the shot (" + percent(std::abs(cue.median_offset)) +
+                 " typical mismatch): it may be a moving object, or a track sliding on the picture";
+    } else if (cue.disagrees) {
+      cue.note = "the pass puts it " + std::string(cue.median_offset > 0.0 ? "farther" : "nearer") +
+                 " than the solve does in most frames (" + percent(std::abs(cue.median_offset)) +
+                 "): a wrong match, glass or a reflection, or the pass is wrong there";
+    }
+    out.disagreeing += cue.disagrees ? 1 : 0;
+    out.moving_like += cue.moving_like ? 1 : 0;
+    out.tracks.push_back(std::move(cue));
+  }
+  return out;
 }
 
 }  // namespace librecam

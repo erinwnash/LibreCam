@@ -2608,6 +2608,14 @@ Result<DepthAlignment> Session::align_depth_pass() const {
   return a;
 }
 
+Result<DepthTrackCues> Session::depth_track_cues(const DepthAlignment& alignment) const {
+  if (!depth_) {
+    return Error{"no depth pass is loaded"};
+  }
+  return librecam::depth_track_cues(project_, *depth_, project_.camera.image_width, project_.camera.image_height,
+                                    alignment);
+}
+
 void Session::set_known_focal(double focal_px) {
   if (focal_px > 0.0) {
     // The focal length given is the vertical one (the spherical-equivalent lens); fx follows from the squeeze.

@@ -22,6 +22,7 @@ struct DepthSample {
   double z = 0.0;      ///< Depth along the optical axis, solve units (> 0).
   double ray = 0.0;    ///< Distance along the ray, solve units (> 0).
   double value = 0.0;  ///< The pass at that pixel (metres, or as stored for inverse and relative).
+  int track_id = -1;   ///< The track this sample is, when built from a project.
 };
 
 /// The fit of one frame under one meaning: `value = scale * model + shift`, where model is z (Z, relative), ray (ray
@@ -78,5 +79,33 @@ struct DepthAlignment {
 /// wrongly labelled pass. Frames the pass lacks, or with no solved points, are left out of the report.
 [[nodiscard]] DepthAlignment align_depth_pass(const Project& project, const DepthPass& pass, int plate_width,
                                               int plate_height);
+// ---- Step 3: cues per track (no change to the solve) -------------------------------------------------------------
+
+/// What the aligned pass says about one track over the frames it was seen in.
+struct DepthTrackCue {
+  int track_id = 0;
+  int frames = 0;              ///< Frames that went into the verdict.
+  double median_offset = 0.0;  ///< Signed mismatch against the frame's fit, as a fraction of the typical value.
+  /// The pass and the solve disagree about this track in most frames: a track drifting off its feature, a wrong
+  /// match, glass or a reflection, or a pass that is wrong there.
+  bool disagrees = false;
+  /// The mismatch changes over the track's life while the rest of the scene stays fitted: the depth changes against
+  /// the static scene, which is what a moving person or vehicle looks like. Only a cue.
+  bool moving_like = false;
+  std::string note;
+};
+
+struct DepthTrackCues {
+  std::vector<DepthTrackCue> tracks;  ///< Tracks with enough frames for a verdict (at least 5).
+  int disagreeing = 0;
+  int moving_like = 0;
+  double threshold = 0.0;  ///< The mismatch (fraction of the typical value) that was called a disagreement.
+  std::string provenance = "estimated";
+};
+
+/// Per-track cues from an alignment made with `align_depth_pass` (same project and pass). Frames whose fit failed are
+/// not used. Reads the pass frames again.
+[[nodiscard]] DepthTrackCues depth_track_cues(const Project& project, const DepthPass& pass, int plate_width,
+                                              int plate_height, const DepthAlignment& alignment);
 
 }  // namespace librecam
