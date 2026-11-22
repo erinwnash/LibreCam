@@ -477,6 +477,7 @@ class MainWindow : public QMainWindow {
   QAction* m_namesAction = nullptr;
   QAction* m_depthAction = nullptr;        ///< View: colour the plate by the depth pass
   QAction* m_removeDepthAction = nullptr;
+  QAction* m_depthCueAction = nullptr;     ///< Calc: use the depth pass as a weak cue in the solve
   QAction* m_proxiesAction = nullptr;
   QAction* m_uncertaintyAction = nullptr;
   QDockWidget* m_lensDock = nullptr;

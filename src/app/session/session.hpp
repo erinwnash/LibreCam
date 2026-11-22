@@ -19,6 +19,7 @@
 
 #include "librecam/alignment.hpp"
 #include "librecam/depth_align.hpp"
+#include "librecam/depth_term.hpp"
 #include "librecam/depth_pass.hpp"
 #include "librecam/scale_sources.hpp"
 #include "librecam/distortion_adjust.hpp"
@@ -453,6 +454,13 @@ class Session {
 
   /// The focus distance and in-focus region the user gave, kept with the project (plate pixels). Nothing in the solve
   /// uses it; it feeds the scale report only.
+  /// Opt in: the next solve also uses the depth pass as a weak cue (a log-depth term, see depth_term.hpp). Measured to
+  /// help only when the lens is known and the tracks are weak, and to hurt when the pass is mislabelled, so the solve
+  /// refuses it (and says why in its notes) unless the focal length is known, a solution exists to align the pass to,
+  /// and the alignment check passes. Kept with the project.
+  void set_depth_cue_in_solve(bool on);
+  [[nodiscard]] bool depth_cue_in_solve() const;
+
   void set_focal_plane(const FocalPlaneInput& input);
   void clear_focal_plane();
   [[nodiscard]] std::optional<FocalPlaneInput> focal_plane() const;

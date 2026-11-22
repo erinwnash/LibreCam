@@ -419,6 +419,15 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
     health.notes.push_back("fitted with " + std::to_string(sp.terms.size() - constraint_terms_start) +
                            " constraints" + (cs.pins_world() ? " that pin the world" : ""));
   }
+  const bool has_extra_terms = !options.extra_terms.empty();
+  if (has_extra_terms) {
+    for (const auto& term : options.extra_terms) {
+      sp.terms.push_back(term);
+    }
+    robust.max_iterations = std::max(robust.max_iterations, 60);
+    health.notes.push_back("fitted with " + std::to_string(options.extra_terms.size()) +
+                           " extra cue term(s), used only in the final fit");
+  }
   if (path_jumps) {
     // Frames whose camera jumps are weakly placed (often a stretch that is nearly a pure turn,
     // where the position is not measured). Pull the path smooth, against the tracks, and keep
@@ -438,7 +447,7 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
   }
   if (polished.ok()) {
     sp = polished.value().problem;
-    if (constrained) {
+    if (constrained || has_extra_terms) {
       for (const TermSummary& t : polished.value().summary.terms) {
         if (t.residual_blocks > 0) {
           health.notes.push_back("constraint " + t.name + ": " + std::to_string(t.residual_blocks) +
@@ -448,7 +457,7 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
         }
       }
     }
-    if (constrained || states.refines_in_final_fit() || path_jumps || options.variable_focal ||
+    if (constrained || has_extra_terms || states.refines_in_final_fit() || path_jumps || options.variable_focal ||
         options.rolling_shutter_readout > 0.0) {
       out.project = apply_solution(out.project, polished.value());
       if (options.variable_focal) {

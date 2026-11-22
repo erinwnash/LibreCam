@@ -2270,3 +2270,15 @@ TEST_CASE("session: the focus distance is kept with the project, and an unsolved
   session.clear_focal_plane();
   CHECK_FALSE(session.focal_plane().has_value());
 }
+
+TEST_CASE("session: the depth cue in the solve is off until asked for, and is kept with the project", "[session][depth]") {
+  Scratch scratch;
+  write_plate(scratch.path / "plate");
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path / "plate").ok());
+  CHECK_FALSE(session.depth_cue_in_solve());
+  session.set_depth_cue_in_solve(true);
+  CHECK(session.depth_cue_in_solve());
+  session.set_depth_cue_in_solve(false);
+  CHECK_FALSE(session.depth_cue_in_solve());
+}

@@ -282,6 +282,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   calc->addAction(tr("Camera &details..."), this, [this] { cameraDetailsDialog(); });
   calc->addAction(tr("Where the &scale could come from..."), this, [this] { scaleSourcesDialog(); });
   calc->addAction(tr("Rough scene from the &depth pass..."), this, [this] { roughSceneFromDepth(); });
+  m_depthCueAction = calc->addAction(tr("Use the depth pass as a weak cue in the solve"));
+  m_depthCueAction->setCheckable(true);
+  m_depthCueAction->setToolTip(tr("Off by default. Measured to help only when the focal length is known and the tracks are weak, and to hurt "
+                                  "when the depth pass is mislabelled; the solve refuses it and says why when it cannot be trusted."));
+  connect(m_depthCueAction, &QAction::toggled, this, [this](bool on) { m_session.set_depth_cue_in_solve(on); });
   calc->addAction(tr("Lens and camera &database..."), this, [this] { databaseDialog(); });
   calc->addSeparator();
   m_cancelAction = calc->addAction(tr("&Cancel"), QKeySequence(Qt::Key_Escape), this, [this] { cancelStep(); });
@@ -5312,6 +5317,10 @@ void MainWindow::refreshPanels() {
   m_redoAction->setEnabled(!m_busy);
   m_undistortAction->setEnabled(m_session.project().lens.has_value());
   m_removeDepthAction->setEnabled(m_session.depth_pass_spec().has_value());
+  {
+    const QSignalBlocker blocker(m_depthCueAction);
+    m_depthCueAction->setChecked(m_session.depth_cue_in_solve());
+  }
   m_writePlateAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_redistortAction->setEnabled(!m_busy && m_session.project().lens.has_value());
   m_scene->setScene(m_session.scene());

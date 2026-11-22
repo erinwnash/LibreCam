@@ -1185,6 +1185,41 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
       return Error{"the saved constraints could not be read"};
     }
   }
+  if (depth_cue_in_solve()) {
+    // Opt-in, and only where it was measured to help (docs/future/depth-passes.md): say why when it is not used.
+    const auto refuse = [&](const std::string& why) {
+      constraint_notes.push_back("the depth pass was not used as a cue in this solve: " + why);
+    };
+    if (!depth_) {
+      refuse("no depth pass is loaded");
+    } else if (project_.camera.source != ParamSource::kKnown) {
+      refuse("it was only measured to help when the focal length is known; enter it first");
+    } else if (project_.points.empty() || project_.poses.empty()) {
+      refuse("it is aligned to an earlier solution: solve once without it, then solve again");
+    } else {
+      const auto aligned = align_depth_pass();
+      if (!aligned.ok()) {
+        refuse(aligned.error().message);
+      } else if (const DepthTermCheck check = depth_term_allowed(aligned.value()); !check.allowed) {
+        refuse(check.reason);
+      } else {
+        DepthTermOptions term_options;
+        term_options.meaning = aligned.value().meaning;
+        auto observations = collect_depth_observations(project_, *depth_, project_.camera.image_width,
+                                                       project_.camera.image_height);
+        const std::size_t count = observations.size();
+        auto term = std::make_shared<DepthTerm>(std::move(observations), term_options);
+        if (count < 6) {
+          refuse("too few tracked points fall on usable pixels of the pass");
+        } else {
+          pipeline_options.extra_terms.push_back(term);
+          constraint_notes.push_back("the depth pass was used as a weak cue (" + std::to_string(count) +
+                                     " samples, about " + std::to_string(static_cast<int>(term_options.sigma_log * 100.0)) +
+                                     " % sigma in log depth, an estimate); it only helped in tests where the tracks were weak");
+        }
+      }
+    }
+  }
   auto solved = solve_pipeline(input, pipeline_options);
   if (!solved.ok()) {
     return solved.error();
@@ -4958,6 +4993,23 @@ void Session::clear_focal_plane() {
   if (project_.extra.erase("focal_plane") > 0) {
     edited_ = true;
   }
+}
+
+void Session::set_depth_cue_in_solve(bool on) {
+  const bool was = depth_cue_in_solve();
+  if (on) {
+    project_.extra["depth_cue_in_solve"] = true;
+  } else {
+    project_.extra.erase("depth_cue_in_solve");
+  }
+  if (was != on) {
+    edited_ = true;
+  }
+}
+
+bool Session::depth_cue_in_solve() const {
+  const auto it = project_.extra.find("depth_cue_in_solve");
+  return it != project_.extra.end() && it->is_boolean() && it->get<bool>();
 }
 
 std::optional<FocalPlaneInput> Session::focal_plane() const {

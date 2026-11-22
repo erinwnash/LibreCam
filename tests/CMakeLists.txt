@@ -32,6 +32,7 @@ add_executable(librecam_tests
   core/depth_align_test.cpp
   core/scale_sources_test.cpp
   core/depth_fusion_test.cpp
+  core/depth_term_test.cpp
   core/lens_anamorphic_test.cpp
   core/lens_breathing_test.cpp
   core/lens_brown_test.cpp

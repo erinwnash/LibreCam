@@ -66,6 +66,9 @@ struct PipelineOptions {
   /// coordinates (scale, orientation, position); the health notes say how well each was met.
   /// Ignored, with a note, for a nodal solve (no depth to constrain).
   ConstraintSet constraints;
+  /// Further residual terms for the final fit (cues the user opted into, such as a depth pass). They are not used to
+  /// start the solve, only to polish it, and each is named in the health notes.
+  std::vector<std::shared_ptr<const SolveTerm>> extra_terms;
   /// Polled throughout; true stops the solve with a cancelled error and changes nothing.
   const std::atomic<bool>* cancel = nullptr;
   /// What the solve is doing and how far along it is (0..1); called from the solving thread.
