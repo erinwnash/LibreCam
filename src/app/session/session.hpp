@@ -20,6 +20,7 @@
 #include "librecam/alignment.hpp"
 #include "librecam/depth_align.hpp"
 #include "librecam/depth_pass.hpp"
+#include "librecam/scale_sources.hpp"
 #include "librecam/distortion_adjust.hpp"
 #include "librecam/proxy_mesh.hpp"
 #include "librecam/image_source.hpp"
@@ -449,6 +450,15 @@ class Session {
   /// Per-track cues from the aligned pass: tracks the pass disagrees with, and tracks whose depth drifts against the
   /// static scene (a moving-object hint). Cues only; nothing in the solve or the tracks is changed.
   [[nodiscard]] Result<DepthTrackCues> depth_track_cues(const DepthAlignment& alignment) const;
+
+  /// The focus distance and in-focus region the user gave, kept with the project (plate pixels). Nothing in the solve
+  /// uses it; it feeds the scale report only.
+  void set_focal_plane(const FocalPlaneInput& input);
+  void clear_focal_plane();
+  [[nodiscard]] std::optional<FocalPlaneInput> focal_plane() const;
+  /// Every source of the world's scale next to the others (survey distances, the focus distance, the depth pass, the
+  /// inferred priors), the best one named, and where they disagree. A report: the world is not rescaled.
+  [[nodiscard]] ScaleReport scale_report() const;
 
   /// Where the lens distortion starts and how each term is treated (the Distortion page's settings, kept
   /// with the project). `start` is one rough value per lens term (model order; missing = neutral), `states`

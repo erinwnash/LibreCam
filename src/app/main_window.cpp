@@ -278,6 +278,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   calc->addAction(tr("Camera &path curves (edit, smooth, filter)..."), this, [this] { openCurveWindow(); });
   calc->addAction(tr("Le&ns: grid, straight lines and handles..."), this, [this] { openLensWindow(); });
   calc->addAction(tr("Camera &details..."), this, [this] { cameraDetailsDialog(); });
+  calc->addAction(tr("Where the &scale could come from..."), this, [this] { scaleSourcesDialog(); });
   calc->addAction(tr("Lens and camera &database..."), this, [this] { databaseDialog(); });
   calc->addSeparator();
   m_cancelAction = calc->addAction(tr("&Cancel"), QKeySequence(Qt::Key_Escape), this, [this] { cancelStep(); });
@@ -2563,6 +2564,107 @@ void MainWindow::depthPassDialog() {
   m_removeDepthAction->setEnabled(true);
   m_depthAction->setChecked(true);
   showFrame(m_slider->value());
+}
+
+void MainWindow::scaleSourcesDialog() {
+  if (!m_session.has_sequence() || m_busy) {
+    statusLine(tr("Open the plate first"));
+    return;
+  }
+  const double plateW = m_session.project().camera.image_width;
+  const double plateH = m_session.project().camera.image_height;
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Where the scale could come from"));
+  auto* form = new QFormLayout(&dialog);
+  form->addRow(new QLabel(tr("The solve's size is arbitrary until something fixes it. This lists what could, side by side.\n"
+                             "A measured distance (Point > marked distances, or survey points) is the strongest. If you know\n"
+                             "how far the plane of focus was from the camera, give it here with the part of the plate that\n"
+                             "is sharp on the current frame. Nothing is rescaled by this; it is a report."),
+                          &dialog));
+  const auto saved = m_session.focal_plane();
+  auto* distance = new QDoubleSpinBox(&dialog);
+  distance->setRange(0.0, 100000.0);
+  distance->setDecimals(3);
+  distance->setSuffix(tr(" m"));
+  distance->setSpecialValueText(tr("not given"));
+  distance->setValue(saved ? saved->focus_distance_m : 0.0);
+  form->addRow(tr("Focus distance (camera to the sharp plane, along the lens axis)"), distance);
+  auto* tolerance = new QDoubleSpinBox(&dialog);
+  tolerance->setRange(0.5, 100.0);
+  tolerance->setDecimals(1);
+  tolerance->setSuffix(tr(" %"));
+  tolerance->setValue(saved ? saved->tolerance * 100.0 : 5.0);
+  form->addRow(tr("How sure (depth of field, how well the number is known)"), tolerance);
+  const auto percentBox = [&](double value) {
+    auto* b = new QDoubleSpinBox(&dialog);
+    b->setRange(0.0, 100.0);
+    b->setDecimals(0);
+    b->setSuffix(tr(" %"));
+    b->setValue(value);
+    return b;
+  };
+  auto* left = percentBox(saved ? saved->x0 / plateW * 100.0 : 30.0);
+  auto* top = percentBox(saved ? saved->y0 / plateH * 100.0 : 30.0);
+  auto* right = percentBox(saved ? saved->x1 / plateW * 100.0 : 70.0);
+  auto* bottom = percentBox(saved ? saved->y1 / plateH * 100.0 : 70.0);
+  auto* region = new QHBoxLayout();
+  for (const auto& [label, box] : std::initializer_list<std::pair<QString, QDoubleSpinBox*>>{
+           {tr("left"), left}, {tr("top"), top}, {tr("right"), right}, {tr("bottom"), bottom}}) {
+    region->addWidget(new QLabel(label, &dialog));
+    region->addWidget(box);
+  }
+  form->addRow(tr("Sharp region on this frame, % of the plate"), region);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  buttons->button(QDialogButtonBox::Ok)->setText(tr("Show the report"));
+  form->addRow(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  if (distance->value() > 0.0) {
+    librecam::FocalPlaneInput in;
+    in.frame = m_slider->value();
+    in.x0 = left->value() / 100.0 * plateW;
+    in.y0 = top->value() / 100.0 * plateH;
+    in.x1 = right->value() / 100.0 * plateW;
+    in.y1 = bottom->value() / 100.0 * plateH;
+    in.focus_distance_m = distance->value();
+    in.tolerance = tolerance->value() / 100.0;
+    m_session.set_focal_plane(in);
+  } else {
+    m_session.clear_focal_plane();
+  }
+  const librecam::ScaleReport report = m_session.scale_report();
+  QString text = tr("Estimate only: the world was not rescaled.\n");
+  QString details;
+  for (const auto& s : report.sources) {
+    details += QString::fromLatin1(librecam::scale_source_name(s.kind)) + ": ";
+    if (s.available) {
+      details += tr("%1 m per unit, about %2 % uncertain, %3. %4\n")
+                     .arg(s.metres_per_unit, 0, 'g', 4)
+                     .arg(s.relative_uncertainty * 100.0, 0, 'f', 1)
+                     .arg(s.measured ? tr("measured") : tr("estimated"))
+                     .arg(QString::fromStdString(s.basis));
+    } else {
+      details += tr("not available: %1\n").arg(QString::fromStdString(s.unavailable_reason));
+    }
+  }
+  if (report.best >= 0) {
+    const auto& b = report.sources[static_cast<std::size_t>(report.best)];
+    text += tr("\nUsed by default: %1 (%2 m per unit, %3).")
+                .arg(QString::fromLatin1(librecam::scale_source_name(b.kind)))
+                .arg(b.metres_per_unit, 0, 'g', 4)
+                .arg(b.measured ? tr("measured") : tr("estimated"));
+  }
+  for (const auto& f : report.findings) {
+    text += "\n- " + QString::fromStdString(f);
+  }
+  std::fprintf(stderr, "scale sources (estimated):\n%s\n", details.toLocal8Bit().constData());
+  statusLine(tr("scale sources listed"));
+  QMessageBox box(QMessageBox::Information, tr("Where the scale could come from"), text, QMessageBox::Ok, this);
+  box.setDetailedText(details);
+  box.exec();
 }
 
 void MainWindow::depthAlignReport() {

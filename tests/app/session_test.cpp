@@ -2242,3 +2242,31 @@ TEST_CASE("session: checking a depth pass against the solve says why when it can
   REQUIRE_FALSE(none.ok());
   CHECK(none.error().message.find("no depth pass") != std::string::npos);
 }
+
+TEST_CASE("session: the focus distance is kept with the project, and an unsolved shot reports no scale source", "[session][scale]") {
+  Scratch scratch;
+  write_plate(scratch.path / "plate");
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path / "plate").ok());
+  CHECK_FALSE(session.focal_plane().has_value());
+  librecam::FocalPlaneInput in;
+  in.frame = 2;
+  in.x0 = 10;
+  in.y0 = 20;
+  in.x1 = 30;
+  in.y1 = 40;
+  in.focus_distance_m = 3.5;
+  in.tolerance = 0.08;
+  session.set_focal_plane(in);
+  const auto back = session.focal_plane();
+  REQUIRE(back.has_value());
+  CHECK(back->frame == 2);
+  CHECK(back->focus_distance_m == 3.5);
+  CHECK(back->tolerance == 0.08);
+  const librecam::ScaleReport report = session.scale_report();
+  CHECK(report.best == -1);
+  CHECK(report.sources.size() == 4);
+  CHECK_FALSE(report.findings.empty());
+  session.clear_focal_plane();
+  CHECK_FALSE(session.focal_plane().has_value());
+}

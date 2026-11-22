@@ -4944,3 +4944,94 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
 }
 
 }  // namespace librecam
+
+namespace librecam {
+
+void Session::set_focal_plane(const FocalPlaneInput& in) {
+  project_.extra["focal_plane"] = {{"frame", in.frame}, {"x0", in.x0}, {"y0", in.y0},
+                                   {"x1", in.x1},       {"y1", in.y1}, {"focus_distance_m", in.focus_distance_m},
+                                   {"tolerance", in.tolerance}};
+  edited_ = true;
+}
+
+void Session::clear_focal_plane() {
+  if (project_.extra.erase("focal_plane") > 0) {
+    edited_ = true;
+  }
+}
+
+std::optional<FocalPlaneInput> Session::focal_plane() const {
+  const auto it = project_.extra.find("focal_plane");
+  if (it == project_.extra.end() || !it->is_object()) {
+    return std::nullopt;
+  }
+  try {
+    FocalPlaneInput in;
+    in.frame = it->at("frame").get<int>();
+    in.x0 = it->at("x0").get<double>();
+    in.y0 = it->at("y0").get<double>();
+    in.x1 = it->at("x1").get<double>();
+    in.y1 = it->at("y1").get<double>();
+    in.focus_distance_m = it->at("focus_distance_m").get<double>();
+    in.tolerance = it->value("tolerance", 0.05);
+    return in;
+  } catch (const nlohmann::json::exception&) {
+    return std::nullopt;
+  }
+}
+
+ScaleReport Session::scale_report() const {
+  std::vector<KnownDistance> distances;
+  std::vector<SurveyPoint> survey;
+  try {
+    for (const nlohmann::json& d : constraints().value("distances", nlohmann::json::array())) {
+      distances.push_back({d.at("a").get<int>(), d.at("b").get<int>(), d.at("distance").get<double>(),
+                           d.value("sigma", 0.01)});
+    }
+    for (const nlohmann::json& entry : survey_points()) {
+      if (!entry.is_object() || !entry.contains("track_id") || !entry.contains("position") ||
+          !entry.at("position").is_array() || entry.at("position").size() != 3) {
+        continue;
+      }
+      SurveyPoint s;
+      s.track_id = entry.at("track_id").get<int>();
+      s.position = Vec3(entry.at("position")[0].get<double>(), entry.at("position")[1].get<double>(),
+                        entry.at("position")[2].get<double>());
+      s.sigma = entry.value("sigma", 0.01);
+      survey.push_back(s);
+    }
+  } catch (const nlohmann::json::exception&) {
+    distances.clear();  // unreadable saved facts: report the source as unavailable rather than guess
+    survey.clear();
+  }
+  std::vector<ScaleEstimate> sources;
+  sources.push_back(scale_from_distances(project_, distances, survey));
+  if (const auto focal = focal_plane()) {
+    sources.push_back(scale_from_focal_plane(project_, *focal));
+  } else {
+    ScaleEstimate none;
+    none.kind = ScaleSourceKind::kFocalPlane;
+    none.unavailable_reason = "no focus distance and in-focus region were given";
+    sources.push_back(none);
+  }
+  if (depth_ != nullptr) {
+    const auto aligned = align_depth_pass();
+    if (aligned.ok()) {
+      sources.push_back(scale_from_depth_pass(aligned.value()));
+    } else {
+      ScaleEstimate none;
+      none.kind = ScaleSourceKind::kDepthPass;
+      none.unavailable_reason = aligned.error().message;
+      sources.push_back(none);
+    }
+  } else {
+    ScaleEstimate none;
+    none.kind = ScaleSourceKind::kDepthPass;
+    none.unavailable_reason = "no depth pass is loaded";
+    sources.push_back(none);
+  }
+  sources.push_back(scale_inferred_unavailable());
+  return compare_scale_sources(std::move(sources));
+}
+
+}  // namespace librecam
