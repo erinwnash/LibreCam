@@ -53,6 +53,8 @@ std::vector<Vec2> grid_points(int n, double half) {
 }
 
 Vec2 brown_distort(const LensModel& brown, const std::vector<double>& params, const Vec2& u) {
+  // The model reads parameter_count() values from the pointer: a shorter vector is read past its end.
+  REQUIRE(params.size() == static_cast<std::size_t>(brown.parameter_count()));
   Vec2 d;
   REQUIRE(brown.distort(params.data(), u, d));
   return d;
@@ -114,7 +116,7 @@ TEST_CASE("lens_warp: conformance on a non-trivial field", "[core][lens_warp]") 
 TEST_CASE("lens_warp: absorbs a non-parametric warp to under 0.3 px", "[core][lens_warp]") {
   const auto warp = make_warp();
   const auto brown = make_brown();
-  const std::vector<double> lens = {-0.12, 0.03};
+  const std::vector<double> lens = {-0.12, 0.03, 0.0, 0.0};  // k1, k2, p1, p2
   const std::vector<Vec2> at = grid_points(41, 0.75);
   std::vector<Vec2> base;
   std::vector<Vec2> target;
@@ -155,7 +157,7 @@ TEST_CASE("lens_warp: absorbs a non-parametric warp to under 0.3 px", "[core][le
 
 TEST_CASE("lens_warp: leaves a purely parametric lens alone", "[core][lens_warp]") {
   const auto brown = make_brown();
-  const std::vector<double> lens = {-0.12, 0.03};
+  const std::vector<double> lens = {-0.12, 0.03, 0.0, 0.0};  // k1, k2, p1, p2
   const std::vector<Vec2> at = grid_points(41, 0.75);
   std::vector<Vec2> base;
   for (const Vec2& u : at) {
