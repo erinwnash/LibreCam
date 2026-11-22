@@ -7,6 +7,7 @@
 #include <QUrl>
 
 #include "extra_tools.hpp"
+#include "librecam/depth_fusion.hpp"
 #include "librecam/output_guard.hpp"
 #include "script_console.hpp"
 #include "value_undo.hpp"
@@ -29,6 +30,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QGuiApplication>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -279,6 +281,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   calc->addAction(tr("Le&ns: grid, straight lines and handles..."), this, [this] { openLensWindow(); });
   calc->addAction(tr("Camera &details..."), this, [this] { cameraDetailsDialog(); });
   calc->addAction(tr("Where the &scale could come from..."), this, [this] { scaleSourcesDialog(); });
+  calc->addAction(tr("Rough scene from the &depth pass..."), this, [this] { roughSceneFromDepth(); });
   calc->addAction(tr("Lens and camera &database..."), this, [this] { databaseDialog(); });
   calc->addSeparator();
   m_cancelAction = calc->addAction(tr("&Cancel"), QKeySequence(Qt::Key_Escape), this, [this] { cancelStep(); });
@@ -2665,6 +2668,85 @@ void MainWindow::scaleSourcesDialog() {
   QMessageBox box(QMessageBox::Information, tr("Where the scale could come from"), text, QMessageBox::Ok, this);
   box.setDetailedText(details);
   box.exec();
+}
+
+void MainWindow::roughSceneFromDepth() {
+  if (m_busy) {
+    return;
+  }
+  const auto aligned = m_session.align_depth_pass();
+  if (!aligned.ok()) {
+    statusLine(QString::fromStdString(aligned.error().message));
+    QMessageBox::information(this, tr("Rough scene from the depth pass"),
+                             tr("%1\n\nLoad a depth pass and solve first.").arg(QString::fromStdString(aligned.error().message)));
+    return;
+  }
+  const QString folder = QFileDialog::getExistingDirectory(this, tr("Folder for the rough scene (a new file is made in it)"));
+  if (folder.isEmpty()) {
+    return;
+  }
+  const librecam::Project& project = m_session.project();
+  QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+  const auto fused = librecam::fuse_depth_pass(project, *m_session.depth_pass(), aligned.value(),
+                                               project.camera.image_width, project.camera.image_height);
+  QGuiApplication::restoreOverrideCursor();
+  if (!fused.ok()) {
+    statusLine(QString::fromStdString(fused.error().message));
+    QMessageBox::warning(this, tr("Rough scene from the depth pass"), QString::fromStdString(fused.error().message));
+    return;
+  }
+  const librecam::FusedCloud& cloud = fused.value();
+  const librecam::GroundEstimate ground = librecam::estimate_ground(cloud, project);
+  const librecam::ScaleReport scales = m_session.scale_report();
+  double metresPerUnit = 0.0;
+  QString scaleLine = tr("Size: in solve units (no scale source is available).");
+  if (scales.best >= 0) {
+    const auto& best = scales.sources[static_cast<std::size_t>(scales.best)];
+    const auto ask = QMessageBox::question(
+        this, tr("Rough scene from the depth pass"),
+        tr("Write the scene in metres, using the %1 (%2 m per solve unit, about %3 % uncertain, %4)?\n\n"
+           "Yes writes metres. No keeps the solve's own units.")
+            .arg(QString::fromLatin1(librecam::scale_source_name(best.kind)))
+            .arg(best.metres_per_unit, 0, 'g', 4)
+            .arg(best.relative_uncertainty * 100.0, 0, 'f', 0)
+            .arg(best.measured ? tr("measured") : tr("estimated")),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (ask == QMessageBox::Yes) {
+      metresPerUnit = best.metres_per_unit;
+      scaleLine = tr("Size: metres, from the %1 (%2).")
+                      .arg(QString::fromLatin1(librecam::scale_source_name(best.kind)),
+                           best.measured ? tr("measured") : tr("estimated"));
+    } else {
+      scaleLine = tr("Size: the solve's own units.");
+    }
+  }
+  const auto written = librecam::write_exported(folder.toStdString(), {librecam::fused_cloud_ply(cloud, metresPerUnit, "depth_scene.ply")});
+  if (!written.ok()) {
+    statusLine(QString::fromStdString(written.error().message));
+    QMessageBox::warning(this, tr("Rough scene from the depth pass"), QString::fromStdString(written.error().message));
+    return;
+  }
+  QString text = tr("Estimate only: a rough set, not a measurement. Written to %1/depth_scene.ply.\n\n"
+                    "%2 points from %3 frames (%4 frames skipped), voxel %5 solve units.\n"
+                    "%6 voxels were dropped for being seen in too few frames; %7 depth-edge pixels were left out.\n%8")
+                      .arg(folder)
+                      .arg(cloud.points.size())
+                      .arg(cloud.frames_used)
+                      .arg(cloud.frames_skipped)
+                      .arg(cloud.voxel, 0, 'g', 3)
+                      .arg(cloud.voxels_dropped)
+                      .arg(cloud.edge_pixels_skipped)
+                      .arg(scaleLine);
+  if (ground.found) {
+    text += tr("\n\nGround guess: %1 % of the points lie on one flat surface, tilted %2 degrees from the way the cameras are held. %3")
+                .arg(ground.inlier_fraction * 100.0, 0, 'f', 0)
+                .arg(ground.tilt_from_camera_up_degrees, 0, 'f', 1)
+                .arg(QString::fromStdString(ground.note));
+  } else {
+    text += tr("\n\nNo ground found: %1").arg(QString::fromStdString(ground.note));
+  }
+  statusLine(tr("rough scene written: %1 points").arg(cloud.points.size()));
+  QMessageBox::information(this, tr("Rough scene from the depth pass"), text);
 }
 
 void MainWindow::depthAlignReport() {

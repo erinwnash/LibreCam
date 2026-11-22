@@ -68,6 +68,7 @@ add_library(librecam_core STATIC
   depth_pass.cpp
   depth_align.cpp
   scale_sources.cpp
+  depth_fusion.cpp
   lens_block.cpp
   lens_residual.cpp
   lens_stage.cpp
