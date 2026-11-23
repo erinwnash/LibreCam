@@ -121,4 +121,22 @@ std::string serialize_project(const Project& project);
 Result<Project> load_project(const std::filesystem::path& path);
 Status save_project(const std::filesystem::path& path, const Project& project);
 
+/// Scene units: one world unit is one of these. "m" (the default), "cm", "mm", "ft" or "in". Kept in the
+/// project's extra fields as "units", so older readers keep it untouched.
+inline constexpr std::string_view kSceneUnits[] = {"m", "cm", "mm", "ft", "in"};
+/// Metres in one unit, or 0 for a unit this build does not know.
+[[nodiscard]] constexpr double meters_per_unit(std::string_view unit) {
+  if (unit == "m") return 1.0;
+  if (unit == "cm") return 0.01;
+  if (unit == "mm") return 0.001;
+  if (unit == "ft") return 0.3048;
+  if (unit == "in") return 0.0254;
+  return 0.0;
+}
+/// The project's scene units ("m" when none is set, or the one set is not known).
+[[nodiscard]] inline std::string project_units(const Project& project) {
+  const nlohmann::json unit = project.extra.value("units", nlohmann::json("m"));
+  return unit.is_string() && meters_per_unit(unit.get<std::string>()) > 0.0 ? unit.get<std::string>() : "m";
+}
+
 }  // namespace librecam

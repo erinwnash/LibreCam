@@ -16,8 +16,11 @@
 // {name: bool}}. Values that were guessed are marked in "estimated", and in the STMap files'
 // own metadata.
 //
-// Settings: "kind": "undistort" | "redistort" | "both" (default both); "overscan": pixels added on
-// every side of each map (default 0); "frames": [first, last] for per-frame output.
+// Settings: "kind": "undistort" | "redistort" | "both" (default both); "overscan": a whole number of
+// pixels on every side, or {"mode": "pixels" | "percent", "amount": x} (percent of the plate, half on each
+// side) or {"mode": "size", "width": w, "height": h} (the final size of the straight image); default none;
+// "frames": [first, last] for per-frame output. The overscan widens the undistort map only: the redistort
+// map is always the plate's size and reads the overscanned straight image (see librecam/stmap.hpp).
 
 #include <string>
 #include <vector>

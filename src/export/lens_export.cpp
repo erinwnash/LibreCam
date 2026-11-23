@@ -24,7 +24,7 @@ namespace fs = std::filesystem;
 struct Settings {
   bool undistort = true;
   bool redistort = true;
-  int overscan = 0;
+  OverscanSpec overscan;  ///< resolved against the plate size in run()
   bool has_range = false;
   int first = 0;
   int last = 0;
@@ -47,10 +47,34 @@ Result<Settings> parse_settings(const nlohmann::json& s) {
     out.redistort = kind != "undistort";
   }
   if (s.contains("overscan")) {
-    if (!s["overscan"].is_number_integer() || s["overscan"].get<int>() < 0) {
+    const nlohmann::json& o = s["overscan"];
+    if (o.is_number_integer()) {
+      if (o.get<int>() < 0) {
+        return Error{"The overscan must be a whole number of pixels, 0 or more."};
+      }
+      out.overscan = OverscanSpec{.mode = OverscanMode::kPixels, .amount = static_cast<double>(o.get<int>())};
+    } else if (o.is_object()) {
+      const std::string mode = o.value("mode", std::string("pixels"));
+      if (mode == "pixels" || mode == "percent") {
+        if (!o.contains("amount") || !o["amount"].is_number()) {
+          return Error{"The overscan needs an amount (pixels or percent)."};
+        }
+        out.overscan.mode = mode == "pixels" ? OverscanMode::kPixels : OverscanMode::kPercent;
+        out.overscan.amount = o["amount"].get<double>();
+      } else if (mode == "size") {
+        if (!o.contains("width") || !o.contains("height") || !o["width"].is_number_integer() ||
+            !o["height"].is_number_integer()) {
+          return Error{"The overscan size needs a whole width and height."};
+        }
+        out.overscan.mode = OverscanMode::kSize;
+        out.overscan.width = o["width"].get<int>();
+        out.overscan.height = o["height"].get<int>();
+      } else {
+        return Error{R"(The overscan mode must be "pixels", "percent" or "size".)"};
+      }
+    } else {
       return Error{"The overscan must be a whole number of pixels, 0 or more."};
     }
-    out.overscan = s["overscan"].get<int>();
   }
   if (s.contains("frames")) {
     const nlohmann::json& f = s["frames"];
@@ -169,6 +193,13 @@ Result<ExportResult> LensExporter::run(const ExportInput& input,
                                .k = base});
   }
 
+  // Overscan is the undistort map's: the straight image grows. The redistort map stays the plate's size and
+  // reads that overscanned image, so a render made at the overscanned size goes back onto the plate.
+  const auto margins = resolve_overscan(s.value().overscan, project.camera.image_width, project.camera.image_height);
+  if (!margins.ok()) {
+    return margins.error();
+  }
+  const Overscan& o = margins.value();
   ExportResult result;
   const auto add_map = [&](StmapKind kind, const std::string& stem) -> Status {
     for (const FrameLens& fl : frames) {
@@ -179,13 +210,19 @@ Result<ExportResult> LensExporter::run(const ExportInput& input,
       rq.kind = kind;
       rq.width = project.camera.image_width;
       rq.height = project.camera.image_height;
-      rq.overscan = s.value().overscan;
       rq.source_intrinsics = fl.k;
-      rq.output_intrinsics = fl.k;
       rq.source_width = project.camera.image_width;
       rq.source_height = project.camera.image_height;
-      rq.output_width = project.camera.image_width;
-      rq.output_height = project.camera.image_height;
+      if (kind == StmapKind::kUndistort) {
+        rq.overscan = o;
+        rq.output_intrinsics = fl.k;
+        rq.output_width = project.camera.image_width;
+        rq.output_height = project.camera.image_height;
+      } else {
+        rq.output_intrinsics = overscanned(fl.k, o);
+        rq.output_width = project.camera.image_width + o.left + o.right;
+        rq.output_height = project.camera.image_height + o.top + o.bottom;
+      }
       auto bytes = stmap_bytes(rq);
       if (!bytes.ok()) {
         return Error{bytes.error().message};

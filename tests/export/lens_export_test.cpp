@@ -2,7 +2,10 @@
 
 // Catch2 after the Ceres headers: both define CHECK, and the last include wins.
 #include <catch2/catch_approx.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -58,7 +61,9 @@ const ExportFile* find_file(const ExportResult& r, const std::string& name) {
 }
 
 fs::path scratch(const std::string& name) {
-  const fs::path dir = fs::temp_directory_path() / "librecam_lens_export_test";
+  // One folder per test case: CTest runs the cases in parallel processes and several write the same names.
+  const fs::path dir = fs::temp_directory_path() / "librecam_lens_export_test" /
+                       std::to_string(std::hash<std::string>{}(Catch::getResultCapture().getCurrentTestName()));
   fs::create_directories(dir);
   return dir / name;
 }
@@ -157,6 +162,65 @@ TEST_CASE("lens_export: overscan grows the maps", "[lens_export]") {
   REQUIRE(img.ok());
   CHECK(img.value().width == kW + 16);
   CHECK(img.value().height == kH + 16);
+}
+
+TEST_CASE("lens_export: overscan widens the undistort map only; the redistort map is the plate's size and "
+          "reads the overscanned image", "[lens_export][overscan]") {
+  const Project p = make_project();
+  const ExportResult r = run(make_input(p), json{{"overscan", {{"mode", "percent"}, {"amount", 25.0}}}, {"kind", "both"}});
+  const auto undistort = read_image_file(dump(*find_file(r, "stmap_undistort.exr")));
+  const auto redistort = read_image_file(dump(*find_file(r, "stmap_redistort.exr")));
+  REQUIRE(undistort.ok());
+  REQUIRE(redistort.ok());
+  // 25 % of 64 x 48: 8 and 6 pixels on each side.
+  CHECK(undistort.value().width == kW + 16);
+  CHECK(undistort.value().height == kH + 12);
+  CHECK(redistort.value().width == kW);
+  CHECK(redistort.value().height == kH);
+  // Round trip: a plate pixel, through the redistort map into the overscanned straight image, and back
+  // through the undistort map, lands where it started.
+  const int W = undistort.value().width;
+  const int H = undistort.value().height;
+  const auto at = [](const ImageFrame& img, double x, double y, int c) {
+    // Bilinear on pixel centres.
+    const double fx = x - 0.5;
+    const double fy = y - 0.5;
+    const int x0 = static_cast<int>(std::floor(fx));
+    const int y0 = static_cast<int>(std::floor(fy));
+    const double tx = fx - x0;
+    const double ty = fy - y0;
+    const auto v = [&](int xx, int yy) {
+      return static_cast<double>(img.rgba[(static_cast<std::size_t>(yy) * img.width + xx) * 4 + c]);
+    };
+    return (1 - ty) * ((1 - tx) * v(x0, y0) + tx * v(x0 + 1, y0)) + ty * ((1 - tx) * v(x0, y0 + 1) + tx * v(x0 + 1, y0 + 1));
+  };
+  double worst = 0.0;
+  for (const auto& [qx, qy] : {std::pair{10, 8}, std::pair{32, 24}, std::pair{54, 40}, std::pair{5, 44}}) {
+    const std::size_t i = (static_cast<std::size_t>(qy) * kW + qx) * 4;
+    const double sx = redistort.value().rgba[i] * W;  // where plate pixel q is in the straight image
+    const double sy = redistort.value().rgba[i + 1] * H;
+    const double bx = at(undistort.value(), sx, sy, 0) * kW;
+    const double by = at(undistort.value(), sx, sy, 1) * kH;
+    worst = std::max({worst, std::abs(bx - (qx + 0.5)), std::abs(by - (qy + 0.5))});
+  }
+  CHECK(worst < 0.05);
+  const auto meta = read_stmap_metadata(scratch("stmap_redistort.exr").string());
+  REQUIRE(meta.ok());
+  CHECK(meta.value().margins == Overscan(0));
+  CHECK(meta.value().output_width == W);
+  CHECK(meta.value().output_height == H);
+}
+
+TEST_CASE("lens_export: overscan as a final size, and bad overscan settings", "[lens_export][overscan]") {
+  const Project p = make_project();
+  const ExportResult r = run(make_input(p), json{{"overscan", {{"mode", "size"}, {"width", 71}, {"height", 50}}}, {"kind", "undistort"}});
+  const auto img = read_image_file(dump(*find_file(r, "stmap_undistort.exr")));
+  REQUIRE(img.ok());
+  CHECK(img.value().width == 71);
+  CHECK(img.value().height == 50);
+  const LensExporter e;
+  CHECK_FALSE(e.run(make_input(p), json{{"overscan", {{"mode", "size"}, {"width", 10}, {"height", 10}}}}).ok());
+  CHECK_FALSE(e.run(make_input(p), json{{"overscan", {{"mode", "sideways"}, {"amount", 1.0}}}}).ok());
 }
 
 TEST_CASE("lens_export: a zoom and focus shot gets a map per frame and animated parameters",

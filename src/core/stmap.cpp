@@ -20,6 +20,39 @@ bool valid_intrinsics(const Intrinsics& k) {
 
 }  // namespace
 
+Result<Overscan> resolve_overscan(const OverscanSpec& spec, int width, int height) {
+  if (width <= 0 || height <= 0) return fail("the plate size must be positive");
+  switch (spec.mode) {
+    case OverscanMode::kPixels: {
+      if (!(spec.amount >= 0.0) || spec.amount > 1e6) return fail("the overscan must be 0 or more pixels");
+      return Overscan(static_cast<int>(std::lround(spec.amount)));
+    }
+    case OverscanMode::kPercent: {
+      if (!(spec.amount >= 0.0) || spec.amount > 1000.0) return fail("the overscan must be 0 % or more");
+      const int x = static_cast<int>(std::lround(width * spec.amount / 200.0));
+      const int y = static_cast<int>(std::lround(height * spec.amount / 200.0));
+      return Overscan(x, y, x, y);
+    }
+    case OverscanMode::kSize: {
+      if (spec.width < width || spec.height < height) {
+        return fail("the final size " + std::to_string(spec.width) + " x " + std::to_string(spec.height) +
+                    " is smaller than the plate (" + std::to_string(width) + " x " + std::to_string(height) + ")");
+      }
+      const int dx = spec.width - width;
+      const int dy = spec.height - height;
+      return Overscan(dx / 2, dy / 2, dx - dx / 2, dy - dy / 2);
+    }
+  }
+  return fail("unknown overscan mode");
+}
+
+Intrinsics overscanned(const Intrinsics& k, const Overscan& margins) {
+  Intrinsics out = k;
+  out.cx += margins.left;
+  out.cy += margins.top;
+  return out;
+}
+
 Result<StmapGrid> build_stmap(const StmapRequest& rq) {
   if (rq.model == nullptr) return fail("no lens model");
   const int np = rq.model->parameter_count();
@@ -30,7 +63,7 @@ Result<StmapGrid> build_stmap(const StmapRequest& rq) {
     return fail("estimated flags length does not match the parameter vector");
   }
   if (rq.width <= 0 || rq.height <= 0) return fail("grid size must be positive");
-  if (rq.overscan < 0) return fail("overscan must be non-negative");
+  if (!rq.overscan.valid()) return fail("overscan must be non-negative");
   if (!valid_intrinsics(rq.source_intrinsics) || !valid_intrinsics(rq.output_intrinsics)) {
     return fail("source and output intrinsics must be provided (finite, positive focal length)");
   }
@@ -41,7 +74,8 @@ Result<StmapGrid> build_stmap(const StmapRequest& rq) {
   meta.kind = rq.kind;
   meta.base_width = rq.width;
   meta.base_height = rq.height;
-  meta.overscan = rq.overscan;
+  meta.overscan = rq.overscan.left;
+  meta.margins = rq.overscan;
   meta.source_intrinsics = rq.source_intrinsics;
   meta.output_intrinsics = rq.output_intrinsics;
   const bool undistort = rq.kind == StmapKind::kUndistort;
@@ -58,14 +92,14 @@ Result<StmapGrid> build_stmap(const StmapRequest& rq) {
         .name = std::string(rq.model->parameter_name(i)), .value = rq.params[i], .estimated = est});
   }
 
-  const int w = rq.width + 2 * rq.overscan;
-  const int h = rq.height + 2 * rq.overscan;
+  const int w = rq.width + rq.overscan.left + rq.overscan.right;
+  const int h = rq.height + rq.overscan.top + rq.overscan.bottom;
   const float nan = std::numeric_limits<float>::quiet_NaN();
   std::vector<float> pixels(static_cast<std::size_t>(w) * h * 4);
   for (int r = 0; r < h; ++r) {
     for (int c = 0; c < w; ++c) {
       // Continuous pixel-centre coordinate relative to the base frame.
-      const Vec2 p(c - rq.overscan + 0.5, r - rq.overscan + 0.5);
+      const Vec2 p(c - rq.overscan.left + 0.5, r - rq.overscan.top + 0.5);
       Vec2 target;
       bool ok = false;
       if (undistort) {

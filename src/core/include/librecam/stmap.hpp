@@ -12,9 +12,14 @@
 //   Redistort map: grid = distorted frame. For each distorted pixel q, d = K_src^-1 q,
 //     u = lens.undistort(d), the entry addresses K_out u in the rectified image.
 //
-// Overscan grows the grid by `overscan` pixels on every side; pixel (0, 0) of the file is the
-// pixel at (-overscan, -overscan) relative to the base frame, and overscan entries are computed
-// exactly like any other (they sample outside the base frame).
+// Overscan grows the grid by its margins (left, top, right, bottom); pixel (0, 0) of the file is the
+// pixel at (-left, -top) relative to the base frame, and overscan entries are computed exactly like
+// any other (they sample outside the base frame).
+//
+// In a pipeline the overscan belongs to the undistort map only: the straight image is the plate plus
+// the margins, and a CG render is made at that size. The redistort map stays the plate's size; its
+// entries address that overscanned straight image (output intrinsics shifted by the left and top
+// margins, output size the plate plus the margins). See `overscanned`.
 
 #include <cstdint>
 #include <string>
@@ -27,6 +32,42 @@
 namespace librecam {
 
 enum class StmapKind : std::uint8_t { kUndistort, kRedistort };
+
+/// Pixels added outside the base frame on each side. A single number is the same on every side.
+struct Overscan {
+  int left = 0;
+  int top = 0;
+  int right = 0;
+  int bottom = 0;
+  constexpr Overscan() = default;
+  constexpr Overscan(int all)  // NOLINT(google-explicit-constructor): "overscan = 8" reads as every side
+      : left(all), top(all), right(all), bottom(all) {}
+  constexpr Overscan(int l, int t, int r, int b) : left(l), top(t), right(r), bottom(b) {}
+  [[nodiscard]] constexpr bool valid() const noexcept {
+    return left >= 0 && top >= 0 && right >= 0 && bottom >= 0;
+  }
+  [[nodiscard]] constexpr bool none() const noexcept {
+    return left == 0 && top == 0 && right == 0 && bottom == 0;
+  }
+  constexpr bool operator==(const Overscan&) const = default;
+};
+
+/// How the user asked for overscan: pixels on every side, a share of the plate (10 makes the straight image
+/// 1.1 times the plate across and down, half on each side), or the final size of the straight image.
+enum class OverscanMode : std::uint8_t { kPixels, kPercent, kSize };
+struct OverscanSpec {
+  OverscanMode mode = OverscanMode::kPixels;
+  double amount = 0.0;  ///< pixels (kPixels) or percent (kPercent)
+  int width = 0;        ///< final size (kSize); at least the plate's
+  int height = 0;
+};
+
+/// The margins for a plate of `width` x `height`. Odd differences put the extra pixel right and down, so a
+/// final size is met exactly. Refuses negative amounts and a final size smaller than the plate.
+[[nodiscard]] Result<Overscan> resolve_overscan(const OverscanSpec& spec, int width, int height);
+
+/// The intrinsics of the overscanned image: the same lens, the centre moved by the left and top margins.
+[[nodiscard]] Intrinsics overscanned(const Intrinsics& k, const Overscan& margins);
 
 /// One lens parameter as recorded in the file. `estimated` is true for guessed or solved values and
 /// false for values known from a calibration; unknown provenance must be recorded as estimated.
@@ -43,7 +84,8 @@ struct StmapMetadata {
   StmapKind kind = StmapKind::kUndistort;
   int base_width = 0;  ///< Map grid size without overscan.
   int base_height = 0;
-  int overscan = 0;
+  int overscan = 0;   ///< The left margin (the overscan on every side when it is even); for older readers.
+  Overscan margins;   ///< The overscan on each side.
   Intrinsics source_intrinsics;  ///< Distorted frame.
   Intrinsics output_intrinsics;  ///< Rectified image.
   int source_width = 0;          ///< Size of the distorted frame.
@@ -59,7 +101,7 @@ struct StmapRequest {
   StmapKind kind = StmapKind::kUndistort;
   int width = 0;                 ///< Base grid size (the rectified image for Undistort, the
   int height = 0;                ///< distorted frame for Redistort).
-  int overscan = 0;              ///< >= 0.
+  Overscan overscan;             ///< Margins, each >= 0.
   Intrinsics source_intrinsics;  ///< Distorted frame; always required.
   Intrinsics output_intrinsics;  ///< Rectified image; always required.
   int source_width = 0;          ///< 0 means "same as width" (Redistort) / required (Undistort).

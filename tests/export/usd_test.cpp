@@ -159,3 +159,13 @@ TEST_CASE("usd: the reader refuses what it cannot trust", "[usd]") {
           "#usda 1.0\n upAxis = \"Y\"\n matrix4d xformOp:transform.timeSamples = {\n 1: (1)\n")
           .ok());
 }
+
+TEST_CASE("usd: metersPerUnit follows the project's scene units", "[usd][units]") {
+  Project p = make_project();
+  p.extra["units"] = "cm";
+  const auto made = run_usd(input_for(p));
+  REQUIRE(made.ok());
+  const auto scene = read_usda(made.value().files[0].bytes);
+  REQUIRE(scene.ok());
+  CHECK(scene.value().meters_per_unit == Approx(0.01));
+}

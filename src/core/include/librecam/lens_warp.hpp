@@ -18,10 +18,14 @@ struct LensWarp {
   std::vector<double> params;
   StmapKind kind = StmapKind::kUndistort;
   Intrinsics source;  ///< The distorted frame's intrinsics.
-  Intrinsics output;  ///< The undistorted image's intrinsics; usually the same as `source`.
+  Intrinsics output;  ///< The undistorted image's intrinsics (relative to the plate); usually the same as `source`.
+  /// Overscan of the undistorted image. Undistort: the output is the plate plus these margins. Redistort: the
+  /// input is an undistorted image that size (a render made with the overscan) and the output is the plate.
+  Overscan overscan;
 };
 
-/// Same size as the input. Samples with no source are transparent black.
+/// Undistort: the input is the plate, the output the plate plus the overscan. Redistort: the input is the
+/// plate plus the overscan, the output the plate. Samples with no source are transparent black.
 [[nodiscard]] Result<ImageFrame> warp_with_lens(const ImageFrame& image, const LensWarp& warp);
 
 }  // namespace librecam

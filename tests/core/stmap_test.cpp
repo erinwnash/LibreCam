@@ -13,6 +13,7 @@
 
 #include "lens/brown_conrady.hpp"
 #include "librecam/lens_model.hpp"
+#include "librecam/lens_warp.hpp"
 
 using namespace librecam;
 
@@ -197,4 +198,99 @@ TEST_CASE("stmap: bad requests are rejected, not guessed", "[stmap]") {
   rq.overscan = 0;
   rq.params.pop_back();
   CHECK_FALSE(write_stmap(rq, path));
+}
+
+TEST_CASE("stmap: overscan in pixels, as a share of the plate, or as the final size", "[stmap][overscan]") {
+  const auto px = resolve_overscan(OverscanSpec{.mode = OverscanMode::kPixels, .amount = 20.0}, 100, 50);
+  REQUIRE(px.ok());
+  CHECK(px.value() == Overscan(20));
+  // 10 % of the plate: the undistorted image is 1.1 times the plate in both directions, half on each side.
+  const auto pct = resolve_overscan(OverscanSpec{.mode = OverscanMode::kPercent, .amount = 10.0}, 1920, 1080);
+  REQUIRE(pct.ok());
+  CHECK(pct.value() == Overscan(96, 54, 96, 54));
+  const auto box = resolve_overscan(OverscanSpec{.mode = OverscanMode::kSize, .width = 2000, .height = 1100}, 1920, 1080);
+  REQUIRE(box.ok());
+  CHECK(box.value() == Overscan(40, 10, 40, 10));
+  // An odd difference: the extra pixel goes right and down, and the size is exactly what was asked.
+  const auto odd = resolve_overscan(OverscanSpec{.mode = OverscanMode::kSize, .width = 1925, .height = 1081}, 1920, 1080);
+  REQUIRE(odd.ok());
+  CHECK(odd.value() == Overscan(2, 0, 3, 1));
+  CHECK(1920 + odd.value().left + odd.value().right == 1925);
+  CHECK(1080 + odd.value().top + odd.value().bottom == 1081);
+  CHECK_FALSE(resolve_overscan(OverscanSpec{.mode = OverscanMode::kSize, .width = 1900, .height = 1080}, 1920, 1080).ok());
+  CHECK_FALSE(resolve_overscan(OverscanSpec{.mode = OverscanMode::kPixels, .amount = -1.0}, 1920, 1080).ok());
+  CHECK_FALSE(resolve_overscan(OverscanSpec{.mode = OverscanMode::kPercent, .amount = -5.0}, 1920, 1080).ok());
+}
+
+TEST_CASE("stmap: uneven overscan grows each side by its own amount and is kept in the file", "[stmap][overscan]") {
+  auto model = make_brown_conrady_lens_model(2);
+  REQUIRE(model);
+  StmapRequest rq;
+  rq.model = model.value().get();
+  rq.params = model.value()->default_parameters();
+  rq.width = 40;
+  rq.height = 30;
+  rq.overscan = Overscan(2, 0, 3, 1);
+  rq.source_intrinsics = rq.output_intrinsics = Intrinsics{50.0, 50.0, 20.0, 15.0};
+  rq.source_width = 40;
+  rq.source_height = 30;
+  const auto grid = build_stmap(rq);
+  REQUIRE(grid.ok());
+  CHECK(grid.value().width == 45);
+  CHECK(grid.value().height == 31);
+  // With no distortion the map is the identity shifted by the left and top margins.
+  const float* centre = &grid.value().rgba[(static_cast<std::size_t>(15) * 45 + 22) * 4];  // plate pixel (20, 15)
+  CHECK(std::abs(centre[0] * 40.0F - 20.5F) < 1e-3F);
+  CHECK(std::abs(centre[1] * 30.0F - 15.5F) < 1e-3F);
+  const std::string path = (temp_dir() / "uneven.exr").string();
+  REQUIRE(write_stmap(rq, path));
+  const auto meta = read_stmap_metadata(path);
+  REQUIRE(meta);
+  CHECK(meta.value().margins == Overscan(2, 0, 3, 1));
+  rq.overscan = Overscan(1, -1, 0, 0);
+  CHECK_FALSE(build_stmap(rq).ok());
+}
+
+TEST_CASE("stmap: an undistorted plate with overscan is bigger, and redistorting it gives the plate back",
+          "[stmap][overscan]") {
+  auto model = make_brown_conrady_lens_model(2);
+  REQUIRE(model);
+  std::vector<double> params = model.value()->default_parameters();
+  params[0] = -0.08;
+  ImageFrame plate;
+  plate.width = 64;
+  plate.height = 48;
+  plate.rgba.assign(static_cast<std::size_t>(plate.width) * plate.height * 4, 0.0F);
+  for (int y = 0; y < plate.height; ++y) {
+    for (int x = 0; x < plate.width; ++x) {
+      float* p = &plate.rgba[(static_cast<std::size_t>(y) * plate.width + x) * 4];
+      p[0] = static_cast<float>(x) / plate.width;  // a smooth ramp, so bilinear sampling is exact enough
+      p[1] = static_cast<float>(y) / plate.height;
+      p[3] = 1.0F;
+    }
+  }
+  LensWarp warp;
+  warp.model = model.value().get();
+  warp.params = params;
+  warp.source = warp.output = Intrinsics{60.0, 60.0, 32.0, 24.0};
+  warp.overscan = Overscan(6, 4, 6, 4);
+  warp.kind = StmapKind::kUndistort;
+  const auto straight = warp_with_lens(plate, warp);
+  REQUIRE(straight.ok());
+  CHECK(straight.value().width == 64 + 12);
+  CHECK(straight.value().height == 48 + 8);
+  warp.kind = StmapKind::kRedistort;
+  const auto back = warp_with_lens(straight.value(), warp);
+  REQUIRE(back.ok());
+  CHECK(back.value().width == 64);  // the redistorted image is the plate's size, never overscanned
+  CHECK(back.value().height == 48);
+  double worst = 0.0;
+  for (int y = 8; y < 40; ++y) {
+    for (int x = 8; x < 56; ++x) {
+      const std::size_t i = (static_cast<std::size_t>(y) * 64 + x) * 4;
+      worst = std::max({worst, std::abs(static_cast<double>(back.value().rgba[i] - plate.rgba[i])) * 64.0,
+                        std::abs(static_cast<double>(back.value().rgba[i + 1] - plate.rgba[i + 1])) * 48.0});
+    }
+  }
+  CHECK(worst < 0.1);  // in plate pixels, away from the edges
 }

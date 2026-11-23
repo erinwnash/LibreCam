@@ -88,7 +88,7 @@ class UsdExporter final : public Exporter {
 
     std::string t = "#usda 1.0\n(\n";
     t += "    defaultPrim = \"LibreCam\"\n";
-    t += "    upAxis = \"Y\"\n    metersPerUnit = 1\n";
+    t += "    upAxis = \"Y\"\n    metersPerUnit = " + num(meters_per_unit(project_units(*input.project))) + "\n";
     t += "    startTimeCode = " + std::to_string(c.frames.front().frame) + "\n";
     t += "    endTimeCode = " + std::to_string(c.frames.back().frame) + "\n";
     t += "    timeCodesPerSecond = " + num(fps) + "\n";

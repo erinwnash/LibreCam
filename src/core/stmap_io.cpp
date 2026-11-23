@@ -38,6 +38,7 @@ std::string to_json(const StmapMetadata& m) {
   j["base_width"] = m.base_width;
   j["base_height"] = m.base_height;
   j["overscan"] = m.overscan;
+  j["overscan_margins"] = {m.margins.left, m.margins.top, m.margins.right, m.margins.bottom};
   j["source_intrinsics"] = intrinsics_json(m.source_intrinsics);
   j["output_intrinsics"] = intrinsics_json(m.output_intrinsics);
   j["source_size"] = {m.source_width, m.source_height};
@@ -60,6 +61,12 @@ Result<StmapMetadata> from_json(const std::string& text) {
     m.base_width = j.at("base_width").get<int>();
     m.base_height = j.at("base_height").get<int>();
     m.overscan = j.at("overscan").get<int>();
+    if (j.contains("overscan_margins")) {
+      const auto& o = j.at("overscan_margins");
+      m.margins = Overscan(o.at(0).get<int>(), o.at(1).get<int>(), o.at(2).get<int>(), o.at(3).get<int>());
+    } else {
+      m.margins = Overscan(m.overscan);  // written before margins were kept: the same on every side
+    }
     m.source_intrinsics = intrinsics_from(j.at("source_intrinsics"));
     m.output_intrinsics = intrinsics_from(j.at("output_intrinsics"));
     m.source_width = j.at("source_size").at(0).get<int>();
