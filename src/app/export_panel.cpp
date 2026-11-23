@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -63,8 +64,10 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
     m_fps->setDecimals(3);
     m_fps->setValue(saved.value("export/fps", 24.0).toDouble());
     m_fps->setSuffix(tr(" fps"));
-    m_fps->setToolTip(tr("The frame rate written into USD, Alembic and compositor scripts."));
+    m_fps->setToolTip(tr("The shot's frame rate (also Calc > Frame rate), written into USD, Alembic and compositor "
+                         "scripts. Read from the plate's files when they carry it."));
     form->addRow(tr("Frame rate"), m_fps);
+    connect(m_fps, &QDoubleSpinBox::valueChanged, this, [this](double fps) { emit fpsEdited(fps); });
     m_offset = new QSpinBox(m_camera);
     m_offset->setRange(-1000000, 1000000);
     m_offset->setValue(saved.value("export/frameOffset", 0).toInt());
@@ -388,6 +391,7 @@ bool ExportPanel::trackWorkRange() const {
 }
 
 void ExportPanel::setFps(double fps) {
+  const QSignalBlocker block(m_fps);  // shown, not edited
   m_fps->setValue(fps);
 }
 

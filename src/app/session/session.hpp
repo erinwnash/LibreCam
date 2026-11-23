@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <chrono>
 #include <optional>
 #include <set>
 #include <string>
@@ -179,6 +180,10 @@ struct SolveReport {
 
 /// A kept solve: what it was and what it achieved, with the solved camera and points so it can be
 /// compared with, or gone back to.
+/// The frame rate a frame's file carries ("FramesPerSecond", "framesPerSecond", "dpx:FramesPerSecond"; a number, a
+/// fraction such as "24000/1001", or a number as text), or nothing when it has none that makes sense.
+[[nodiscard]] std::optional<double> frame_rate_from_metadata(const nlohmann::json& metadata);
+
 struct SolveVersion {
   std::string label;  ///< e.g. "general, incremental, lens radial1"
   std::string time;   ///< when it was made, HH:MM:SS
@@ -917,6 +922,14 @@ class Session {
   /// work back as it was: tracking options and picture, work range, auto-track region, matte, kept
   /// solves, the solve's health summary and the lens profile.
   [[nodiscard]] Status save(const std::filesystem::path& path) const;
+  /// Before a project file is written over: keeps a copy of it as it is now in "<file>.backups/", named
+  /// "<name>.<UTC date-time>.json", unless the newest copy there is younger than `min_interval`, and keeps the newest
+  /// `keep` copies (older ones are removed; only LibreCam projects are ever replaced or removed). Returns the copy made,
+  /// or nothing when none was needed (no file yet, or a recent copy). Autosave writes into the project file every few
+  /// seconds, so without these one bad step saved over it could not be gone back from.
+  [[nodiscard]] static Result<std::optional<std::filesystem::path>> back_up_project_file(
+      const std::filesystem::path& project, std::chrono::system_clock::time_point now, int keep = 20,
+      std::chrono::seconds min_interval = std::chrono::minutes(5));
   /// Loads a project file. The sequence is opened separately (attach_sequence keeps what this restored).
   [[nodiscard]] Status load(const std::filesystem::path& path);
   /// A number that is the same for the same saved content and changes with anything `save` would

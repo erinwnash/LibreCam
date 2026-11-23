@@ -1410,6 +1410,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_distortionPanel, &DistortionPanel::linesRequested, this, [this] { openLensWindow(); });
   connect(m_exportPanel, &ExportPanel::exportRequested, this,
           [this](const QString& id, const QString& dir) { exportTo(id, dir); });
+  connect(m_exportPanel, &ExportPanel::fpsEdited, this, [this](double fps) {
+    const auto done = m_session.set_fps(fps);
+    statusLine(done.ok() ? tr("frame rate %1 fps; the exports use it").arg(fps, 0, 'f', 3)
+                         : QString::fromStdString(done.error().message));
+    updateTitle();
+  });
   connect(m_exportPanel, &ExportPanel::tracksRequested, this, [this](const QString& dir) {
     exportTracks(dir, m_exportPanel->trackWhat(), m_exportPanel->trackCoordinates(), m_exportPanel->trackSelectedOnly(),
                  m_exportPanel->trackIncludeLost(), m_exportPanel->trackWorkRange());
@@ -5847,6 +5853,7 @@ QString MainWindow::cancelledText() const {
 
 void MainWindow::refreshPanels() {
   m_solvePanel->setUnits(QString::fromStdString(m_session.units()));
+  m_exportPanel->setFps(m_session.fps());  // the box shows the project's rate
   const std::vector<librecam::TrackRow> rows = m_session.track_rows();
   m_tracks->setRows(rows);
   updateGroups(rows);
@@ -6808,6 +6815,13 @@ void MainWindow::markSaved() {
 bool MainWindow::saveProjectTo(const QString& path) {
   pushCameraEntry();
   m_session.set_input_space(m_inputCombo->currentText().toStdString());
+  // A copy of what is there now, kept in "<file>.backups" (the newest twenty, at most one every five minutes): an
+  // autosave writes over the project every few seconds, and this is what a bad step can be undone from.
+  if (const auto kept = librecam::Session::back_up_project_file(std::filesystem::path(path.toStdWString()),
+                                                                std::chrono::system_clock::now());
+      !kept.ok()) {
+    statusLine(tr("no backup was made: %1").arg(QString::fromStdString(kept.error().message)));
+  }
   const auto saved = m_session.save(path.toStdString());
   if (!saved.ok()) {
     statusLine(QString::fromStdString(saved.error().message));

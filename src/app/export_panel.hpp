@@ -77,6 +77,8 @@ class ExportPanel : public QWidget {
   /// Write the camera in this format.
   void exportRequested(const QString& formatId, const QString& directory);
   void tracksRequested(const QString& directory);
+  /// The frame rate box was changed by hand: it is the project's frame rate (the exports and playback use it).
+  void fpsEdited(double fps);
   void stmapsRequested(const QString& directory);
   void undistortedPlateRequested(const QString& directory);
   /// Asks for the render to put the lens back on, then for the folder (the window does both).

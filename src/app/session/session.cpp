@@ -1,5 +1,7 @@
 #include "session/session.hpp"
 
+#include "librecam/output_guard.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -12,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <format>
 #include <numbers>
 #include <set>
 
@@ -94,6 +97,38 @@ double pixel_aspect_from_metadata(const nlohmann::json& metadata) {
 
 }  // namespace
 
+std::optional<double> frame_rate_from_metadata(const nlohmann::json& metadata) {
+  if (!metadata.is_object()) {
+    return std::nullopt;
+  }
+  for (const char* name : {"FramesPerSecond", "framesPerSecond", "dpx:FramesPerSecond", "fps"}) {
+    const auto it = metadata.find(name);
+    if (it == metadata.end()) {
+      continue;
+    }
+    double v = 0.0;
+    if (it->is_number()) {
+      v = it->get<double>();
+    } else if (it->is_string()) {
+      const std::string text = it->get<std::string>();
+      try {
+        if (const auto slash = text.find('/'); slash != std::string::npos) {
+          const double den = std::stod(text.substr(slash + 1));
+          v = den != 0.0 ? std::stod(text.substr(0, slash)) / den : 0.0;
+        } else {
+          v = std::stod(text);
+        }
+      } catch (const std::exception&) {
+        v = 0.0;
+      }
+    }
+    if (std::isfinite(v) && v >= 1.0 && v <= 1000.0) {
+      return v;
+    }
+  }
+  return std::nullopt;
+}
+
 Status Session::open_sequence(const std::filesystem::path& spec,
                               std::optional<std::pair<int, int>> frame_range) {
   ImageSourceOptions options;
@@ -123,6 +158,10 @@ Status Session::open_sequence(const std::filesystem::path& spec,
   if (std::abs(squeeze - 1.0) > 1e-9) {
     set_camera_pixel_aspect(fresh.camera, squeeze);
     fresh.extra["squeeze"] = {{"source", "metadata"}, {"confidence", 1.0}};
+  }
+  // The frame rate the files carry, when they carry one; otherwise it stays to be set (24 until then).
+  if (const auto rate = frame_rate_from_metadata(first.value()->metadata)) {
+    fresh.extra["fps"] = *rate;
   }
   source_ = std::move(opened.value());
   spec_ = spec;
@@ -1498,6 +1537,9 @@ Result<SolveReport> Session::refine(const std::atomic<bool>* cancel) {
   }
   SolverOptions solver_options;
   solver_options.cancel = cancel;
+  // Robust, as the solve's own final fit: a point that slipped onto something else on some frames is pulled in
+  // less and less the further off it is, instead of dragging every camera towards it.
+  solver_options.loss = LossConfig{LossKind::kCauchy, 2.0};
   auto out = librecam::solve(problem.value(), solver_options);
   if (!out.ok()) {
     return out.error();
@@ -3704,6 +3746,61 @@ Project Session::project_for_save() const {
 
 Status Session::save(const std::filesystem::path& path) const {
   return save_project(path, project_for_save());
+}
+
+Result<std::optional<std::filesystem::path>> Session::back_up_project_file(const std::filesystem::path& project,
+                                                                         std::chrono::system_clock::time_point now,
+                                                                         int keep, std::chrono::seconds min_interval) {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(project, ec)) {
+    return std::optional<std::filesystem::path>{};  // nothing written yet: nothing to keep
+  }
+  const auto is_project = [](const std::filesystem::path& p) { return is_json_with_keys(p, {"schema_version", "camera"}); };
+  if (!is_project(project)) {
+    return std::optional<std::filesystem::path>{};  // not a project: not ours to copy
+  }
+  const std::filesystem::path folder = project.parent_path() / (project.filename().string() + ".backups");
+  const std::string stem = project.stem().string();
+  // Copies are named by their UTC time, so their names sort by age.
+  const auto stamp = [](std::chrono::system_clock::time_point t) {
+    return std::format("{:%Y%m%d-%H%M%S}", std::chrono::floor<std::chrono::seconds>(t));
+  };
+  std::vector<std::filesystem::path> copies;
+  if (std::filesystem::is_directory(folder, ec)) {
+    for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
+      const std::string name = entry.path().filename().string();
+      if (entry.is_regular_file() && name.starts_with(stem + ".") && entry.path().extension() == ".json") {
+        copies.push_back(entry.path());
+      }
+    }
+  }
+  std::sort(copies.begin(), copies.end());
+  if (!copies.empty()) {
+    const std::string newest = copies.back().filename().string();
+    if (newest >= stem + "." + stamp(now - min_interval)) {
+      return std::optional<std::filesystem::path>{};  // a recent copy is there
+    }
+  }
+  std::ifstream in(project, std::ios::binary);
+  const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (bytes.empty()) {
+    return std::optional<std::filesystem::path>{};
+  }
+  std::filesystem::create_directories(folder, ec);
+  if (ec) {
+    return Error{"cannot make the backup folder " + folder.string() + ": " + ec.message()};
+  }
+  const std::filesystem::path copy = folder / (stem + "." + stamp(now) + ".json");
+  if (auto written = write_file_guarded(copy, bytes, OutputKind::kProject, is_project); !written.ok()) {
+    return written.error();
+  }
+  copies.push_back(copy);
+  std::sort(copies.begin(), copies.end());
+  while (static_cast<int>(copies.size()) > std::max(1, keep)) {
+    (void)remove_own_file(copies.front(), OutputKind::kProject, is_project);  // only a LibreCam project is removed
+    copies.erase(copies.begin());
+  }
+  return std::optional<std::filesystem::path>{copy};
 }
 
 std::size_t Session::save_fingerprint() const {
