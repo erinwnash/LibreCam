@@ -98,6 +98,13 @@ TEST_CASE("headless solve: a real project end to end", "[.][headless_solve]") {
     std::printf("[headless] the solve's tracks hold %zu observations in %zu tracks; the trackers have %zu usable\n",
                 observations, session.project().tracks.size(), usable);
   }
+  if (const auto first = session.frame(session.first_frame()); first.ok()) {
+    for (const char* key : {"colorInteropID", "oiio:ColorSpace", "FramesPerSecond", "framesPerSecond"}) {
+      if (const auto it = first.value()->metadata.find(key); it != first.value()->metadata.end()) {
+        std::printf("[headless] the plate's %s: %s\n", key, it->dump().c_str());
+      }
+    }
+  }
   report_state(session, "as saved");
   for (std::size_t i = 0; i < session.solve_versions().size(); ++i) {
     const SolveVersion& v = session.solve_versions()[i];

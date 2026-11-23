@@ -37,6 +37,9 @@ class DisplayPipeline {
   /// Short text for the status line: what the picture is being shown through.
   [[nodiscard]] std::string describe(const DisplaySettings& settings) const;
 
+  /// The input space for a file's own colour-space ID (OpenEXR "colorInteropID" / OIIO "oiio:ColorSpace", such as
+  /// "lin_ap1_scene" for ACEScg), or a space's own name; empty when this configuration has no match.
+  [[nodiscard]] std::string input_space_for_interop(const std::string& id) const;
   [[nodiscard]] const std::vector<std::string>& input_spaces() const noexcept {
     return spaces_;
   }

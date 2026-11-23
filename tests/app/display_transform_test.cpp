@@ -136,3 +136,17 @@ TEST_CASE("display: a tall picture rendered in parallel bands equals its rows re
     }
   }
 }
+
+TEST_CASE("display: a file's colour-space ID picks the matching input space", "[display]") {
+  DisplayPipeline p;
+  if (!p.colour_managed()) {
+    SKIP("no colour configuration in this build");
+  }
+  CHECK(p.input_space_for_interop("lin_ap1_scene") == "ACEScg");
+  CHECK(p.input_space_for_interop("lin_ap0_scene") == "ACES2065-1");
+  CHECK(p.input_space_for_interop("lin_rec709_scene") == p.linear_input_space());
+  CHECK(p.input_space_for_interop("srgb_rec709_scene") == p.default_input_space());
+  CHECK(p.input_space_for_interop("ACEScg") == "ACEScg");  // a space's own name
+  CHECK(p.input_space_for_interop("made_up_space").empty());
+  CHECK(p.input_space_for_interop("").empty());
+}

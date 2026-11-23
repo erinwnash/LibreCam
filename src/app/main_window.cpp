@@ -79,6 +79,22 @@
 #include <cctype>
 #include <utility>
 
+namespace {
+// The colour-space ID a file carries for itself: OpenEXR's colorInteropID, or what OpenImageIO read as its colour
+// space. Empty when there is none.
+std::string interop_id_of(const nlohmann::json& metadata) {
+  if (!metadata.is_object()) {
+    return {};
+  }
+  for (const char* key : {"colorInteropID", "colorInteropId", "oiio:ColorSpace"}) {
+    if (const auto it = metadata.find(key); it != metadata.end() && it->is_string() && !it->get<std::string>().empty()) {
+      return it->get<std::string>();
+    }
+  }
+  return {};
+}
+}  // namespace
+
 namespace LibreCam {
 
 namespace {
@@ -2457,16 +2473,30 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
   }
   m_selectedSet.clear();
   m_view->setSelectedSet({});
-  // Float image files hold linear light; everything else is sRGB encoded.
-  // The load dialog's choice wins when it names a space this build offers.
+  // The colour space the files name for themselves; else float image files hold linear light and everything else is
+  // sRGB encoded. The load dialog's choice wins when it names a space this build offers.
   std::string input = holds_linear_light(m_session.frame_path(m_session.first_frame()))
                           ? m_display.linear_input_space()
                           : m_display.default_input_space();
+  std::string named;
+  if (const auto first = m_session.frame(m_session.first_frame()); first.ok()) {
+    named = m_display.input_space_for_interop(interop_id_of(first.value()->metadata));
+    if (!named.empty()) {
+      input = named;
+    }
+  }
   if (!inputSpace.isEmpty() && m_inputCombo->findText(inputSpace) >= 0) {
     input = inputSpace.toStdString();
   }
   m_inputCombo->setCurrentText(QString::fromStdString(input));
   m_displaySettings.input_space = input;
+  if (!named.empty() && input != named) {
+    // Kept as chosen (a project's saved choice, or the load dialog's), but said: the files name another space.
+    QTimer::singleShot(0, this, [this, input, named] {
+      statusLine(tr("The plate is read as %1, but its files say they are %2: change Input on the toolbar if that is "
+                    "right").arg(QString::fromStdString(input), QString::fromStdString(named)));
+    });
+  }
   startPrefetch();  // caching begins at once, on ingest, ahead of the playhead
   m_slider->setValue(m_session.first_frame());
   showFrame(m_session.first_frame());
@@ -6569,8 +6599,17 @@ bool MainWindow::rangeDialog(const QString& spec, bool loading, std::pair<int, i
     }
     space->setToolTip(tr("What the plate's pixel values are encoded as; it can be changed any time "
                          "from the toolbar"));
-    const std::string guess = holds_linear_light(spec.toStdString()) ? m_display.linear_input_space()
-                                                                      : m_display.default_input_space();
+    std::string guess = holds_linear_light(spec.toStdString()) ? m_display.linear_input_space()
+                                                                : m_display.default_input_space();
+    // A file that names its own colour space (an EXR's colorInteropID, for example) is taken at its word.
+    if (auto source = librecam::open_image_source(spec.toStdString()); source.ok()) {
+      if (const auto first = source.value()->frame(source.value()->first_frame()); first.ok()) {
+        if (const std::string named = m_display.input_space_for_interop(interop_id_of(first.value()->metadata));
+            !named.empty()) {
+          guess = named;
+        }
+      }
+    }
     space->setCurrentText(QString::fromStdString(guess));
     form->addRow(tr("Colour space"), space);
   }

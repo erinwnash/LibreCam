@@ -149,6 +149,35 @@ std::string DisplayPipeline::default_input_space() const {
   return spaces_.front();
 }
 
+std::string DisplayPipeline::input_space_for_interop(const std::string& id) const {
+  if (id.empty() || !managed_) {
+    return {};
+  }
+  if (std::find(spaces_.begin(), spaces_.end(), id) != spaces_.end()) {
+    return id;  // already a space of this configuration
+  }
+  // The colour interop IDs (OpenEXR 3.3, the ASWF list) of the spaces plates come in.
+  const std::pair<const char*, std::vector<std::string>> known[] = {
+      {"lin_ap1", {"ACEScg"}},
+      {"lin_ap0", {"ACES2065-1"}},
+      {"lin_rec709", {"Linear", "Rec.709"}},
+      {"lin_srgb", {"Linear", "Rec.709"}},
+      {"srgb_rec709", {"sRGB Encoded", "Rec.709"}},
+      {"srgb_tx", {"sRGB Encoded", "Rec.709"}},
+      {"lin_p3d65", {"Linear", "P3-D65"}},
+      {"lin_rec2020", {"Linear", "Rec.2020"}},
+      {"g22_rec709", {"Gamma 2.2", "Rec.709", "Encoded"}},
+  };
+  for (const auto& [prefix, needles] : known) {
+    if (id.rfind(prefix, 0) == 0) {
+      if (const std::string* s = find_containing(spaces_, needles)) {
+        return *s;
+      }
+    }
+  }
+  return {};
+}
+
 std::string DisplayPipeline::linear_input_space() const {
   if (!managed_) {
     return kLinear;
