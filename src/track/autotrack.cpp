@@ -527,6 +527,9 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
   const int frame_count = static_cast<int>(frames.size());
   DriverOptions tracking = options.tracking;
   tracking.direction = TrackDirection::kForward;
+  // The auto-tracker's own features may follow extreme motion beyond their search box (see DriverOptions);
+  // trackers placed by hand never leave theirs.
+  tracking.follow_motion = true;
 
   AutotrackReport report;
   std::set<int> used_ids;
@@ -534,6 +537,7 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
   // their places: the autotracker takes over wherever they are not usable.
   DriverOptions manual_tracking = options.tracking;
   manual_tracking.direction = TrackDirection::kBoth;
+  manual_tracking.follow_motion = false;
   for (const Tracker& given : manual) {
     Tracker tracker = given;
     // A tracker that already holds results keeps them as they are: running auto-track again adds features, it does
@@ -838,8 +842,10 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
     std::atomic<int> done{0};
     std::atomic<bool> stop{false};
     DriverOptions backward_options = options.tracking;
+    backward_options.follow_motion = true;  // the auto-tracker's own features, as in the forward run
     DriverOptions both = options.tracking;
     both.direction = TrackDirection::kBoth;
+    both.follow_motion = true;
     const auto work = [&] {
       for (;;) {
         const std::size_t i = next.fetch_add(1);

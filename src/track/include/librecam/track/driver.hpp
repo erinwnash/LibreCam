@@ -33,6 +33,10 @@ struct DriverOptions {
   double min_correlation = 0.75;
   double max_forward_backward_px = 1.0;
   double max_residual_jump = 0.15;
+  /// See SequenceOptions::follow_motion: off (the default, every manual track) holds every result, including a
+  /// feature picked up again after a stop, inside the search box around the last good position. On, only extreme
+  /// motion may take a track beyond it.
+  bool follow_motion = false;
   /// After an error stop keep looking in later frames, around the position extrapolated at the
   /// last known velocity, and carry on from the first frame where the feature is seen again.
   bool reacquire = false;

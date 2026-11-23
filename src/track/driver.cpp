@@ -100,6 +100,8 @@ class Pass {
     sequence_.matcher.search_half_height = sizes.search_half_height;
     sequence_.pattern_offset = Vec2(shape.pattern.offset_x, shape.pattern.offset_y);
     sequence_.search_offset = Vec2(shape.search.offset_x, shape.search.offset_y);
+    sequence_.follow_motion = options.follow_motion;
+    search_half_ = Vec2(sizes.search_half_width, sizes.search_half_height);
   }
 
   void run(std::vector<StopEvent>& stops) {
@@ -118,6 +120,7 @@ class Pass {
       }
       stops.push_back(stop);
       if (!again) {
+        drop_spikes();
         return;
       }
       positions_[again->frame] = again->position;
@@ -126,6 +129,7 @@ class Pass {
       origin = *again;
       if (again->frame == last_writable()) {
         stops.push_back(finish(again->frame));
+        drop_spikes();
         return;
       }
     }
@@ -219,11 +223,12 @@ class Pass {
       if (options_.cancel != nullptr && options_.cancel->load()) {
         return event(frame, StopReason::kLost);
       }
-      const Vec2 predicted = last_good_.position + velocity_ * std::abs(frame - last_good_.frame);
+      const Vec2 predicted = box_centre(frame) - sequence_.search_offset;
       if (options_.before_frame) {
         options_.before_frame(frame);
       }
-      const FeatureLocation found = locate_feature(tracker_, image_at(frames_, frame), predicted);
+      FeatureLocation found = locate_feature(tracker_, image_at(frames_, frame), predicted);
+      found.found = found.found && inside_box(frame, found.position);  // never out of its search box
       if (const auto reason =
               error_stop(found.found, found.score, -1.0, previous_score, located)) {
         return event(frame, *reason);
@@ -239,7 +244,21 @@ class Pass {
 
   // Look for the feature in the frames after a stop at `stopped`.
   std::optional<Anchor> reacquire(int stopped) {
+    // In two stages: the search box 20 % larger, which finds a feature that was only covered for a while (crossing
+    // behind something); then, only when that finds nothing in the frames searched (the feature is truly lost, not
+    // just obscured), 50 % larger again. Never beyond: a look-alike further away is not the feature.
+    for (const double scale : {1.2, 1.8}) {
+      if (const auto found = reacquire_within(stopped, scale)) {
+        return found;
+      }
+    }
+    return std::nullopt;
+  }
+
+  std::optional<Anchor> reacquire_within(int stopped, double scale) {
     ZnccOptions matcher = sequence_.matcher;
+    matcher.search_half_width = static_cast<int>(std::ceil(sequence_.matcher.search_half_width * scale));
+    matcher.search_half_height = static_cast<int>(std::ceil(sequence_.matcher.search_half_height * scale));
     for (int gap = 1; gap <= options_.reacquire_max_gap; ++gap) {
       if (options_.cancel != nullptr && options_.cancel->load()) {
         break;
@@ -248,24 +267,84 @@ class Pass {
       if ((frame - last_writable()) * step_ > 0) {
         break;
       }
-      const Vec2 predicted = last_good_.position + velocity_ * std::abs(frame - last_good_.frame);
+      // Picked up again only inside the (enlarged) search box, on the last good position, or with extreme motion on
+      // the prediction.
+      const Vec2 centre = box_centre(frame);
       if (options_.before_frame) {
         options_.before_frame(frame);
       }
       if (tracker_.mode == TrackerMode::kPattern) {
-        const ZnccMatch match = match_zncc(image_at(frames_, last_good_.frame), last_good_.position,
-                                           image_at(frames_, frame), predicted, matcher);
-        if (match.found && match.score >= options_.reacquire_min_correlation) {
-          return Anchor{.frame = frame, .position = match.position};
+        // The pattern sits `pattern_offset` from the point; the match is of the pattern.
+        const Vec2 pattern = sequence_.pattern_offset;
+        const ZnccMatch match = match_zncc(image_at(frames_, last_good_.frame), last_good_.position + pattern,
+                                           image_at(frames_, frame), centre + pattern, matcher);
+        // A match against the edge of the box is the best of what the box shows, not the feature (its peak is
+        // further out): only one inside it, a pixel clear of the edge, is taken.
+        if (match.found && match.score >= options_.reacquire_min_correlation &&
+            inside_box(frame, match.position - pattern, scale, 1.0)) {
+          return Anchor{.frame = frame, .position = match.position - pattern};
         }
       } else {
-        const FeatureLocation found = locate_feature(tracker_, image_at(frames_, frame), predicted);
-        if (found.found) {
+        const FeatureLocation found =
+            locate_feature(tracker_, image_at(frames_, frame), centre - sequence_.search_offset);
+        if (found.found && inside_box(frame, found.position, scale, 1.0)) {
           return Anchor{.frame = frame, .position = found.position};
         }
       }
     }
     return std::nullopt;
+  }
+
+  // A frame that jumps away and comes straight back while its neighbours agree is a false match, not a move: it is
+  // dropped (left to be filled or repaired) rather than kept as a bad position. The start of the pass counts as a
+  // neighbour.
+  void drop_spikes() {
+    Positions all = positions_;
+    all[plan_.from.frame] = plan_.from.position;
+    const double limit = std::max(2.5, 0.15 * std::min(search_half_.x(), search_half_.y()));
+    // The nearest position on each side, at most two frames away (a jump is often followed by one frame lost).
+    const auto near = [&](int frame, int side) -> const std::pair<const int, Vec2>* {
+      for (int d = 1; d <= 2; ++d) {
+        if (const auto it = all.find(frame + side * d); it != all.end()) {
+          return &*it;
+        }
+      }
+      return nullptr;
+    };
+    std::vector<int> spikes;
+    for (const auto& [frame, p] : all) {
+      const auto* before = near(frame, -1);
+      const auto* after = near(frame, +1);
+      if (before == nullptr || after == nullptr || frame == plan_.from.frame) {
+        continue;
+      }
+      const double t = static_cast<double>(frame - before->first) / (after->first - before->first);
+      const Vec2 line = (1.0 - t) * before->second + t * after->second;
+      const double off = (p - line).norm();
+      const bool reverses = (p - before->second).dot(after->second - p) < 0.0;
+      if (off > limit && reverses && (after->second - before->second).norm() < off) {
+        spikes.push_back(frame);
+      }
+    }
+    for (const int frame : spikes) {
+      positions_.erase(frame);
+      notes_.erase(frame);
+    }
+  }
+
+  // Where the search box is for `frame`: on the last good position, or, following extreme motion (auto-track's own
+  // features), on the prediction. Every result must fall inside it.
+  [[nodiscard]] Vec2 box_centre(int frame) const {
+    // Extreme is fast per frame: a slow feature's move extrapolated over a long gap is not a reason to look elsewhere.
+    const double gap = std::abs(frame - last_good_.frame);
+    const bool extreme = options_.follow_motion && (std::abs(velocity_.x()) > 0.5 * search_half_.x() ||
+                                                    std::abs(velocity_.y()) > 0.5 * search_half_.y());
+    return (extreme ? Vec2(last_good_.position + velocity_ * gap) : last_good_.position) + sequence_.search_offset;
+  }
+  [[nodiscard]] bool inside_box(int frame, const Vec2& position, double scale = 1.0, double margin = 0.0) const {
+    const Vec2 centre = box_centre(frame);
+    return std::abs(position.x() - centre.x()) <= scale * search_half_.x() - margin &&
+           std::abs(position.y() - centre.y()) <= scale * search_half_.y() - margin;
   }
 
   const Tracker& tracker_;
@@ -276,6 +355,7 @@ class Pass {
   SequenceOptions sequence_;
   Anchor last_good_;
   Vec2 velocity_ = Vec2::Zero();
+  Vec2 search_half_ = Vec2::Zero();
   Positions positions_;
   Notes notes_;
 };

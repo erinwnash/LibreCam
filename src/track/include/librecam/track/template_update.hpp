@@ -53,8 +53,13 @@ struct SequenceOptions {
   /// The pattern is taken and matched this far from the tracked point (the point is what is
   /// reported). Lets a track follow a feature that is not the point itself, e.g. an edge beside it.
   Vec2 pattern_offset = Vec2::Zero();
-  /// The search box is centred this far from the point's predicted position.
+  /// The search box is centred this far from the point.
   Vec2 search_offset = Vec2::Zero();
+  /// The search box is drawn on the point's last position and, by default, a track never leaves it: a feature that
+  /// is not inside it is lost, not followed. With `follow_motion` (the auto-tracker's own features) a track may go
+  /// further, but only with extreme motion: when the predicted move (the last move) is more than half the box, the
+  /// box is centred on the prediction instead and the match must sit inside it.
+  bool follow_motion = false;
   /// Match each result back into the previous frame and report the distance to where it came
   /// from.
   bool forward_backward = true;

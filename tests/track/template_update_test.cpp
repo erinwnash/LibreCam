@@ -274,6 +274,28 @@ TEST_CASE("template_update: a match is never accepted outside the search box aro
   CHECK(wide.back().found);
 }
 
+TEST_CASE("template_update: only extreme motion, when asked to follow motion, may take a track beyond its box",
+          "[track][template_update][search_box]") {
+  // A steady 6 px a frame against a 4 px box. Held to the box (the default, and every manual track) it is lost; an
+  // auto-track following motion keeps it, because the move is more than half the box and the match sits where the
+  // motion says.
+  const Shot shot = render_shot(8, 1.0, 0.005, 3, 6.0, 0.0, 0.0);
+  SequenceOptions options = options_for(TemplateUpdate::kNone);
+  options.matcher.search_half_width = 4;
+  options.matcher.search_half_height = 4;
+  options.initial_velocity = Vec2(6.0, 0.0);
+  const auto held = track_sequence(shot.frames, 0, 7, start(), options);
+  REQUIRE(held.size() >= 2);
+  CHECK_FALSE(held[1].found);
+  options.follow_motion = true;
+  const auto followed = track_sequence(shot.frames, 0, 7, start(), options);
+  REQUIRE(followed.size() == 8);
+  CHECK(followed.back().found);
+  for (std::size_t i = 1; i < followed.size(); ++i) {
+    CHECK(std::abs(followed[i].position.x() - followed[i - 1].position.x() - 6.0) < 0.5);
+  }
+}
+
 TEST_CASE("template_update: an offset pattern follows its feature and reports the point it is offset from",
           "[track][template_update][offset]") {
   const Shot shot = render_shot(30, 1.0, 0.005, 21);

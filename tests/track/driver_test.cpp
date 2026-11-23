@@ -333,6 +333,120 @@ TEST_CASE("driver: the track is picked up again after an occlusion when asked", 
   CHECK(worst_error(bracketed, shot, 18, 29) < 0.08);
 }
 
+TEST_CASE("driver: a track never jumps out of its search box to a look-alike, manual or auto", "[track][driver][search_box]") {
+  // From frame 12 on, the feature is gone from where it was and the same texture is 12 px to the right: outside the
+  // 5 px box. Picking the track up again must not latch onto it: those frames are lost, not a jump.
+  const int count = 30;
+  Shot shot;
+  std::mt19937 rng = make_rng(11);
+  std::normal_distribution<double> noise(0.0, 1.0);
+  for (int f = 0; f < count; ++f) {
+    const Vec2 position = path(f, count) + (f >= 12 ? Vec2(12.0, 0.0) : Vec2(0.0, 0.0));
+    GrayImage image(104, 88);
+    for (int y = 0; y < image.height; ++y) {
+      for (int x = 0; x < image.width; ++x) {
+        const Vec2 source = origin() + Vec2(x, y) - position;
+        image.at(x, y) = static_cast<float>(texture(source.x(), source.y()) + 0.004 * noise(rng));
+      }
+    }
+    shot.frames.push_back(std::move(image));
+    shot.truth.push_back(position);
+  }
+  for (const bool follow : {false, true}) {
+    CAPTURE(follow);
+    Tracker tracker = make_tracker();
+    tracker.set_start(0, shot.truth.at(0));
+    DriverOptions options;
+    options.direction = TrackDirection::kForward;
+    options.reacquire = true;  // on in the app by default
+    options.follow_motion = follow;
+    const DriverReport report = run(tracker, shot, options);
+    CHECK(report.tracked == 11);  // frames 1 to 11
+    Vec2 last = shot.truth.at(0);
+    for (int f = 1; f < count; ++f) {
+      if (!tracker.usable(f)) {
+        continue;
+      }
+      const Vec2 p = tracker.sample(f).value_or(librecam::TrackerSample{}).position;
+      CHECK(std::abs(p.x() - last.x()) <= 5.0);
+      CHECK(std::abs(p.y() - last.y()) <= 5.0);
+      last = p;
+    }
+  }
+}
+
+namespace {
+// The textured surface along `path`, shifted by `jump(frame)`, hidden (another texture) on `covered` frames.
+template <typename Jump>
+Shot render_jumping(int count, unsigned seed, Jump jump, const std::set<int>& covered = {}, bool still = false) {
+  Shot shot;
+  std::mt19937 rng = make_rng(seed);
+  std::normal_distribution<double> noise(0.0, 1.0);
+  for (int f = 0; f < count; ++f) {
+    const Vec2 position = (still ? origin() : path(f, count)) + jump(f);
+    GrayImage image(104, 88);
+    for (int y = 0; y < image.height; ++y) {
+      for (int x = 0; x < image.width; ++x) {
+        const Vec2 source = origin() + Vec2(x, y) - position;
+        const double v = covered.contains(f) ? other_texture(x + 3.0 * f, y) : texture(source.x(), source.y());
+        image.at(x, y) = static_cast<float>(v + 0.004 * noise(rng));
+      }
+    }
+    shot.frames.push_back(std::move(image));
+    shot.truth.push_back(position);
+  }
+  return shot;
+}
+}  // namespace
+
+TEST_CASE("driver: a feature that comes back a little off after being hidden is found in the larger box, never further",
+          "[track][driver][search_box]") {
+  // A still feature, hidden on frames 12 to 15; from frame 16 it is 7 px right of where it was: outside 1.2 x the
+  // 5 px box (6 px, and a match at its edge is not taken), inside 1.8 x (9 px). The second stage finds it.
+  const Shot near = render_jumping(30, 12, [](int f) { return f >= 16 ? Vec2(7.0, 0.0) : Vec2(0.0, 0.0); },
+                                   {12, 13, 14, 15}, true);
+  Tracker tracker = make_tracker();
+  tracker.set_start(0, near.truth.at(0));
+  DriverOptions options;
+  options.direction = TrackDirection::kForward;
+  options.reacquire = true;
+  const DriverReport found = run(tracker, near, options);
+  REQUIRE_FALSE(found.stops.empty());
+  CHECK(found.stops.front().reacquired_frame >= 16);
+  REQUIRE(tracker.usable(25));
+  CHECK((tracker.sample(25).value_or(librecam::TrackerSample{}).position - near.truth.at(25)).norm() < 0.2);
+  // 12 px off is beyond even that: never picked up.
+  const Shot far = render_jumping(30, 12, [](int f) { return f >= 16 ? Vec2(12.0, 0.0) : Vec2(0.0, 0.0); },
+                                  {12, 13, 14, 15}, true);
+  Tracker lost = make_tracker();
+  lost.set_start(0, far.truth.at(0));
+  const DriverReport none = run(lost, far, options);
+  CHECK(none.tracked == 11);
+  for (int f = 12; f < 30; ++f) {
+    CHECK_FALSE(lost.usable(f));
+  }
+}
+
+TEST_CASE("driver: a single frame that jumps away and straight back is dropped, not kept", "[track][driver][search_box]") {
+  // On frame 15 alone the picture is 4 px off (inside the box), then back: the match follows it there and back.
+  const Shot shot = render_jumping(30, 13, [](int f) { return f == 15 ? Vec2(4.0, 0.0) : Vec2(0.0, 0.0); });
+  Tracker tracker = make_tracker();
+  tracker.set_start(0, shot.truth.at(0));
+  DriverOptions options;
+  options.direction = TrackDirection::kForward;
+  options.reacquire = true;
+  run(tracker, shot, options);
+  CHECK_FALSE(tracker.usable(15));  // the spike (the frame after it may be lost too, coming back)
+  CHECK(tracker.usable(14));
+  CHECK(tracker.usable(17));
+  CHECK(tracker.usable(29));
+  for (int f = 1; f < 30; ++f) {
+    if (tracker.usable(f)) {
+      CHECK((tracker.sample(f).value_or(librecam::TrackerSample{}).position - shot.truth.at(static_cast<std::size_t>(f))).norm() < 0.5);
+    }
+  }
+}
+
 TEST_CASE("driver: marker trackers are located frame by frame", "[track][driver]") {
   std::vector<GrayImage> frames;
   std::vector<Vec2> truth;

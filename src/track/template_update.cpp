@@ -103,9 +103,16 @@ static std::vector<SequenceFrame> track_core(std::span<const GrayImage> frames, 
     const bool blurred = options.motion_blur || (options.blur_aware && velocity.norm() > options.blur_above_px);
     const Vec2 blur = blurred ? Vec2(velocity * options.shutter) : Vec2(0.0, 0.0);
     const GrayImage pattern = pattern_of(latest, blur);
+    // Where the box is: on the last position, or, following extreme motion, on the prediction.
+    const bool extreme = options.follow_motion && (std::abs(velocity.x()) > 0.5 * options.matcher.search_half_width ||
+                                                   std::abs(velocity.y()) > 0.5 * options.matcher.search_half_height);
+    const Vec2 box_centre = (extreme ? Vec2(previous + velocity) : previous) + options.search_offset;
+    const auto inside_box = [&](const Vec2& p) {
+      return std::abs(p.x() - box_centre.x()) <= options.matcher.search_half_width &&
+             std::abs(p.y() - box_centre.y()) <= options.matcher.search_half_height;
+    };
     const ZnccMatch match = pattern.width == 0 ? ZnccMatch{}
-                                               : match_zncc(pattern, pattern_centre, frame_at(f),
-                                                            previous + velocity + options.search_offset, options.matcher);
+                                               : match_zncc(pattern, pattern_centre, frame_at(f), box_centre, options.matcher);
     result.score = match.score;
     if (!match.found) {
       out.push_back(result);
@@ -142,12 +149,9 @@ static std::vector<SequenceFrame> track_core(std::span<const GrayImage> frames, 
         result.sigma_px = refined.position_sigma_px;
       }
     }
-    // The search box is drawn on the point and a track must never leave it: the search window is
-    // centred on the prediction (previous position plus velocity) and refinement can add a little,
-    // so a match can sit further from the previous position than the box allows. That is a lost
-    // feature, not a move.
-    if (std::abs(result.position.x() - previous.x() - options.search_offset.x()) > options.matcher.search_half_width ||
-        std::abs(result.position.y() - previous.y() - options.search_offset.y()) > options.matcher.search_half_height) {
+    // The search box is drawn on the point and a track must never leave it (refinement can add a little to the
+    // match): a result outside it is a lost feature, not a move.
+    if (!inside_box(result.position)) {
       result.found = false;
       out.push_back(result);
       if (options.on_frame) {
@@ -192,7 +196,8 @@ static std::vector<SequenceFrame> track_core(std::span<const GrayImage> frames, 
         }
         const ZnccMatch confirm =
             match_zncc(first_pattern, pattern_centre, frame_at(f), match.position, confirm_options);
-        if (confirm.found && (confirm.position - match.position).norm() <= options.drift_bound_px) {
+        if (confirm.found && (confirm.position - match.position).norm() <= options.drift_bound_px &&
+            inside_box(confirm.position)) {
           result.position = confirm.position;
           result.score = confirm.score;
           result.template_updated = true;
