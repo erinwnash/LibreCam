@@ -780,10 +780,10 @@ Result<TrackSummary> Session::track_in_region(const track::AutotrackSettings& se
     refresh_track(tracker);
     project_.trackers.push_back(std::move(tracker));
   }
-  project_.poses.clear();
-  project_.points.clear();
+  // The points already there are as they were: a solve made from them stays, out of date, so Refine can start
+  // from it (the new points join it at the next solve, when they get 3D points).
   health_.reset();
-  edited_ = false;
+  edited_ = !project_.poses.empty();
   clear_undo();
   return TrackSummary{static_cast<int>(made.size()), discarded};
 }
@@ -925,11 +925,10 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   std::sort(project_.tracks.begin(), project_.tracks.end(),
             [](const Track& a, const Track& b) { return a.id < b.id; });
   project_.trackers = std::move(report.trackers);
-  // A new track set makes any earlier solve stale.
-  project_.poses.clear();
-  project_.points.clear();
+  // The tracks that were there keep their results (see autotrack), so a solve made from them stays, out of date,
+  // for Refine to start from; the new features join at the next solve. Solving again from scratch is still there.
   health_.reset();
-  edited_ = false;
+  edited_ = !project_.poses.empty();
   clear_undo();
   moving_judged_.clear();  // a new set of tracks is judged afresh
   int moving = 0;
@@ -4445,6 +4444,17 @@ Eigen::Matrix3d rotation_to_z(const Vec3& from) {
 }
 }  // namespace
 
+std::optional<double> Session::up_against_cameras_degrees() const {
+  Vec3 held = Vec3::Zero();
+  for (const FramePose& pose : project_.poses) {
+    held += pose.camera_from_world.rotationMatrix().transpose() * -Vec3::UnitY();  // image y points down
+  }
+  if (held.norm() < 1e-9) {
+    return std::nullopt;
+  }
+  return std::acos(std::clamp(held.normalized().dot(up_direction()), -1.0, 1.0)) * 180.0 / std::numbers::pi;
+}
+
 Status Session::make_up(const Vec3& direction) {
   if (project_.poses.empty()) {
     return Error{"nothing is solved yet: solve the shot first"};
@@ -5003,11 +5013,19 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   nlohmann::json passed = settings.is_object() ? settings : nlohmann::json::object();
   const bool keep_z_up = passed.value("up_axis", std::string("y")) == "z";
   passed.erase("up_axis");
+  // First the scene's own up (Flip, Up menu, ground alignment, or the cameras) is made +Z: a world that was turned
+  // without being levelled, or that was aligned under the old +Y-up convention, goes out the right way up. A world
+  // whose up is +Z already is not touched by this step.
   Project y_up = project_;
-  if (!is_legacy_y_up(project_) && !keep_z_up) {
-    Similarity to_y_up;
-    to_y_up.rotation = Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vec3::UnitX()).toRotationMatrix();
-    apply_alignment(y_up, to_y_up);
+  {
+    Similarity level;
+    level.rotation = rotation_to_z(up_direction());
+    if (!keep_z_up) {
+      level.rotation = Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vec3::UnitX()).toRotationMatrix() * level.rotation;
+    }
+    if (!level.rotation.isIdentity(1e-15)) {
+      apply_alignment(y_up, level);
+    }
   }
   // A squeezed (anamorphic) plate is exported desqueezed unless settings["desqueeze"] is false: the image is taken as
   // stretched horizontally by the squeeze, so the picture is square-pixel (width times the squeeze, same height), the
@@ -5051,6 +5069,11 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   }
   ExportInput input;
   input.project = &y_up;
+  if (const auto against = up_against_cameras_degrees(); against.has_value() && *against > 90.0) {
+    input.notes.push_back("The chosen up points " + std::to_string(static_cast<int>(std::lround(*against))) +
+                          " degrees away from the way the camera is held, so the camera comes out upside down. If the "
+                          "shot was not filmed upside down, set up again (QC > Up > Up from the cameras) and export again.");
+  }
   if (applied_squeeze != 1.0) {
     input.notes.push_back("This plate is anamorphic (squeeze " + std::to_string(applied_squeeze) +
                           "x) and was exported desqueezed: every pixel value in these files is for the plate stretched "

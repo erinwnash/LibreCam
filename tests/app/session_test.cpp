@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include <numbers>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -2442,4 +2444,138 @@ TEST_CASE("session: the depth cue in the solve is off until asked for, and is ke
   CHECK(session.depth_cue_in_solve());
   session.set_depth_cue_in_solve(false);
   CHECK_FALSE(session.depth_cue_in_solve());
+}
+
+namespace {
+// The camera positions a JSON export wrote, frame by frame.
+std::vector<librecam::Vec3> exported_positions(const std::vector<fs::path>& files) {
+  std::vector<librecam::Vec3> out;
+  for (const fs::path& f : files) {
+    if (f.extension() != ".json") {
+      continue;
+    }
+    std::ifstream in(f);
+    const nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
+    if (!j.is_object() || !j.contains("frames")) {
+      continue;
+    }
+    for (const auto& frame : j["frames"]) {
+      const auto p = frame["position"].get<std::vector<double>>();
+      out.emplace_back(p[0], p[1], p[2]);
+    }
+  }
+  return out;
+}
+}  // namespace
+
+TEST_CASE("session: exports follow the scene's own up, whatever way the world happens to be turned",
+          "[session][export][up]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  REQUIRE(session.up_from_cameras().ok());
+  const auto before = session.export_to("json", scratch.path / "a", {{"up_axis", "y"}});
+  REQUIRE(before.ok());
+  // Tilt the world: the chosen up tilts with it (it is the same scene), so the export must not change.
+  librecam::Similarity tilt;
+  tilt.rotation = Eigen::AngleAxisd(30.0 * std::numbers::pi / 180.0, librecam::Vec3::UnitX()).toRotationMatrix();
+  REQUIRE(session.transform_world(tilt).ok());
+  CHECK(std::abs(session.up_direction().z() - std::cos(30.0 * std::numbers::pi / 180.0)) < 1e-9);
+  const auto after = session.export_to("json", scratch.path / "b", {{"up_axis", "y"}});
+  REQUIRE(after.ok());
+  const auto a = exported_positions(before.value());
+  const auto b = exported_positions(after.value());
+  REQUIRE_FALSE(a.empty());
+  REQUIRE(a.size() == b.size());
+  double worst = 0.0;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    worst = std::max(worst, (a[i] - b[i]).norm());
+  }
+  CHECK(worst < 1e-6);
+}
+
+TEST_CASE("session: auto-tracking a region after a solve keeps the solve for a refine", "[session][solve][refine]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  const std::size_t poses = session.project().poses.size();
+  const std::size_t trackers = session.project().trackers.size();
+  session.set_autotrack_region({{5.0, 5.0}, {40.0, 5.0}, {40.0, 30.0}, {5.0, 30.0}}, session.first_frame());
+  const auto added = session.track({}, 0, nullptr);
+  REQUIRE(added.ok());
+  CHECK(session.project().trackers.size() >= trackers);  // new points beside the old ones
+  CHECK(session.project().poses.size() == poses);        // and the solve is still there
+  CHECK_FALSE(session.project().points.empty());
+  CHECK(session.refine().ok());                          // so Refine can start from it
+}
+
+TEST_CASE("session: auto-tracking again keeps every existing track's results and the solve", "[session][solve][refine]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  // What every tracker holds now, frame by frame.
+  std::map<int, std::map<int, std::pair<librecam::Vec2, librecam::TrackerState>>> before;
+  for (const librecam::Tracker& t : session.project().trackers) {
+    for (const auto& [frame, sample] : t.samples()) {
+      before[t.id][frame] = {sample.position, sample.state};
+    }
+  }
+  const std::size_t poses = session.project().poses.size();
+  REQUIRE(session.track({}, 1, nullptr).ok());  // T again, to add features
+  int changed = 0;
+  for (const librecam::Tracker& t : session.project().trackers) {
+    const auto it = before.find(t.id);
+    if (it == before.end()) {
+      continue;  // a new feature
+    }
+    for (const auto& [frame, sample] : t.samples()) {
+      const auto was = it->second.find(frame);
+      if (was == it->second.end() || was->second.second != sample.state ||
+          (was->second.first - sample.position).norm() > 1e-12) {
+        ++changed;
+      }
+    }
+  }
+  CHECK(changed == 0);  // the work already done is not redone, nor lost
+  CHECK(session.project().poses.size() == poses);
+  CHECK(session.refine().ok());
+}
+
+TEST_CASE("session: an up that points against the cameras is reported, and the export says so", "[session][export][up]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK_FALSE(session.up_against_cameras_degrees().has_value());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  REQUIRE(session.up_from_cameras().ok());
+  REQUIRE(session.up_against_cameras_degrees().has_value());
+  CHECK(*session.up_against_cameras_degrees() < 1.0);
+  const auto upright = session.export_to("json", scratch.path / "upright");
+  REQUIRE(upright.ok());
+  const auto report_text = [](const std::vector<fs::path>& files) {
+    for (const fs::path& f : files) {
+      if (f.filename() == "export_report.json") {
+        std::ifstream in(f);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+      }
+    }
+    return std::string();
+  };
+  CHECK(report_text(upright.value()).find("upside down") == std::string::npos);
+  REQUIRE(session.make_up(-session.up_direction()).ok());  // turned over by mistake
+  CHECK(*session.up_against_cameras_degrees() > 179.0);
+  const auto over = session.export_to("json", scratch.path / "over");
+  REQUIRE(over.ok());
+  CHECK(report_text(over.value()).find("upside down") != std::string::npos);
 }

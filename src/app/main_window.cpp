@@ -5153,7 +5153,10 @@ void MainWindow::buildQcBar() {
   connect(m_scene, &SceneView::addProxyRequested, this, [this](QString kind) { addProxy(kind); });
   connect(m_scene, &SceneView::importProxyRequested, this, [this] { importProxy(); });
   connect(m_scene, &SceneView::flipUpRequested, this, [this] {
-    (void)m_session.flip_up();
+    // Turns the world over (cameras, points, proxies), so the export follows; a relabel alone left exports upside down.
+    const auto done = m_session.make_up(-m_session.up_direction());
+    statusLine(done.ok() ? tr("The world is turned over; the ground and the export follow (Edit > Undo world move)")
+                         : QString::fromStdString(done.error().message));
     refreshPanels();
   });
   connect(m_scene, &SceneView::upFromCamerasRequested, this, [this] {
@@ -5369,6 +5372,14 @@ void MainWindow::applyWorkspace(int workspace) {
     resizeDocks({m_exportDock}, {520}, Qt::Horizontal);
     statusLine(tr("Export: the camera, the 2D tracks and 3D points, and the lens (STMaps, undistorted plate, redistorting "
                   "a render), into one folder."));
+  }
+  if (workspace == 3 || workspace == 4) {
+    // Where the world is looked at and written out: say so when the chosen up points against the cameras.
+    if (const auto against = m_session.up_against_cameras_degrees(); against.has_value() && *against > 90.0) {
+      statusLine(tr("Up points %1 deg away from the way the camera is held: exported cameras come out upside down. "
+                    "QC > Up > Up from the cameras sets it again.")
+                     .arg(*against, 0, 'f', 0));
+    }
   }
   refreshToolAvailability();
   updatePointActions();

@@ -709,6 +709,10 @@ class Session {
   /// Which way is up in the solved world: +Y once the world has been aligned to a ground, else the way the
   /// cameras are held (the average image-up direction). New proxies stand along it.
   [[nodiscard]] Vec3 up_direction() const;
+  /// The angle in degrees between the chosen up and the way the cameras are held (their average image-up). Over 90
+  /// the world is upside down for the camera: exports would show it upside down (unless the shot really is). Empty
+  /// when nothing is solved.
+  [[nodiscard]] std::optional<double> up_against_cameras_degrees() const;
   /// Chooses which way is up, saved with the project and carried along by world moves.
   void store_up(const Vec3& up);
   /// The solved point nearest the middle of the picture on `frame`, in front of the camera: where a new proxy
@@ -718,6 +722,8 @@ class Session {
   /// `track_id` is negative), scaled to suit the scene (a tenth of how far the points spread); the size can be
   /// changed afterwards with scale_proxy. The file is read here and again whenever the scene is drawn.
   [[nodiscard]] Result<std::string> import_proxy(const std::filesystem::path& file, int track_id);
+  /// Relabels only: the world is not turned, so exports (which follow the chosen up) show the camera upside down
+  /// unless the shot was. The app uses make_up(-up_direction()) to turn the world over instead.
   /// Reverses which way is up (saved with the project, and kept through world moves): proxies standing on their
   /// points turn over about their base to stand the other way, the ground and the 3D view follow. The solve
   /// itself is not moved. Undoable with the world undo.

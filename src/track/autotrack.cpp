@@ -536,8 +536,21 @@ Result<AutotrackReport> autotrack(std::span<const GrayImage> frames,
   manual_tracking.direction = TrackDirection::kBoth;
   for (const Tracker& given : manual) {
     Tracker tracker = given;
-    if (const auto run = run_tracker(tracker, frames, manual_tracking); !run.ok()) {
-      return Error{"manual " + run.error().message};
+    // A tracker that already holds results keeps them as they are: running auto-track again adds features, it does
+    // not redo the work already done. Redone from its keys alone, on the plain picture, a feature first followed on
+    // another picture or with other settings can be lost at once, and its good results with it. Only trackers that
+    // have nothing but keys (placed by hand, not yet followed) are tracked here.
+    bool has_results = false;
+    for (const auto& [frame, sample] : tracker.samples()) {
+      if (sample.state == TrackerState::kTracked || sample.state == TrackerState::kInterpolated) {
+        has_results = true;
+        break;
+      }
+    }
+    if (!has_results) {
+      if (const auto run = run_tracker(tracker, frames, manual_tracking); !run.ok()) {
+        return Error{"manual " + run.error().message};
+      }
     }
     used_ids.insert(tracker.id);
     report.trackers.push_back(std::move(tracker));
