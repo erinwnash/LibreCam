@@ -71,6 +71,8 @@ class SolvePanel : public QWidget {
   /// Shows the camera's squeeze: 0 (or a default of 1) as "detect from the shot"; otherwise the value, with where it
   /// came from ("metadata", "user", "detected") in the tooltip. No change is signalled.
   void setSqueeze(double value, const QString& source);
+  /// The scene units shown ("m", "cm", ...); picking another asks the window to change them.
+  void setUnits(const QString& unit);
   /// One line per kept solve, oldest first.
   void setVersions(const QStringList& lines);
   void setBusy(bool busy);
@@ -80,6 +82,9 @@ class SolvePanel : public QWidget {
  signals:
   void view3dRequested();
   void solveRequested();
+  /// Solve again from the current solve (after trimming frames or keys).
+  void refineRequested();
+  void unitsRequested(const QString& unit);
   void restoreRequested(int index);
   void compareRequested(int index);
 
@@ -113,6 +118,8 @@ class SolvePanel : public QWidget {
   QDoubleSpinBox* m_blendEdge = nullptr;
   QSpinBox* m_blendLife = nullptr;
   QPushButton* m_solve = nullptr;
+  QPushButton* m_refine = nullptr;
+  QComboBox* m_units = nullptr;
   QPlainTextEdit* m_diagnosis = nullptr;
   QListWidget* m_versions = nullptr;
   QPushButton* m_restore = nullptr;

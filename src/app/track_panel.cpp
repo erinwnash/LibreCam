@@ -11,10 +11,22 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QItemSelectionModel>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <optional>
+
+namespace {
+// Selects just this row. QTableView::selectRow reads the keys held at that moment and, with Shift down (as
+// when Shift+Left/Right step a point and the list is refilled), extends the selection from the anchor to the
+// row instead: that swept up most of the points.
+void select_only_row(QTableWidget* table, int row) {
+  const QModelIndex index = table->model()->index(row, 0);
+  table->selectionModel()->select(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+  table->selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+}
+}  // namespace
 
 namespace LibreCam {
 
@@ -179,7 +191,7 @@ TrackPanel::TrackPanel(QWidget* parent) : QWidget(parent) {
   connect(m_table, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& at) {
     const QModelIndex under = m_table->indexAt(at);
     if (under.isValid() && !m_table->selectionModel()->isRowSelected(under.row())) {
-      m_table->selectRow(under.row());  // right click on a row outside the selection picks just it
+      select_only_row(m_table, under.row());  // right click on a row outside the selection picks just it
     }
     emit contextRequested(m_table->viewport()->mapToGlobal(at));
   });
@@ -282,7 +294,7 @@ void TrackPanel::stepSelection(int delta) {
   for (int tried = 0; tried < rows && m_table->isRowHidden(row); ++tried) {
     row = ((row + direction) % rows + rows) % rows;
   }
-  m_table->selectRow(row);
+  select_only_row(m_table, row);
   m_table->scrollToItem(m_table->item(row, 0));
 }
 
@@ -323,7 +335,7 @@ void TrackPanel::setTrackingEnabled(bool enabled) {
 void TrackPanel::select(int id) {
   for (int row = 0; row < m_table->rowCount(); ++row) {
     if (m_table->item(row, kId)->data(Qt::UserRole).toInt() == id) {
-      m_table->selectRow(row);
+      select_only_row(m_table, row);
       return;
     }
   }

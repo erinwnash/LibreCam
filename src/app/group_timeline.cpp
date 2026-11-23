@@ -6,6 +6,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -37,8 +38,59 @@ void draw_eye(QPainter& p, const QPointF& centre, bool open, const QColor& colou
 }  // namespace
 
 GroupTimeline::GroupTimeline(QWidget* parent) : QWidget(parent) {
-  setMinimumHeight(kAxisHeight + 3 * kRowHeight);
+  // As short as the frame axis alone (playhead, cache band): the panel can be pulled right down.
+  setMinimumHeight(kAxisHeight);
   setFocusPolicy(Qt::ClickFocus);
+}
+
+QSize GroupTimeline::minimumSizeHint() const {
+  return {kListWidth + 120, kAxisHeight};
+}
+
+void GroupTimeline::rebuildRows() {
+  m_rows.clear();
+  for (std::size_t g = 0; g < m_groups.size(); ++g) {
+    m_rows.push_back({g, -1});
+    if (m_folded.count(m_groups[g].id) == 0) {
+      for (std::size_t m = 0; m < m_groups[g].members.size(); ++m) {
+        m_rows.push_back({g, static_cast<int>(m)});
+      }
+    }
+  }
+}
+
+void GroupTimeline::clampScroll() {
+  const int content = rowCount() * kRowHeight;
+  const int visible = std::max(0, height() - kAxisHeight - kRowHeight);
+  m_scroll = std::clamp(m_scroll, 0, std::max(0, content - visible));
+}
+
+void GroupTimeline::resizeEvent(QResizeEvent* event) {
+  QWidget::resizeEvent(event);
+  clampScroll();
+}
+
+void GroupTimeline::setSelectedTracks(std::set<int> ids) {
+  m_selectedTracks = std::move(ids);
+  if (m_selectedTracks.size() == 1) {
+    // Bring the one selected track's row into view.
+    const int id = *m_selectedTracks.begin();
+    for (std::size_t r = 0; r < m_rows.size(); ++r) {
+      const RowRef& ref = m_rows[r];
+      if (ref.member >= 0 && m_groups[ref.group].members[static_cast<std::size_t>(ref.member)].id == id) {
+        const int top = rowTop(static_cast<int>(r) + 1);
+        const int view_top = kAxisHeight + kRowHeight;
+        if (top < view_top) {
+          m_scroll -= view_top - top;
+        } else if (top + kRowHeight > height() && height() > view_top + kRowHeight) {
+          m_scroll += top + kRowHeight - height();
+        }
+        clampScroll();
+        break;
+      }
+    }
+  }
+  update();
 }
 
 void GroupTimeline::setPickedFrames(std::set<int> frames) {
@@ -158,9 +210,8 @@ void GroupTimeline::setThinFrames(std::vector<int> frames) {
 void GroupTimeline::setGroups(std::vector<TimelineGroup> groups, int totalTracks) {
   m_groups = std::move(groups);
   m_totalTracks = totalTracks;
-  const int content = rowCount() * kRowHeight;
-  const int visible = std::max(0, height() - kAxisHeight - kRowHeight);
-  m_scroll = std::clamp(m_scroll, 0, std::max(0, content - visible));
+  rebuildRows();
+  clampScroll();
   update();
 }
 
@@ -220,11 +271,23 @@ void GroupTimeline::mousePressEvent(QMouseEvent* event) {
   if (at.x() < kListWidth) {
     const int row = rowAt(at.y());
     if (row >= 1) {
-      const TimelineGroup& g = m_groups[static_cast<std::size_t>(row - 1)];
-      if (at.x() > kListWidth - 30) {
+      const RowRef ref = m_rows[static_cast<std::size_t>(row - 1)];
+      const TimelineGroup& g = m_groups[ref.group];
+      const bool additive = (event->modifiers() & Qt::ShiftModifier) != 0;
+      if (ref.member >= 0) {
+        emit trackClicked(g.members[static_cast<std::size_t>(ref.member)].id, additive);
+      } else if (at.x() < 14) {
+        // The arrow: fold the group into one row, or list its tracks again.
+        if (!m_folded.erase(g.id)) {
+          m_folded.insert(g.id);
+        }
+        rebuildRows();
+        clampScroll();
+        update();
+      } else if (at.x() > kListWidth - 30) {
         emit groupVisibilityChanged(g.id, !g.visible);  // the eye
       } else {
-        emit groupClicked(g.id, (event->modifiers() & Qt::ShiftModifier) != 0);
+        emit groupClicked(g.id, additive);
       }
     }
     return;
@@ -254,9 +317,8 @@ void GroupTimeline::mouseReleaseEvent(QMouseEvent* /*event*/) {
 }
 
 void GroupTimeline::wheelEvent(QWheelEvent* event) {
-  const int content = rowCount() * kRowHeight;
-  const int visible = std::max(0, height() - kAxisHeight - kRowHeight);
-  m_scroll = std::clamp(m_scroll - event->angleDelta().y() / 4, 0, std::max(0, content - visible));
+  m_scroll -= event->angleDelta().y() / 4;
+  clampScroll();
   update();
   event->accept();
 }
@@ -338,16 +400,71 @@ void GroupTimeline::paintEvent(QPaintEvent* /*event*/) {
       busiest = std::max(busiest, n);
     }
   }
-  for (std::size_t i = 0; i < m_groups.size(); ++i) {
-    const TimelineGroup& g = m_groups[i];
+  for (std::size_t i = 0; i < m_rows.size(); ++i) {
+    const RowRef& ref = m_rows[i];
+    const TimelineGroup& g = m_groups[ref.group];
     const int top = rowTop(static_cast<int>(i) + 1);
     if (top + kRowHeight < kAxisHeight || top > height()) {
+      continue;
+    }
+    if (ref.member >= 0) {
+      // One track: its name, indented under the group, and its usable stretches with the keys on them.
+      const TimelineTrack& t = g.members[static_cast<std::size_t>(ref.member)];
+      const bool selected = m_selectedTracks.count(t.id) != 0;
+      if (selected) {
+        QColor band = palette().color(QPalette::Highlight);
+        band.setAlpha(70);
+        p.fillRect(QRect(0, top, width(), kRowHeight), band);
+        p.fillRect(QRect(0, top, 3, kRowHeight), palette().color(QPalette::Highlight));
+      }
+      const bool dim = !g.visible || t.hidden || t.off;
+      p.setPen(dim ? muted : text);
+      p.drawText(QRect(40, top, kListWidth - 46, kRowHeight), Qt::AlignVCenter | Qt::AlignLeft,
+                 p.fontMetrics().elidedText(t.off ? tr("%1  (off)").arg(t.name) : t.name, Qt::ElideRight,
+                                            kListWidth - 46));
+      QColor bar = g.colour;
+      bar.setAlpha(dim ? 55 : (selected ? 235 : 170));
+      p.setPen(Qt::NoPen);
+      for (const auto& [a, b] : t.ranges) {
+        const int lo = std::max(a, m_first);
+        const int hi = std::min(b, m_last);
+        if (hi >= lo) {
+          p.fillRect(QRectF(x_of(lo), top + 8, (hi - lo + 1) * cw, kRowHeight - 16), bar);
+        }
+      }
+      QColor key(194, 163, 90);
+      key.setAlpha(dim ? 90 : 255);
+      for (const int k : t.keys) {
+        if (k >= m_first && k <= m_last) {
+          p.fillRect(QRectF(x_of(k + 0.5) - std::max(1.0, cw / 2.0), top + 5, std::max(2.0, cw), kRowHeight - 10), key);
+        }
+      }
       continue;
     }
     const bool active = m_active.count(g.id) != 0;
     if (active) {
       p.fillRect(QRect(0, top, kListWidth, kRowHeight), palette().color(QPalette::Button));
       p.fillRect(QRect(0, top, 3, kRowHeight), palette().color(QPalette::Highlight));
+    }
+    // The group: an arrow to fold or unfold its tracks.
+    {
+      const bool folded = m_folded.count(g.id) != 0;
+      const double cx = 7.0;
+      const double cy = top + kRowHeight / 2.0;
+      QPainterPath arrow;
+      if (folded) {
+        arrow.moveTo(cx - 2.5, cy - 4.0);
+        arrow.lineTo(cx + 3.0, cy);
+        arrow.lineTo(cx - 2.5, cy + 4.0);
+      } else {
+        arrow.moveTo(cx - 4.0, cy - 2.5);
+        arrow.lineTo(cx + 4.0, cy - 2.5);
+        arrow.lineTo(cx, cy + 3.0);
+      }
+      arrow.closeSubpath();
+      p.setRenderHint(QPainter::Antialiasing);
+      p.fillPath(arrow, g.members.empty() ? muted : text);
+      p.setRenderHint(QPainter::Antialiasing, false);
     }
     // The list side: swatch, name and count, the eye.
     p.setPen(Qt::NoPen);

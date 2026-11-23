@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 
 #include "playback/frame_store.hpp"
@@ -24,12 +25,14 @@ class FramePrefetcher : public QObject {
   explicit FramePrefetcher(FrameStore& store, QObject* parent = nullptr);
   ~FramePrefetcher() override;
 
-  /// A new sequence or a new look: drops what the store holds and renders with `renderer` from now
-  /// on. An empty renderer stops prefetching (used while the undistorted picture is shown).
-  void configure(int first, int last, Renderer renderer, int current);
+  /// A new range or a new look: renders frames in `look` with `renderer` from now on. The store keeps
+  /// its primary frames (see FrameStore); only the user empties it. An empty renderer stops prefetching
+  /// (used while the undistorted picture is shown).
+  void configure(int first, int last, Renderer renderer, int current, const std::string& look);
   /// The playhead moved.
   void setCurrent(int frame);
-  /// Stops work and waits for the frame in flight, so the session can be changed safely.
+  /// Stops work and waits for the frame in flight, so the session can be changed safely. Frames already
+  /// held stay; one still in flight is refused.
   void stop();
 
  signals:

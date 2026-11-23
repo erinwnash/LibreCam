@@ -12,12 +12,15 @@
 class QCheckBox;
 class QDoubleSpinBox;
 class QLabel;
+class QPushButton;
 
 namespace librecam::app {
 
 /// The error of every point on every frame as lines over time, with a limit drawn over them that is a
-/// polyline: drag a handle, drag a segment (both its ends move), double-click a line to add a handle,
-/// right-click a handle to take it away. What goes over the limit is drawn hot.
+/// polyline with as many handles as wanted, so it can be tight where the shot struggles and loose where it
+/// is fine. Two tools: Select (click or box handles, Shift adds; drag moves every selected handle; drag a
+/// segment moves both its ends) and Add (click anywhere to put a handle there and drag it into place).
+/// Delete removes the selected handles; right-click removes one. What goes over the limit is drawn hot.
 class ErrorGraph : public QWidget {
   Q_OBJECT
 
@@ -29,12 +32,23 @@ class ErrorGraph : public QWidget {
     return m_limit;
   }
   void setLimit(librecam::Session::ErrorCurve limit);
+  enum class Tool { kSelect, kAdd };
+  void setTool(Tool tool);
+  [[nodiscard]] Tool tool() const noexcept {
+    return m_tool;
+  }
+  /// Removes the selected handles (two are always kept). False when nothing was removed.
+  bool deleteSelectedHandles();
+  [[nodiscard]] std::size_t selectedHandleCount() const noexcept {
+    return m_selectedHandles.size();
+  }
   [[nodiscard]] QSize sizeHint() const override {
     return {720, 340};
   }
 
  signals:
   void limitChanged();
+  void handleSelectionChanged();
   void trackClicked(int id, bool add);
 
  protected:
@@ -43,6 +57,7 @@ class ErrorGraph : public QWidget {
   void mouseMoveEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;
   void mouseDoubleClickEvent(QMouseEvent* event) override;
+  void keyPressEvent(QKeyEvent* event) override;
 
  private:
   [[nodiscard]] QRectF plot() const;
@@ -51,7 +66,10 @@ class ErrorGraph : public QWidget {
   [[nodiscard]] int handleAt(const QPointF& screen) const;
   [[nodiscard]] int segmentAt(const QPointF& screen) const;
   [[nodiscard]] int trackAt(const QPointF& screen) const;
+  /// Sorts the handles by frame, keeping which ones are selected.
   void sortLimit();
+  /// Puts a handle at `data` (frame, px) and returns its index after sorting.
+  int addHandle(const QPointF& data);
 
   std::vector<librecam::Session::TrackError> m_errors;
   std::set<int> m_selected;
@@ -59,7 +77,11 @@ class ErrorGraph : public QWidget {
   int m_first = 0;
   int m_last = 1;
   double m_top = 1.0;  ///< The pixel value at the top of the plot.
-  enum class Drag { kNone, kHandle, kSegment } m_drag = Drag::kNone;
+  Tool m_tool = Tool::kSelect;
+  std::set<int> m_selectedHandles;  ///< indices into m_limit
+  enum class Drag { kNone, kHandle, kSegment, kBox } m_drag = Drag::kNone;
+  QPointF m_boxFrom;
+  std::set<int> m_boxBase;  ///< what was selected before the box (kept with Shift)
   int m_dragIndex = -1;
   QPointF m_dragLast;
 };
@@ -73,6 +95,7 @@ class ErrorPanel : public QDialog {
     std::function<std::vector<int>()> selection;          ///< Track ids selected elsewhere.
     std::function<void(const std::vector<int>&)> select;  ///< Select these tracks everywhere.
     std::function<void(int frames, int tracks)> trimmed;  ///< After a trim.
+    std::function<void()> refine;  ///< Refine from the current solve (a background step).
   };
   ErrorPanel(librecam::Session& session, Hooks hooks, QWidget* parent = nullptr);
 
@@ -87,6 +110,7 @@ class ErrorPanel : public QDialog {
   ErrorGraph* m_graph = nullptr;
   QDoubleSpinBox* m_flat = nullptr;
   QCheckBox* m_onlySelected = nullptr;
+  QPushButton* m_deleteHandles = nullptr;
   QLabel* m_counts = nullptr;
   std::vector<librecam::Session::TrackError> m_cache;  ///< The errors as of the last reload.
 };

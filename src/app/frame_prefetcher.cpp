@@ -22,16 +22,16 @@ FramePrefetcher::~FramePrefetcher() {
   }
 }
 
-void FramePrefetcher::configure(int first, int last, Renderer renderer, int current) {
+void FramePrefetcher::configure(int first, int last, Renderer renderer, int current, const std::string& look) {
   {
-    // The store is invalidated under the same lock the worker reads its generation and renderer
-    // under, so a frame in flight for the old look can never be stored for the new one.
+    // The look is changed under the same lock the worker reads its generation and renderer under, so a
+    // frame in flight for the old look can never be stored for the new one. Nothing held is dropped.
     const std::lock_guard<std::mutex> lock(mutex_);
     renderer_ = std::move(renderer);
     first_ = first;
     last_ = last;
     current_ = current;
-    store_.invalidate();
+    store_.set_look(look);
   }
   wake_.notify_all();
 }
@@ -48,7 +48,7 @@ void FramePrefetcher::stop() {
   {
     const std::lock_guard<std::mutex> lock(mutex_);
     renderer_ = nullptr;
-    store_.invalidate();
+    store_.retire_in_flight();
   }
   wake_.notify_all();
   // The worker may be inside a render; taking the lock after it finishes is the wait. A render

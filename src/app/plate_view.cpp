@@ -488,7 +488,10 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
     return;
   }
   if (!target.contains(p)) {
-    if (m_tool != PlateTool::kAdd) {
+    if (m_tool == PlateTool::kMarqueeRegion || m_tool == PlateTool::kLassoRegion) {
+      const QPointF image = toImage(p);
+      emit regionToolClicked(image.x(), image.y());  // outside the plate is outside every region
+    } else if (m_tool != PlateTool::kAdd) {
       emit selectionCleared();  // a click on the black around the plate deselects too
     }
     return;
@@ -675,7 +678,14 @@ void PlateView::mouseReleaseEvent(QMouseEvent* event) {
     m_shaping = false;
     const bool marquee = m_tool == PlateTool::kMarqueeSelect || m_tool == PlateTool::kMarqueeRegion;
     std::vector<QPointF> outline;
-    if (marquee && m_shape.size() == 2) {
+    // A press that hardly moved is a click, not a shape: hand jitter must not draw a tiny lasso.
+    double extent = 0.0;
+    for (const QPointF& q : m_shape) {
+      extent = std::max({extent, std::abs(q.x() - m_shape.front().x()), std::abs(q.y() - m_shape.front().y())});
+    }
+    if (extent < 3.0) {
+      // Leave the outline empty: handled as a click below.
+    } else if (marquee && m_shape.size() == 2) {
       const Rect2 box = rect_from_corners({m_shape[0].x(), m_shape[0].y()}, {m_shape[1].x(), m_shape[1].y()});
       if (box.width >= 3.0 && box.height >= 3.0) {
         for (const QPointF& corner : {QPointF(box.left, box.top), QPointF(box.right(), box.top),
@@ -694,8 +704,13 @@ void PlateView::mouseReleaseEvent(QMouseEvent* event) {
     update();
     if (outline.size() >= 3) {
       emit shapeDrawn(tool, outline, additive);
-    } else if (tool == PlateTool::kMarqueeSelect || tool == PlateTool::kLassoSelect) {
-      // A click, not a drag: it picks the marker under it, or clears the selection over nothing.
+    } else if (tool == PlateTool::kMarqueeRegion || tool == PlateTool::kLassoRegion) {
+      // A click, not a drag, with a region tool: outside the regions it clears them (the window decides).
+      const QPointF image = toImage(m_pressAt);
+      emit regionToolClicked(image.x(), image.y());
+    } else {
+      // A click, not a drag, with the select marquee or lasso: it picks the marker under it, or clears the
+      // selection over nothing.
       const int hit = nearestMarker(m_pressAt);
       if (hit < 0) {
         emit selectionCleared();

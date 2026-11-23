@@ -31,6 +31,7 @@
 #include "librecam/proxy.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
+#include "librecam/stmap.hpp"
 #include "librecam/track_export.hpp"
 #include "librecam/track/autotrack.hpp"
 #include "librecam/track/driver.hpp"
@@ -300,6 +301,9 @@ class Session {
   /// Tracking works only on frames first..last (a work range); nothing, or a backwards range, means
   /// the whole sequence. Nothing starts before it and nothing runs past it.
   void set_track_range(std::optional<FrameRange> range);
+  /// Lets go of every frame the tracker has read (they are read again when next needed). Only when the
+  /// user asks; refused while a job runs.
+  [[nodiscard]] Status clear_tracking_cache();
   /// Frames the tracker has read and holds, ready to be tracked from memory.
   [[nodiscard]] int tracking_cache_frames() const;
   /// How much memory the frames the tracker has read may use (each is one 32-bit float per pixel).
@@ -509,21 +513,25 @@ class Session {
   [[nodiscard]] Vec2 undistort_point(const Vec2& uv) const;
 
   /// The same frames and markers through the lens again: for matching a render to the plate.
-  [[nodiscard]] Result<ImageFrame> redistort(const ImageFrame& render) const;
+  [[nodiscard]] Result<ImageFrame> redistort(const ImageFrame& render, const Overscan& overscan = {}) const;
 
   /// Writes every frame of the plate with the lens removed as float EXR into `directory`, named
-  /// like the plate's own files. For rendering CG against an ideal camera. Returns the frames
-  /// written. Needs a lens (solved or loaded); stops at `cancel`, leaving what was written.
+  /// like the plate's own files. For rendering CG against an ideal camera. The straight image is the plate
+  /// plus `overscan` on each side. Returns the frames written. Needs a lens (solved or loaded); stops at
+  /// `cancel`, leaving what was written.
   [[nodiscard]] Result<int> write_undistorted_plate(const std::filesystem::path& directory,
                                                     const Progress& progress = {},
-                                                    const std::atomic<bool>* cancel = nullptr) const;
-  /// Reads a sequence rendered on the undistorted plate (same size as the plate), puts the lens
-  /// back and writes the result into `directory`, so it lays over the original footage. Refuses
-  /// to write into the folder it reads from.
+                                                    const std::atomic<bool>* cancel = nullptr,
+                                                    const Overscan& overscan = {}) const;
+  /// Reads a sequence rendered on the undistorted plate (the plate's size plus `overscan`, the same overscan
+  /// the undistorted plate was written with; a render at the plate's own size is taken as having none), puts
+  /// the lens back and writes the result, always at the plate's size, into `directory`, so it lays over the
+  /// original footage. Refuses to write into the folder it reads from.
   [[nodiscard]] Result<int> write_redistorted(const std::filesystem::path& render_spec,
                                               const std::filesystem::path& directory,
                                               const Progress& progress = {},
-                                              const std::atomic<bool>* cancel = nullptr) const;
+                                              const std::atomic<bool>* cancel = nullptr,
+                                              const Overscan& overscan = {}) const;
 
   [[nodiscard]] SceneData scene() const;
 
@@ -627,7 +635,7 @@ class Session {
   /// end of the shot, and no further: the keys on both sides, and everything beyond them, are as they were.
   /// The key ahead is used to check where the track arrives, not changed. Frames that track are on in the
   /// solve again (a switched-off stretch that validates turns itself back on); frames that do not stay
-  /// off. Undoable.
+  /// off. Undoable. Meant to run as the window's job (it reads the grey frames that job owns).
   [[nodiscard]] Result<SpanReport> track_from(int id, int frame, bool forward, const Progress& progress = {},
                                               const std::atomic<bool>* cancel = nullptr);
   /// Refine: one more bundle adjustment that starts from the cameras and points already solved (no new
@@ -717,6 +725,19 @@ class Session {
   /// Makes +Y the way the cameras are held: the world is turned by the smallest rotation that takes the
   /// average image-up direction of the cameras to +Y, and up is then +Y. Undoable with the world undo.
   [[nodiscard]] Status up_from_cameras();
+  /// Makes `direction` (in the world as it is now) up: the world turns about the origin by the smallest rotation
+  /// taking it to +Z, cameras, points and proxies together, so what is written out is the right way up too (Flip
+  /// up only relabels). -Z turns the world over. Undoable with the world undo.
+  [[nodiscard]] Status make_up(const Vec3& direction);
+  /// Scene units: one world unit is one of these ("m" by default; see librecam::kSceneUnits).
+  [[nodiscard]] std::string units() const {
+    return project_units(project_);
+  }
+  /// Chooses the scene units. With `convert` (the default) the world is scaled so real sizes stay as they are
+  /// (2 m becomes 200 cm); without, only the name changes. Unknown units are refused.
+  [[nodiscard]] Status set_units(const std::string& unit, bool convert = true);
+  /// Sizes a proxy on each of its own axes (world units), about its base: it keeps standing where it stood.
+  [[nodiscard]] Status set_proxy_size(const std::string& name, const Vec3& size);
   /// Rotates the world about the origin by these angles in degrees (about X, then Y, then Z): to level or
   /// turn the ground. Undoable with the world undo.
   [[nodiscard]] Status rotate_world(const Vec3& degrees_xyz);

@@ -208,6 +208,14 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
     form->addRow(tr("Squeeze (anamorphic)"), squeeze_row);
   }
   form->addRow(tr("Shutter"), m_shutter);
+  m_units = new QComboBox(m_detail);
+  for (const char* unit : {"m", "cm", "mm", "ft", "in"}) {
+    m_units->addItem(QString::fromLatin1(unit));
+  }
+  m_units->setToolTip(tr("Scene units: one world unit is one of these (metres unless chosen). Also in File > Project "
+                         "Settings."));
+  connect(m_units, &QComboBox::activated, this, [this] { emit unitsRequested(m_units->currentText()); });
+  form->addRow(tr("Scene units"), m_units);
   const auto stateCombo = [this](const QString& tip) {
     auto* box = new QComboBox(this);
     box->addItems({tr("Fixed (as entered)"), tr("Fine adjust (near the entered value)"), tr("Unknown (solve it)")});
@@ -239,7 +247,16 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   form->addRow(m_bad);
   detail->addLayout(form);
   m_solve = new QPushButton(tr("Solve  (S)"), m_detail);
-  detail->addWidget(m_solve);
+  m_solve->setToolTip(tr("Solve from scratch."));
+  m_refine = new QPushButton(tr("Refine from this solve  (Shift+S)"), m_detail);
+  m_refine->setToolTip(tr("Solve again starting from the current solve, after trimming frames or keys: the first solve "
+                          "guides the second and the world stays where it is."));
+  {
+    auto* solveRow = new QHBoxLayout();
+    solveRow->addWidget(m_solve, 1);
+    solveRow->addWidget(m_refine, 1);
+    detail->addLayout(solveRow);
+  }
 
   detail->addSpacing(4);
   detail->addWidget(heading(tr("Why"), m_detail));
@@ -261,6 +278,7 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   layout->addStretch(0);
 
   connect(m_solve, &QPushButton::clicked, this, [this] { emit solveRequested(); });
+  connect(m_refine, &QPushButton::clicked, this, [this] { emit refineRequested(); });
   connect(m_restore, &QPushButton::clicked, this, [this] {
     if (m_versions->currentRow() >= 0) {
       emit restoreRequested(m_versions->currentRow());
@@ -429,8 +447,14 @@ void SolvePanel::setCompact(bool compact) {
   m_detail->setVisible(!compact);
 }
 
+void SolvePanel::setUnits(const QString& unit) {
+  const QSignalBlocker block(m_units);
+  m_units->setCurrentText(unit);
+}
+
 void SolvePanel::setBusy(bool busy) {
   m_solve->setEnabled(!busy);
+  m_refine->setEnabled(!busy);
   m_restore->setEnabled(!busy);
   m_compare->setEnabled(!busy);
 }

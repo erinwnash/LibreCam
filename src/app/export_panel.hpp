@@ -5,9 +5,12 @@
 #include <QWidget>
 #include <string>
 
+#include "librecam/stmap.hpp"
+
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QSpinBox;
@@ -15,16 +18,31 @@ class QPushButton;
 
 namespace LibreCam {
 
-/// The Export workspace: pick a format and a folder and write the solved camera. The last choices are
-/// remembered between runs.
+/// Everything that is written out, in three sections that each workspace shows what it needs of:
+/// the camera (Solve and QC), the 2D tracks and 3D points (Track), the lens: STMaps, the undistorted plate
+/// and redistorting a render, with their overscan (Distortion). The Export workspace shows all three. One
+/// folder serves them all. The last choices are remembered between runs.
 class ExportPanel : public QWidget {
   Q_OBJECT
 
  public:
+  enum class Context { kTrack, kCamera, kDistortion, kAll };
+
   explicit ExportPanel(QWidget* parent = nullptr);
+  /// Which sections are shown.
+  void setContext(Context context);
+  /// The camera formats (the lens maps have their own section and are left out of this list).
   void setFormats(const QStringList& ids);
-  /// Whether there is a solve to export; the button explains itself when there is not.
+  /// Whether there is a solve to export; the camera button explains itself when there is not.
   void setReady(bool ready, const QString& why);
+  /// Whether there is a lens for the maps and plates; the distortion buttons explain themselves when not.
+  void setLensReady(bool ready, const QString& why);
+  /// Whether there are points to write.
+  void setTracksReady(bool ready);
+  /// The plate's size, for the overscan readout and as the smallest final size.
+  void setPlateSize(int width, int height);
+
+  // ----- Camera -----
   /// The exporters' own options as chosen: frame rate, scale, rotation order (for chan) and whether
   /// only the work range goes out (the caller fills in the frames).
   [[nodiscard]] double fps() const;
@@ -36,18 +54,46 @@ class ExportPanel : public QWidget {
   /// "y" or "z": which way is up in the file (the world here is Z up; most packages are Y up).
   [[nodiscard]] std::string upAxis() const;
   [[nodiscard]] bool onlyWorkRange() const;
-  /// The STMap options, shown for the "lens" format: "both", "undistort" or "redistort" (empty when
-  /// neither map is ticked), the overscan in pixels, and whether only the current frame is written.
+
+  // ----- 2D tracks and 3D points -----
+  /// Index into the "Write" list: 0..5 the 2D track formats (TrackFormat order), 6.. the 3D point formats.
+  [[nodiscard]] int trackWhat() const;
+  [[nodiscard]] int trackCoordinates() const;
+  [[nodiscard]] bool trackSelectedOnly() const;
+  [[nodiscard]] bool trackIncludeLost() const;
+  [[nodiscard]] bool trackWorkRange() const;
+
+  // ----- Distortion -----
+  /// "both", "undistort" or "redistort" (empty when neither map is ticked), and whether only the current
+  /// frame's maps are written.
   [[nodiscard]] std::string lensKind() const;
-  [[nodiscard]] int lensOverscan() const;
   [[nodiscard]] bool lensSingleFrame() const;
+  /// The overscan as asked for: pixels, a share of the plate, or the final size of the straight image. It
+  /// widens the undistort map and the undistorted plate; redistort maps and redistorted renders are always
+  /// the plate's size.
+  [[nodiscard]] librecam::OverscanSpec overscan() const;
 
  signals:
+  /// Write the camera in this format.
   void exportRequested(const QString& formatId, const QString& directory);
+  void tracksRequested(const QString& directory);
+  void stmapsRequested(const QString& directory);
+  void undistortedPlateRequested(const QString& directory);
+  /// Asks for the render to put the lens back on, then for the folder (the window does both).
+  void redistortRequested();
 
  private:
-  QComboBox* m_format = nullptr;
+  /// The folder, asking for one when the box is empty; empty when cancelled. Remembers it.
+  [[nodiscard]] QString folder();
+  void saveChoices();
+  void updateOverscanReadout();
+
   QLineEdit* m_folder = nullptr;
+  QGroupBox* m_camera = nullptr;
+  QGroupBox* m_tracks = nullptr;
+  QGroupBox* m_lens = nullptr;
+  // Camera
+  QComboBox* m_format = nullptr;
   QPushButton* m_export = nullptr;
   QLabel* m_note = nullptr;
   QDoubleSpinBox* m_fps = nullptr;
@@ -56,11 +102,30 @@ class ExportPanel : public QWidget {
   QComboBox* m_order = nullptr;
   QComboBox* m_up = nullptr;
   QCheckBox* m_range = nullptr;
-  QWidget* m_lensOptions = nullptr;  ///< STMap options, visible only for the lens format
+  // Tracks
+  QComboBox* m_trackWhat = nullptr;
+  QComboBox* m_trackCoords = nullptr;
+  QCheckBox* m_trackSelected = nullptr;
+  QCheckBox* m_trackLost = nullptr;
+  QCheckBox* m_trackRange = nullptr;
+  QPushButton* m_trackExport = nullptr;
+  // Distortion
   QCheckBox* m_undistort = nullptr;
   QCheckBox* m_redistort = nullptr;
-  QSpinBox* m_overscan = nullptr;
   QCheckBox* m_single = nullptr;
+  QComboBox* m_overscanMode = nullptr;
+  QDoubleSpinBox* m_overscanPixels = nullptr;
+  QDoubleSpinBox* m_overscanPercent = nullptr;
+  QWidget* m_overscanSize = nullptr;
+  QSpinBox* m_overscanWidth = nullptr;
+  QSpinBox* m_overscanHeight = nullptr;
+  QLabel* m_overscanReadout = nullptr;
+  QPushButton* m_writeMaps = nullptr;
+  QPushButton* m_writePlate = nullptr;
+  QPushButton* m_redistortRender = nullptr;
+  QLabel* m_lensNote = nullptr;
+  int m_plateWidth = 0;
+  int m_plateHeight = 0;
 };
 
 }  // namespace LibreCam

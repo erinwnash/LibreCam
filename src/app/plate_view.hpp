@@ -242,6 +242,9 @@ class PlateView : public QWidget {
   void shapeDrawn(LibreCam::PlateTool tool, std::vector<QPointF> outline, bool additive);
   /// Empty plate (or the black around it) was clicked, or Escape pressed: clear the selection.
   void selectionCleared();
+  /// A click (not a drag) with the region marquee or lasso, in plate pixels; the window clears the auto-track
+  /// regions when it is outside all of them.
+  void regionToolClicked(double x, double y);
   /// A marker was clicked with Shift: add it to the selection, or take it out when already in.
   void markerToggled(int trackId);
   /// Right click. `trackId` is the marker under the cursor, or -1 over empty plate; `image` is the

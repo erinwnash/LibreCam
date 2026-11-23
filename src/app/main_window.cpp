@@ -1,6 +1,8 @@
 #include "main_window.hpp"
 
 #include <Eigen/Eigenvalues>
+#include <Eigen/Geometry>
+#include <numbers>
 
 #include "curve_window.hpp"
 #include <QDesktopServices>
@@ -17,12 +19,16 @@
 
 #include <librecam/version_up.hpp>
 
+#include <cmath>
+#include <filesystem>
 #include <limits>
+#include <sstream>
 
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
+#include <QStyle>
 #include <QToolButton>
 #include <QWidgetAction>
 #include <QColorDialog>
@@ -38,6 +44,9 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QSpinBox>
+#include <QAbstractSpinBox>
+#include <QKeyEvent>
+#include <QTextEdit>
 #include <QTimer>
 #include <QFileDialog>
 #include <QInputDialog>
@@ -118,6 +127,7 @@ QIcon transport_icon(const QLatin1String& kind) {
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
+  qApp->installEventFilter(this);  // eventFilter: Shift+arrows never select anything
   m_valueUndo = new ValueUndo(this);  // first: it watches every box that is shown from here on
   m_valueUndo->setStepSource([](const void* s) { return static_cast<const librecam::Session*>(s)->edit_step_counter(); },
                              &m_session);
@@ -149,6 +159,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_cacheLabel = new QLabel(this);
   m_cacheLabel->setToolTip(tr("Frames held in memory, ready to scrub and play"));
   statusBar()->addPermanentWidget(m_cacheLabel);
+  m_clearCacheButton = new QToolButton(this);
+  m_clearCacheButton->setIcon(style()->standardIcon(QStyle::SP_TrashIcon));
+  m_clearCacheButton->setAutoRaise(true);
+  m_clearCacheButton->setToolTip(tr("Clear the frame cache (asks first). Cached frames are kept until you do "
+                                    "this; they are read again from disk as they are next needed."));
+  connect(m_clearCacheButton, &QToolButton::clicked, this, [this] { clearCacheDialog(); });
+  statusBar()->addPermanentWidget(m_clearCacheButton);
   m_prefetch = std::make_unique<FramePrefetcher>(m_store, this);
   connect(m_prefetch.get(), &FramePrefetcher::frameReady, this, [this](int frame) {
     updateCacheLabel();
@@ -193,6 +210,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   file->addAction(tr("Save &Next Version"), QKeySequence(QStringLiteral("Ctrl+Alt+S")), this,
                   [this] { saveNextVersion(); });
   file->addAction(tr("&Export Camera..."), this, [this] { exportDialog(); });
+  file->addAction(tr("Project Se&ttings..."), this, [this] { projectSettingsDialog(); });
   file->addAction(tr("Export 2D &Tracks or 3D Points..."), this, [this] { exportTracksDialog(); });
   file->addAction(tr("&Import 2D Tracks..."), this, [this] { importTracksDialog(); });
   file->addSeparator();
@@ -236,6 +254,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     }
     m_tracks->setSelection(ids, ids.empty() ? -1 : ids.front());
   });
+  edit->addAction(tr("&Grow selection  (Shift+Up)"), QKeySequence(Qt::SHIFT | Qt::Key_Up), this,
+                  [this] { growSelection(); })
+      ->setToolTip(tr("Add the points around the selection on this frame, a wider ring each press."));
+  edit->addAction(tr("S&hrink selection  (Shift+Down)"), QKeySequence(Qt::SHIFT | Qt::Key_Down), this,
+                  [this] { shrinkSelection(); })
+      ->setToolTip(tr("Drop the outermost points of the selection, down to the one at its centre."));
   m_deselectAction = edit->addAction(tr("D&eselect  (Esc, or click empty plate)"), QKeySequence(Qt::Key_Escape),
                                      this, [this] { m_tracks->setSelection({}); });
   addAction(m_deselectAction);
@@ -259,7 +283,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   });
   calc->addAction(tr("&Object groups..."), this, [this] { objectGroupsDialog(); });
   calc->addAction(tr("&Quick look at the errors after edits"), this, [this] { quickLook(); });
-  m_refineAction = calc->addAction(tr("&Refine from the current solve"), this, [this] { refineSolve(); });
+  m_refineAction = calc->addAction(tr("&Refine from the current solve  (Shift+S)"), QKeySequence(Qt::SHIFT | Qt::Key_S), this,
+                                   [this] { refineSolve(); });
+  m_refineAction->setToolTip(tr("Solve again starting from the current solve (after trimming frames or keys): the first "
+                                "solve guides the second, and the world stays where it is."));
   m_runAction = calc->addAction(tr("Track and Solve"), QKeySequence(Qt::Key_R), this,
                                 [this] { trackAndSolve(); });
   m_retrackAction = calc->addAction(tr("Track Selected Points &Both Ways  (Shift+T)"), QKeySequence(Qt::SHIFT | Qt::Key_T), this,
@@ -804,12 +831,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_distortionDock = makeDock(tr("Distortion"), QStringLiteral("distortion"), m_distortionPanel, Qt::RightDockWidgetArea);
   tabifyDockWidget(m_solveDock, m_distortionDock);
   m_solveDock->raise();
+  // Export is the fourth tab of the right-hand block (Solve, Point inspector, Distortion, Export); it scrolls
+  // when it is taller than the room it has.
+  auto* exportScroll = new QScrollArea(this);
+  exportScroll->setWidgetResizable(true);
+  exportScroll->setFrameShape(QFrame::NoFrame);
+  exportScroll->setWidget(m_exportPanel);
+  m_exportDock = makeDock(tr("Export"), QStringLiteral("export"), exportScroll, Qt::RightDockWidgetArea);
+  tabifyDockWidget(m_solveDock, m_exportDock);
+  m_solveDock->raise();
+  // The tracks and their timeline run along the whole bottom of the window, under the side columns too.
+  setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
+  setCorner(Qt::BottomRightCorner, Qt::BottomDockWidgetArea);
   m_timelineDock = makeDock(tr("Tracks"), QStringLiteral("timeline"), m_timeline, Qt::BottomDockWidgetArea);
-  m_exportDock = makeDock(tr("Export"), QStringLiteral("export"), m_exportPanel, Qt::BottomDockWidgetArea);
-  splitDockWidget(m_timelineDock, m_exportDock, Qt::Horizontal);
   resizeDocks({m_leftDock, m_solveDock}, {250, 380}, Qt::Horizontal);
   resizeDocks({m_solveDock, m_sceneDock}, {480, 260}, Qt::Vertical);
-  resizeDocks({m_timelineDock, m_exportDock}, {900, 320}, Qt::Horizontal);
   resizeDocks({m_timelineDock}, {170}, Qt::Vertical);
   {
     QStringList ids;
@@ -945,19 +981,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(m_isolateAction, &QAction::toggled, this, [this](bool on) { m_view->setIsolate(on); });
     QAction* clearRegion = tools->addAction(tr("Clear region"));
     clearRegion->setToolTip(tr("Let auto-track place features over the whole plate again."));
-    connect(clearRegion, &QAction::triggered, this, [this] {
-      m_session.set_autotrack_region({});
-      m_view->setRegionOutline({});
-      m_view->setMoreRegionOutlines({});
-      refreshCandidates();
-      statusLine(tr("auto-track works over the whole plate"));
-    });
+    connect(clearRegion, &QAction::triggered, this, [this] { clearAutotrackRegions(); });
     m_workflow->addTool(m_isolateAction, QStringLiteral("isolate"));
     m_workflow->addTool(clearRegion, QStringLiteral("clear"));
     addAction(m_isolateAction);
   }
   connect(m_view, &PlateView::shapeDrawn, this,
           [this](PlateTool tool, std::vector<QPointF> outline, bool additive) { onShapeDrawn(tool, outline, additive); });
+  connect(m_view, &PlateView::regionToolClicked, this, [this](double x, double y) { onRegionToolClicked(x, y); });
   connect(m_view, &PlateView::selectionCleared, this, [this] {
     m_tracks->setSelection({});
     m_candidateSel.clear();
@@ -1169,6 +1200,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     updateGroups(m_lastRows);
   });
   connect(m_timeline, &GroupTimeline::groupClicked, this, [this](int group, bool additive) { selectGroup(group, additive); });
+  connect(m_timeline, &GroupTimeline::trackClicked, this, [this](int id, bool additive) {
+    if (!additive) {
+      m_tracks->setSelection({id}, id);
+      return;
+    }
+    std::vector<int> ids = m_tracks->selectedIds();
+    const auto at = std::find(ids.begin(), ids.end(), id);
+    const bool removing = at != ids.end();
+    if (removing) {
+      ids.erase(at);  // Shift-click on a selected track takes it out
+    } else {
+      ids.push_back(id);
+    }
+    m_tracks->setSelection(ids, removing ? -1 : id);
+  });
   connect(this, &MainWindow::progressed, this, [this](const QString& stage, double fraction) {
     if (fraction < 0.0) {
       m_progress->setRange(0, 0);  // no measure of progress: show activity
@@ -1349,6 +1395,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_sceneDock->raise();
   });
   connect(m_solvePanel, &SolvePanel::solveRequested, this, [this] { solveOnly(); });
+  connect(m_solvePanel, &SolvePanel::refineRequested, this, [this] { refineSolve(); });
+  connect(m_solvePanel, &SolvePanel::unitsRequested, this, [this](const QString& unit) { changeUnits(unit); });
   connect(m_solvePanel, &SolvePanel::restoreRequested, this, [this](int i) { restoreSolve(i); });
   connect(m_solvePanel, &SolvePanel::compareRequested, this, [this](int i) { compareSolve(i); });
   // The Distortion page: its setup is the session's (every solve's lens step starts from it); the grid and line
@@ -1362,6 +1410,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_distortionPanel, &DistortionPanel::linesRequested, this, [this] { openLensWindow(); });
   connect(m_exportPanel, &ExportPanel::exportRequested, this,
           [this](const QString& id, const QString& dir) { exportTo(id, dir); });
+  connect(m_exportPanel, &ExportPanel::tracksRequested, this, [this](const QString& dir) {
+    exportTracks(dir, m_exportPanel->trackWhat(), m_exportPanel->trackCoordinates(), m_exportPanel->trackSelectedOnly(),
+                 m_exportPanel->trackIncludeLost(), m_exportPanel->trackWorkRange());
+  });
+  connect(m_exportPanel, &ExportPanel::stmapsRequested, this, [this](const QString& dir) { exportTo(QStringLiteral("lens"), dir); });
+  connect(m_exportPanel, &ExportPanel::undistortedPlateRequested, this, [this](const QString& dir) { writeUndistortedPlate(dir); });
+  connect(m_exportPanel, &ExportPanel::redistortRequested, this, [this] { redistortDialog(); });
 
   m_scriptsMenu = menuBar()->addMenu(tr("&Scripts"));
   connect(m_scriptsMenu, &QMenu::aboutToShow, this, [this] { fillScriptsMenu(); });
@@ -1760,70 +1815,30 @@ void MainWindow::writePreviewDialog() {
 }
 
 void MainWindow::writeStMapsDialog() {
-  if (!m_session.has_sequence()) {
-    statusLine(tr("Open a plate first: the maps are made for its size and its lens"));
-    return;
+  // The maps, the undistorted plate and redistorting are in the Distortion section of the Export tab, with
+  // the overscan they share.
+  m_exportPanel->setContext(m_workspace == 4 ? ExportPanel::Context::kAll : ExportPanel::Context::kDistortion);
+  m_exportDock->show();
+  m_exportDock->raise();
+  statusLine(tr("STMaps: set the overscan and the maps in the Export tab, then Write STMaps"));
+}
+
+librecam::Result<librecam::Overscan> MainWindow::overscanMargins() const {
+  const librecam::CameraDef& cam = m_session.project().camera;
+  return librecam::resolve_overscan(m_exportPanel->overscan(), cam.image_width, cam.image_height);
+}
+
+nlohmann::json MainWindow::overscanSettings() const {
+  const librecam::OverscanSpec spec = m_exportPanel->overscan();
+  switch (spec.mode) {
+    case librecam::OverscanMode::kPercent:
+      return {{"mode", "percent"}, {"amount", spec.amount}};
+    case librecam::OverscanMode::kSize:
+      return {{"mode", "size"}, {"width", spec.width}, {"height", spec.height}};
+    case librecam::OverscanMode::kPixels:
+      break;
   }
-  if (!m_session.project().lens.has_value()) {
-    statusLine(tr("There is no lens distortion yet: fit it (Calc > Lens, or solve) and the maps follow it"));
-    return;
-  }
-  QDialog dialog(this);
-  dialog.setWindowTitle(tr("Write STMaps"));
-  auto* form = new QFormLayout(&dialog);
-  auto* undistort = new QCheckBox(tr("Undistort map (distorted plate to straight)"), &dialog);
-  undistort->setChecked(true);
-  auto* redistort = new QCheckBox(tr("Redistort map (straight render back onto the plate)"), &dialog);
-  redistort->setChecked(true);
-  form->addRow(undistort);
-  form->addRow(redistort);
-  auto* overscan = new QSpinBox(&dialog);
-  overscan->setRange(0, 4000);
-  overscan->setSuffix(tr(" px"));
-  overscan->setToolTip(tr("Pixels added on every side of each map, so a render with overscan can be redistorted."));
-  form->addRow(tr("Overscan"), overscan);
-  auto* single = new QCheckBox(tr("Only this frame (%1)").arg(m_slider->value()), &dialog);
-  single->setChecked(true);
-  single->setToolTip(tr("A lens that is the same on every frame gets one map of each kind either way; a zoom or "
-                        "focus shot gets one per frame, or just this frame's."));
-  form->addRow(single);
-  auto* note = new QLabel(tr("32-bit float EXR, linear data: red and green hold the lookup position in 0-1."), &dialog);
-  note->setWordWrap(true);
-  form->addRow(note);
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-  form->addRow(buttons);
-  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-  if (dialog.exec() != QDialog::Accepted) {
-    return;
-  }
-  if (!undistort->isChecked() && !redistort->isChecked()) {
-    statusLine(tr("Pick at least one map to write"));
-    return;
-  }
-  const QString dir = QFileDialog::getExistingDirectory(this, tr("Write the STMaps to folder"));
-  if (dir.isEmpty()) {
-    return;
-  }
-  nlohmann::json settings = {{"kind", undistort->isChecked() && redistort->isChecked() ? "both"
-                                      : undistort->isChecked()                          ? "undistort"
-                                                                                        : "redistort"},
-                             {"overscan", overscan->value()}};
-  if (single->isChecked()) {
-    settings["frames"] = {m_slider->value(), m_slider->value()};
-  }
-  const auto written = m_session.export_to("lens", std::filesystem::path(dir.toStdWString()), settings);
-  if (!written.ok()) {
-    statusLine(QString::fromStdString(written.error().message));
-    return;
-  }
-  QStringList names;
-  for (const auto& path : written.value()) {
-    if (path.extension() == ".exr") {
-      names << QString::fromStdWString(path.filename().wstring());
-    }
-  }
-  statusLine(tr("STMaps written to %1: %2").arg(dir).arg(names.join(QStringLiteral(", "))));
+  return {{"mode", "pixels"}, {"amount", spec.amount}};
 }
 
 void MainWindow::writeStabilisedDialog() {
@@ -2068,9 +2083,12 @@ void MainWindow::openErrorPanel() {
       statusLine(tr("%1 points selected").arg(ids.size()));
     };
     hooks.trimmed = [this](int frames, int tracks) {
-      statusLine(tr("%1 frames of %2 points are out of the solve; solve again (S)").arg(frames).arg(tracks));
+      statusLine(tr("%1 frames of %2 points are out of the solve; Refine (Shift+S) solves again from this solve")
+                     .arg(frames)
+                     .arg(tracks));
       refreshPanels();
     };
+    hooks.refine = [this] { refineSolve(); };
     m_errorPanel = new librecam::app::ErrorPanel(m_session, std::move(hooks), this);
   }
   m_errorPanel->reload();
@@ -2101,6 +2119,244 @@ void MainWindow::syncShortLabels() {
     const QString label = a->iconText().left(split);
     a->setIconText(keys.isEmpty() ? label : label + QStringLiteral("  ") + keys.first().toString(QKeySequence::NativeText));
   }
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+  if (event->type() == QEvent::KeyPress) {
+    // Delivered only when no shortcut took the key, so the one-frame track steps still work when they can.
+    const auto* key = static_cast<QKeyEvent*>(event);
+    // Shift+Up/Down are grow/shrink selection (shortcuts); if one is not taken here it must not reach a list.
+    const bool arrow = key->key() == Qt::Key_Left || key->key() == Qt::Key_Right || key->key() == Qt::Key_Up ||
+                       key->key() == Qt::Key_Down;
+    // Text boxes keep Shift+arrow for selecting the text being typed.
+    const bool text = qobject_cast<QLineEdit*>(watched) != nullptr || qobject_cast<QAbstractSpinBox*>(watched) != nullptr ||
+                      qobject_cast<QPlainTextEdit*>(watched) != nullptr || qobject_cast<QTextEdit*>(watched) != nullptr;
+    if (arrow && (key->modifiers() & Qt::ShiftModifier) != 0 && !text) {
+      return true;
+    }
+  }
+  return QMainWindow::eventFilter(watched, event);
+}
+
+namespace {
+// Positions of the points shown on a frame, by track id.
+std::map<int, QPointF> marker_positions(const std::vector<librecam::Marker>& markers) {
+  std::map<int, QPointF> at;
+  for (const librecam::Marker& m : markers) {
+    at[m.track_id] = QPointF(m.x, m.y);
+  }
+  return at;
+}
+}  // namespace
+
+void MainWindow::growSelection() {
+  if (!m_session.has_sequence()) {
+    return;
+  }
+  const std::vector<int> selected = m_tracks->selectedIds();
+  if (selected.empty()) {
+    statusLine(tr("Select a point first; Shift+Up then adds the points around it"));
+    return;
+  }
+  const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
+  const std::map<int, QPointF> at = marker_positions(m_session.markers_at(m_slider->value(), undistorted));
+  const std::set<int> chosen(selected.begin(), selected.end());
+  std::vector<QPointF> inner;
+  for (const int id : selected) {
+    if (const auto it = at.find(id); it != at.end()) {
+      inner.push_back(it->second);
+    }
+  }
+  if (inner.empty()) {
+    statusLine(tr("None of the selected points is on this frame"));
+    return;
+  }
+  if (!m_growCenter.has_value()) {
+    QPointF sum(0.0, 0.0);
+    for (const QPointF& p : inner) {
+      sum += p;
+    }
+    m_growCenter = sum / static_cast<double>(inner.size());
+    m_growRadius = 0.0;
+    for (const QPointF& p : inner) {
+      m_growRadius = std::max(m_growRadius, std::hypot(p.x() - m_growCenter->x(), p.y() - m_growCenter->y()));
+    }
+  }
+  const QPointF centre = *m_growCenter;
+  const auto distance = [&](const QPointF& p) { return std::hypot(p.x() - centre.x(), p.y() - centre.y()); };
+  double nearest_outside = std::numeric_limits<double>::infinity();
+  for (const auto& [id, p] : at) {
+    if (!chosen.contains(id)) {
+      nearest_outside = std::min(nearest_outside, distance(p));
+    }
+  }
+  if (!std::isfinite(nearest_outside)) {
+    statusLine(tr("Every point on this frame is selected"));
+    return;
+  }
+  // The step follows the plate size: 25 px on an HD plate.
+  const double step = 25.0 * std::max(1.0, m_session.project().camera.image_width / 1920.0);
+  m_growRadius = std::max(m_growRadius + step, nearest_outside);
+  std::vector<int> ids = selected;
+  for (const auto& [id, p] : at) {
+    if (!chosen.contains(id) && distance(p) <= m_growRadius) {
+      ids.push_back(id);
+    }
+  }
+  m_growing = true;
+  m_tracks->setSelection(ids, m_tracks->selectedId());
+  m_growing = false;
+  statusLine(tr("%1 points selected, within %2 px of the centre").arg(ids.size()).arg(m_growRadius, 0, 'f', 0));
+}
+
+void MainWindow::shrinkSelection() {
+  if (!m_session.has_sequence()) {
+    return;
+  }
+  const std::vector<int> selected = m_tracks->selectedIds();
+  if (selected.size() <= 1) {
+    statusLine(tr("Nothing to shrink: at most one point is selected"));
+    return;
+  }
+  const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
+  const std::map<int, QPointF> at = marker_positions(m_session.markers_at(m_slider->value(), undistorted));
+  // Points not on this frame have no place in the rings: they go first.
+  std::vector<std::pair<double, int>> ring;
+  if (!m_growCenter.has_value()) {
+    QPointF sum(0.0, 0.0);
+    int count = 0;
+    for (const int id : selected) {
+      if (const auto it = at.find(id); it != at.end()) {
+        sum += it->second;
+        ++count;
+      }
+    }
+    if (count == 0) {
+      statusLine(tr("None of the selected points is on this frame"));
+      return;
+    }
+    m_growCenter = sum / static_cast<double>(count);
+  }
+  const QPointF centre = *m_growCenter;
+  for (const int id : selected) {
+    if (const auto it = at.find(id); it != at.end()) {
+      ring.emplace_back(std::hypot(it->second.x() - centre.x(), it->second.y() - centre.y()), id);
+    }
+  }
+  if (ring.empty()) {
+    statusLine(tr("None of the selected points is on this frame"));
+    return;
+  }
+  std::sort(ring.begin(), ring.end());
+  const double step = 25.0 * std::max(1.0, m_session.project().camera.image_width / 1920.0);
+  const bool offFrame = ring.size() < selected.size();
+  // Drop everything beyond the outermost ring (at least the farthest point), never the one nearest the centre.
+  const double keep_within = offFrame ? ring.back().first : std::min(ring.back().first - step, ring[ring.size() - 2].first);
+  std::vector<int> ids;
+  for (std::size_t i = 0; i < ring.size(); ++i) {
+    if (i == 0 || ring[i].first <= keep_within) {
+      ids.push_back(ring[i].second);
+    }
+  }
+  m_growRadius = 0.0;
+  for (const int id : ids) {
+    const QPointF& p = at.at(id);
+    m_growRadius = std::max(m_growRadius, std::hypot(p.x() - centre.x(), p.y() - centre.y()));
+  }
+  const int primary = std::find(ids.begin(), ids.end(), m_tracks->selectedId()) != ids.end() ? m_tracks->selectedId()
+                                                                                              : ring.front().second;
+  m_growing = true;
+  m_tracks->setSelection(ids, primary);
+  m_growing = false;
+  statusLine(ids.size() == 1 ? tr("1 point selected: the one at the centre")
+                             : tr("%1 points selected, within %2 px of the centre").arg(ids.size()).arg(m_growRadius, 0, 'f', 0));
+}
+
+void MainWindow::changeUnits(const QString& unit) {
+  const QString was = QString::fromStdString(m_session.units());
+  if (unit == was) {
+    return;
+  }
+  bool convert = true;
+  if (!m_session.project().points.empty() || !m_session.dummies().empty()) {
+    QMessageBox ask(this);
+    ask.setWindowTitle(tr("Scene units"));
+    ask.setText(tr("Change the scene units from %1 to %2.").arg(was, unit));
+    ask.setInformativeText(tr("Convert keeps real sizes (2 m becomes 200 cm: the world is scaled). Rename only calls the "
+                              "numbers as they are the new unit (use it when the solve was scaled in the wrong unit)."));
+    QPushButton* conv = ask.addButton(tr("Convert"), QMessageBox::AcceptRole);
+    QPushButton* rename = ask.addButton(tr("Rename only"), QMessageBox::ActionRole);
+    ask.addButton(QMessageBox::Cancel);
+    ask.setDefaultButton(conv);
+    ask.exec();
+    if (ask.clickedButton() != conv && ask.clickedButton() != rename) {
+      m_solvePanel->setUnits(was);
+      return;
+    }
+    convert = ask.clickedButton() == conv;
+  }
+  const auto done = m_session.set_units(unit.toStdString(), convert);
+  statusLine(done.ok() ? (convert ? tr("scene units are %1; the world was converted").arg(unit)
+                                  : tr("scene units are %1 (renamed; nothing was scaled)").arg(unit))
+                       : QString::fromStdString(done.error().message));
+  refreshPanels();
+  refresh3D();
+  refreshProxyList();
+}
+
+void MainWindow::projectSettingsDialog() {
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Project settings"));
+  auto* form = new QFormLayout(&dialog);
+  auto* units = new QComboBox(&dialog);
+  for (const auto unit : librecam::kSceneUnits) {
+    units->addItem(QString::fromLatin1(unit.data(), static_cast<qsizetype>(unit.size())));
+  }
+  units->setCurrentText(QString::fromStdString(m_session.units()));
+  units->setToolTip(tr("One world unit is one of these. Proxy sizes, the ground and the exports read in them; USD "
+                       "files carry the matching metersPerUnit."));
+  form->addRow(tr("Scene units"), units);
+  auto* note = new QLabel(tr("Metres unless chosen. Also in the Solve panel."), &dialog);
+  note->setProperty("role", "caption");
+  form->addRow(note);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  form->addRow(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  if (dialog.exec() == QDialog::Accepted) {
+    changeUnits(units->currentText());
+  }
+}
+
+void MainWindow::clearAutotrackRegions() {
+  m_session.set_autotrack_region({});
+  m_view->setRegionOutline({});
+  m_view->setMoreRegionOutlines({});
+  refreshCandidates();
+  statusLine(tr("auto-track works over the whole plate"));
+}
+
+void MainWindow::onRegionToolClicked(double x, double y) {
+  if (m_session.autotrack_region().size() < 3) {
+    return;  // no region drawn: nothing to clear
+  }
+  const auto inside = [&](const std::vector<librecam::Vec2>& outline) {
+    std::vector<Point2> polygon;
+    polygon.reserve(outline.size());
+    for (const librecam::Vec2& v : outline) {
+      polygon.push_back({v.x(), v.y()});
+    }
+    return outline.size() >= 3 && point_in_polygon(polygon, {x, y});
+  };
+  if (inside(m_session.autotrack_region())) {
+    return;
+  }
+  for (const auto& more : m_session.autotrack_more_regions()) {
+    if (inside(more)) {
+      return;
+    }
+  }
+  clearAutotrackRegions();  // a click outside every region with a region tool clears them
 }
 
 MainWindow::~MainWindow() {
@@ -2150,11 +2406,15 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
     return false;
   }
   m_prefetch->stop();  // the worker reads the session; settle it before the session changes
+  const std::filesystem::path before = m_session.sequence_spec();
   const auto opened = keepProject ? m_session.attach_sequence(spec.toStdString(), frameRange)
                                   : m_session.open_sequence(spec.toStdString(), frameRange);
   if (!opened.ok()) {
     statusLine(QString::fromStdString(opened.error().message));
     return false;
+  }
+  if (m_session.sequence_spec() != before) {
+    m_store.clear();  // another plate: the frames held are not its frames
   }
   m_valueUndo->clear();  // the boxes show another shot's values now
   m_slider->setRange(m_session.first_frame(), m_session.last_frame());
@@ -2303,10 +2563,48 @@ std::shared_ptr<const DisplayFrame> MainWindow::renderFrame(int frame, const Dis
   return m_display.render(grey.data(), out->width, out->height, settings, out->rgba) ? out : nullptr;
 }
 
+std::string MainWindow::lookKey(bool undistorted) const {
+  if (undistorted) {
+    return "undistorted";  // not cached (no renderer); its own look so the plate's frames are not shown for it
+  }
+  const AltView alt = altView();
+  std::ostringstream key;
+  key << m_displaySettings.input_space << '|' << m_displaySettings.display << '|' << m_displaySettings.view << '|'
+      << m_displaySettings.exposure_stops << '|' << static_cast<int>(m_displaySettings.channel);
+  if (alt.on) {
+    key << "|alt|" << alt.gain << '|' << alt.offset << '|' << m_session.tracking_image().cache_key();
+  }
+  return key.str();
+}
+
+void MainWindow::clearCacheDialog() {
+  if (m_busy) {
+    statusLine(tr("Not while a step is running"));
+    return;
+  }
+  constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+  const auto answer = QMessageBox::question(
+      this, tr("Clear the frame cache"),
+      tr("Drop every cached frame (%1 GB) and the frames the tracker holds?\n\nNothing else is lost; frames "
+         "are read again from disk as they are next needed, which is slower until they are cached again.")
+          .arg(static_cast<double>(m_store.bytes()) / kGiB, 0, 'f', 1),
+      QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+  if (answer != QMessageBox::Yes) {
+    return;
+  }
+  m_prefetch->stop();
+  m_store.clear();
+  (void)m_session.clear_tracking_cache();  // not busy (checked above), so it is not refused
+  m_cachePaused = true;  // refilled from the next thing the user does, not straight away
+  updateCacheLabel();
+  statusLine(tr("frame cache cleared; frames are cached again as they are next used"));
+}
+
 void MainWindow::startPrefetch() {
   if (!m_session.has_sequence()) {
     return;
   }
+  m_cachePaused = false;
   const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
   FramePrefetcher::Renderer renderer;
   if (!undistorted) {
@@ -2319,7 +2617,7 @@ void MainWindow::startPrefetch() {
     };
   }
   m_prefetch->configure(m_session.first_frame(), m_session.last_frame(), std::move(renderer),
-                        m_slider->value());
+                        m_slider->value(), lookKey(undistorted));
   updateCacheLabel();
 }
 
@@ -2378,11 +2676,15 @@ void MainWindow::updateCacheLabel() {
   }
   const std::size_t total = static_cast<std::size_t>(m_session.last_frame() - m_session.first_frame() + 1);
   constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
-  m_cacheLabel->setText(tr("cached %1 / %2 frames (%3 of %4 GB)")
-                            .arg(m_store.held())
-                            .arg(total)
-                            .arg(static_cast<double>(m_store.bytes()) / kGiB, 0, 'f', 1)
-                            .arg(static_cast<double>(m_store.budget()) / kGiB, 0, 'f', 0));
+  QString text = tr("cached %1 / %2 frames (%3 of %4 GB)")
+                     .arg(m_store.held())
+                     .arg(total)
+                     .arg(static_cast<double>(m_store.bytes()) / kGiB, 0, 'f', 1)
+                     .arg(static_cast<double>(m_store.budget()) / kGiB, 0, 'f', 0);
+  if (!m_store.primary_in_use() && m_store.primary_held() > 0) {
+    text += tr(" in this look; %1 plate frames kept").arg(m_store.primary_held());
+  }
+  m_cacheLabel->setText(text);
   m_timeline->setCachedFrames(m_store.held_frames());
 }
 
@@ -2837,7 +3139,11 @@ void MainWindow::showFrame(int frame) {
   m_view->setFrameLabel(frame);
   refreshRegions();
   if (m_prefetch) {
-    m_prefetch->setCurrent(frame);
+    if (m_cachePaused) {
+      startPrefetch();  // the first thing done after Clear cache starts caching again
+    } else {
+      m_prefetch->setCurrent(frame);
+    }
   }
   m_view->setMarkers(m_session.markers_at(frame, undistorted));
   if (m_namesAction != nullptr && m_namesAction->isChecked()) {
@@ -3628,29 +3934,43 @@ void MainWindow::exportTracksDialog() {
   if (dir.isEmpty()) {
     return;
   }
-  librecam::ExportOptions options;
-  if (selected->isChecked()) {
-    options.ids = selection();
+  exportTracks(dir, what->currentIndex(), coords->currentIndex(), selected->isChecked(), lost->isChecked(),
+               range->isChecked());
+}
+
+void MainWindow::exportTracks(const QString& dir, int what, int coordinates, bool selectedOnly, bool includeLost,
+                              bool workRange) {
+  if (!m_session.has_sequence() || (m_session.project().trackers.empty() && m_session.project().tracks.empty())) {
+    statusLine(tr("There are no points to export yet"));
+    return;
   }
-  options.coordinates = static_cast<librecam::ExportCoordinates>(coords->currentIndex());
-  options.include_invalid = lost->isChecked();
-  options.include_disabled = lost->isChecked();
-  if (range->isChecked()) {
+  librecam::ExportOptions options;
+  if (selectedOnly) {
+    options.ids = selection();
+    if (options.ids.empty()) {
+      statusLine(tr("Nothing is selected: select points, or untick \"Only the selected points\""));
+      return;
+    }
+  }
+  options.coordinates = static_cast<librecam::ExportCoordinates>(coordinates);
+  options.include_invalid = includeLost;
+  options.include_disabled = includeLost;
+  if (workRange && (m_in >= 0 || m_out >= 0)) {
     options.frames = librecam::FrameRange{m_in >= 0 ? m_in : m_session.first_frame(),
                                           m_out >= 0 ? m_out : m_session.last_frame()};
   }
   const librecam::Project& project = m_session.project();
   std::vector<librecam::ExportedFile> files;
   QString problem;
-  if (what->currentIndex() < 6) {
-    const auto made = librecam::export_tracks(project, static_cast<librecam::TrackFormat>(what->currentIndex()), options);
+  if (what < 6) {
+    const auto made = librecam::export_tracks(project, static_cast<librecam::TrackFormat>(what), options);
     if (made.ok()) {
       files = made.value();
     } else {
       problem = QString::fromStdString(made.error().message);
     }
   } else {
-    const auto made = librecam::export_points(project, static_cast<librecam::PointFormat>(what->currentIndex() - 6), options);
+    const auto made = librecam::export_points(project, static_cast<librecam::PointFormat>(what - 6), options);
     if (made.ok()) {
       files.push_back(made.value());
     } else {
@@ -4303,6 +4623,9 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
 }
 
 void MainWindow::onSelectionChanged(const QList<int>& ids) {
+  if (!m_growing) {
+    m_growCenter.reset();  // a new selection: the next grow or shrink starts from its centre
+  }
   m_selectedSet = std::set<int>(ids.begin(), ids.end());
   m_view->setSelectedSet(m_selectedSet);
   m_scene->setSelectedTracks(m_selectedSet);
@@ -4313,6 +4636,7 @@ void MainWindow::onSelectionChanged(const QList<int>& ids) {
     }
   }
   m_timeline->setActiveGroups(std::move(active));
+  m_timeline->setSelectedTracks(m_selectedSet);
   updatePointActions();
   updatePaths(m_slider->value());
   updateQualityStrip();
@@ -4364,6 +4688,21 @@ void MainWindow::refreshProxyList() {
   }
   m_proxySize->setValue(shown);
   m_proxySize->setEnabled(any);
+  for (const librecam::Dummy& d : m_session.dummies()) {
+    if (QString::fromStdString(d.name) == m_proxyCombo->currentText()) {
+      m_proxyW->setValue(d.size.x());
+      m_proxyH->setValue(d.size.y());
+      m_proxyD->setValue(d.size.z());
+    }
+  }
+  for (QDoubleSpinBox* b : {m_proxyW, m_proxyH, m_proxyD}) {
+    b->setEnabled(any);
+  }
+  // Every size and distance box reads in the scene units.
+  const QString unit = QStringLiteral(" ") + QString::fromStdString(m_session.units());
+  for (QDoubleSpinBox* b : m_unitBoxes) {
+    b->setSuffix(unit);
+  }
   m_updatingProxy = false;
 }
 
@@ -4459,6 +4798,76 @@ void MainWindow::buildQcBar() {
       refresh3D();
     }
   });
+  m_unitBoxes.push_back(m_proxySize);
+  // The proxy's size on each of its own axes, in scene units, and a scale by any factor: all about its base.
+  {
+    auto* sizeButton = new QToolButton(bar);
+    sizeButton->setText(tr("W x H x D"));
+    sizeButton->setPopupMode(QToolButton::InstantPopup);
+    sizeButton->setToolTip(tr("Size the selected proxy on each axis, in scene units, or scale it by a factor; it keeps "
+                              "standing on its base"));
+    auto* menu = new QMenu(sizeButton);
+    auto* panel = new QWidget(menu);
+    auto* form = new QFormLayout(panel);
+    const auto sizeBox = [this, panel] {
+      auto* b = new QDoubleSpinBox(panel);
+      b->setRange(0.0001, 1.0e9);
+      b->setDecimals(4);
+      b->setSingleStep(0.1);
+      b->setKeyboardTracking(false);
+      m_unitBoxes.push_back(b);
+      return b;
+    };
+    m_proxyW = sizeBox();
+    m_proxyH = sizeBox();
+    m_proxyD = sizeBox();
+    form->addRow(tr("Width (X)"), m_proxyW);
+    form->addRow(tr("Height (Y)"), m_proxyH);
+    form->addRow(tr("Depth (Z)"), m_proxyD);
+    const auto sized = [this] {
+      if (m_updatingProxy || m_proxyCombo->currentText().isEmpty()) {
+        return;
+      }
+      const auto done = m_session.set_proxy_size(m_proxyCombo->currentText().toStdString(),
+                                                 librecam::Vec3(m_proxyW->value(), m_proxyH->value(), m_proxyD->value()));
+      if (!done.ok()) {
+        statusLine(QString::fromStdString(done.error().message));
+      }
+      refresh3D();
+      refreshProxyList();
+      showFrame(m_slider->value());
+    };
+    for (QDoubleSpinBox* b : {m_proxyW, m_proxyH, m_proxyD}) {
+      connect(b, &QDoubleSpinBox::valueChanged, this, sized);
+    }
+    auto* factor = new QDoubleSpinBox(panel);
+    factor->setRange(0.0001, 10000.0);
+    factor->setDecimals(4);
+    factor->setValue(2.0);
+    factor->setPrefix(QStringLiteral("x "));
+    auto* scaleBy = new QPushButton(tr("Scale by this"), panel);
+    auto* scaleRow = new QHBoxLayout();
+    scaleRow->addWidget(factor, 1);
+    scaleRow->addWidget(scaleBy);
+    form->addRow(tr("Scale"), scaleRow);
+    connect(scaleBy, &QPushButton::clicked, this, [this, factor] {
+      if (m_proxyCombo->currentText().isEmpty()) {
+        return;
+      }
+      const auto done = m_session.scale_proxy(m_proxyCombo->currentText().toStdString(), factor->value());
+      if (!done.ok()) {
+        statusLine(QString::fromStdString(done.error().message));
+      }
+      refresh3D();
+      refreshProxyList();
+      showFrame(m_slider->value());
+    });
+    auto* action = new QWidgetAction(menu);
+    action->setDefaultWidget(panel);
+    menu->addAction(action);
+    sizeButton->setMenu(menu);
+    bar->addWidget(sizeButton);
+  }
   bar->addAction(tr("Duplicate"), this, [this] {
     if (m_proxyCombo->currentText().isEmpty()) {
       return;
@@ -4539,17 +4948,43 @@ void MainWindow::buildQcBar() {
   bar->addSeparator();
 
   // Which way is up, at once.
-  bar->addAction(tr("Flip up"), this, [this] {
-    const auto done = m_session.flip_up();
-    statusLine(done.ok() ? tr("Up is reversed: proxies turned over with it (Edit > Undo world move, or flip again)")
-                                     : QString::fromStdString(done.error().message));
-    refreshPanels();
-  })->setToolTip(tr("Reverse which way is up (kept with the project): proxies, ground and the 3D view follow"));
-  bar->addAction(tr("Up from cameras"), this, [this] {
-    const auto done = m_session.up_from_cameras();
-    statusLine(done.ok() ? tr("Z is now up, the way the cameras are held") : QString::fromStdString(done.error().message));
-    refreshPanels();
-  })->setToolTip(tr("Make +Z up by the way the cameras are held"));
+  // Up: when the solve comes out the wrong way up, one click turns the world (cameras, points, proxies) so the
+  // right direction is up, and what is exported follows.
+  {
+    auto* upButton = new QToolButton(bar);
+    upButton->setText(tr("Up"));
+    upButton->setPopupMode(QToolButton::InstantPopup);
+    upButton->setToolTip(tr("Set which way is up: the world turns about the origin, cameras, points and proxies together, "
+                            "so the ground and the exported camera follow. Undo with Edit > Undo world move."));
+    auto* upMenu = new QMenu(upButton);
+    const auto makeUp = [this](const librecam::Vec3& direction, const QString& what) {
+      const auto done = m_session.make_up(direction);
+      statusLine(done.ok() ? tr("%1 is up now; the ground and the export follow (Edit > Undo world move)").arg(what)
+                           : QString::fromStdString(done.error().message));
+      refreshPanels();
+    };
+    QAction* over = upMenu->addAction(tr("Turn the world over  (Ctrl+Shift+U)"), this, [this, makeUp] {
+      makeUp(-m_session.up_direction(), tr("What was down"));
+    });
+    over->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_U));
+    addAction(over);
+    upMenu->addSeparator();
+    const std::pair<QString, librecam::Vec3> axes[] = {
+        {tr("+X is up"), librecam::Vec3::UnitX()}, {tr("-X is up"), -librecam::Vec3::UnitX()},
+        {tr("+Y is up"), librecam::Vec3::UnitY()}, {tr("-Y is up"), -librecam::Vec3::UnitY()},
+        {tr("+Z is up"), librecam::Vec3::UnitZ()}, {tr("-Z is up"), -librecam::Vec3::UnitZ()}};
+    for (const auto& [text, axis] : axes) {
+      upMenu->addAction(text, this, [makeUp, axis = axis, text = text] { makeUp(axis, text.left(2)); });
+    }
+    upMenu->addSeparator();
+    upMenu->addAction(tr("Up from the cameras (the way they are held)"), this, [this] {
+      const auto done = m_session.up_from_cameras();
+      statusLine(done.ok() ? tr("Z is now up, the way the cameras are held") : QString::fromStdString(done.error().message));
+      refreshPanels();
+    });
+    upButton->setMenu(upMenu);
+    bar->addWidget(upButton);
+  }
 
   // The ground, and the colours.
   auto* ground = new QToolButton(bar);
@@ -4579,33 +5014,97 @@ void MainWindow::buildQcBar() {
   grid();
   form->addRow(tr("Density (lines per side)"), lines);
   form->addRow(tr("Size"), extent);
-  const auto angle = [panel](const QString& tip) {
-    auto* box = new QDoubleSpinBox(panel);
-    box->setRange(-180.0, 180.0);
-    box->setDecimals(2);
-    box->setSingleStep(0.25);
-    box->setSuffix(QStringLiteral(" deg"));
-    box->setToolTip(tip);
-    return box;
+  // The ground, live: every change moves the world at once (about the origin), so the ground is put where it
+  // belongs while it is watched in the 3D view or on the plate. The boxes hold how far it has been moved since
+  // they were last zeroed; each step is a world move (Edit > Undo world move).
+  const auto box = [panel](double range, const QString& suffix, const QString& tip) {
+    auto* b = new QDoubleSpinBox(panel);
+    b->setRange(-range, range);
+    b->setDecimals(3);
+    b->setSingleStep(suffix == QStringLiteral(" deg") ? 0.25 : 0.01);
+    b->setSuffix(suffix);
+    b->setToolTip(tip);
+    b->setAccelerated(true);
+    return b;
   };
-  auto* rx = angle(tr("Tilt about the X axis (left/right): raises or lowers the far side of the ground"));
-  auto* ry = angle(tr("Tilt about the Y axis (front/back): raises or lowers the right side of the ground"));
-  auto* rz = angle(tr("Turn about the vertical (Z) axis"));
+  const QString unit = QStringLiteral(" ") + QString::fromStdString(m_session.units());
+  auto* rx = box(180.0, QStringLiteral(" deg"), tr("Tilt about the X axis: raises or lowers the far side of the ground"));
+  auto* ry = box(180.0, QStringLiteral(" deg"), tr("Tilt about the Y axis: raises or lowers the right side of the ground"));
+  auto* rz = box(180.0, QStringLiteral(" deg"), tr("Turn about the vertical (Z) axis"));
+  auto* height = box(1.0e6, unit, tr("Raise (or lower) the ground under the scene"));
+  auto* slideX = box(1.0e6, unit, tr("Slide the ground (its origin) along X"));
+  auto* slideY = box(1.0e6, unit, tr("Slide the ground (its origin) along Y"));
   form->addRow(tr("Tilt X"), rx);
   form->addRow(tr("Tilt Y"), ry);
   form->addRow(tr("Turn Z"), rz);
-  auto* rotate = new QPushButton(tr("Rotate the world by these"), panel);
-  rotate->setToolTip(tr("Turn the world (cameras, points and proxies together) about the origin; undo with the world undo"));
-  form->addRow(rotate);
-  connect(rotate, &QPushButton::clicked, this, [this, rx, ry, rz] {
-    const auto done = m_session.rotate_world(librecam::Vec3(rx->value(), ry->value(), rz->value()));
-    statusLine(done.ok() ? tr("The world is turned; the ground follows") : QString::fromStdString(done.error().message));
-    if (done.ok()) {
-      rx->setValue(0.0);
-      ry->setValue(0.0);
-      rz->setValue(0.0);
+  form->addRow(tr("Height"), height);
+  form->addRow(tr("Slide X"), slideX);
+  form->addRow(tr("Slide Y"), slideY);
+  // The ground's offset as the boxes say it, and what was applied last: each change moves the world by the
+  // difference, world' = A_new * A_old^-1 * world, with A = translate(-slide, -height) * rotate(tilts).
+  struct GroundOffset {
+    Eigen::Matrix3d rotation = Eigen::Matrix3d::Identity();
+    librecam::Vec3 translation = librecam::Vec3::Zero();
+  };
+  auto applied = std::make_shared<GroundOffset>();
+  const auto offsetOf = [rx, ry, rz, height, slideX, slideY] {
+    const double to_rad = std::numbers::pi / 180.0;
+    GroundOffset o;
+    o.rotation = (Eigen::AngleAxisd(rz->value() * to_rad, librecam::Vec3::UnitZ()) *
+                  Eigen::AngleAxisd(ry->value() * to_rad, librecam::Vec3::UnitY()) *
+                  Eigen::AngleAxisd(rx->value() * to_rad, librecam::Vec3::UnitX()))
+                     .toRotationMatrix();
+    o.translation = librecam::Vec3(-slideX->value(), -slideY->value(), -height->value());
+    return o;
+  };
+  auto zeroing = std::make_shared<bool>(false);
+  const auto live = [this, applied, offsetOf, zeroing] {
+    if (*zeroing) {
+      return;
     }
+    const GroundOffset now = offsetOf();
+    librecam::Similarity step;
+    step.rotation = now.rotation * applied->rotation.transpose();
+    step.translation = now.translation - step.rotation * applied->translation;
+    const auto done = m_session.transform_world(step);
+    if (!done.ok()) {
+      statusLine(QString::fromStdString(done.error().message));
+      return;
+    }
+    *applied = now;
     refreshPanels();
+    showFrame(m_slider->value());
+  };
+  for (QDoubleSpinBox* b : {rx, ry, rz, height, slideX, slideY}) {
+    connect(b, &QDoubleSpinBox::valueChanged, this, live);
+  }
+  m_unitBoxes.push_back(height);
+  m_unitBoxes.push_back(slideX);
+  m_unitBoxes.push_back(slideY);
+  auto* atPoint = new QPushButton(tr("Ground at the selected point"), panel);
+  atPoint->setToolTip(tr("The world moves so the selected point is the origin, on the ground"));
+  form->addRow(atPoint);
+  connect(atPoint, &QPushButton::clicked, this, [this] {
+    const int id = m_tracks->selectedId();
+    if (id < 0) {
+      statusLine(tr("Select a solved point to put the ground at"));
+      return;
+    }
+    const auto done = m_session.set_origin_at_point(id);
+    statusLine(done.ok() ? tr("The ground is at point %1").arg(id) : QString::fromStdString(done.error().message));
+    refreshPanels();
+    showFrame(m_slider->value());
+  });
+  auto* zero = new QPushButton(tr("Done: zero the boxes"), panel);
+  zero->setToolTip(tr("Keep the ground where it is and start the boxes from zero again"));
+  form->addRow(zero);
+  connect(zero, &QPushButton::clicked, this, [applied, zeroing, rx, ry, rz, height, slideX, slideY] {
+    *zeroing = true;
+    for (QDoubleSpinBox* b : {rx, ry, rz, height, slideX, slideY}) {
+      b->setValue(0.0);
+    }
+    *applied = GroundOffset{};
+    *zeroing = false;
   });
   auto* action = new QWidgetAction(groundMenu);
   action->setDefaultWidget(panel);
@@ -4686,9 +5185,11 @@ void MainWindow::refreshToolAvailability() {
         a->setEnabled(false);
       }
     }
-    if (m_grabAction != nullptr) {
-      m_grabAction->setEnabled(false);
-    }
+  }
+  // Set both ways: once switched off outside Track it must come back on there, or autotracks cannot be
+  // re-grabbed and repaired after a visit to Solve.
+  if (m_grabAction != nullptr) {
+    m_grabAction->setEnabled(allowed && idle && m_tracks->selectedId() >= 0);
   }
   // The tracking tools are not shown at all outside the Track workspace (picking and the solve stay).
   {
@@ -4803,8 +5304,14 @@ void MainWindow::applyWorkspace(int workspace) {
   if (m_qcBar != nullptr) {
     m_qcBar->setVisible(refine);
   }
-  // The timeline and the playbar belong to every workspace: the frame is what is being looked at in each.
-  m_timelineDock->show();
+  // The timeline and the playbar belong to every workspace but Export, which shows only what is written out.
+  m_timelineDock->setVisible(workspace != 4);
+  // What the Export tab offers follows the workspace: 2D tracks in Track, the camera in Solve and QC, the lens
+  // maps and plates in Distortion, everything in Export.
+  m_exportPanel->setContext(workspace == 0   ? ExportPanel::Context::kTrack
+                            : workspace == 2 ? ExportPanel::Context::kDistortion
+                            : workspace == 4 ? ExportPanel::Context::kAll
+                                             : ExportPanel::Context::kCamera);
   m_slider->show();
   for (QToolBar* bar : findChildren<QToolBar*>(QStringLiteral("transport"))) {
     bar->show();
@@ -4820,9 +5327,8 @@ void MainWindow::applyWorkspace(int workspace) {
     m_sceneDock->setWidget(m_scene);
     m_view->show();
   }
-  if (!refine) {
-    m_sceneDock->show();
-  }
+  // Export shows only what is written out: the Export tab gets the whole right-hand column.
+  m_sceneDock->setVisible(!refine && workspace != 4);
   // Solve stays on the plate, with the solved scene drawn on it: where the camera puts every point, and
   // the proxy geometry that was added.
   if (workspace == 1) {
@@ -4857,11 +5363,12 @@ void MainWindow::applyWorkspace(int workspace) {
     }
   }
   if (workspace == 4) {
-    // Export: the Export panel, given the room (the timeline keeps its share beside it).
+    // Export: the Export tab in front with every section, given the room.
     m_exportDock->show();
     m_exportDock->raise();
-    resizeDocks({m_timelineDock, m_exportDock}, {420, 760}, Qt::Horizontal);
-    statusLine(tr("Export: pick a format and a folder. The lens format writes the undistort and redistort STMaps (EXR)."));
+    resizeDocks({m_exportDock}, {520}, Qt::Horizontal);
+    statusLine(tr("Export: the camera, the 2D tracks and 3D points, and the lens (STMaps, undistorted plate, redistorting "
+                  "a render), into one folder."));
   }
   refreshToolAvailability();
   updatePointActions();
@@ -4873,6 +5380,9 @@ void MainWindow::applyWorkspace(int workspace) {
   QTimer::singleShot(0, this, [this] {
     m_centralLayout->invalidate();
     m_centralLayout->activate();
+    if (m_workspace == 4) {
+      return;  // Export has no tracks panel
+    }
     m_timelineDock->show();
     if (m_timelineDock->height() < 110) {
       resizeDocks({m_timelineDock}, {170}, Qt::Vertical);
@@ -4924,8 +5434,12 @@ void MainWindow::updateWorkflow() {
                       health.has_value() ? tr("%1 tracks look bad").arg(health->bad_tracks.size()) : tr("Adjust if needed"));
   m_workflow->setStep(WorkflowPanel::kExport, false, tr("For your pipeline"));
   m_workflow->setAutotrack(m_target, m_sensitivity, m_spacing);
-  m_exportPanel->setReady(!project.poses.empty() || project.lens.has_value(),
-                          tr("Solve the shot first (the lens format also works with just a fitted lens)."));
+  m_exportPanel->setReady(!project.poses.empty(), tr("Solve the shot first."));
+  m_exportPanel->setLensReady(open && project.lens.has_value(),
+                              open ? tr("There is no lens distortion yet: fit it (Distortion) or solve with a lens.")
+                                   : tr("Open a plate first."));
+  m_exportPanel->setTracksReady(open && (!project.trackers.empty() || !project.tracks.empty()));
+  m_exportPanel->setPlateSize(project.camera.image_width, project.camera.image_height);
   m_movingAction->setEnabled(!m_busy && open && !project.tracks.empty());
   m_workflow->setMatteActive(m_session.has_exclusion_matte());
   m_infoLabel->setText(open ? tr("%1 x %2  |  frames %3-%4")
@@ -5202,6 +5716,17 @@ void MainWindow::updateGroups(const std::vector<librecam::TrackRow>& rows) {
     if (m_hiddenGroups.count(gid) != 0 || m_hiddenPoints.count(r.id) != 0 || !librecam::matches_filter(r, m_pointFilter)) {
       hidden.insert(r.id);  // its group's eye is closed, or the point filter leaves it out
     }
+    // The track's own row under its group: its usable stretches and its keys.
+    TimelineTrack member;
+    member.id = r.id;
+    member.name = r.name.empty() ? tr("#%1").arg(r.id) : QStringLiteral("%1  #%2").arg(QString::fromStdString(r.name)).arg(r.id);
+    for (const librecam::FrameRange& range : r.ranges) {
+      member.ranges.emplace_back(range.first, range.last);
+    }
+    member.keys = r.key_frames;
+    member.off = r.weight <= 0.0;
+    member.hidden = hidden.count(r.id) != 0;
+    g.members.push_back(std::move(member));
   }
   std::vector<TimelineGroup> list;
   for (const GroupDef& d : m_groups) {
@@ -5247,6 +5772,7 @@ void MainWindow::updateGroups(const std::vector<librecam::TrackRow>& rows) {
     }
   }
   m_timeline->setActiveGroups(std::move(active));
+  m_timeline->setSelectedTracks(m_selectedSet);
 }
 
 void MainWindow::assignGroup(int groupId) {
@@ -5309,6 +5835,7 @@ QString MainWindow::cancelledText() const {
 }
 
 void MainWindow::refreshPanels() {
+  m_solvePanel->setUnits(QString::fromStdString(m_session.units()));
   const std::vector<librecam::TrackRow> rows = m_session.track_rows();
   m_tracks->setRows(rows);
   updateGroups(rows);
@@ -6172,11 +6699,15 @@ bool MainWindow::openProject(const QString& path) {
     return false;
   }
   m_prefetch->stop();
+  const std::filesystem::path before = m_session.sequence_spec();
   const auto loaded = m_session.load(path.toStdString());
   if (!loaded.ok()) {
     statusLine(QString::fromStdString(loaded.error().message));
     startPrefetch();
     return false;
+  }
+  if (m_session.sequence_spec() != before) {
+    m_store.clear();  // another plate: the frames held are not its frames (the same plate keeps its cache)
   }
   m_valueUndo->clear();
   m_projectPath = path;
@@ -6446,7 +6977,7 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
       statusLine(tr("Tick at least one map to write"));
       return false;
     }
-    nlohmann::json lens_settings = {{"kind", kind}, {"overscan", m_exportPanel->lensOverscan()}};
+    nlohmann::json lens_settings = {{"kind", kind}, {"overscan", overscanSettings()}};
     if (m_exportPanel->lensSingleFrame()) {
       lens_settings["frames"] = {m_slider->value(), m_slider->value()};
     }
@@ -6517,8 +7048,13 @@ void MainWindow::exportDialog() {
 }
 
 void MainWindow::writeUndistortedPlate(const QString& directory) {
-  startJob([this, directory](const librecam::Session::Progress& progress) -> JobResult {
-    const auto written = m_session.write_undistorted_plate(directory.toStdString(), progress, &m_cancel);
+  const auto margins = overscanMargins();
+  if (!margins.ok()) {
+    statusLine(QString::fromStdString(margins.error().message));
+    return;
+  }
+  startJob([this, directory, over = margins.value()](const librecam::Session::Progress& progress) -> JobResult {
+    const auto written = m_session.write_undistorted_plate(directory.toStdString(), progress, &m_cancel, over);
     if (!written.ok()) {
       return {false, librecam::is_cancelled(written.error())
                          ? tr("cancelled; the frames already written are in %1").arg(directory)
@@ -6529,9 +7065,14 @@ void MainWindow::writeUndistortedPlate(const QString& directory) {
 }
 
 void MainWindow::redistortRender(const QString& renderSpec, const QString& directory) {
-  startJob([this, renderSpec, directory](const librecam::Session::Progress& progress) -> JobResult {
+  const auto margins = overscanMargins();
+  if (!margins.ok()) {
+    statusLine(QString::fromStdString(margins.error().message));
+    return;
+  }
+  startJob([this, renderSpec, directory, over = margins.value()](const librecam::Session::Progress& progress) -> JobResult {
     const auto written =
-        m_session.write_redistorted(renderSpec.toStdString(), directory.toStdString(), progress, &m_cancel);
+        m_session.write_redistorted(renderSpec.toStdString(), directory.toStdString(), progress, &m_cancel, over);
     if (!written.ok()) {
       return {false, librecam::is_cancelled(written.error())
                          ? tr("cancelled; the frames already written are in %1").arg(directory)

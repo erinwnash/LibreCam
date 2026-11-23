@@ -439,6 +439,14 @@ void Session::reset_gray() {
   gray_.assign(source_ ? static_cast<std::size_t>(std::max(source_->last_frame(), 0)) + 1 : 0, track::GrayImage());
 }
 
+Status Session::clear_tracking_cache() {
+  if (working_.load()) {
+    return Error{"tracking is running"};
+  }
+  reset_gray();
+  return ok_status();
+}
+
 int Session::tracking_cache_frames() const {
   const std::lock_guard<std::mutex> lock(gray_mutex_);
   return static_cast<int>(
@@ -2298,9 +2306,8 @@ Result<Session::SpanReport> Session::track_from(int id, int frame, bool forward,
   if (!source_) {
     return no_sequence();
   }
-  if (working_.load()) {
-    return Error{"tracking is running"};
-  }
+  // No working_ check: like retrack, this is the job itself, run while the window has set working_. The
+  // check belongs to calls made from the window thread (step_tracker, grab), which must not race a job.
   Tracker* found = ensure_tracker(id);
   if (found == nullptr || found->samples().empty()) {
     return Error{"no tracker " + std::to_string(id)};
@@ -4424,6 +4431,87 @@ Status Session::up_from_cameras() {
   return done;
 }
 
+namespace {
+// The rotation taking unit vector `from` to +Z, from an axis and an angle: exactly orthonormal, also for the turn of
+// half a circle (the usual constructions are not).
+Eigen::Matrix3d rotation_to_z(const Vec3& from) {
+  const Vec3 axis = from.cross(Vec3::UnitZ());
+  if (axis.norm() < 1e-12) {
+    return from.dot(Vec3::UnitZ()) > 0.0 ? Eigen::Matrix3d(Eigen::Matrix3d::Identity())
+                                          : Eigen::Matrix3d(Eigen::AngleAxisd(std::numbers::pi, Vec3::UnitX()).toRotationMatrix());
+  }
+  const double angle = std::atan2(axis.norm(), from.dot(Vec3::UnitZ()));
+  return Eigen::AngleAxisd(angle, axis.normalized()).toRotationMatrix();
+}
+}  // namespace
+
+Status Session::make_up(const Vec3& direction) {
+  if (project_.poses.empty()) {
+    return Error{"nothing is solved yet: solve the shot first"};
+  }
+  if (!(direction.norm() > 1e-9) || !direction.allFinite()) {
+    return Error{"up needs a direction"};
+  }
+  Similarity move;
+  move.rotation = rotation_to_z(direction.normalized());
+  const auto done = transform_world(move);
+  if (done.ok()) {
+    store_up(Vec3::UnitZ());
+  }
+  return done;
+}
+
+Status Session::set_units(const std::string& unit, bool convert) {
+  const double to = meters_per_unit(unit);
+  if (!(to > 0.0)) {
+    return Error{"unknown units \"" + unit + "\" (m, cm, mm, ft or in)"};
+  }
+  const double from = meters_per_unit(units());
+  if (convert && std::abs(from - to) > 0.0 && (!project_.poses.empty() || !project_.points.empty())) {
+    Similarity move;
+    move.scale = from / to;  // 1 m is 100 cm: the numbers grow by 100
+    if (const auto done = transform_world(move); !done.ok()) {
+      return done;
+    }
+  } else if (convert && std::abs(from - to) > 0.0) {
+    // Nothing solved: only proxies, if any, are in the world.
+    std::vector<Dummy> all = dummies_of(project_);
+    for (Dummy& d : all) {
+      d.size *= from / to;
+      d.world_from_dummy.translation() *= from / to;
+    }
+    set_dummies(project_, all);
+  }
+  project_.extra["units"] = unit;
+  edited_ = true;
+  return ok_status();
+}
+
+Status Session::set_proxy_size(const std::string& name, const Vec3& size) {
+  if (!size.allFinite() || !(size.minCoeff() > 1e-12)) {
+    return Error{"a proxy's size must be above zero on every axis"};
+  }
+  std::vector<Dummy> all = dummies_of(project_);
+  for (Dummy& d : all) {
+    if (d.name != name) {
+      continue;
+    }
+    if (d.kind == "box" || d.kind == "cone" || d.kind == "cylinder" || d.kind == "sphere") {
+      // Centred on its transform: sized about the lowest face, so it keeps standing where it stood.
+      const Vec3 up = d.world_from_dummy.so3() * Vec3::UnitY();
+      const Vec3 base = d.world_from_dummy.translation() - up * (0.5 * d.size.y());
+      d.size = size;
+      d.world_from_dummy.translation() = base + up * (0.5 * d.size.y());
+    } else {
+      d.size = size;  // a mesh, a plane and a locator size about their own origin
+    }
+    set_dummies(project_, all);
+    edited_ = true;
+    return ok_status();
+  }
+  return Error{"no proxy named " + name};
+}
+
 Status Session::rotate_world(const Vec3& degrees_xyz) {
   const double to_rad = std::numbers::pi / 180.0;
   Similarity move;
@@ -4651,7 +4739,7 @@ Result<int> Session::retrack_with_camera(const Progress& progress, const std::at
   return recovered;
 }
 
-Result<ImageFrame> Session::redistort(const ImageFrame& render) const {
+Result<ImageFrame> Session::redistort(const ImageFrame& render, const Overscan& overscan) const {
   const auto lens = active_lens(project_);
   if (!lens) {
     return render;
@@ -4662,6 +4750,7 @@ Result<ImageFrame> Session::redistort(const ImageFrame& render) const {
   warp.kind = StmapKind::kRedistort;
   warp.source = camera_intrinsics(project_);
   warp.output = warp.source;
+  warp.overscan = overscan;
   return warp_with_lens(render, warp);
 }
 
@@ -4677,7 +4766,7 @@ std::filesystem::path exr_name_of(const std::filesystem::path& original) {
 
 Result<int> Session::write_undistorted_plate(const std::filesystem::path& directory,
                                              const Progress& progress,
-                                             const std::atomic<bool>* cancel) const {
+                                             const std::atomic<bool>* cancel, const Overscan& overscan) const {
   if (!source_) {
     return no_sequence();
   }
@@ -4704,12 +4793,34 @@ Result<int> Session::write_undistorted_plate(const std::filesystem::path& direct
     if (!source_->has_frame(f)) {
       continue;
     }
-    auto view = frame_view(f, true);
-    if (!view.ok()) {
-      return view.error();
+    std::shared_ptr<const ImageFrame> straight;
+    if (overscan.none()) {
+      auto view = frame_view(f, true);
+      if (!view.ok()) {
+        return view.error();
+      }
+      straight = view.value();
+    } else {
+      // With overscan: the straight image is bigger than the plate, so it is made here rather than viewed.
+      auto original = frame(f);
+      if (!original.ok()) {
+        return original.error();
+      }
+      const auto lens = active_lens(project_);
+      LensWarp warp;
+      warp.model = lens->model.get();
+      warp.params = lens->params;
+      warp.kind = StmapKind::kUndistort;
+      warp.source = camera_intrinsics(project_);
+      warp.output = warp.source;
+      warp.overscan = overscan;
+      auto warped = warp_with_lens(*original.value(), warp);
+      if (!warped.ok()) {
+        return warped.error();
+      }
+      straight = std::make_shared<const ImageFrame>(std::move(warped.value()));
     }
-    if (auto status = write_image(directory / exr_name_of(source_->path_of(f)), *view.value());
-        !status.ok()) {
+    if (auto status = write_image(directory / exr_name_of(source_->path_of(f)), *straight); !status.ok()) {
       return status.error();
     }
     ++written;
@@ -4723,7 +4834,7 @@ Result<int> Session::write_undistorted_plate(const std::filesystem::path& direct
 Result<int> Session::write_redistorted(const std::filesystem::path& render_spec,
                                        const std::filesystem::path& directory,
                                        const Progress& progress,
-                                       const std::atomic<bool>* cancel) const {
+                                       const std::atomic<bool>* cancel, const Overscan& overscan) const {
   if (!source_) {
     return no_sequence();
   }
@@ -4763,16 +4874,19 @@ Result<int> Session::write_redistorted(const std::filesystem::path& render_spec,
     if (!image.ok()) {
       return image.error();
     }
-    if (image.value()->width != project_.camera.image_width ||
-        image.value()->height != project_.camera.image_height) {
-      return Error{"frame " + std::to_string(f) + " of the render is " +
-                   std::to_string(image.value()->width) + " x " +
-                   std::to_string(image.value()->height) + " but the plate is " +
-                   std::to_string(project_.camera.image_width) + " x " +
-                   std::to_string(project_.camera.image_height) +
-                   "; render at the plate's size so the lens lines up"};
+    // The render is the plate's size, or the plate plus the overscan the undistorted plate was written with.
+    const int over_w = project_.camera.image_width + overscan.left + overscan.right;
+    const int over_h = project_.camera.image_height + overscan.top + overscan.bottom;
+    const bool plate_sized =
+        image.value()->width == project_.camera.image_width && image.value()->height == project_.camera.image_height;
+    if (!plate_sized && (image.value()->width != over_w || image.value()->height != over_h)) {
+      return Error{"frame " + std::to_string(f) + " of the render is " + std::to_string(image.value()->width) +
+                   " x " + std::to_string(image.value()->height) + " but the undistorted plate is " +
+                   std::to_string(over_w) + " x " + std::to_string(over_h) +
+                   "; render at that size (the overscan set here must match the one the undistorted plate was "
+                   "written with) so the lens lines up"};
     }
-    auto warped = redistort(*image.value());
+    auto warped = redistort(*image.value(), plate_sized ? Overscan{} : overscan);
     if (!warped.ok()) {
       return warped.error();
     }

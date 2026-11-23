@@ -51,6 +51,7 @@ class QVBoxLayout;
 class QDoubleSpinBox;
 class QMenu;
 class QTabBar;
+class QToolButton;
 class QSpinBox;
 class QTimer;
 class QPlainTextEdit;
@@ -81,6 +82,9 @@ class MainWindow : public QMainWindow {
 
  protected:
   void closeEvent(QCloseEvent* event) override;
+  /// Shift+arrows are tracking keys only (Shift+Left/Right step the selected points one frame): when no shortcut
+  /// takes them they are swallowed, so no list or view ever extends a selection with them.
+  bool eventFilter(QObject* watched, QEvent* event) override;
 
  public:
 
@@ -176,6 +180,11 @@ class MainWindow : public QMainWindow {
   /// Writes the plate stabilised on the smoothed camera path.
   void writeStabilisedDialog();
   void writeStMapsDialog();
+  /// The overscan set in the Export tab, resolved against the plate (pixels on each side), and as exporter settings.
+  [[nodiscard]] librecam::Result<librecam::Overscan> overscanMargins() const;
+  [[nodiscard]] nlohmann::json overscanSettings() const;
+  /// Writes 2D tracks (what 0..5) or 3D points (6..) into `dir`; the Export tab and File > Export use it.
+  void exportTracks(const QString& dir, int what, int coordinates, bool selectedOnly, bool includeLost, bool workRange);
   /// The camera as the solve has it: angles, aspect, centre, lens terms, and where each came from.
   void cameraDetailsDialog();
   void openScriptConsole();
@@ -221,6 +230,22 @@ class MainWindow : public QMainWindow {
   void syncImageUi();
   /// A marquee or lasso was drawn: select the markers inside it, or limit auto-track to it.
   void onShapeDrawn(PlateTool tool, const std::vector<QPointF>& outline, bool additive);
+  /// Region marquee/lasso click: outside every auto-track region it clears them.
+  void onRegionToolClicked(double x, double y);
+  void clearAutotrackRegions();
+  /// Changes the scene units, asking whether the world is converted (real sizes kept) or only renamed.
+  void changeUnits(const QString& unit);
+  /// File > Project Settings: the scene units (and what else belongs to the project as a whole).
+  void projectSettingsDialog();
+  /// Shift+Up: adds the points within a radius of the selection's centre on this frame, the radius growing by
+  /// a step each press (always far enough to take at least one more point).
+  void growSelection();
+  /// Shift+Down: drops the outermost ring of the selection each press, down to the point nearest the centre.
+  void shrinkSelection();
+  /// Grow/shrink keep one centre (plate pixels) and radius until the selection is changed some other way.
+  std::optional<QPointF> m_growCenter;
+  double m_growRadius = 0.0;
+  bool m_growing = false;  ///< set while grow/shrink change the selection, so the centre is kept
   /// Removes every selected tracker (a marquee or lasso selection), or the picked one.
   void deleteSelected();
   /// The features auto-track would start inside the drawn region, shown on the region's frame so
@@ -414,6 +439,13 @@ class MainWindow : public QMainWindow {
   FrameStore m_store{default_frame_budget()};
   std::unique_ptr<FramePrefetcher> m_prefetch;
   QLabel* m_cacheLabel = nullptr;
+  QToolButton* m_clearCacheButton = nullptr;
+  /// Set by Clear cache: caching waits for the next thing the user does instead of refilling at once.
+  bool m_cachePaused = false;
+  /// Text equal exactly for equal pictures of a frame: what the frame cache files its frames under.
+  [[nodiscard]] std::string lookKey(bool undistorted) const;
+  /// Asks, then empties the frame cache and the tracker's frames (only ever on the user's request).
+  void clearCacheDialog();
   PlateView* m_view = nullptr;
   QSlider* m_slider = nullptr;
   GroupTimeline* m_timeline = nullptr;
@@ -456,6 +488,10 @@ class MainWindow : public QMainWindow {
   QToolBar* m_qcBar = nullptr;             ///< Proxy and ground tools, shown in the QC workspace
   QComboBox* m_proxyCombo = nullptr;
   QDoubleSpinBox* m_proxySize = nullptr;
+  QDoubleSpinBox* m_proxyW = nullptr;  ///< the selected proxy's size on each axis, scene units
+  QDoubleSpinBox* m_proxyH = nullptr;
+  QDoubleSpinBox* m_proxyD = nullptr;
+  std::vector<QDoubleSpinBox*> m_unitBoxes;  ///< boxes that show a length: their suffix is the scene unit
   bool m_updatingProxy = false;  ///< Point actions that stay available outside the Track workspace.
   std::vector<QAction*> m_toolActions;  ///< The plate tools (select, add, marquee, lasso, regions), one group.
   QAction* m_modeActions[3] = {nullptr, nullptr, nullptr};  // pattern, blob, corner

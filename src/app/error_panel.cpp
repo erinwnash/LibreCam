@@ -4,7 +4,10 @@
 #include <QDoubleSpinBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QButtonGroup>
+#include <QKeyEvent>
 #include <QMouseEvent>
+#include <QToolButton>
 #include <QPainter>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -29,8 +32,69 @@ double distance_to_segment(const QPointF& p, const QPointF& a, const QPointF& b)
 ErrorGraph::ErrorGraph(QWidget* parent) : QWidget(parent) {
   setMouseTracking(false);
   setMinimumSize(420, 220);
-  setToolTip(tr("Each line is one point's error over the shot. Drag a red handle or a red segment; double-click to add a "
-                "handle; right-click a handle to remove it. Click a line to select that point (Shift adds)."));
+  setFocusPolicy(Qt::ClickFocus);  // Delete and Esc act on the selected handles
+  setToolTip(tr("Each line is one point's error over the shot; the red line is the limit. Select tool: click or box "
+                "handles (Shift adds), drag to move them, Delete removes them. Add tool: click to put a handle there. "
+                "Right-click a handle to remove it. Click a line to select that point (Shift adds)."));
+}
+
+void ErrorGraph::setTool(Tool tool) {
+  m_tool = tool;
+  setCursor(tool == Tool::kAdd ? Qt::CrossCursor : Qt::ArrowCursor);
+}
+
+int ErrorGraph::addHandle(const QPointF& data) {
+  const double frame = std::clamp(data.x(), static_cast<double>(m_first), static_cast<double>(m_last));
+  m_limit.emplace_back(frame, std::max(0.0, data.y()));
+  const int added = static_cast<int>(m_limit.size()) - 1;
+  std::set<int> keep = m_selectedHandles;
+  m_selectedHandles = {added};
+  sortLimit();
+  const int index = *m_selectedHandles.begin();
+  m_selectedHandles = keep;
+  // Indices after the new handle moved up by one.
+  std::set<int> shifted;
+  for (const int i : m_selectedHandles) {
+    shifted.insert(i >= index ? i + 1 : i);
+  }
+  m_selectedHandles = shifted;
+  return index;
+}
+
+bool ErrorGraph::deleteSelectedHandles() {
+  if (m_selectedHandles.empty() || m_limit.size() <= 2) {
+    return false;
+  }
+  librecam::Session::ErrorCurve kept;
+  for (std::size_t i = 0; i < m_limit.size(); ++i) {
+    if (!m_selectedHandles.contains(static_cast<int>(i))) {
+      kept.push_back(m_limit[i]);
+    }
+  }
+  // Two handles always stay: when everything else was selected, the ends are kept.
+  if (kept.size() < 2) {
+    kept = {m_limit.front(), m_limit.back()};
+  }
+  m_limit = std::move(kept);
+  m_selectedHandles.clear();
+  update();
+  emit limitChanged();
+  emit handleSelectionChanged();
+  return true;
+}
+
+void ErrorGraph::keyPressEvent(QKeyEvent* event) {
+  if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
+    deleteSelectedHandles();
+    return;
+  }
+  if (event->key() == Qt::Key_Escape && !m_selectedHandles.empty()) {
+    m_selectedHandles.clear();
+    update();
+    emit handleSelectionChanged();
+    return;
+  }
+  QWidget::keyPressEvent(event);
 }
 
 void ErrorGraph::setData(std::vector<librecam::Session::TrackError> errors, int firstFrame, int lastFrame) {
@@ -57,6 +121,8 @@ void ErrorGraph::setSelected(std::set<int> ids) {
 
 void ErrorGraph::setLimit(librecam::Session::ErrorCurve limit) {
   m_limit = std::move(limit);
+  m_selectedHandles.clear();
+  emit handleSelectionChanged();
   sortLimit();
   for (const auto& [f, px] : m_limit) {
     m_top = std::max(m_top, px * 1.1);
@@ -66,7 +132,18 @@ void ErrorGraph::setLimit(librecam::Session::ErrorCurve limit) {
 }
 
 void ErrorGraph::sortLimit() {
-  std::stable_sort(m_limit.begin(), m_limit.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  std::vector<std::pair<std::pair<double, double>, bool>> tagged;
+  for (std::size_t i = 0; i < m_limit.size(); ++i) {
+    tagged.emplace_back(m_limit[i], m_selectedHandles.contains(static_cast<int>(i)));
+  }
+  std::stable_sort(tagged.begin(), tagged.end(), [](const auto& a, const auto& b) { return a.first.first < b.first.first; });
+  m_selectedHandles.clear();
+  for (std::size_t i = 0; i < tagged.size(); ++i) {
+    m_limit[i] = tagged[i].first;
+    if (tagged[i].second) {
+      m_selectedHandles.insert(static_cast<int>(i));
+    }
+  }
 }
 
 QRectF ErrorGraph::plot() const {
@@ -167,10 +244,17 @@ void ErrorGraph::paintEvent(QPaintEvent* /*event*/) {
   for (std::size_t i = 0; i + 1 < m_limit.size(); ++i) {
     painter.drawLine(toScreen(m_limit[i].first, m_limit[i].second), toScreen(m_limit[i + 1].first, m_limit[i + 1].second));
   }
-  painter.setBrush(QColor(235, 70, 70));
-  painter.setPen(QPen(QColor(255, 255, 255), 1.0));
-  for (const auto& [f, px] : m_limit) {
-    painter.drawEllipse(toScreen(f, px), 5.0, 5.0);
+  for (std::size_t i = 0; i < m_limit.size(); ++i) {
+    const bool chosen = m_selectedHandles.contains(static_cast<int>(i));
+    painter.setBrush(chosen ? QColor(255, 220, 90) : QColor(235, 70, 70));
+    painter.setPen(QPen(chosen ? QColor(20, 20, 20) : QColor(255, 255, 255), chosen ? 1.5 : 1.0));
+    const double radius = chosen ? 6.5 : 5.0;
+    painter.drawEllipse(toScreen(m_limit[i].first, m_limit[i].second), radius, radius);
+  }
+  if (m_drag == Drag::kBox) {
+    painter.setBrush(QColor(255, 220, 90, 40));
+    painter.setPen(QPen(QColor(255, 220, 90), 1.0, Qt::DashLine));
+    painter.drawRect(QRectF(m_boxFrom, m_dragLast).normalized());
   }
   if (m_errors.empty()) {
     painter.setPen(QColor(150, 150, 160));
@@ -184,18 +268,44 @@ void ErrorGraph::mousePressEvent(QMouseEvent* event) {
     const int h = handleAt(at);
     if (h >= 0 && m_limit.size() > 2) {
       m_limit.erase(m_limit.begin() + h);
+      m_selectedHandles.clear();
       update();
       emit limitChanged();
+      emit handleSelectionChanged();
     }
     return;
   }
   if (event->button() != Qt::LeftButton) {
     return;
   }
+  setFocus();
   m_dragLast = at;
-  if (const int h = handleAt(at); h >= 0) {
+  const bool shift = (event->modifiers() & Qt::ShiftModifier) != 0;
+  if (m_tool == Tool::kAdd && plot().contains(at) && handleAt(at) < 0) {
+    // Add: a handle where the click is, selected and held, so it can be dragged into place at once.
+    const int index = addHandle(toData(at));
+    m_selectedHandles = {index};
     m_drag = Drag::kHandle;
-    m_dragIndex = h;
+    m_dragIndex = index;
+    update();
+    emit limitChanged();
+    emit handleSelectionChanged();
+    return;
+  }
+  if (const int h = handleAt(at); h >= 0) {
+    if (shift) {
+      if (!m_selectedHandles.erase(h)) {
+        m_selectedHandles.insert(h);
+      }
+    } else if (!m_selectedHandles.contains(h)) {
+      m_selectedHandles = {h};
+    }
+    if (m_selectedHandles.contains(h)) {
+      m_drag = Drag::kHandle;
+      m_dragIndex = h;
+    }
+    update();
+    emit handleSelectionChanged();
     return;
   }
   if (const int s = segmentAt(at); s >= 0) {
@@ -204,11 +314,32 @@ void ErrorGraph::mousePressEvent(QMouseEvent* event) {
     return;
   }
   if (const int id = trackAt(at); id >= 0) {
-    emit trackClicked(id, (event->modifiers() & Qt::ShiftModifier) != 0);
+    emit trackClicked(id, shift);
+    return;
   }
+  // Empty plot: a box picks the handles inside it (Shift keeps those already picked).
+  m_drag = Drag::kBox;
+  m_boxFrom = at;
+  m_boxBase = shift ? m_selectedHandles : std::set<int>{};
+  m_selectedHandles = m_boxBase;
+  update();
+  emit handleSelectionChanged();
 }
 
 void ErrorGraph::mouseMoveEvent(QMouseEvent* event) {
+  if (m_drag == Drag::kBox) {
+    m_dragLast = event->position();
+    const QRectF box = QRectF(m_boxFrom, m_dragLast).normalized();
+    m_selectedHandles = m_boxBase;
+    for (std::size_t i = 0; i < m_limit.size(); ++i) {
+      if (box.contains(toScreen(m_limit[i].first, m_limit[i].second))) {
+        m_selectedHandles.insert(static_cast<int>(i));
+      }
+    }
+    update();
+    emit handleSelectionChanged();
+    return;
+  }
   if (m_drag == Drag::kNone || m_dragIndex < 0) {
     return;
   }
@@ -218,10 +349,27 @@ void ErrorGraph::mouseMoveEvent(QMouseEvent* event) {
   double dy = now.y() - before.y();
   const std::size_t i = static_cast<std::size_t>(m_dragIndex);
   if (m_drag == Drag::kHandle) {
-    const double lo = i > 0 ? m_limit[i - 1].first : m_first;
-    const double hi = i + 1 < m_limit.size() ? m_limit[i + 1].first : m_last;
-    m_limit[i].first = std::clamp(m_limit[i].first + dx, lo, hi);
-    m_limit[i].second = std::max(0.0, m_limit[i].second + dy);
+    // Every selected handle moves together; sideways only as far as the nearest handle not moving with them.
+    std::set<int> moving = m_selectedHandles;
+    moving.insert(static_cast<int>(i));
+    double lo = -std::numeric_limits<double>::infinity();
+    double hi = std::numeric_limits<double>::infinity();
+    double lowest = std::numeric_limits<double>::infinity();
+    for (const int k : moving) {
+      const auto u = static_cast<std::size_t>(k);
+      const double left = u == 0 ? m_first : (moving.contains(k - 1) ? -std::numeric_limits<double>::infinity() : m_limit[u - 1].first);
+      const double right = u + 1 == m_limit.size() ? m_last
+                                                   : (moving.contains(k + 1) ? std::numeric_limits<double>::infinity() : m_limit[u + 1].first);
+      lo = std::max(lo, left - m_limit[u].first);
+      hi = std::min(hi, right - m_limit[u].first);
+      lowest = std::min(lowest, m_limit[u].second);
+    }
+    dx = std::clamp(dx, std::min(0.0, lo), std::max(0.0, hi));
+    dy = std::max(dy, -lowest);
+    for (const int k : moving) {
+      m_limit[static_cast<std::size_t>(k)].first += dx;
+      m_limit[static_cast<std::size_t>(k)].second += dy;
+    }
   } else {
     const std::size_t j = i + 1;
     const double lo = (i > 0 ? m_limit[i - 1].first : m_first) - m_limit[i].first;
@@ -239,20 +387,24 @@ void ErrorGraph::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void ErrorGraph::mouseReleaseEvent(QMouseEvent* /*event*/) {
+  const bool box = m_drag == Drag::kBox;
   m_drag = Drag::kNone;
   m_dragIndex = -1;
+  if (box) {
+    update();
+  }
 }
 
 void ErrorGraph::mouseDoubleClickEvent(QMouseEvent* event) {
-  if (event->button() != Qt::LeftButton || !plot().contains(event->position())) {
+  // The Add tool puts a handle on the first click already; double-click adds one with the Select tool.
+  if (event->button() != Qt::LeftButton || m_tool == Tool::kAdd || !plot().contains(event->position())) {
     return;
   }
-  const QPointF d = toData(event->position());
-  m_limit.emplace_back(std::clamp(d.x(), static_cast<double>(m_first), static_cast<double>(m_last)), std::max(0.0, d.y()));
-  sortLimit();
+  m_selectedHandles = {addHandle(toData(event->position()))};
   m_drag = Drag::kNone;
   update();
   emit limitChanged();
+  emit handleSelectionChanged();
 }
 
 ErrorPanel::ErrorPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
@@ -260,8 +412,50 @@ ErrorPanel::ErrorPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
   setWindowTitle(tr("Error graph: every point, every frame"));
   resize(820, 460);
   auto* root = new QVBoxLayout(this);
-  m_graph = new ErrorGraph(this);
+  m_graph = new ErrorGraph(this);  // first: the tool buttons switch its tool as they are set up
+  // The limit's tools, above the graph where they are seen: pick handles, or add them.
+  {
+    auto* tools = new QHBoxLayout();
+    tools->addWidget(new QLabel(tr("Limit:"), this));
+    auto* group = new QButtonGroup(this);
+    const auto toolButton = [this, tools, group](const QString& text, const QString& tip, ErrorGraph::Tool tool) {
+      auto* b = new QToolButton(this);
+      b->setText(text);
+      b->setToolTip(tip);
+      b->setCheckable(true);
+      b->setToolButtonStyle(Qt::ToolButtonTextOnly);
+      // The tool in use reads at a glance: the theme's highlight, not a near-identical pressed look.
+      b->setStyleSheet(QStringLiteral("QToolButton { padding: 3px 10px; } "
+                                      "QToolButton:checked { background: palette(highlight); color: palette(highlighted-text); }"));
+      group->addButton(b);
+      tools->addWidget(b);
+      connect(b, &QToolButton::toggled, this, [this, tool](bool on) {
+        if (on) {
+          m_graph->setTool(tool);
+        }
+      });
+      return b;
+    };
+    QToolButton* select = toolButton(tr("Select points"),
+                                     tr("Click a handle on the red limit, Shift-click to add more, or drag a box round "
+                                        "several; drag to move them together."),
+                                     ErrorGraph::Tool::kSelect);
+    toolButton(tr("Add points"),
+               tr("Click on the graph to put a handle on the limit there, and drag it into place: tighter where the "
+                  "shot struggles, looser where it is fine."),
+               ErrorGraph::Tool::kAdd);
+    select->setChecked(true);
+    m_deleteHandles = new QPushButton(tr("Delete points"), this);
+    m_deleteHandles->setToolTip(tr("Remove the selected handles from the limit (Delete). The two ends always stay."));
+    m_deleteHandles->setEnabled(false);
+    connect(m_deleteHandles, &QPushButton::clicked, this, [this] { m_graph->deleteSelectedHandles(); });
+    tools->addWidget(m_deleteHandles);
+    tools->addStretch(1);
+    root->addLayout(tools);
+  }
   root->addWidget(m_graph, 1);
+  connect(m_graph, &ErrorGraph::handleSelectionChanged, this,
+          [this] { m_deleteHandles->setEnabled(m_graph->selectedHandleCount() > 0); });
 
   auto* row = new QHBoxLayout();
   row->addWidget(new QLabel(tr("Flat limit"), this));
@@ -288,7 +482,8 @@ ErrorPanel::ErrorPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
   });
   row->addWidget(select);
   auto* trim = new QPushButton(tr("Trim: switch off frames over the limit"), this);
-  trim->setToolTip(tr("Takes those frames of those points out of the solve (undo it from the Point menu, then solve again to use it)."));
+  trim->setToolTip(tr("Takes those frames of those points out of the solve (undo it from the Point menu). Then Refine "
+                      "to solve again from this solve."));
   connect(trim, &QPushButton::clicked, this, [this] {
     std::vector<int> only;
     if (m_onlySelected->isChecked() && m_hooks.selection) {
@@ -303,9 +498,21 @@ ErrorPanel::ErrorPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
       m_hooks.trimmed(report.frames, report.tracks);
     }
     reload();
-    m_counts->setText(tr("%1 frames of %2 points switched off. Solve again (S) to use it.").arg(report.frames).arg(report.tracks));
+    m_counts->setText(tr("%1 frames of %2 points switched off. Refine (Shift+S) to solve again from this solve, "
+                         "or Solve (S) to start over.")
+                          .arg(report.frames)
+                          .arg(report.tracks));
   });
   row->addWidget(trim);
+  auto* refine = new QPushButton(tr("Refine from this solve"), this);
+  refine->setToolTip(tr("Solve again starting from the current solve, with the trimmed frames left out (Shift+S). "
+                        "The camera, points and world stay where they are and only settle; a fresh Solve (S) starts over."));
+  connect(refine, &QPushButton::clicked, this, [this] {
+    if (m_hooks.refine) {
+      m_hooks.refine();
+    }
+  });
+  row->addWidget(refine);
   root->addLayout(row);
   m_counts = new QLabel(this);
   root->addWidget(m_counts);

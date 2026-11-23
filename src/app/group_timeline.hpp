@@ -12,8 +12,18 @@
 
 namespace LibreCam {
 
+/// One track inside a group of the tracks panel, as its own row: where it has usable frames and its keys.
+struct TimelineTrack {
+  int id = 0;
+  QString name;
+  std::vector<std::pair<int, int>> ranges;  ///< unbroken runs of usable frames, first..last
+  std::vector<int> keys;                    ///< frames the user decided (keys, start, end)
+  bool off = false;     ///< switched off for the solve
+  bool hidden = false;  ///< not drawn on the plate (eye, filter)
+};
+
 /// A row of the tracks panel: a named set of tracks with one colour, how many tracks are alive on
-/// each frame, and whether its markers are shown on the plate.
+/// each frame, and whether its markers are shown on the plate. Unfolded, its tracks follow one per row.
 struct TimelineGroup {
   int id = 0;
   QString name;
@@ -22,12 +32,14 @@ struct TimelineGroup {
   int tracks = 0;
   std::vector<int> coverage;  ///< live tracks on each frame, index 0 is the first frame of the range
   std::vector<int> births;    ///< frames on which a track of the group starts
+  std::vector<TimelineTrack> members;
 };
 
 /// The bottom panel: the tracks as groups with colour and an eye, beside a timeline with one row per
 /// group showing how many of its tracks are alive over time, the playhead with its frame number, the
 /// cache band and the work range, and, at the top, the frames of the selected track (keys, matched,
-/// filled in, lost). Click or drag on the timeline to go to a frame.
+/// filled in, lost). Each group unfolds (its arrow) into one row per track, scrolled with the wheel.
+/// Click or drag on the timeline to go to a frame. It can be made as short as the frame axis alone.
 class GroupTimeline : public QWidget {
   Q_OBJECT
 
@@ -44,7 +56,10 @@ class GroupTimeline : public QWidget {
   void setGroups(std::vector<TimelineGroup> groups, int totalTracks);
   /// Groups holding a selected track are marked.
   void setActiveGroups(std::set<int> ids);
+  /// The selected tracks are marked on their rows; a single one is scrolled into view.
+  void setSelectedTracks(std::set<int> ids);
   [[nodiscard]] QSize sizeHint() const override;
+  [[nodiscard]] QSize minimumSizeHint() const override;
   [[nodiscard]] int frameAt(double x) const;
   /// The frames picked in the selected track's strip (drag across them, Shift adds, Ctrl-click toggles one).
   [[nodiscard]] std::vector<int> pickedFrames() const {
@@ -65,6 +80,8 @@ class GroupTimeline : public QWidget {
   void groupVisibilityChanged(int groupId, bool visible);
   /// A group's name was clicked: select its tracks (Shift adds them to the selection).
   void groupClicked(int groupId, bool additive);
+  /// A track's name was clicked: select it (Shift adds it, or takes it out when it is selected).
+  void trackClicked(int trackId, bool additive);
 
  protected:
   void paintEvent(QPaintEvent* event) override;
@@ -73,6 +90,7 @@ class GroupTimeline : public QWidget {
   void mouseReleaseEvent(QMouseEvent* event) override;
   void wheelEvent(QWheelEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
+  void resizeEvent(QResizeEvent* event) override;
   bool event(QEvent* event) override;
 
  private:
@@ -90,8 +108,16 @@ class GroupTimeline : public QWidget {
   }
   [[nodiscard]] int rowAt(double y) const;
   [[nodiscard]] int rowCount() const {
-    return 1 + static_cast<int>(m_groups.size());
+    return 1 + static_cast<int>(m_rows.size());
   }
+  /// What a row below the selected-track strip shows: a group, or one of its tracks (member >= 0).
+  struct RowRef {
+    std::size_t group = 0;
+    int member = -1;
+  };
+  /// Lays the rows out again from the groups and which of them are folded.
+  void rebuildRows();
+  void clampScroll();
 
   int m_first = 0;
   int m_last = 0;
@@ -108,7 +134,10 @@ class GroupTimeline : public QWidget {
   std::vector<int> m_cached;
   std::vector<int> m_thin;
   std::vector<TimelineGroup> m_groups;
+  std::vector<RowRef> m_rows;
+  std::set<int> m_folded;  ///< groups shown as one row; the others list their tracks
   std::set<int> m_active;
+  std::set<int> m_selectedTracks;
 };
 
 }  // namespace LibreCam

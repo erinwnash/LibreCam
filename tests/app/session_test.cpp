@@ -1020,6 +1020,27 @@ TEST_CASE("session: a lens profile is a starting point; scene, undistorted view 
   CHECK_FALSE(session.write_undistorted_plate(scratch.path).ok());                     // nor over the plate
   CHECK_FALSE(session.write_redistorted(flat_dir / "shot.0001.exr", scratch.path).ok());
 
+  // With overscan the undistorted plate is bigger; a render that size goes back at the plate's own size.
+  const librecam::Overscan over(6, 4, 6, 4);
+  const fs::path wide_dir = scratch.path / "wide";
+  REQUIRE(session.write_undistorted_plate(wide_dir, {}, nullptr, over).ok());
+  auto wide = librecam::open_image_source(wide_dir / "shot.0001.exr");
+  REQUIRE(wide.ok());
+  const auto wide_frame = wide.value()->frame(wide.value()->first_frame());
+  REQUIRE(wide_frame.ok());
+  CHECK(wide_frame.value()->width == kW + 12);
+  CHECK(wide_frame.value()->height == kH + 8);
+  const fs::path narrow_dir = scratch.path / "narrow";
+  REQUIRE(session.write_redistorted(wide_dir / "shot.0001.exr", narrow_dir, {}, nullptr, over).ok());
+  auto narrow = librecam::open_image_source(narrow_dir / "shot.0001.exr");
+  REQUIRE(narrow.ok());
+  const auto narrow_frame = narrow.value()->frame(narrow.value()->first_frame());
+  REQUIRE(narrow_frame.ok());
+  CHECK(narrow_frame.value()->width == kW);  // never overscanned
+  CHECK(narrow_frame.value()->height == kH);
+  CHECK_FALSE(session.write_redistorted(wide_dir / "shot.0001.exr", scratch.path / "bad", {}, nullptr,
+                                        librecam::Overscan(2)).ok());  // a render of another size is refused
+
   auto round_trip = librecam::open_image_source(back_dir / "shot.0001.exr");
   REQUIRE(round_trip.ok());
   const auto round = round_trip.value()->frame(round_trip.value()->first_frame());
@@ -1656,6 +1677,87 @@ TEST_CASE("session: tracking from the playhead stops at the next key and changes
   CHECK(session.undo_edit());
 }
 
+TEST_CASE("session: tracking from the playhead runs as the window's job", "[session][edit][repair]") {
+  // The window marks the session as working before its job starts, and the job is what calls track_from:
+  // it must not refuse itself ("tracking is running"), or Track forward/backward does nothing.
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const auto added = session.add_tracker(1, 100, 75);
+  REQUIRE(added.ok());
+  session.set_working(true);
+  const auto span = session.track_from(added.value(), 1, true);
+  session.set_working(false);
+  REQUIRE(span.ok());
+  CHECK(span.value().tracked > 0);
+}
+
+TEST_CASE("session: up can be set to any direction, turning the world so exports follow", "[session][up]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK_FALSE(session.make_up(librecam::Vec3::UnitX()).ok());  // nothing solved
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  REQUIRE(session.up_from_cameras().ok());
+  const librecam::Vec3 p = session.project().points.front().position;
+  // The solve came out upside down: what is now -Z is really up. The world turns over, so the camera and
+  // the points go out the right way up, not just the label.
+  REQUIRE(session.make_up(-librecam::Vec3::UnitZ()).ok());
+  CHECK((session.up_direction() - librecam::Vec3::UnitZ()).norm() < 1e-9);
+  const librecam::Vec3 q = session.project().points.front().position;
+  CHECK(std::abs(q.z() + p.z()) < 1e-6);
+  CHECK(std::abs(q.x() - p.x()) < 1e-6);  // half a turn about X
+  // What was +X is up after this one.
+  const librecam::Vec3 before = session.project().points.front().position;
+  REQUIRE(session.make_up(librecam::Vec3::UnitX()).ok());
+  CHECK(std::abs(session.project().points.front().position.z() - before.x()) < 1e-6);
+  CHECK_FALSE(session.make_up(librecam::Vec3::Zero()).ok());
+  CHECK(session.undo_world());  // a world move like any other
+}
+
+TEST_CASE("session: scene units default to metres and converting keeps real sizes", "[session][units]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  CHECK(session.units() == "m");
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  const librecam::Vec3 p = session.project().points.front().position;
+  REQUIRE(session.add_proxy("box", -1, librecam::Vec3(1.0, 2.0, 1.0)).ok());
+  REQUIRE(session.set_units("cm").ok());
+  CHECK(session.units() == "cm");
+  CHECK((session.project().points.front().position - 100.0 * p).norm() < 1e-6 * std::max(1.0, p.norm()));
+  CHECK(std::abs(session.dummies().front().size.y() - 200.0) < 1e-6);  // 2 m is 200 cm
+  CHECK(librecam::meters_per_unit("cm") == 0.01);
+  CHECK(librecam::meters_per_unit("ft") == 0.3048);
+  CHECK_FALSE(session.set_units("furlong").ok());
+  // A label only, when asked not to convert.
+  REQUIRE(session.set_units("m", false).ok());
+  CHECK(session.units() == "m");
+  CHECK((session.project().points.front().position - 100.0 * p).norm() < 1e-6 * std::max(1.0, p.norm()));
+}
+
+TEST_CASE("session: a proxy can be sized on each axis and keeps standing on its base", "[session][proxy]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  REQUIRE(session.add_proxy("box", -1, librecam::Vec3(1.0, 2.0, 1.0)).ok());
+  const auto base = session.proxy_base("box 1");
+  REQUIRE(base.has_value());
+  REQUIRE(session.set_proxy_size("box 1", librecam::Vec3(3.0, 0.5, 2.0)).ok());
+  CHECK((session.dummies().front().size - librecam::Vec3(3.0, 0.5, 2.0)).norm() < 1e-12);
+  CHECK((*session.proxy_base("box 1") - *base).norm() < 1e-9);
+  CHECK_FALSE(session.set_proxy_size("box 1", librecam::Vec3(1.0, 0.0, 1.0)).ok());
+  CHECK_FALSE(session.set_proxy_size("nothing", librecam::Vec3::Ones()).ok());
+}
+
 TEST_CASE("session: proxies stand on their point, scale about their base, and up can be flipped and set", "[session][proxy]") {
   Scratch scratch;
   write_plate(scratch.path);
@@ -2071,6 +2173,65 @@ TEST_CASE("session: refine starts from the solution and keeps the world", "[sess
   CHECK(session.health()->rms_px < 2.0);
   CHECK((session.up_direction() - up).norm() < 1e-9);
   CHECK((session.project().points.front().position - first).norm() < 0.5 * std::max(1.0, first.norm()));
+}
+
+TEST_CASE("session: after a trim with a cusped limit, refine is guided by the first solve", "[session][solve][refine]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const auto solved = session.solve();
+  REQUIRE(solved.ok());
+  std::map<int, librecam::Vec3> centre;
+  librecam::Vec3 low = librecam::Vec3::Constant(1e300);
+  librecam::Vec3 high = -low;
+  for (const auto& pose : session.project().poses) {
+    const librecam::Vec3 c = pose.camera_from_world.inverse().translation();
+    centre[pose.frame] = c;
+    low = low.cwiseMin(c);
+    high = high.cwiseMax(c);
+  }
+  const double extent = std::max(1e-6, (high - low).norm());
+
+  // A limit that is tight over the first half of the shot and loose over the second: a cusp in the middle.
+  std::vector<double> errors;
+  for (const auto& t : session.track_errors()) {
+    for (const auto& [f, px] : t.by_frame) {
+      errors.push_back(px);
+    }
+  }
+  REQUIRE_FALSE(errors.empty());
+  std::nth_element(errors.begin(), errors.begin() + static_cast<std::ptrdiff_t>(errors.size() / 2), errors.end());
+  const double tight = errors[errors.size() / 2];  // half of the first half goes
+  const double mid = 0.5 * (session.first_frame() + session.last_frame());
+  const librecam::Session::ErrorCurve cusp = {
+      {session.first_frame(), tight}, {mid, tight}, {mid + 1.0, 1000.0}, {session.last_frame(), 1000.0}};
+  CHECK(librecam::Session::error_limit(cusp, session.first_frame()) == tight);
+  CHECK(librecam::Session::error_limit(cusp, mid + 1.0) == 1000.0);
+  const auto trimmed = session.trim_by_error(cusp);
+  REQUIRE(trimmed.frames > 0);
+  REQUIRE_FALSE(session.project().poses.empty());  // a trim keeps the solve: refine starts from it
+  const auto usable = [&session] {
+    int frames = 0;
+    for (const auto& r : session.track_rows()) {
+      frames += r.length;
+    }
+    return frames;
+  };
+  const int after_trim = usable();
+
+  const auto refined = session.refine();
+  REQUIRE(refined.ok());
+  CHECK(refined.value().rms_px <= solved.value().rms_px + 1e-6);  // the noisier observations are gone
+  CHECK(usable() == after_trim);                                   // the trimmed frames stay off
+  double moved = 0.0;
+  for (const auto& pose : session.project().poses) {
+    if (const auto it = centre.find(pose.frame); it != centre.end()) {
+      moved = std::max(moved, (pose.camera_from_world.inverse().translation() - it->second).norm());
+    }
+  }
+  CHECK(moved < 0.05 * extent);  // guided: the camera path stays where the first solve put it
 }
 
 TEST_CASE("session: a measured distance saved with the project is used by the next solve", "[session][world][constraints]") {
