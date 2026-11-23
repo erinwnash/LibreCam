@@ -123,9 +123,11 @@ def track_errors(scene, project):
     """Worst error per track (px) against the known surface."""
     errors = []
     for track in project["tracks"]:
-        f0, u0, v0 = track["obs"][0]
+        # An observation is [frame, u, v] and, since per-frame uncertainties were added, [frame, u, v, sigma].
+        obs = [o[:3] for o in track["obs"]]
+        f0, u0, v0 = obs[0]
         point = scene.on_surface(f0 - 1, u0, v0)
-        errors.append(max(float(np.hypot(u - a, v - b)) for f, u, v in track["obs"][1:]
+        errors.append(max(float(np.hypot(u - a, v - b)) for f, u, v in obs[1:]
                           for a, b in [scene.project(f - 1, *point)]))
     return sorted(errors)
 
