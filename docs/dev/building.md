@@ -19,6 +19,12 @@ Arch/Omarchy: `sudo pacman -S --needed base-devel cmake ninja git curl zip unzip
 toolchain path (`/scripts/buildsystems/vcpkg.cmake`) into the build directory; delete the build directory
 and reconfigure.
 
+Machines that boot more than one Linux (sharing one checkout and one vcpkg on a common drive) keep a build
+folder per distribution with a `CMakeUserPresets.json` (ignored by git) that inherits `linux-release` and sets
+`binaryDir` to `build/<distro>-release`; a build made on one distribution must not be reused on the other. RHEL-family
+systems also need `perl-IPC-Cmd perl-FindBin perl-Time-Piece` (OpenSSL's build) and `libstdc++-static` (the OFX plugin
+links the C++ runtime statically).
+
 The first configure builds every dependency from source (Ceres, OpenImageIO with OpenEXR and OpenColorIO)
 and took about 30 minutes on a desktop CPU; later configures use vcpkg's binary cache.
 

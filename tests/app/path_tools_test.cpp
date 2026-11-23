@@ -87,8 +87,10 @@ TEST_CASE("path_tools: Postfilter strengths and zero-strength idempotency", "[pa
   // Zero strength produces zero deviation from unfiltered path
   CHECK(tools.max_position_deviation() == 0.0);
   CHECK(tools.rms_position_deviation() == 0.0);
-  CHECK(tools.max_rotation_deviation_degrees() == 0.0);
-  CHECK(tools.rms_rotation_deviation_degrees() == 0.0);
+  // A rotation compared with itself is zero only up to rounding (R^-1 * R is not exactly the identity in
+  // floating point; GCC leaves about 1e-15 degrees), so the rotation checks allow a tolerance.
+  CHECK(tools.max_rotation_deviation_degrees() < 1e-9);
+  CHECK(tools.rms_rotation_deviation_degrees() < 1e-9);
   CHECK(tools.max_zoom_deviation() == 0.0);
   CHECK_FALSE(tools.has_warning());
   CHECK_FALSE(tools.is_oversmoothed());

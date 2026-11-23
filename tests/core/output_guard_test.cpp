@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 
 using namespace librecam;
 namespace fs = std::filesystem;
@@ -24,9 +25,12 @@ namespace {
 struct Dir {
   fs::path path;
   Dir() {
+    // CTest runs each test case in its own process, so a per-process counter alone repeats across test
+    // cases running in parallel; the test name keeps their folders apart.
     static std::atomic<int> counter{0};
+    const std::string owner = Catch::getResultCapture().getCurrentTestName() + "|" + fs::current_path().string();
     path = fs::temp_directory_path() / ("librecam_guard_" + std::to_string(counter.fetch_add(1)) + "_" +
-                                        std::to_string(std::hash<std::string>{}(fs::current_path().string())));
+                                        std::to_string(std::hash<std::string>{}(owner)));
     fs::remove_all(path);
     fs::create_directories(path);
   }
