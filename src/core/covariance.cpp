@@ -1,3 +1,4 @@
+#include <limits>
 #include "librecam/covariance.hpp"
 
 #include <Eigen/Cholesky>
@@ -46,7 +47,10 @@ Result<CovarianceResult> compute_covariance_ceres(const SolveOutput& solved, con
     blocks.emplace_back(built->intrinsics.data(), built->intrinsics.data());
   }
   for (Vec3& x : built->points) {
-    blocks.emplace_back(x.data(), x.data());
+    // A point with no observation left (all of them could not be evaluated) is not in the problem.
+    if (problem.HasParameterBlock(x.data())) {
+      blocks.emplace_back(x.data(), x.data());
+    }
   }
 
   ceres::Covariance::Options cov_options;
@@ -115,6 +119,11 @@ Result<CovarianceResult> compute_covariance_ceres(const SolveOutput& solved, con
   out.points.reserve(built->points.size());
   for (Vec3& x : built->points) {
     Eigen::Matrix<double, 3, 3, Eigen::RowMajor> block;
+    if (!problem.HasParameterBlock(x.data())) {
+      // Nothing measured it: its uncertainty is not known, and is said so.
+      out.points.push_back(Eigen::Matrix3d::Constant(std::numeric_limits<double>::quiet_NaN()));
+      continue;
+    }
     if (!covariance->GetCovarianceBlock(x.data(), x.data(), block.data())) {
       return Error{"point covariance block is unavailable"};
     }

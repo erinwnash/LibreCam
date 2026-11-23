@@ -63,6 +63,9 @@ struct SolveSummary {
   int point_count = 0;
   int observation_count = 0;
   std::vector<TermSummary> terms;  ///< One per extra term, in the order given.
+  /// Observations left out because they could not be evaluated at the start (the point behind the camera, or
+  /// outside where the lens model is defined). The output problem holds the others; residuals follow it.
+  int dropped_observations = 0;
 };
 
 struct SolveOutput {

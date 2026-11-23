@@ -76,7 +76,7 @@ void apply_intrinsics_states(ceres::Problem& problem, std::vector<double>& intri
       fixed.push_back(static_cast<int>(i));
     }
   }
-  if (fixed.empty()) {
+  if (fixed.empty() || !problem.HasParameterBlock(intrinsics.data())) {
     return;
   }
   if (fixed.size() == block.states.size()) {
@@ -272,13 +272,17 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
   if (input.nodal) {
     // No translation exists to solve for; the first camera's rotation fixes the world frame.
     for (CameraParams& c : built->cameras) {
-      problem.SetParameterBlockConstant(c.t);
+      if (problem.HasParameterBlock(c.t)) {
+        problem.SetParameterBlockConstant(c.t);
+      }
     }
-    if (!built->cameras.empty()) {
+    if (!built->cameras.empty() && problem.HasParameterBlock(built->cameras.front().q)) {
       problem.SetParameterBlockConstant(built->cameras.front().q);
     }
     for (Vec3& x : built->points) {
-      problem.SetManifold(x.data(), new ceres::SphereManifold<3>);
+      if (problem.HasParameterBlock(x.data())) {
+        problem.SetManifold(x.data(), new ceres::SphereManifold<3>);
+      }
     }
   } else {
     apply_gauge(problem, built->cameras, options.gauge);
@@ -295,7 +299,44 @@ std::unique_ptr<BuiltProblem> build_ceres_problem(const SolveProblem& input,
 
 }  // namespace detail
 
-Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& options) {
+Result<SolveOutput> solve(const SolveProblem& given, const SolverOptions& options) {
+  // An observation that cannot be evaluated at the start (its point behind the camera, or where the lens model is
+  // not defined, as a wide lens far off axis) made Ceres refuse the whole solve. Such observations are left out and
+  // counted; the solve goes on with the rest.
+  SolveProblem kept;
+  int dropped = 0;
+  {
+    std::vector<char> bad(given.observations.size(), 0);
+    for (std::size_t i = 0; i < given.observations.size(); ++i) {
+      const ProblemObservation& o = given.observations[i];
+      if (o.camera_index < 0 || o.point_index < 0 || static_cast<std::size_t>(o.camera_index) >= given.cameras.size() ||
+          static_cast<std::size_t>(o.point_index) >= given.points.size()) {
+        continue;  // malformed: left for the checks below to refuse
+      }
+      const Vec3 xc = given.cameras[static_cast<std::size_t>(o.camera_index)] * given.points[static_cast<std::size_t>(o.point_index)];
+      bool ok = xc.allFinite() && xc.z() > 1e-9;
+      if (ok && given.lens.model && !given.rolling_shutter.enabled &&
+          given.lens.parameters.values.size() == static_cast<std::size_t>(given.lens.model->parameter_count())) {
+        const Vec2 u(xc.x() / xc.z(), xc.y() / xc.z());
+        Vec2 d;
+        ok = given.lens.model->distort(given.lens.parameters.values.data(), u, d) && d.allFinite();
+      }
+      if (!ok) {
+        bad[i] = 1;
+        ++dropped;
+      }
+    }
+    if (dropped > 0) {
+      kept = given;
+      kept.observations.clear();
+      for (std::size_t i = 0; i < given.observations.size(); ++i) {
+        if (bad[i] == 0) {
+          kept.observations.push_back(given.observations[i]);
+        }
+      }
+    }
+  }
+  const SolveProblem& input = dropped > 0 ? kept : given;
   if (input.cameras.size() < 2) {
     return Error{"bundle adjustment needs at least 2 cameras"};
   }
@@ -364,6 +405,7 @@ Result<SolveOutput> solve(const SolveProblem& input, const SolverOptions& option
   out.summary.camera_count = static_cast<int>(built->cameras.size());
   out.summary.point_count = static_cast<int>(built->points.size());
   out.summary.observation_count = static_cast<int>(input.observations.size());
+  out.summary.dropped_observations = dropped;
   switch (summary.termination_type) {
     case ceres::CONVERGENCE:
       out.summary.status = SolveStatus::kConverged;

@@ -24,7 +24,7 @@ void apply_param_states(ceres::Problem& problem, double* values, const StatesT& 
     }
   }
   const int total = static_cast<int>(states.size());
-  if (fixed.empty()) {
+  if (fixed.empty() || !problem.HasParameterBlock(values)) {
     return;
   }
   if (fixed.size() == total) {

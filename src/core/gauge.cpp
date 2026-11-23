@@ -59,12 +59,20 @@ void apply_gauge(ceres::Problem& problem, std::vector<CameraParams>& cameras,
   if (cameras.empty() || config.kind == GaugeKind::kNone) {
     return;
   }
-  problem.SetParameterBlockConstant(cameras[0].q);
-  problem.SetParameterBlockConstant(cameras[0].t);
+  // A camera left with no observations (all of them could not be evaluated) is not in the problem: only blocks that
+  // are there are held, or Ceres stops the program.
+  if (problem.HasParameterBlock(cameras[0].q)) {
+    problem.SetParameterBlockConstant(cameras[0].q);
+  }
+  if (problem.HasParameterBlock(cameras[0].t)) {
+    problem.SetParameterBlockConstant(cameras[0].t);
+  }
   if (config.kind == GaugeKind::kFixFirstCameraAndScale && cameras.size() >= 2) {
     const auto far_index = static_cast<std::size_t>(scale_fix_camera(cameras));
     const int k = scale_fix_index(to_pose(cameras[0]), to_pose(cameras[far_index]));
-    problem.SetManifold(cameras[far_index].t, new ceres::SubsetManifold(3, {k}));
+    if (problem.HasParameterBlock(cameras[far_index].t)) {
+      problem.SetManifold(cameras[far_index].t, new ceres::SubsetManifold(3, {k}));
+    }
   }
 }
 

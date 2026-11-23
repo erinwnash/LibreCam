@@ -115,3 +115,31 @@ TEST_CASE("too little data is a clear error", "[core][solver]") {
   SolveProblem empty;
   CHECK_FALSE(solve(empty, SolverOptions{}).ok());
 }
+
+TEST_CASE("an observation that cannot be evaluated at the start is left out, not a failed solve", "[core][solver]") {
+  // One point starts behind the first camera (a bad initial guess, or a wide lens at the edge of its valid field):
+  // Ceres cannot evaluate that residual and refused to solve at all. Now it is left out and counted.
+  const auto scene = make_scene(/*frames=*/12, /*points=*/50, /*noise_px=*/0.0,
+                                /*pose_noise=*/0.01, /*point_noise=*/0.02);
+  SolveProblem sp = problem_from(scene.project);
+  const Sophus::SE3d& first = sp.cameras.front();
+  const Vec3 centre = first.inverse().translation();
+  const Vec3 forward = first.so3().inverse() * Vec3::UnitZ();
+  int observed_by_first = -1;
+  for (const ProblemObservation& o : sp.observations) {
+    if (o.camera_index == 0) {
+      observed_by_first = o.point_index;
+      break;
+    }
+  }
+  REQUIRE(observed_by_first >= 0);
+  sp.points[static_cast<std::size_t>(observed_by_first)] = centre - 2.0 * forward;  // behind it
+  const auto out = solve(sp, SolverOptions{});
+  INFO(std::string(out.ok() ? "" : out.error().message));
+  REQUIRE(out.ok());
+  CHECK(out.value().summary.dropped_observations >= 1);
+  CHECK(out.value().problem.observations.size() + static_cast<std::size_t>(out.value().summary.dropped_observations) ==
+        sp.observations.size());
+  CHECK(out.value().summary.residuals_px.size() == 2 * out.value().problem.observations.size());
+  CHECK(out.value().summary.rms_px < 0.01);  // the rest solve as before
+}
