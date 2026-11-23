@@ -22,13 +22,16 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import re
+import os
 import shutil
 import subprocess
 import sys
 from typing import List, NamedTuple, Optional, Tuple
 
 REPO = Path(__file__).resolve().parents[2]
-PRESET = "linux-debug"
+# The CTest preset whose build is tested. A machine with its own presets (CMakeUserPresets.json, one build folder per
+# distribution) names it in LIBRECAM_CTEST_PRESET; the build folder is build/<preset>.
+PRESET = os.environ.get("LIBRECAM_CTEST_PRESET", "linux-debug")
 TIMEOUT_S = 600
 
 
