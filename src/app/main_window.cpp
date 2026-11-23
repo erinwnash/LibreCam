@@ -6481,7 +6481,27 @@ void MainWindow::startStep(bool track, bool solve) {
       librecam::PipelineOptions options = pipelineOptionsFor(choices);
       options.cancel = &m_cancel;
       options.progress = progress;
-      const auto solved = m_session.solve(options, choices.fit_lens);
+      auto solved = m_session.solve(options, choices.fit_lens);
+      if (!solved.ok() && track && !librecam::is_cancelled(solved.error()) &&
+          solved.error().message.find("no_initial_pair") != std::string::npos) {
+        // Too few tracks to start the solve from. Tracking more is what the message asks for, and it is safe (the
+        // tracks already made are kept): once, with a target of at least 100 features, then solve again.
+        const int more = std::max(100, 2 * m_target);
+        librecam::track::AutotrackSettings wider = m_settings;
+        const librecam::track::AutotrackSettings sized = librecam::track::autotrack_settings_for(
+            m_session.project().camera.image_width, m_session.project().camera.image_height, more);
+        wider.max_active = sized.max_active;
+        wider.min_active = sized.min_active;
+        progress("tracking", -1.0);
+        const auto again = m_session.track(wider, 1, progress, &m_cancel);
+        if (again.ok() && !again.value().cancelled) {
+          message += tr("; too few tracks to start the solve: tracked again for %1 features (%2 tracks)")
+                         .arg(more)
+                         .arg(again.value().tracks);
+          progress("solving", -1.0);
+          solved = m_session.solve(options, choices.fit_lens);
+        }
+      }
       if (!solved.ok()) {
         return {false, librecam::is_cancelled(solved.error()) ? cancelledText()
                                                                : QString::fromStdString(solved.error().message)};

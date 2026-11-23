@@ -150,3 +150,46 @@ TEST_CASE("headless solve: a real project end to end", "[.][headless_solve]") {
     std::printf("[headless] wrote %s\n", f.string().c_str());
   }
 }
+
+TEST_CASE("headless solve: a plate from scratch, as --auto does it", "[.][headless_auto]") {
+  const char* plate_env = std::getenv("LIBRECAM_HEADLESS_PLATE");
+  REQUIRE(plate_env != nullptr);
+  Session session;
+  REQUIRE(session.open_sequence(plate_env).ok());
+  std::printf("[auto] %d x %d, frames %d-%d, f %.0f px (%s)\n", session.project().camera.image_width,
+              session.project().camera.image_height, session.first_frame(), session.last_frame(), session.project().camera.fx,
+              session.project().camera.source == ParamSource::kKnown ? "known" : "estimated");
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto tracked = session.track({}, 0, nullptr);
+  REQUIRE(tracked.ok());
+  std::size_t observations = 0;
+  std::vector<int> per_frame(static_cast<std::size_t>(session.last_frame() + 1), 0);
+  for (const Track& t : session.project().tracks) {
+    observations += t.observations.size();
+    for (const auto& o : t.observations) {
+      ++per_frame[static_cast<std::size_t>(o.frame)];
+    }
+  }
+  int fewest = 1 << 30;
+  for (int f = session.first_frame(); f <= session.last_frame(); ++f) {
+    fewest = std::min(fewest, per_frame[static_cast<std::size_t>(f)]);
+  }
+  std::vector<int> lengths;
+  for (const Track& t : session.project().tracks) {
+    lengths.push_back(static_cast<int>(t.observations.size()));
+  }
+  std::sort(lengths.begin(), lengths.end());
+  std::printf("[auto] tracked in %.1f s: %d tracks, %zu observations, fewest on a frame %d, track length median %d max %d\n",
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), tracked.value().tracks,
+              observations, fewest, lengths.empty() ? 0 : lengths[lengths.size() / 2], lengths.empty() ? 0 : lengths.back());
+  const auto solved = session.solve();
+  if (!solved.ok()) {
+    std::printf("[auto] solve failed: %s\n", solved.error().message.c_str());
+  } else {
+    std::printf("[auto] solve: %d/%d frames, %d points, RMS %.3f px, f %.1f px\n", solved.value().registered_frames,
+                solved.value().frames, solved.value().points, solved.value().rms_px, session.project().camera.fx);
+    for (const std::string& note : solved.value().notes) {
+      std::printf("[auto]   note: %s\n", note.c_str());
+    }
+  }
+}
