@@ -34,7 +34,7 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | libspng | vcpkg (transitive) | BSD-2-Clause (verified in installed copyright file) | https://github.com/randy408/libspng | PNG files |
 | libjpeg-turbo | vcpkg (transitive) | BSD-3-Clause, IJG and zlib terms (verified in installed copyright file) | https://github.com/libjpeg-turbo/libjpeg-turbo | JPEG files |
 | LibTIFF | vcpkg (transitive) | libtiff licence, BSD-style (verified in installed copyright file) | https://gitlab.com/libtiff/libtiff | TIFF files |
-| zlib | vcpkg (transitive) | zlib licence (verified in installed copyright file) | https://github.com/madler/zlib | Compression |
+| zlib | vcpkg | zlib licence (verified in installed copyright file) | https://github.com/madler/zlib | Compression; problem report files (`src/report/`) |
 | minizip-ng | vcpkg (transitive) | zlib licence (verified in installed copyright file) | https://github.com/zlib-ng/minizip-ng | Archive reading for colour configurations |
 | bzip2 | vcpkg (transitive) | bzip2 licence, BSD-style (verified in installed copyright file) | https://sourceware.org/bzip2/ | Compression |
 | liblzma (XZ Utils) | vcpkg (transitive) | 0BSD / public domain for liblzma (verified in installed copyright file); the other parts of XZ Utils are command-line tools that are not built or shipped | https://github.com/tukaani-project/xz | Compression |

@@ -1,7 +1,7 @@
 # Privacy and telemetry
 
 **LibreCam collects nothing and sends nothing.** It has no telemetry, no analytics, no crash
-reporter, no update check, no licence server and no account. Out of the box it makes no network
+upload, no update check, no licence server and no account. Out of the box it makes no network
 connection at all.
 
 ## What stays on your machine
@@ -15,7 +15,15 @@ Everything LibreCam writes goes to places you can see:
   that you can delete at any time;
 - the **lens and sensor database cache** (an SQLite file rebuilt from the YAML files, safe to
   delete);
-- **logs and solve logs**, written locally, which can name files you opened.
+- **logs and solve logs**, written locally, which can name files you opened;
+- a **crash trace** after a crash (`librecam-crash.txt`: next to the program on Windows, in
+  `~/Library/Caches/LibreCam/` on macOS, in `$XDG_CACHE_HOME/LibreCam/` or `~/.cache/LibreCam/` on Linux): function
+  and module names, read and removed on the next start;
+- the **recent actions** the window keeps in memory for a problem report (what it did, with counts and times, never
+  names or paths); they are never written unless you make a report.
+
+**Problem reports** (Help > Report a Problem) are files you make, read and send yourself. They hold no pixels and no
+names or paths; what they hold is listed in `docs/report/README.md`.
 
 None of these is read by anyone else unless you send it. Files you share (calibration profiles,
 export reports, regression cases) are made by tools that strip paths and names by default; read
