@@ -31,7 +31,7 @@ struct AlignmentSpec {
 [[nodiscard]] Result<Similarity> compute_alignment(const Project& project, const AlignmentSpec& spec);
 
 /// The ground found in the solved points: the largest set that lies on one plane with every camera on the same
-/// side of it (a ground is under the camera; a plane the cameras pass through is not one).
+/// side of it (a ground is under the camera; a plane the cameras pass through is not one, unless asked).
 struct GroundGuess {
   std::vector<int> tracks;  ///< The points on it.
   Vec3 normal;              ///< Unit, pointing to the side the cameras are on.
@@ -41,8 +41,10 @@ struct GroundGuess {
 };
 
 /// Finds the ground in the solved points: RANSAC over point triples (repeatable for a seed), then a least-squares
-/// refit. A plane needs at least six points and a sixth of all of them. An error says why none was found.
-[[nodiscard]] Result<GroundGuess> find_ground(const Project& project, unsigned seed = 1);
+/// refit. A plane needs at least six points and a sixth of all of them. With `cameras_one_side` (the default) a plane
+/// some cameras are above and some below is not a ground; turn it off for a shot whose camera passes through the
+/// floor. Either way the normal points to the side the cameras are on, on average. An error says why none was found.
+[[nodiscard]] Result<GroundGuess> find_ground(const Project& project, unsigned seed = 1, bool cameras_one_side = true);
 
 /// Move poses and points by the similarity and record it (and the history) in `project.extra`.
 void apply_alignment(Project& project, const Similarity& alignment);

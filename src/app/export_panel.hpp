@@ -54,6 +54,8 @@ class ExportPanel : public QWidget {
   /// "y" or "z": which way is up in the file (the world here is Z up; most packages are Y up).
   [[nodiscard]] std::string upAxis() const;
   [[nodiscard]] bool onlyWorkRange() const;
+  /// The ground and the proxies go in (the exporters that write geometry: USD, Alembic).
+  [[nodiscard]] bool withGeometry() const;
 
   // ----- 2D tracks and 3D points -----
   /// Index into the "Write" list: 0..5 the 2D track formats (TrackFormat order), 6.. the 3D point formats.
@@ -104,6 +106,7 @@ class ExportPanel : public QWidget {
   QComboBox* m_order = nullptr;
   QComboBox* m_up = nullptr;
   QCheckBox* m_range = nullptr;
+  QCheckBox* m_geometry = nullptr;
   // Tracks
   QComboBox* m_trackWhat = nullptr;
   QComboBox* m_trackCoords = nullptr;

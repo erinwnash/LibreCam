@@ -135,7 +135,7 @@ Result<Similarity> compute_alignment(const Project& project, const AlignmentSpec
   return s;
 }
 
-Result<GroundGuess> find_ground(const Project& project, unsigned seed) {
+Result<GroundGuess> find_ground(const Project& project, unsigned seed, bool cameras_one_side) {
   std::vector<Vec3> points;
   std::vector<int> ids;
   for (const PointEntry& p : project.points) {
@@ -176,20 +176,19 @@ Result<GroundGuess> find_ground(const Project& project, unsigned seed) {
   // Inliers of a plane (unit normal u through a), or nothing if the cameras are not all on one side of it.
   const auto on_plane = [&](const Vec3& u, const Vec3& a, std::vector<int>& out) {
     out.clear();
-    // Every camera clear of the plane, all on the same side.
-    int above = 0;
-    int below = 0;
+    // Every camera clear of the plane and all on the same side. A camera that passes through the floor
+    // (`cameras_one_side` off) is still above it most of the time: then up to a fifth of the cameras may be on the
+    // plane or the other side, which still turns away a wall the camera walks along on both sides.
+    std::size_t above = 0;
+    std::size_t below = 0;
     for (const Vec3& c : cameras) {
       const double h = u.dot(c - a);
-      if (h > tolerance) {
-        ++above;
-      } else if (h < -tolerance) {
-        ++below;
-      } else {
-        return;  // a camera on the plane: not a ground
-      }
+      above += h > tolerance ? 1 : 0;
+      below += h < -tolerance ? 1 : 0;
     }
-    if (above > 0 && below > 0) {
+    const std::size_t most = std::max(above, below);
+    const std::size_t rest = cameras.size() - most;
+    if (cameras_one_side ? rest != 0 : 5 * rest > cameras.size()) {
       return;
     }
     for (std::size_t i = 0; i < n; ++i) {
@@ -234,7 +233,8 @@ Result<GroundGuess> find_ground(const Project& project, unsigned seed) {
     }
   }
   if (best.size() < least) {
-    return Error{"find ground: no flat set of points with the cameras on one side of it (the largest has " +
+    return Error{std::string("find ground: no flat set of points") +
+                 (cameras_one_side ? " with the cameras on one side of it" : "") + " (the largest has " +
                  std::to_string(best.size()) + " of " + std::to_string(n) + " points; " + std::to_string(least) +
                  " needed). Select points on the ground and use them instead"};
   }

@@ -93,6 +93,11 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
     m_range = new QCheckBox(tr("Only the work range"), m_camera);
     m_range->setToolTip(tr("Write only the frames between In and Out."));
     form->addRow(m_range);
+    m_geometry = new QCheckBox(tr("With the ground and the proxy geometry"), m_camera);
+    m_geometry->setToolTip(tr("USD and Alembic: the ground grid and every proxy go in beside the camera, each as an "
+                              "object with its own pivot. The other formats carry the camera and points only."));
+    m_geometry->setChecked(true);
+    form->addRow(m_geometry);
     m_note = caption(QString(), m_camera);
     form->addRow(m_note);
     m_export = new QPushButton(tr("Export camera..."), m_camera);
@@ -417,6 +422,10 @@ QString ExportPanel::rotationOrder() const {
 
 bool ExportPanel::onlyWorkRange() const {
   return m_range->isChecked();
+}
+
+bool ExportPanel::withGeometry() const {
+  return m_geometry->isChecked();
 }
 
 void ExportPanel::setReady(bool ready, const QString& why) {

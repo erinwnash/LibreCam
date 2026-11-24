@@ -1,5 +1,7 @@
 #include "scene_view.hpp"
 
+#include "librecam/proxy_shapes.hpp"
+
 #include <QAction>
 #include <QActionGroup>
 #include <QContextMenuEvent>
@@ -764,149 +766,6 @@ void SceneView::keyPressEvent(QKeyEvent* event) {
   update();
 }
 
-namespace {
-
-struct LocalMesh {
-  std::vector<librecam::Vec3> v;
-  std::vector<std::array<int, 3>> t;
-  std::vector<std::array<int, 2>> e;  ///< Lines for the wire view; empty: take the triangle edges
-};
-
-const LocalMesh& unit_box() {
-  static const LocalMesh m = [] {
-    LocalMesh out;
-    for (int i = 0; i < 8; ++i) {
-      out.v.emplace_back((i & 1) ? 0.5 : -0.5, (i & 2) ? 0.5 : -0.5, (i & 4) ? 0.5 : -0.5);
-    }
-    const int quads[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 2, 6, 4}, {1, 5, 7, 3}, {0, 4, 5, 1}, {2, 3, 7, 6}};
-    for (const auto& q : quads) {
-      out.t.push_back({q[0], q[1], q[2]});
-      out.t.push_back({q[0], q[2], q[3]});
-    }
-    for (int i = 0; i < 8; ++i) {
-      for (int axis = 0; axis < 3; ++axis) {
-        if (((i >> axis) & 1) == 0) {
-          out.e.push_back({i, i | (1 << axis)});
-        }
-      }
-    }
-    return out;
-  }();
-  return m;
-}
-
-// A cone standing on its point: the apex at the bottom (y = -0.5), the circle at the top (y = +0.5).
-const LocalMesh& unit_cone() {
-  static const LocalMesh m = [] {
-    LocalMesh out;
-    constexpr int kSides = 28;
-    out.v.emplace_back(0.0, -0.5, 0.0);  // 0: the apex
-    out.v.emplace_back(0.0, 0.5, 0.0);   // 1: the middle of the circle
-    for (int i = 0; i < kSides; ++i) {
-      const double a = 2.0 * 3.14159265358979323846 * i / kSides;
-      out.v.emplace_back(0.5 * std::cos(a), 0.5, 0.5 * std::sin(a));
-    }
-    for (int i = 0; i < kSides; ++i) {
-      const int a = 2 + i;
-      const int b = 2 + (i + 1) % kSides;
-      out.t.push_back({0, b, a});
-      out.t.push_back({1, a, b});
-      out.e.push_back({a, b});
-      if (i % 4 == 0) {
-        out.e.push_back({0, a});
-      }
-    }
-    return out;
-  }();
-  return m;
-}
-
-// A cylinder standing on its base: y from -0.5 to +0.5, radius 0.5.
-const LocalMesh& unit_cylinder() {
-  static const LocalMesh m = [] {
-    LocalMesh out;
-    constexpr int kSides = 28;
-    out.v.emplace_back(0.0, -0.5, 0.0);  // 0: middle of the bottom
-    out.v.emplace_back(0.0, 0.5, 0.0);   // 1: middle of the top
-    for (int i = 0; i < kSides; ++i) {
-      const double a = 2.0 * 3.14159265358979323846 * i / kSides;
-      out.v.emplace_back(0.5 * std::cos(a), -0.5, 0.5 * std::sin(a));  // 2 + i: bottom ring
-      out.v.emplace_back(0.5 * std::cos(a), 0.5, 0.5 * std::sin(a));   // 2 + kSides + i: top ring
-    }
-    for (int i = 0; i < kSides; ++i) {
-      const int b0 = 2 + i;
-      const int t0 = 2 + kSides + i;
-      const int b1 = 2 + (i + 1) % kSides;
-      const int t1 = 2 + kSides + (i + 1) % kSides;
-      out.t.push_back({0, b1, b0});
-      out.t.push_back({1, t0, t1});
-      out.t.push_back({b0, b1, t1});
-      out.t.push_back({b0, t1, t0});
-      out.e.push_back({b0, b1});
-      out.e.push_back({t0, t1});
-      if (i % 4 == 0) {
-        out.e.push_back({b0, t0});
-      }
-    }
-    return out;
-  }();
-  return m;
-}
-
-// A sphere of diameter 1 around the origin, from rings of latitude.
-const LocalMesh& unit_sphere() {
-  static const LocalMesh m = [] {
-    LocalMesh out;
-    constexpr int kRings = 10;  // latitudes between the poles
-    constexpr int kSides = 20;
-    out.v.emplace_back(0.0, -0.5, 0.0);  // 0: south pole
-    out.v.emplace_back(0.0, 0.5, 0.0);   // 1: north pole
-    const auto ring_vertex = [&](int ring, int i) { return 2 + (ring - 1) * kSides + (i % kSides); };
-    for (int ring = 1; ring <= kRings; ++ring) {
-      const double lat = -3.14159265358979323846 / 2.0 + 3.14159265358979323846 * ring / (kRings + 1);
-      for (int i = 0; i < kSides; ++i) {
-        const double a = 2.0 * 3.14159265358979323846 * i / kSides;
-        out.v.emplace_back(0.5 * std::cos(lat) * std::cos(a), 0.5 * std::sin(lat), 0.5 * std::cos(lat) * std::sin(a));
-      }
-    }
-    for (int i = 0; i < kSides; ++i) {
-      out.t.push_back({0, ring_vertex(1, i + 1), ring_vertex(1, i)});
-      out.t.push_back({1, ring_vertex(kRings, i), ring_vertex(kRings, i + 1)});
-      for (int ring = 1; ring < kRings; ++ring) {
-        out.t.push_back({ring_vertex(ring, i), ring_vertex(ring, i + 1), ring_vertex(ring + 1, i + 1)});
-        out.t.push_back({ring_vertex(ring, i), ring_vertex(ring + 1, i + 1), ring_vertex(ring + 1, i)});
-      }
-    }
-    for (int ring = 1; ring <= kRings; ring += 3) {
-      for (int i = 0; i < kSides; ++i) {
-        out.e.push_back({ring_vertex(ring, i), ring_vertex(ring, i + 1)});
-      }
-    }
-    for (int i = 0; i < kSides; i += 5) {
-      out.e.push_back({0, ring_vertex(1, i)});
-      for (int ring = 1; ring < kRings; ++ring) {
-        out.e.push_back({ring_vertex(ring, i), ring_vertex(ring + 1, i)});
-      }
-      out.e.push_back({ring_vertex(kRings, i), 1});
-    }
-    return out;
-  }();
-  return m;
-}
-
-const LocalMesh& unit_plane() {
-  static const LocalMesh m = [] {
-    LocalMesh out;
-    out.v = {{-0.5, 0.0, -0.5}, {0.5, 0.0, -0.5}, {0.5, 0.0, 0.5}, {-0.5, 0.0, 0.5}};
-    out.t = {{0, 1, 2}, {0, 2, 3}};
-    out.e = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
-    return out;
-  }();
-  return m;
-}
-
-}  // namespace
-
 void SceneView::drawProxies(QPainter& painter) {
   if (!m_showProxies) {
     return;
@@ -943,28 +802,18 @@ void SceneView::drawProxies(QPainter& painter) {
       }
       continue;
     }
-    const LocalMesh* mesh = nullptr;
-    LocalMesh imported;
-    if (d.kind == "box") {
-      mesh = &unit_box();
-    } else if (d.kind == "cone") {
-      mesh = &unit_cone();
-    } else if (d.kind == "cylinder") {
-      mesh = &unit_cylinder();
-    } else if (d.kind == "sphere") {
-      mesh = &unit_sphere();
-    } else if (d.kind == "plane") {
-      mesh = &unit_plane();
-    } else if (d.kind == "mesh") {
+    const librecam::ProxyShape* mesh = librecam::proxy_shape(d.kind);
+    librecam::ProxyShape imported;
+    if (mesh == nullptr && d.kind == "mesh") {
       const auto found = m_scene.meshes.find(d.asset);
-      if (found == m_scene.meshes.end() || !found->second) {
-        continue;  // the file could not be read: nothing to draw
+      if (found != m_scene.meshes.end() && found->second) {
+        imported.v = found->second->vertices;
+        imported.t = found->second->triangles;
+        mesh = &imported;
       }
-      imported.v = found->second->vertices;
-      imported.t = found->second->triangles;
-      mesh = &imported;
-    } else {
-      continue;
+    }
+    if (mesh == nullptr) {
+      continue;  // an unknown kind, or a file that could not be read: nothing to draw
     }
     std::vector<librecam::Vec3> world(mesh->v.size());
     std::vector<QPointF> screen(mesh->v.size());

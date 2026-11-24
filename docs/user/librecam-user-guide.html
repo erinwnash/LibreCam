@@ -792,6 +792,7 @@ held, the export would come out upside down: the status line warns, and the expo
 <tr><td><b>Height</b></td><td>Raise or lower the ground under the scene (scene units).</td></tr>
 <tr><td><b>Slide X</b>, <b>Slide Y</b></td><td>Slide the ground's origin.</td></tr>
 <tr><td><b>Find the ground</b></td><td>Finds the largest set of solved points on one flat surface with every camera on the same side of it, makes it the ground (Z = 0, its middle the origin, Z up) and selects those points so you can see which they are. When none is found, the status line says why; pick the points yourself.</td></tr>
+<tr><td><b>The camera passes through the ground</b></td><td>Rare: for a shot whose camera goes below the floor. Find the ground then also takes a flat set of points a few of the cameras (up to a fifth) are on the other side of; up is the side most of them are on.</td></tr>
 <tr><td><b>Ground through the selected points</b></td><td>Three or more solved points on the ground become Z = 0, their middle the origin, Z up.</td></tr>
 <tr><td><b>Ground at the selected point</b></td><td>The world moves so the selected solved point is the origin, on the ground.</td></tr>
 <tr><td><b>Done: zero the boxes</b></td><td>Keeps the ground where it is and starts the boxes from zero again.</td></tr>
@@ -832,10 +833,15 @@ scene does.</p>
 <tr><th>Format id</th><th>Writes</th></tr>
 <tr><td><code>json</code>, <code>csv</code>, <code>chan</code></td><td>Camera path, points and lens as plain data, for scripts and other tools</td></tr>
 <tr><td><code>blender</code>, <code>maya</code>, <code>houdini</code></td><td>A script that builds the camera and points when run in that program</td></tr>
-<tr><td><code>nuke</code></td><td>A compositor script with the camera and lens</td></tr>
-<tr><td><code>usd</code></td><td>A USD stage with the camera and points</td></tr>
-<tr><td><code>alembic</code></td><td>An Alembic archive with the camera and points</td></tr>
+<tr><td><code>nuke</code></td><td>A compositor script for Nuke's classic 3D system: the camera, a locator (Axis) for each point gathered in a <code>locators</code> Scene, the ground and the proxies as OBJ files beside the script read into a <code>proxy_geometry</code> Scene, and the lens (STMap nodes)</td></tr>
+<tr><td><code>nuke15</code></td><td><b>Nuke 15+</b>, the new USD-based 3D system: the USD stage below and a script that imports it, with the STMap nodes</td></tr>
+<tr><td><code>usd</code></td><td>A USD stage with the camera, the points, a locator for each point (<code>/LibreCam/locators</code>) and, on a layer of their own (<code>/LibreCam/geometry</code>), the ground and the proxies</td></tr>
+<tr><td><code>alembic</code></td><td>An Alembic archive laid out as the USD stage (the locators are empty transforms: Alembic has no locator type)</td></tr>
 </table>
+<p><b>With the ground and the proxy geometry</b> (on by default) puts the ground, the grid as the Ground menu sizes it,
+and every proxy into the USD, Alembic and Nuke exports, each as an object with its own pivot, so it lines up with
+the camera and the points there as it does in the 3D view. The Nuke 15+ and classic Nuke scripts are written from the
+documentation and have not been opened in Nuke yet; check the camera against the plate before relying on them.</p>
 <p>Every export also writes <code>export_report.json</code>: what was written, the filmback and lens used, and
 whether each value was measured or estimated. A guessed filmback is a candidate from the image size,
 not a measurement; give the real one for work that needs it.</p>

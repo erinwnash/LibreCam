@@ -45,6 +45,7 @@ target_compile_features(librecam_lens_min PUBLIC cxx_std_20)
 
 add_library(librecam_core STATIC
   alignment.cpp
+  proxy_shapes.cpp
   bad_tracks.cpp
   cache.cpp
   calib_profile.cpp

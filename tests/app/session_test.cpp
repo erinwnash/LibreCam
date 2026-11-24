@@ -4,6 +4,8 @@
 
 #include "librecam/image_source.hpp"
 #include "librecam/lens_model.hpp"
+#include "librecam/export/alembic.hpp"
+#include "librecam/export/usd.hpp"
 
 #include <OpenImageIO/imageio.h>
 
@@ -18,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <chrono>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -2693,4 +2696,165 @@ TEST_CASE("session: the frame rate a file carries is read, in any of its spellin
   CHECK_FALSE(frame_rate_from_metadata({{"FramesPerSecond", "fast"}}).has_value());
   CHECK_FALSE(frame_rate_from_metadata({{"other", 24.0}}).has_value());
   CHECK_FALSE(frame_rate_from_metadata(nlohmann::json::array()).has_value());
+}
+
+TEST_CASE("session: USD and Alembic exports carry the ground and the proxies, where the camera and points are",
+          "[session][world][export]") {
+  Scratch scratch;
+  librecam::Session session;
+  solved_plate(session, scratch.path);
+  std::vector<int> ids;
+  for (const auto& p : session.project().points) {
+    ids.push_back(p.track_id);
+  }
+  REQUIRE(ids.size() >= 4);
+  librecam::AlignmentSpec spec;
+  spec.ground_tracks = {ids[0], ids[ids.size() / 2], ids.back()};
+  REQUIRE(session.align_world(spec).ok());
+  const int boxed = ids[1];
+  REQUIRE(session.add_proxy("box", boxed, librecam::Vec3(0.3, 0.5, 0.2)).ok());
+  REQUIRE(session.add_proxy("locator", ids[2], librecam::Vec3::Constant(0.2)).ok());
+
+  const auto slurp = [](const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+  const auto exported_point = [](const std::vector<Eigen::Vector3d>& points, const auto& point_ids, int id) {
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      if (static_cast<int>(point_ids[i]) == id) {
+        return points[i];
+      }
+    }
+    FAIL("point " << id << " was not exported");
+    return Eigen::Vector3d();
+  };
+  const auto at = [](const Eigen::Matrix4d& m, const Eigen::Vector3d& v) {
+    return Eigen::Vector3d(m.topLeftCorner<3, 3>() * v + m.topRightCorner<3, 1>());
+  };
+
+  // USD (Y up): three objects, the ground first.
+  {
+    const fs::path out = scratch.path / "usd";
+    REQUIRE(session.export_to("usd", out).ok());
+    const auto scene = librecam::read_usda(slurp(out / "camera.usda"));
+    REQUIRE(scene.ok());
+    const auto& g = scene.value().geometry;
+    REQUIRE(g.size() == 3);
+    CHECK(g[0].name == "ground");
+    CHECK(g[0].kind == "ground");
+    CHECK(g[1].kind == "box");
+    CHECK(g[2].kind == "locator");
+    CHECK(g[2].points.empty());
+    // The camera is above the ground in the file, as it is in the scene (the cameras' side of the ground is up).
+    REQUIRE(session.scene().cameras.front().centre.z() > 0.0);
+    for (const auto& frame : scene.value().frames) {
+      CHECK(frame.world_from_camera(1, 3) > 0.0);
+    }
+    // The ground is y = 0 in the file, and faces up (+Y, anticlockwise as USD wants it).
+    for (const auto& v : g[0].points) {
+      CHECK(std::abs(at(g[0].world_from_local, v).y()) < 1e-9);
+    }
+    const auto& f = g[0].face_vertex_indices;
+    REQUIRE(f.size() >= 3);
+    const Eigen::Vector3d a = at(g[0].world_from_local, g[0].points[static_cast<std::size_t>(f[0])]);
+    const Eigen::Vector3d b = at(g[0].world_from_local, g[0].points[static_cast<std::size_t>(f[1])]);
+    const Eigen::Vector3d c = at(g[0].world_from_local, g[0].points[static_cast<std::size_t>(f[2])]);
+    CHECK((b - a).cross(c - a).y() > 0.0);
+    // The points the ground went through lie on it.
+    for (const int id : spec.ground_tracks) {
+      CHECK(std::abs(exported_point(scene.value().points, scene.value().track_ids, id).y()) < 1e-6);
+    }
+    // A locator for each point, on the point, on a layer of its own.
+    REQUIRE(scene.value().locators.size() == scene.value().points.size());
+    for (const auto& l : scene.value().locators) {
+      CHECK(l.name == "track_" + std::to_string(l.track_id));
+      CHECK((l.position - exported_point(scene.value().points, scene.value().track_ids, l.track_id)).norm() < 1e-9);
+    }
+    // The box's lowest face is on its point, as exported.
+    const Eigen::Vector3d base = at(g[1].world_from_local, Eigen::Vector3d(0.0, -0.5 * 0.5, 0.0));
+    CHECK((base - exported_point(scene.value().points, scene.value().track_ids, boxed)).norm() < 1e-6);
+    CHECK(at(g[1].world_from_local, Eigen::Vector3d(0.0, 1.0, 0.0)).y() > base.y());  // it stands up
+  }
+  // Alembic: the same objects, the faces wound the other way (Alembic's front is clockwise).
+  {
+    const fs::path out = scratch.path / "abc";
+    REQUIRE(session.export_to("alembic", out).ok());
+    const auto scene = librecam::read_alembic(slurp(out / "camera.abc"));
+    REQUIRE(scene.ok());
+    const auto& g = scene.value().geometry;
+    REQUIRE(g.size() == 3);
+    CHECK(g[0].kind == "ground");
+    CHECK(g[1].kind == "box");
+    CHECK(g[2].kind == "locator");
+    const auto& f = g[0].face_vertex_indices;
+    REQUIRE(f.size() >= 3);
+    const Eigen::Vector3d a = at(g[0].world_from_local, g[0].points[static_cast<std::size_t>(f[0])]);
+    const Eigen::Vector3d b = at(g[0].world_from_local, g[0].points[static_cast<std::size_t>(f[1])]);
+    const Eigen::Vector3d c = at(g[0].world_from_local, g[0].points[static_cast<std::size_t>(f[2])]);
+    CHECK((b - a).cross(c - a).y() < 0.0);
+    for (const auto& frame : scene.value().frames) {
+      CHECK(frame.world_from_camera(1, 3) > 0.0);  // above the ground
+    }
+    const Eigen::Vector3d base = at(g[1].world_from_local, Eigen::Vector3d(0.0, -0.25, 0.0));
+    CHECK((base - exported_point(scene.value().points, scene.value().point_ids, boxed)).norm() < 1e-5);    REQUIRE(scene.value().locators.size() == scene.value().points.size());
+    for (const auto& [name, at_point] : scene.value().locators) {
+      const int id = std::stoi(name.substr(6));
+      CHECK((at_point - exported_point(scene.value().points, scene.value().point_ids, id)).norm() < 1e-5);
+    }
+  }
+  // Nuke, classic 3D: an Axis2 per point into a "locators" Scene, the ground and the box as OBJs read into a
+  // "proxy_geometry" Scene, the locator proxy as an Axis2 there.
+  {
+    const fs::path out = scratch.path / "nuke";
+    REQUIRE(session.export_to("nuke", out).ok());
+    const std::string nk = slurp(out / "scene.nk");
+    CHECK(nk.find("name locators") != std::string::npos);
+    CHECK(nk.find("name proxy_geometry") != std::string::npos);
+    CHECK(nk.find("Scene {\n inputs " + std::to_string(ids.size()) + "\n name locators") != std::string::npos);
+    CHECK(nk.find("Scene {\n inputs 3\n name proxy_geometry") != std::string::npos);
+    REQUIRE(fs::exists(out / "geo_ground.obj"));
+    REQUIRE(fs::exists(out / "geo_box_1.obj"));
+    std::istringstream obj(slurp(out / "geo_ground.obj"));
+    int vertices = 0;
+    for (std::string line; std::getline(obj, line);) {
+      if (line.starts_with("v ")) {
+        double x = 0.0;
+        double y = 1.0;
+        double z = 0.0;
+        std::istringstream(line.substr(2)) >> x >> y >> z;
+        CHECK(std::abs(y) < 1e-9);  // the ground is y = 0 in Nuke's axes
+        ++vertices;
+      }
+    }
+    CHECK(vertices > 4);
+  }
+  // Nuke 15+, the USD-based 3D system: the USD stage and a script that imports it.
+  {
+    const fs::path out = scratch.path / "nuke15";
+    REQUIRE(session.export_to("nuke15", out).ok());
+    CHECK(slurp(out / "scene.nk").find("GeoImport {") != std::string::npos);
+    const auto scene = librecam::read_usda(slurp(out / "camera.usda"));
+    REQUIRE(scene.ok());
+    CHECK(scene.value().geometry.size() == 3);
+    CHECK(scene.value().locators.size() == scene.value().points.size());
+  }
+  // A Z-up world handed to a Y-up file is turned: still above the ground, the ground still faces up.
+  {
+    const fs::path out = scratch.path / "usd_z";
+    REQUIRE(session.export_to("usd", out, {{"up_axis", "z"}}).ok());
+    const auto scene = librecam::read_usda(slurp(out / "camera.usda"));
+    REQUIRE(scene.ok());
+    CHECK(scene.value().frames.front().world_from_camera(1, 3) > 0.0);
+    const auto& g = scene.value().geometry;
+    REQUIRE_FALSE(g.empty());
+    CHECK(at(g[0].world_from_local, Eigen::Vector3d(0.0, 1.0, 0.0)).y() > 0.999);
+  }
+  // Left out on request.
+  {
+    const fs::path out = scratch.path / "bare";
+    REQUIRE(session.export_to("usd", out, {{"geometry", false}}).ok());
+    const auto scene = librecam::read_usda(slurp(out / "camera.usda"));
+    REQUIRE(scene.ok());
+    CHECK(scene.value().geometry.empty());
+  }
 }

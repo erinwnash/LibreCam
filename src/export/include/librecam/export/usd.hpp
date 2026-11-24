@@ -11,6 +11,11 @@
 // offsets. The lens model and its parameters are custom attributes with their provenance; USD's
 // camera has no distortion, so undistort the plate with the STMaps from the lens exporter.
 //
+// Each point also gets a locator, an Xform named track_<id> under /LibreCam/locators ("locators": false leaves them
+// out). The ground and the proxy geometry the export was given (ExportInput::geometry) go on a layer of their own,
+// /LibreCam/geometry: an
+// Xform per object with its own pivot and a Mesh under it (none for a locator), `librecam:kind` saying what it is.
+//
 // Settings: "frames": [first, last]; "scale": multiply positions (default 1); "fps": the file's
 // timeCodesPerSecond (default 24).
 //
@@ -31,6 +36,22 @@ struct UsdCameraFrame {
   Eigen::Matrix4d world_from_camera = Eigen::Matrix4d::Identity();  ///< Column-vector convention.
 };
 
+/// The locator of a point, under /LibreCam/locators.
+struct UsdLocator {
+  std::string name;
+  int track_id = -1;
+  Eigen::Vector3d position = Eigen::Vector3d::Zero();
+};
+
+/// An object of the geometry scope (the ground or a proxy), as written.
+struct UsdGeometry {
+  std::string name;
+  std::string kind;
+  Eigen::Matrix4d world_from_local = Eigen::Matrix4d::Identity();  ///< Column-vector convention.
+  std::vector<Eigen::Vector3d> points;
+  std::vector<int> face_vertex_indices;  ///< Three per triangle.
+};
+
 struct UsdScene {
   std::string up_axis;
   double meters_per_unit = 0.0;
@@ -44,6 +65,8 @@ struct UsdScene {
   std::vector<int> track_ids;
   std::string lens_model;
   std::string scale_state;
+  std::vector<UsdLocator> locators;
+  std::vector<UsdGeometry> geometry;
 };
 
 /// Adds the "usd" exporter.

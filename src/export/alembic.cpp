@@ -27,6 +27,9 @@ constexpr const char* kCameraName = "camera";
 constexpr const char* kXformName = "camera_xform";
 constexpr const char* kPointsName = "points";
 constexpr const char* kUserCompound = "librecam";
+constexpr const char* kGeometryName = "geometry";
+constexpr const char* kLocatorsName = "locators";
+constexpr const char* kMeshName = "mesh";
 
 Abc::M44d to_imath(const Eigen::Matrix4d& m) {
   Abc::M44d out;
@@ -157,6 +160,52 @@ class AlembicExporter final : public Exporter {
       const Abc::UInt64ArraySample id_samples(ids);
       const Geom::OPointsSchema::Sample ps{position_samples, id_samples};
       points.getSchema().set(ps);
+
+      // A locator for each point ("locators": false leaves them out): an OXform named track_<id> on a layer of its
+      // own. Alembic has no locator type; packages read these as empty transforms (nulls).
+      if (!(settings.is_object() && settings.value("locators", true) == false) && !c.points.empty()) {
+        Geom::OXform group(top, kLocatorsName);
+        Geom::XformSample identity;
+        group.getSchema().set(identity);
+        for (const auto& [track_id, p] : c.points) {
+          Geom::OXform locator(group, "track_" + std::to_string(track_id));
+          Eigen::Matrix4d m = Eigen::Matrix4d::Identity();
+          m.topRightCorner<3, 1>() = p;
+          Geom::XformSample placed;
+          placed.setMatrix(to_imath(m));
+          locator.getSchema().set(placed);
+        }
+      }
+      // The ground and the proxies: an OXform each (its own pivot, in the package's axes) with an OPolyMesh under
+      // it unless it is a locator. Alembic takes clockwise faces as the front, so each triangle is reversed.
+      if (!input.geometry.empty()) {
+        Geom::OXform group(top, kGeometryName);
+        Geom::XformSample identity;
+        group.getSchema().set(identity);
+        for (const ExportGeometry& g : input.geometry) {
+          Geom::OXform object(group, g.name);
+          Geom::XformSample placed;
+          placed.setMatrix(to_imath(dcc_object_matrix(c, g.world_from_local)));
+          object.getSchema().set(placed);
+          Abc::OCompoundProperty object_user(object.getSchema().getUserProperties(), kUserCompound);
+          Abc::OStringProperty(object_user, "kind").set(g.kind);
+          if (g.vertices.empty() || g.triangles.empty()) {
+            continue;
+          }
+          std::vector<Abc::V3f> vertices;
+          for (const Eigen::Vector3d& v : g.vertices) {
+            vertices.emplace_back(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
+          }
+          std::vector<std::int32_t> indices;
+          for (const auto& tri : g.triangles) {
+            indices.insert(indices.end(), {tri[0], tri[2], tri[1]});
+          }
+          const std::vector<std::int32_t> counts(g.triangles.size(), 3);
+          Geom::OPolyMesh mesh(object, kMeshName);
+          mesh.getSchema().set(Geom::OPolyMeshSchema::Sample(
+              Abc::V3fArraySample(vertices), Abc::Int32ArraySample(indices), Abc::Int32ArraySample(counts)));
+        }
+      }
     } catch (const std::exception& e) {
       return Error{std::string("Alembic could not write the file: ") + e.what()};
     }
@@ -231,6 +280,47 @@ Result<AlembicScene> read_alembic(std::string_view bytes) {
     for (std::size_t i = 0; i < ps.getPositions()->size(); ++i) {
       scene.points.emplace_back(p[i].x, p[i].y, p[i].z);
       scene.point_ids.push_back(ids[i]);
+    }
+    if (top.getChildHeader(kLocatorsName) != nullptr) {
+      Abc::IObject group(top, kLocatorsName);
+      for (std::size_t i = 0; i < group.getNumChildren(); ++i) {
+        Geom::IXform locator(group, group.getChildHeader(i).getName());
+        Geom::XformSample placed;
+        locator.getSchema().get(placed);
+        const Eigen::Matrix4d m = from_imath(placed.getMatrix());
+        scene.locators.emplace_back(locator.getName(), Eigen::Vector3d(m.topRightCorner<3, 1>()));
+      }
+    }
+    if (top.getChildHeader(kGeometryName) != nullptr) {
+      Abc::IObject group(top, kGeometryName);
+      for (std::size_t i = 0; i < group.getNumChildren(); ++i) {
+        Geom::IXform object(group, group.getChildHeader(i).getName());
+        AlembicGeometry g;
+        g.name = object.getName();
+        Geom::XformSample placed;
+        object.getSchema().get(placed);
+        g.world_from_local = from_imath(placed.getMatrix());
+        Abc::ICompoundProperty object_user = object.getSchema().getUserProperties();
+        if (object_user.valid() && object_user.getPropertyHeader(kUserCompound) != nullptr) {
+          Abc::ICompoundProperty lib(object_user, kUserCompound);
+          if (lib.getPropertyHeader("kind") != nullptr) {
+            g.kind = Abc::IStringProperty(lib, "kind").getValue();
+          }
+        }
+        if (object.getChildHeader(kMeshName) != nullptr) {
+          Geom::IPolyMesh mesh(object, kMeshName);
+          Geom::IPolyMeshSchema::Sample ms;
+          mesh.getSchema().get(ms);
+          for (std::size_t k = 0; k < ms.getPositions()->size(); ++k) {
+            const Abc::V3f& v = (*ms.getPositions())[k];
+            g.points.emplace_back(v.x, v.y, v.z);
+          }
+          for (std::size_t k = 0; k < ms.getFaceIndices()->size(); ++k) {
+            g.face_vertex_indices.push_back((*ms.getFaceIndices())[k]);
+          }
+        }
+        scene.geometry.push_back(std::move(g));
+      }
     }
     return scene;
   } catch (const std::exception& e) {

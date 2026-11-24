@@ -20,6 +20,7 @@
 
 #include "librecam/alignment.hpp"
 #include "librecam/depth_align.hpp"
+#include "librecam/export/exporter.hpp"
 #include "librecam/depth_term.hpp"
 #include "librecam/depth_pass.hpp"
 #include "librecam/scale_sources.hpp"
@@ -544,11 +545,18 @@ class Session {
   /// lens goes out with its provenance, so a fitted or profile-derived lens is never presented as
   /// measured on this shot.
   /// `settings` are the exporter's own options ("fps", "scale", "rotation_order", "frames": [first,
-  /// last], "convention"); exporters ignore the ones they do not use.
+  /// last], "convention"); exporters ignore the ones they do not use. The ground and the proxies go to the exporters
+  /// that write geometry (USD, Alembic) unless "geometry" is false ("ground": false leaves out the ground only;
+  /// "ground_scale" and "ground_lines" size it as the Ground menu does).
   [[nodiscard]] Result<std::vector<std::filesystem::path>> export_to(
       const std::string& exporter_id, const std::filesystem::path& directory,
       const nlohmann::json& settings = nlohmann::json::object()) const;
   [[nodiscard]] static std::vector<std::string> exporter_ids();
+  /// The ground (unless `ground` is false) and every proxy as export_to hands them to the exporters, placed in the
+  /// world turned by `level` (the turn export_to gives the camera and points). The ground is the 3D view's grid:
+  /// `ground_scale` times its usual size, `ground_lines` cells from the middle to an edge (0: automatic).
+  [[nodiscard]] std::vector<ExportGeometry> export_geometry(const Eigen::Matrix3d& level, bool ground = true,
+                                                            double ground_scale = 1.0, int ground_lines = 0) const;
 
   /// A manual tracker starting at (x, y) on `frame`; the next track() follows it through the
   /// sequence. Returns its id, or an error outside the frame or without a sequence.
@@ -665,7 +673,8 @@ class Session {
   [[nodiscard]] Status align_world(const AlignmentSpec& spec);
   /// Finds the ground in the solved points (the largest flat set with every camera on one side; see
   /// librecam::find_ground) and aligns the world to it as align_world does. Returns what was found. Undoable.
-  [[nodiscard]] Result<GroundGuess> find_ground();
+  /// `cameras_one_side` false: the camera may pass through the ground (a plane the cameras cross is a candidate).
+  [[nodiscard]] Result<GroundGuess> find_ground(bool cameras_one_side = true);
   /// Puts an edited camera path in place of the solved one, frame by frame (frames not given keep
   /// their pose). Points and lens stay. Undoable with undo_world; solving again replaces it.
   [[nodiscard]] Status set_camera_poses(const std::vector<FramePose>& poses);

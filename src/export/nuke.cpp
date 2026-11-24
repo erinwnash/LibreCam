@@ -7,6 +7,7 @@
 #include "camera_io.hpp"
 #include "librecam/export/basic.hpp"
 #include "librecam/export/dcc.hpp"
+#include "librecam/export/usd.hpp"
 
 namespace librecam {
 
@@ -51,7 +52,7 @@ class NukeExporter final : public Exporter {
     return "nuke";
   }
   [[nodiscard]] std::string title() const override {
-    return "Nuke script (.nk, unverified)";
+    return "Nuke, classic 3D system (.nk, unverified)";
   }
   [[nodiscard]] std::vector<std::string> extensions() const override {
     return {"nk"};
@@ -169,9 +170,49 @@ class NukeExporter final : public Exporter {
          num(c.principal_offset_y_px / (c.height / 2.0)) + "}\n";
     t += " name LibreCam\n}\n";
 
-    for (const auto& [track_id, p] : c.points) {
-      t += "Axis2 {\n inputs 0\n translate {" + num(p[0]) + " " + num(p[1]) + " " + num(p[2]) +
-           "}\n name track_" + std::to_string(track_id) + "\n}\n";
+    // A locator (Axis2) for each point, gathered on a layer of their own: a Scene node takes the Axis2 nodes just
+    // written off the stack ("locators": false leaves them out).
+    std::vector<ExportFile> objects;
+    if (!(settings.is_object() && settings.value("locators", true) == false) && !c.points.empty()) {
+      for (const auto& [track_id, p] : c.points) {
+        t += "Axis2 {\n inputs 0\n translate {" + num(p[0]) + " " + num(p[1]) + " " + num(p[2]) +
+             "}\n name track_" + std::to_string(track_id) + "\n}\n";
+      }
+      t += "Scene {\n inputs " + std::to_string(c.points.size()) + "\n name locators\n}\n";
+    }
+    // The ground and the proxies on another layer: the classic system reads geometry from files, so each object is
+    // an OBJ beside the script (its vertices in Nuke's axes) read by a ReadGeo2, all into one Scene.
+    std::size_t meshes = 0;
+    for (const ExportGeometry& g : input.geometry) {
+      if (g.vertices.empty() || g.triangles.empty()) {
+        continue;  // a locator proxy: an Axis2 of its own
+      }
+      const Eigen::Matrix4d m = dcc_object_matrix(c, g.world_from_local);
+      std::string obj = "# LibreCam " + g.kind + " " + g.name + ", in Nuke's axes (Y up)\no " + g.name + "\n";
+      for (const Eigen::Vector3d& v : g.vertices) {
+        const Eigen::Vector3d w = m.topLeftCorner<3, 3>() * v + m.topRightCorner<3, 1>();
+        obj += "v " + num(w[0]) + " " + num(w[1]) + " " + num(w[2]) + "\n";
+      }
+      for (const auto& tri : g.triangles) {  // OBJ: anticlockwise faces are the front, counted from 1
+        obj += "f " + std::to_string(tri[0] + 1) + " " + std::to_string(tri[1] + 1) + " " + std::to_string(tri[2] + 1) + "\n";
+      }
+      const std::string file = "geo_" + g.name + ".obj";
+      objects.push_back(ExportFile{.name = file, .bytes = std::move(obj)});
+      t += "ReadGeo2 {\n inputs 0\n file " + file + "\n name " + g.name + "\n}\n";
+      ++meshes;
+    }
+    for (const ExportGeometry& g : input.geometry) {
+      if (g.vertices.empty() || g.triangles.empty()) {
+        const Eigen::Matrix4d m = dcc_object_matrix(c, g.world_from_local);
+        t += "Axis2 {\n inputs 0\n translate {" + num(m(0, 3)) + " " + num(m(1, 3)) + " " + num(m(2, 3)) +
+             "}\n name " + g.name + "\n}\n";
+        ++meshes;
+      }
+    }
+    if (meshes > 0) {
+      t += "Scene {\n inputs " + std::to_string(meshes) + "\n name proxy_geometry\n}\n";
+      report.warnings.emplace_back("The ground and the proxies are OBJ files beside scene.nk (geo_<name>.obj), read by "
+                                   "ReadGeo2 nodes: keep them with the script.");
     }
 
     if (input.lens) {
@@ -185,6 +226,89 @@ class NukeExporter final : public Exporter {
     ExportResult result;
     result.report = std::move(report);
     result.files.push_back(ExportFile{.name = "scene.nk", .bytes = std::move(t)});
+    for (ExportFile& f : objects) {
+      result.files.push_back(std::move(f));
+    }
+    return result;
+  }
+};
+
+// Nuke 15 and later have a 3D system built on USD. Its scene is the USD export (camera, a locator for each point,
+// the ground and the proxies on a layer of their own), and the script imports that stage and adds the STMaps.
+class Nuke15Exporter final : public Exporter {
+ public:
+  [[nodiscard]] std::string id() const override {
+    return "nuke15";
+  }
+  [[nodiscard]] std::string title() const override {
+    return "Nuke 15+, new 3D system (USD + .nk, unverified)";
+  }
+  [[nodiscard]] std::vector<std::string> extensions() const override {
+    return {"nk", "usda"};
+  }
+
+  [[nodiscard]] Result<ExportResult> run(const ExportInput& input,
+                                         const nlohmann::json& settings) const override {
+    ExporterRegistry usd;
+    if (const Status added = register_usd_exporter(usd); !added.ok()) {
+      return added.error();
+    }
+    auto stage = usd.find("usd")->run(input, settings);
+    if (!stage.ok()) {
+      return stage.error();
+    }
+    double fps = kDefaultFps;
+    if (settings.is_object() && settings.contains("fps") && settings["fps"].is_number()) {
+      fps = settings["fps"].get<double>();
+    }
+    auto baked = bake_dcc_camera(input, DccApp::kMaya, settings);
+    if (!baked.ok()) {
+      return Error{baked.error().message};
+    }
+    const DccCamera& c = baked.value();
+
+    ExportReport report = make_report(input, id());
+    report.target = "Nuke 15 and later, the USD-based 3D system (unverified)";
+    report.target_verified = false;
+    report.warnings.emplace_back(
+        "No scene saved by Nuke's new 3D system has been compared with this script: the GeoImport node and its "
+        "knob are written from the documentation. Open scene.nk, check the camera against the plate, and if the "
+        "node does not load, import camera.usda with a GeoImport node by hand.");
+    report.warnings.emplace_back(
+        "In the imported stage the camera is /LibreCam/camera, a locator for each point is under /LibreCam/locators "
+        "and the ground and the proxies are under /LibreCam/geometry.");
+    report.warnings.emplace_back(
+        "The scale of a solve is arbitrary unless a survey constraint fixed it (estimated).");
+    if (input.lens) {
+      report.warnings.emplace_back(
+          "The STMap nodes read stmap_undistort.exr and stmap_redistort.exr from the script's folder; the app "
+          "writes them next to scene.nk.");
+    }
+
+    std::string t = "#! LibreCam export for Nuke 15+, new 3D system (unverified syntax)\n";
+    t += report.as_comment_block("# ");
+    t += "Root {\n inputs 0\n";
+    t += " frame " + std::to_string(c.frames.front().frame) + "\n";
+    t += " first_frame " + std::to_string(c.frames.front().frame) + "\n";
+    t += " last_frame " + std::to_string(c.frames.back().frame) + "\n";
+    t += " fps " + num(fps) + "\n";
+    t += " format \"" + std::to_string(c.width) + " " + std::to_string(c.height) + " 0 0 " +
+         std::to_string(c.width) + " " + std::to_string(c.height) + " 1 LibreCam\"\n}\n";
+    t += "GeoImport {\n inputs 0\n file_path camera.usda\n name LibreCam_stage\n}\n";
+    if (input.lens) {
+      for (const char* kind : {"undistort", "redistort"}) {
+        t += "Read {\n inputs 0\n file stmap_" + std::string(kind) +
+             ".exr\n colorspace linear\n name stmap_" + kind + "\n}\n";
+      }
+      t += "STMap {\n inputs 2\n uv rgb\n name undistort\n}\n";
+    }
+
+    ExportResult result;
+    result.report = std::move(report);
+    result.files.push_back(ExportFile{.name = "scene.nk", .bytes = std::move(t)});
+    for (ExportFile& f : stage.value().files) {
+      result.files.push_back(std::move(f));
+    }
     return result;
   }
 };
@@ -201,7 +325,10 @@ const std::vector<NukeVersion>& nuke_versions() {
 }
 
 Status register_nuke_exporter(ExporterRegistry& registry) {
-  return registry.add(std::make_unique<NukeExporter>());
+  if (Status s = registry.add(std::make_unique<NukeExporter>()); !s.ok()) {
+    return s;
+  }
+  return registry.add(std::make_unique<Nuke15Exporter>());
 }
 
 }  // namespace librecam

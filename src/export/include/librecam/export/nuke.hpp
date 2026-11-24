@@ -12,7 +12,9 @@
 //   Root       frame range, fps, the image format
 //   Camera2    translate, rotate (rotation order ZXY), focal, haperture, vaperture, win_translate,
 //              each animated as a curve over the solved frames (runs split at gaps)
-//   Axis2      one per solved point, named "track_<id>"
+//   Axis2      one per solved point, named "track_<id>", into a Scene named "locators"
+//   ReadGeo2   the ground and each proxy, read from an OBJ written beside the script (geo_<name>.obj), into a
+//              Scene named "proxy_geometry" (a locator proxy is an Axis2 there)
 //   Read, STMap  (only with a lens) the STMaps of the lens exporter, "stmap_undistort.exr" and
 //              "stmap_redistort.exr", which the user writes beside the script with the lens export
 // What is not written: Tracker nodes. Their node syntax cannot be guessed; plain tracker data is in
@@ -21,7 +23,12 @@
 // win_translate is written in units of the half image width and height; that convention is assumed
 // and flagged in the report until a golden confirms it.
 //
-// Settings: "nuke_version": one of nuke_versions() (default the first); "frames": [first, last];
+// "nuke15" is for the USD-based 3D system of Nuke 15 and later: the USD export (camera.usda: the camera, a locator
+// for each point, and the ground and the proxies on a layer of their own) and a scene.nk that imports it with a
+// GeoImport node and adds the STMaps. Unverified in the same way.
+//
+// Settings: "nuke_version": one of nuke_versions() (default the first); "locators": false leaves out the points'
+// Axis2 nodes; "frames": [first, last];
 // "scale": multiply positions; "fps": default 24.
 
 #include <string>

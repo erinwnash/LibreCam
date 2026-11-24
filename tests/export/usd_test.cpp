@@ -58,7 +58,7 @@ Result<ExportResult> run_usd(const ExportInput& in, const json& settings = json:
 /// Pixel a point lands on, seen through the scene's camera as USD defines it (-z forward, +y up,
 /// row-vector matrices already turned back into column form by the reader).
 Eigen::Vector2d reproject(const UsdScene& s, std::size_t frame, const Vec3& native_point) {
-  // The writer's world is the Maya/Houdini one: Y up, (x, y, z) -> (x, -y, -z).
+  // The writer's world is the Maya/Houdini one: Y up, as the world it is given.
   const Eigen::Vector3d world = dcc_world_from_native(DccApp::kMaya) * native_point;
   const Eigen::Matrix4d& m = s.frames.at(frame).world_from_camera;
   const Eigen::Vector3d c =

@@ -10,6 +10,8 @@
 // Exporters register by id. A callback exporter lets a plugin (the Python binding supplies the
 // callback) add one without C++; whatever it throws or returns badly is turned into an error.
 
+#include <Eigen/Core>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -27,6 +29,17 @@
 #include "librecam/zoom.hpp"
 
 namespace librecam {
+
+/// An object to write beside the camera: the ground, or a proxy. Its vertices are in its own space (with its size
+/// applied) and `world_from_local` (a rotation and a translation) puts it in the world `ExportInput::project` is in,
+/// so in the file it keeps its pivot. Triangles face outwards: anticlockwise seen from the front.
+struct ExportGeometry {
+  std::string name;  ///< Unique among the objects, letters, digits and _ only.
+  std::string kind;  ///< "ground", or the proxy's kind ("locator", "box", "plane", "mesh", ...).
+  Eigen::Matrix4d world_from_local = Eigen::Matrix4d::Identity();
+  std::vector<Eigen::Vector3d> vertices;  ///< Empty for a locator: the object is its transform only.
+  std::vector<std::array<int, 3>> triangles;
+};
 
 /// What an exporter may use. The project holds the camera path, points and trackers; the lens and
 /// the filmback are given separately because the project does not carry their provenance.
@@ -48,6 +61,11 @@ struct ExportInput {
   /// Things the caller did to the data that the person reading the files must know (a squeezed plate exported
   /// desqueezed, for example). They go into the report's warnings, so every exporter's output carries them.
   std::vector<std::string> notes;
+  /// Which way is up in `project`: 'y' (+Y up, the default) or 'z'. Session::export_to levels the world to it;
+  /// the exporters for a package with the other up turn it.
+  char up_axis = 'y';
+  /// The ground and the proxies, for the exporters that write geometry (USD and Alembic). Empty: none.
+  std::vector<ExportGeometry> geometry;
 };
 
 struct ExportFile {

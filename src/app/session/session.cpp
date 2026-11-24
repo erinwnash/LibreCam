@@ -1,5 +1,7 @@
 #include "session/session.hpp"
 
+#include "librecam/proxy_shapes.hpp"
+
 #include "librecam/output_guard.hpp"
 
 #include <algorithm>
@@ -4213,8 +4215,8 @@ Status Session::align_world(const AlignmentSpec& spec) {
   return ok_status();
 }
 
-Result<GroundGuess> Session::find_ground() {
-  auto guess = librecam::find_ground(project_);
+Result<GroundGuess> Session::find_ground(bool cameras_one_side) {
+  auto guess = librecam::find_ground(project_, 1, cameras_one_side);
   if (!guess.ok()) {
     return guess.error();
   }
@@ -5098,6 +5100,87 @@ std::vector<std::string> Session::exporter_ids() {
   return registry.ids();
 }
 
+std::vector<ExportGeometry> Session::export_geometry(const Eigen::Matrix3d& level, bool ground, double ground_scale,
+                                                     int ground_lines) const {
+  std::vector<ExportGeometry> out;
+  std::set<std::string> taken;
+  const auto unique_name = [&taken](const std::string& wanted) {
+    std::string name;
+    for (const char c : wanted) {
+      name += std::isalnum(static_cast<unsigned char>(c)) != 0 ? c : '_';
+    }
+    if (name.empty() || std::isdigit(static_cast<unsigned char>(name.front())) != 0) {
+      name = "proxy_" + name;
+    }
+    std::string candidate = name;
+    for (int n = 2; taken.contains(candidate); ++n) {
+      candidate = name + "_" + std::to_string(n);
+    }
+    taken.insert(candidate);
+    return candidate;
+  };
+  // A rigid placement in the exported world: the level turn after the object's own place.
+  const auto placed = [&level](const Eigen::Matrix3d& rotation, const Vec3& translation) {
+    Eigen::Matrix4d m = Eigen::Matrix4d::Identity();
+    m.topLeftCorner<3, 3>() = level * rotation;
+    m.topRightCorner<3, 1>() = level * translation;
+    return m;
+  };
+  const SceneData scene_data = scene();
+  if (ground && !project_.poses.empty()) {
+    // The grid the 3D view draws: through the origin, under up, over 1.6 times the scene's half-size (times the
+    // Ground menu's size), with its lines (or the automatic number).
+    Vec3 lo = Vec3::Constant(1e300);
+    Vec3 hi = Vec3::Constant(-1e300);
+    for (const auto& c : scene_data.cameras) {
+      lo = lo.cwiseMin(c.centre);
+      hi = hi.cwiseMax(c.centre);
+    }
+    for (const Vec3& p : scene_data.points) {
+      lo = lo.cwiseMin(p);
+      hi = hi.cwiseMax(p);
+    }
+    const double radius = lo.x() > hi.x() ? 1.0 : std::max(0.5 * (hi - lo).norm(), 1e-9);
+    const double extent = 1.6 * radius * std::clamp(ground_scale, 0.05, 100.0);
+    const double automatic = std::pow(10.0, std::floor(std::log10(std::max(radius, 1e-6) / 2.0)));
+    const int cells = ground_lines > 0 ? std::clamp(ground_lines, 1, 200)
+                                       : std::clamp(static_cast<int>(std::ceil(extent / automatic)), 2, 20);
+    const ProxyShape grid = ground_grid(extent, cells);
+    ExportGeometry g;
+    g.name = unique_name("ground");
+    g.kind = "ground";
+    g.world_from_local = placed(Eigen::Matrix3d(Eigen::Quaterniond::FromTwoVectors(Vec3::UnitY(), up_direction())),
+                                Vec3::Zero());
+    g.vertices = grid.v;
+    g.triangles = grid.t;
+    out.push_back(std::move(g));
+  }
+  for (const Dummy& d : scene_data.dummies) {
+    ExportGeometry g;
+    g.name = unique_name(d.name);
+    g.kind = d.kind;
+    g.world_from_local = placed(d.world_from_dummy.so3().matrix(), d.world_from_dummy.translation());
+    const ProxyShape* shape = proxy_shape(d.kind);
+    std::vector<Vec3> local;
+    if (shape != nullptr) {
+      local = shape->v;
+      g.triangles = shape->t;
+    } else if (d.kind == "mesh") {
+      const auto found = scene_data.meshes.find(d.asset);
+      if (found == scene_data.meshes.end() || !found->second) {
+        continue;  // the file could not be read: the 3D view shows nothing either
+      }
+      local = found->second->vertices;
+      g.triangles = found->second->triangles;
+    }
+    for (const Vec3& v : local) {
+      g.vertices.push_back(v.cwiseProduct(d.size));  // the proxy's size, on its own axes
+    }
+    out.push_back(std::move(g));
+  }
+  return out;
+}
+
 Result<std::vector<std::filesystem::path>> Session::export_to(
     const std::string& exporter_id, const std::filesystem::path& directory, const nlohmann::json& settings) const {
   // The lens maps need the lens, not a solve (unless the lens changes from frame to frame).
@@ -5133,15 +5216,22 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   // without being levelled, or that was aligned under the old +Y-up convention, goes out the right way up. A world
   // whose up is +Z already is not touched by this step.
   Project y_up = project_;
-  {
-    Similarity level;
-    level.rotation = rotation_to_z(up_direction());
-    if (!keep_z_up) {
-      level.rotation = Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vec3::UnitX()).toRotationMatrix() * level.rotation;
-    }
-    if (!level.rotation.isIdentity(1e-15)) {
-      apply_alignment(y_up, level);
-    }
+  Similarity level;
+  level.rotation = rotation_to_z(up_direction());
+  if (!keep_z_up) {
+    level.rotation = Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vec3::UnitX()).toRotationMatrix() * level.rotation;
+  }
+  if (!level.rotation.isIdentity(1e-15)) {
+    apply_alignment(y_up, level);
+  }
+  // The ground and the proxies go with the camera (settings "geometry": false leaves them out, "ground": false
+  // the ground only; "ground_scale" and "ground_lines" size it as the 3D view's Ground menu does).
+  const bool with_geometry = passed.value("geometry", true);
+  const bool with_ground = passed.value("ground", true);
+  const double ground_scale = passed.value("ground_scale", 1.0);
+  const int ground_lines = passed.value("ground_lines", 0);
+  for (const char* key : {"geometry", "ground", "ground_scale", "ground_lines"}) {
+    passed.erase(key);
   }
   // A squeezed (anamorphic) plate is exported desqueezed unless settings["desqueeze"] is false: the image is taken as
   // stretched horizontally by the squeeze, so the picture is square-pixel (width times the squeeze, same height), the
@@ -5185,6 +5275,10 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   }
   ExportInput input;
   input.project = &y_up;
+  input.up_axis = keep_z_up ? 'z' : 'y';
+  if (with_geometry) {
+    input.geometry = export_geometry(level.rotation, with_ground, ground_scale, ground_lines);
+  }
   if (const auto against = up_against_cameras_degrees(); against.has_value() && *against > 90.0) {
     input.notes.push_back("The chosen up points " + std::to_string(static_cast<int>(std::lround(*against))) +
                           " degrees away from the way the camera is held, so the camera comes out upside down. If the "

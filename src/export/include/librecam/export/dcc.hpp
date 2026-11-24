@@ -54,12 +54,21 @@ struct DccCamera {
   double principal_offset_y_px = 0.0;
   std::vector<DccFrame> frames;
   std::vector<std::pair<int, Eigen::Vector3d>> points;  ///< Track id, position in package axes.
+  /// How a world point became a package one: scale * (world * x). Geometry goes through the same.
+  Eigen::Matrix3d world = Eigen::Matrix3d::Identity();
+  double scale = 1.0;
 };
+
+/// The transform of an object (ExportGeometry::world_from_local) in the package's axes and scale, so it lands on the
+/// camera and points as they were baked.
+[[nodiscard]] Eigen::Matrix4d dcc_object_matrix(const DccCamera& camera, const Eigen::Matrix4d& world_from_local);
 
 /// The rotation order the package's Euler angles use, as for `euler_degrees`: R = Ra*Rb*Rc.
 [[nodiscard]] const char* dcc_rotation_order(DccApp app);
-/// Maps a world point of the solve to the package's world axes (a proper rotation).
-[[nodiscard]] Eigen::Matrix3d dcc_world_from_native(DccApp app);
+/// Maps a point of the exported world (ExportInput::up_axis says whether +Y or +Z is up in it) to the package's
+/// world axes (a proper rotation): the identity when the package has the same up (Y: Maya, Houdini, Nuke, USD,
+/// Alembic; Z: Blender), else the quarter turn about X that keeps the ground at the bottom.
+[[nodiscard]] Eigen::Matrix3d dcc_world_from_native(DccApp app, char up_axis = 'y');
 
 [[nodiscard]] Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
                                                 const nlohmann::json& settings);

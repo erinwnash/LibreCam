@@ -102,11 +102,11 @@ std::array<Axis, 3> read_triple(const std::string& text, const std::string& knob
 
 }  // namespace
 
-TEST_CASE("nuke: the exporter is registered once and writes one script", "[nuke]") {
+TEST_CASE("nuke: the exporters (classic 3D and Nuke 15+) are registered once; classic writes one script", "[nuke]") {
   ExporterRegistry reg;
   REQUIRE(register_nuke_exporter(reg).ok());
   CHECK_FALSE(register_nuke_exporter(reg).ok());
-  CHECK(reg.ids() == std::vector<std::string>{"nuke"});
+  CHECK(reg.ids() == std::vector<std::string>{"nuke", "nuke15"});
   const Project p = make_project();
   const auto made = run_nuke(input_for(p));
   REQUIRE(made.ok());

@@ -11,9 +11,10 @@ maps and plates in Distortion, and all of them in the Export workspace (Alt+5). 
 |---|---|
 | `json`, `csv`, `chan` | camera path, points and lens as plain data, for scripts and other tools |
 | `blender`, `maya`, `houdini` | a script that builds the camera and points in that program when you run it there |
-| `nuke` | a compositor script with the camera and the lens (STMap nodes; the maps are written beside it) |
-| `usd` | a USD stage with the camera and points; `metersPerUnit` follows the scene units |
-| `alembic` | an Alembic (Ogawa) archive with the camera and points |
+| `nuke` | a compositor script for Nuke's classic 3D system: the camera, a locator per point, the ground and proxies (OBJs beside it), and the lens (STMap nodes; the maps are written beside it) |
+| `nuke15` | **Nuke 15+**, the new USD-based 3D system: the USD stage below and a script that imports it, with the STMap nodes |
+| `usd` | a USD stage with the camera, the points, a locator per point and, on a layer of their own, the ground and proxies; `metersPerUnit` follows the scene units |
+| `alembic` | an Alembic (Ogawa) archive laid out as the USD stage |
 
 FBX is a recipe through Blender, not an exporter ([fbx-recipe.md](../export/fbx-recipe.md)).
 
@@ -21,6 +22,8 @@ The section sets the frame rate (read from the plate when the files carry it), a
 the 3D-package scripts, the chan rotation order, only the work range, and the **up axis** of the file (Y up for most
 packages, or Z up). The world is first levelled to the up you set in QC, so the camera stands the way the scene does;
 if up points away from the way the camera is held, the export notes warn that it will come out upside down.
+**With the ground and the proxy geometry** (on by default) puts the ground grid, sized as the Ground menu draws it,
+and every proxy into the USD, Alembic and Nuke exports, each as an object with its own pivot.
 
 Every export also writes `export_report.json`: what was written, the filmback and lens used, and the
 provenance of each: a value you gave is `measured`; a fitted lens, a profile adjusted on this shot, a

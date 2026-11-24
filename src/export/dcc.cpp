@@ -139,14 +139,25 @@ const char* dcc_rotation_order(DccApp app) {
   return "ZYX";
 }
 
-Eigen::Matrix3d dcc_world_from_native(DccApp app) {
-  Eigen::Matrix3d m;
-  if (app == DccApp::kBlender) {  // Z up: (x, y, z) -> (x, z, -y)
+Eigen::Matrix3d dcc_world_from_native(DccApp app, char up_axis) {
+  // The world comes levelled (Session::export_to): +Y up, or +Z up when asked for. Only a package whose up is the
+  // other axis needs a turn, the quarter circle about X that keeps the ground at the bottom.
+  const bool package_z_up = app == DccApp::kBlender;
+  const bool world_z_up = up_axis == 'z';
+  Eigen::Matrix3d m = Eigen::Matrix3d::Identity();
+  if (package_z_up && !world_z_up) {  // Y up to Z up: (x, y, z) -> (x, -z, y)
+    m << 1, 0, 0, 0, 0, -1, 0, 1, 0;
+  } else if (!package_z_up && world_z_up) {  // Z up to Y up: (x, y, z) -> (x, z, -y)
     m << 1, 0, 0, 0, 0, 1, 0, -1, 0;
-  } else {  // Y up, camera space as in GL: (x, y, z) -> (x, -y, -z)
-    m << 1, 0, 0, 0, -1, 0, 0, 0, -1;
   }
   return m;
+}
+
+Eigen::Matrix4d dcc_object_matrix(const DccCamera& camera, const Eigen::Matrix4d& world_from_local) {
+  Eigen::Matrix4d out = Eigen::Matrix4d::Identity();
+  out.topLeftCorner<3, 3>() = camera.scale * (camera.world * world_from_local.topLeftCorner<3, 3>());
+  out.topRightCorner<3, 1>() = camera.scale * (camera.world * world_from_local.topRightCorner<3, 1>());
+  return out;
 }
 
 Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
@@ -187,7 +198,9 @@ Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
   cam.principal_offset_x_px = p.camera.cx - cam.width / 2.0;
   cam.principal_offset_y_px = p.camera.cy - cam.height / 2.0;
 
-  const Eigen::Matrix3d world = dcc_world_from_native(app);
+  const Eigen::Matrix3d world = dcc_world_from_native(app, input.up_axis);
+  cam.world = world;
+  cam.scale = scale;
   const std::string order = dcc_rotation_order(app);
   for (const FramePose& fp : poses.value()) {
     const Eigen::Vector3d pos = camera_io::position(fp.camera_from_world);

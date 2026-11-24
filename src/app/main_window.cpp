@@ -5148,8 +5148,14 @@ void MainWindow::buildQcBar() {
   findGround->setToolTip(tr("Finds the largest set of solved points on one flat surface below the cameras, makes it "
                             "the ground (Z = 0, its middle the origin, Z up) and selects those points"));
   form->addRow(findGround);
-  connect(findGround, &QPushButton::clicked, this, [this, zeroBoxes] {
-    const auto found = m_session.find_ground();
+  auto* throughFloor = new QCheckBox(tr("The camera passes through the ground"), panel);
+  throughFloor->setToolTip(tr("Rare: a shot whose camera goes below the floor. Find the ground then also takes a flat "
+                              "set of points the cameras are on both sides of (up is the side most of them are on)"));
+  throughFloor->setChecked(QSettings().value("qc/groundThroughCamera", false).toBool());
+  connect(throughFloor, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("qc/groundThroughCamera", on); });
+  form->addRow(throughFloor);
+  connect(findGround, &QPushButton::clicked, this, [this, zeroBoxes, throughFloor] {
+    const auto found = m_session.find_ground(!throughFloor->isChecked());
     if (!found.ok()) {
       statusLine(QString::fromStdString(found.error().message));
       return;
@@ -7164,7 +7170,10 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
                              {"scale", m_exportPanel->scale()},
                              {"rotation_order", m_exportPanel->rotationOrder().toStdString()},
                              {"up_axis", m_exportPanel->upAxis()},
-                             {"frame_offset", m_exportPanel->frameOffset()}};
+                             {"frame_offset", m_exportPanel->frameOffset()},
+                             {"geometry", m_exportPanel->withGeometry()},
+                             {"ground_scale", QSettings().value("qc/groundExtent", 1.0).toDouble()},
+                             {"ground_lines", QSettings().value("qc/groundLines", 0).toInt()}};
   if (m_exportPanel->onlyWorkRange() && (m_in >= 0 || m_out >= 0)) {
     settings["frames"] = {m_in >= 0 ? m_in : m_session.first_frame(), m_out >= 0 ? m_out : m_session.last_frame()};
   }

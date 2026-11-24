@@ -229,6 +229,17 @@ TEST_CASE("alignment: the ground is found in the solved points, below the camera
   CHECK(found.value().normal.dot(tilt * Vec3::UnitZ()) > 0.9999);  // up, towards the cameras
   CHECK(found.value().rms < 0.02);
 
+  // A camera that dips through the floor: the ground is refused, unless the camera may pass through it; then it is
+  // found again, up still towards (most of) the cameras.
+  Project dips = p;
+  dips.poses.push_back(FramePose{1100, Sophus::SE3d(Sophus::SO3d(), tilt * Vec3(0.0, 0.0, -1.0) + shift).inverse()});
+  const auto refused = find_ground(dips);
+  CHECK((!refused.ok() || refused.value().tracks != ground));
+  const auto allowed = find_ground(dips, 1, /*cameras_one_side=*/false);
+  REQUIRE(allowed.ok());
+  CHECK(allowed.value().tracks == ground);
+  CHECK(allowed.value().normal.dot(tilt * Vec3::UnitZ()) > 0.9999);
+
   // Too few points, or no flat set below the cameras: refused with a reason.
   Project few;
   few.points = {PointEntry{1, Vec3(0, 0, 0)}, PointEntry{2, Vec3(1, 0, 0)}, PointEntry{3, Vec3(0, 1, 0)}};

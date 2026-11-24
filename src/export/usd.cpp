@@ -47,6 +47,41 @@ std::string quoted(const std::string& s) {
   return out + "\"";
 }
 
+// The ground and the proxies: an Xform each (its own pivot, in the package's axes), with a Mesh under it unless it
+// is a locator. USD's default orientation is right-handed: anticlockwise faces are the front.
+std::string geometry_text(const ExportInput& input, const DccCamera& c) {
+  if (input.geometry.empty()) {
+    return {};
+  }
+  std::string t = "\n    def Xform \"geometry\"\n    {\n";
+  for (const ExportGeometry& g : input.geometry) {
+    t += "        def Xform " + quoted(g.name) + "\n        {\n";
+    t += "            matrix4d xformOp:transform = " + matrix_row_major(dcc_object_matrix(c, g.world_from_local)) + "\n";
+    t += "            uniform token[] xformOpOrder = [\"xformOp:transform\"]\n";
+    t += "            custom string librecam:kind = " + quoted(g.kind) + "\n";
+    if (!g.vertices.empty() && !g.triangles.empty()) {
+      t += "            def Mesh \"mesh\"\n            {\n";
+      t += "                uniform token subdivisionScheme = \"none\"\n";
+      t += "                point3f[] points = [";
+      for (std::size_t i = 0; i < g.vertices.size(); ++i) {
+        t += (i == 0 ? "" : ", ") + vec3(g.vertices[i]);
+      }
+      t += "]\n                int[] faceVertexCounts = [";
+      for (std::size_t i = 0; i < g.triangles.size(); ++i) {
+        t += i == 0 ? "3" : ", 3";
+      }
+      t += "]\n                int[] faceVertexIndices = [";
+      for (std::size_t i = 0; i < g.triangles.size(); ++i) {
+        const auto& tri = g.triangles[i];
+        t += (i == 0 ? "" : ", ") + std::to_string(tri[0]) + ", " + std::to_string(tri[1]) + ", " + std::to_string(tri[2]);
+      }
+      t += "]\n            }\n";
+    }
+    t += "        }\n";
+  }
+  return t + "    }\n";
+}
+
 class UsdExporter final : public Exporter {
  public:
   [[nodiscard]] std::string id() const override {
@@ -165,7 +200,22 @@ class UsdExporter final : public Exporter {
     }
     t += "]\n";
     t += "        custom int[] librecam:trackIds = [" + ids + "]\n";
-    t += "    }\n}\n";
+    t += "    }\n";
+    // A locator for each point ("locators": false leaves them out), on a layer of its own; the proxy geometry is on
+    // another (geometry_text).
+    if (!(settings.is_object() && settings.value("locators", true) == false) && !c.points.empty()) {
+      t += "\n    def Xform \"locators\"\n    {\n";
+      for (const auto& [track_id, p] : c.points) {
+        t += "        def Xform \"track_" + std::to_string(track_id) + "\"\n        {\n";
+        t += "            double3 xformOp:translate = " + vec3(p) + "\n";
+        t += "            uniform token[] xformOpOrder = [\"xformOp:translate\"]\n";
+        t += "            custom int librecam:trackId = " + std::to_string(track_id) + "\n";
+        t += "        }\n";
+      }
+      t += "    }\n";
+    }
+    t += geometry_text(input, c);
+    t += "}\n";
 
     ExportResult result;
     result.report = std::move(report);
@@ -226,6 +276,8 @@ Result<UsdScene> read_usda(std::string_view text) {
   std::string raw;
   bool in_samples = false;
   bool seen_points = false;
+  bool in_geometry = false;  // past the camera and points: what follows is the ground and the proxies
+  bool in_locators = false;  // the locator for each point
   while (std::getline(in, raw)) {
     const std::string_view line = trim(raw);
     const auto value_after_eq = [&]() { return trim(line.substr(line.find('=') + 1)); };
@@ -246,6 +298,49 @@ Result<UsdScene> read_usda(std::string_view text) {
         }
       }
       scene.frames.push_back(f);
+    } else if (line == "def Xform \"locators\"") {
+      in_locators = true;
+    } else if (line == "def Xform \"geometry\"") {
+      in_locators = false;
+      in_geometry = true;
+    } else if (in_locators) {
+      if (line.starts_with("def Xform ")) {
+        scene.locators.push_back(UsdLocator{.name = string_value(line)});
+      } else if (!scene.locators.empty() && line.starts_with("double3 xformOp:translate")) {
+        const std::vector<double> n = numbers_in(value_after_eq());
+        if (n.size() == 3) {
+          scene.locators.back().position = Eigen::Vector3d(n[0], n[1], n[2]);
+        }
+      } else if (!scene.locators.empty() && line.starts_with("custom int librecam:trackId")) {
+        scene.locators.back().track_id = static_cast<int>(numbers_in(value_after_eq()).at(0));
+      }
+    } else if (in_geometry) {
+      if (line.starts_with("def Xform ")) {
+        scene.geometry.push_back(UsdGeometry{.name = string_value(line)});
+      } else if (scene.geometry.empty()) {
+        continue;
+      } else if (line.starts_with("matrix4d xformOp:transform =")) {
+        const std::vector<double> n = numbers_in(value_after_eq());
+        if (n.size() != 16) {
+          return Error{"An object transform needs 16 numbers."};
+        }
+        for (int row = 0; row < 4; ++row) {
+          for (int col = 0; col < 4; ++col) {
+            scene.geometry.back().world_from_local(col, row) = n[static_cast<std::size_t>(row * 4 + col)];
+          }
+        }
+      } else if (line.starts_with("custom string librecam:kind")) {
+        scene.geometry.back().kind = string_value(line);
+      } else if (line.starts_with("point3f[] points")) {
+        const std::vector<double> n = numbers_in(value_after_eq());
+        for (std::size_t i = 0; i + 2 < n.size(); i += 3) {
+          scene.geometry.back().points.emplace_back(n[i], n[i + 1], n[i + 2]);
+        }
+      } else if (line.starts_with("int[] faceVertexIndices")) {
+        for (const double v : numbers_in(value_after_eq())) {
+          scene.geometry.back().face_vertex_indices.push_back(static_cast<int>(v));
+        }
+      }
     } else if (line.starts_with("upAxis")) {
       scene.up_axis = string_value(line);
     } else if (line.starts_with("metersPerUnit")) {
