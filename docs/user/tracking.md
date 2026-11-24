@@ -1,5 +1,7 @@
 # Tracking: reviewing and fixing tracks
 
+The full manual is [librecam-user-guide.html](librecam-user-guide.html#manual).
+
 Every track is an object in the **Tracks** list with its own settings and numbers. Nothing is ever
 removed for you: bad tracks are reported, and you decide.
 
@@ -16,8 +18,9 @@ out of the solve** while keeping it in the project. It takes effect at the next 
 with the project.
 
 ## The timeline
-Under the slider, a strip shows the selected track only: yellow keys, green matched frames, blue frames
-filled in, red lost, hatched switched off. Click or drag it to move the current frame.
+The Tracks dock runs along the bottom of the window. Fold a group open with its arrow and every track gets a row of
+its own: yellow keys, green matched frames, blue frames filled in, red lost, hatched switched off. The rows scroll,
+and the dock can be dragged down until only the timeline is left. Click or drag it to move the current frame.
 
 ## Moving a tracker
 Select the track, then on the current frame:
@@ -41,9 +44,26 @@ marker; nothing is guessed. Editing is off while a step runs and while the plate
 ![A keyed track: yellow keys at the ends, blue frames filled in until it is tracked again](img/edit-tracker.png)
 
 ## Placing your own trackers
-Click empty plate to place one on the current frame; Track (T) follows it. Delete removes the selected
-tracker and what was solved from it; solve again to use the rest.
+Click empty plate to place one on the current frame; Track (T) follows it. **Shift+Right** / **Shift+Left** track the
+selected points one frame (they never change the selection). Delete removes the selected tracker and what was solved
+from it; solve again to use the rest. **Grab** (G) works on auto-track's points too, so you can take one over and
+repair it.
+
+A track never leaves its search box: a match outside it counts as lost and the frame is left for you. A feature that
+is lost is looked for again in a box 20 % larger, then 1.8 times the box; single-frame spikes are dropped after each
+pass. Running auto-track again adds new features and leaves the existing tracks and the solve alone.
+
+## Selecting
+Ctrl+A selects every point. **Shift+Up** grows the selection: each press adds the points in a wider ring around its
+centre. **Shift+Down** shrinks it from the outside in, down to the point at the centre. With a region tool (Shift+M,
+Shift+L), clicking outside the regions clears them.
 
 ## Weights, errors and what to do
 Sort by Error, look at the worst, step to the frames where its jump is, fix a key or set the weight to
-0.5 or 0, then Solve again. The Solve health panel tells you when tracks changed since the last solve.
+0.5 or 0, then **Shift+S** to refine from the current solve (or S to solve from scratch). The Solve health panel tells
+you when tracks changed since the last solve.
+
+**Calc > Error graph and trim** shows every point's error over the shot under a red limit. With **Add points** put
+handles on the limit and drag them, so it is strict where the shot is good and looser where it struggles;
+**Select points** picks and moves handles (Shift adds, drag a box), Delete removes them. **Trim** switches off the
+frames over the limit and **Refine from this solve** solves again from the solve you have.

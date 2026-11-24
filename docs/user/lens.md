@@ -34,7 +34,9 @@ lens, or another zoom or focus setting). The stored lens is marked solved, never
 
 ![The same shot with the lens removed](img/undistorted.png)
 
-For CG work, **File > Write Undistorted Plate** writes float EXR frames with the lens removed; render
-against them at the same size, then **File > Redistort a Render** puts the lens back so the result lies
-over the original footage. It refuses to write into the render's own folder, and to redistort a render of
+For CG work, the Distortion section of the Export tab writes float EXR frames with the lens removed (**Write the
+undistorted plate...**), at the plate's size plus the **overscan** you choose (pixels on every side, a percent of the
+plate, or a final size). Render against them at that size, then **Redistort a Render** puts the lens back at the
+plate's own size, so the result lies over the original footage. STMaps follow the same rule: the undistort map is
+overscanned, the redistort map is the plate's size ([export.md](export.md)). It refuses to write into the render's own folder, and to redistort a render of
 a different size than the plate.

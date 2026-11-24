@@ -27,7 +27,7 @@
 <body>
 
 <h1>LibreCam User Guide</h1>
-<p>For LibreCam as built from <code>main</code> on 2026-11-18. This guide describes what the program
+<p>For LibreCam as built on 2026-11-24. This guide describes what the program
 does today. To see what is still missing compared with established professional trackers, read
 <code>docs/parity/full-parity-gap.md</code>.</p>
 <p>Images are not included yet. Dashed boxes mark where screenshots will go.</p>
@@ -61,6 +61,7 @@ does today. To see what is still missing compared with established professional 
   <li><a href="#cli">Command line and batch runs</a></li>
   <li><a href="#menus">Menu reference</a></li>
   <li><a href="#keys">Keyboard and mouse reference</a></li>
+  <li><a href="#report">Reporting a problem</a></li>
   <li><a href="#limits">Not available yet</a></li>
   <li><a href="#glossary">Glossary</a></li>
 </ol>
@@ -94,7 +95,7 @@ and the 3D positions of the features it followed. You then export that camera an
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the whole window with a solved shot, with callouts for each area listed below.</div>
 <table>
 <tr><th>Area</th><th>Where</th><th>What it is for</th></tr>
-<tr><td>Menu bar</td><td>Top</td><td>File, Edit, Calc, Tracker, Point, View, Window. See <a href="#menus">Menu reference</a>.</td></tr>
+<tr><td>Menu bar</td><td>Top</td><td>File, Edit, Calc, Tracker, Point, View, Scripts, Window, Help. See <a href="#menus">Menu reference</a>.</td></tr>
 <tr><td>Workspaces bar</td><td>Under the menu</td><td>Tabs <b>Track</b>, <b>Solve</b>, <b>Distortion</b>, <b>QC</b>, <b>Export</b> (<kbd>Alt+1</kbd>..<kbd>Alt+5</kbd>). Each brings the right panels forward. They are views of the same project, not steps of a wizard; use any at any time.</td></tr>
 <tr><td>Display toolbar</td><td>Under the workspaces</td><td>Colour: Input (what the pixel values are encoded as), Display, View, Exposure (stops) and Channel (colour, luma, R, G, B). Changes only what you see, not what is tracked.</td></tr>
 <tr><td>Overlays toolbar</td><td>Toolbar row</td><td>Motion paths, path length (± frames), paths of all points, the <b>Show</b> point filter, Follow and Watch live.</td></tr>
@@ -102,12 +103,13 @@ and the 3D positions of the features it followed. You then export that camera an
 <tr><td>Quality strip</td><td>Under the plate</td><td>How well the tracker matches its pattern as it works: green good, red near the point where the track stops.</td></tr>
 <tr><td>Transport</td><td>Under the plate</td><td>First, previous, play, next, last; work range In <kbd>[</kbd>, Out <kbd>]</kbd>, Clear; the Jump step; the frame number.</td></tr>
 <tr><td>Workflow panel</td><td>Left dock</td><td>The step list (Import, Track, Solve, Review, Export), the tools, Track settings, the tracking image and the Advanced auto-track settings.</td></tr>
-<tr><td>Solve panel</td><td>Right dock</td><td>Camera and lens settings, strategy, the Solve button, the solve health and the list of solve versions.</td></tr>
+<tr><td>Solve panel</td><td>Right dock, first of four tabs: Solve, Point inspector, Distortion, Export</td><td>Camera and lens settings, strategy, the scene units, the Solve and Refine buttons, the solve health and the list of solve versions.</td></tr>
 <tr><td>Point inspector</td><td>Right dock (tab beside Solve)</td><td>Everything about the selected point, and its editable settings. Comes forward when you pick a point.</td></tr>
+<tr><td>Distortion</td><td>Right dock (tab)</td><td>The lens distortion from the tracks, a grid or straight lines (<a href="#distortion">Distortion</a>).</td></tr>
 <tr><td>3D view</td><td>Right dock, under Solve</td><td>The solved points, camera path and proxy geometry. Can be detached to its own window.</td></tr>
-<tr><td>Tracks</td><td>Bottom dock</td><td>The tracks, by group, over time, with the selected track's frames.</td></tr>
-<tr><td>Export</td><td>Bottom dock, beside Tracks</td><td>Format, folder and the Export button.</td></tr>
-<tr><td>Status bar</td><td>Bottom</td><td>What is running and how far along, hints, cache use, a progress bar and Cancel.</td></tr>
+<tr><td>Tracks</td><td>Bottom dock, across the whole width</td><td>The tracks, by group and one row per track, over time. Drag its top edge down as far as the timeline itself; the rows scroll.</td></tr>
+<tr><td>Export</td><td>Right dock (tab)</td><td>What can be written from the workspace you are in: 2D tracks in Track, the camera in Solve and QC, lens maps and plates in Distortion, everything in Export (<a href="#export">Exporting</a>). It scrolls when the dock is short.</td></tr>
+<tr><td>Status bar</td><td>Bottom</td><td>What is running and how far along, hints, cache use with the <b>Clear the frame cache</b> button (bin icon), a progress bar and Cancel.</td></tr>
 </table>
 
 <!-- ================================================================== -->
@@ -120,9 +122,11 @@ and the 3D positions of the features it followed. You then export that camera an
   <li><b>Calc &gt; Track and Solve</b> (<kbd>R</kbd>). Progress shows in the status bar; <kbd>Esc</kbd> cancels and leaves the project as it was.</li>
   <li>Read the solve health in the Solve panel: the reprojection error in pixels, frames solved, focal length, distortion.</li>
   <li>If needed, fix tracks (<a href="#fix">Improving a solve</a>) and press <kbd>S</kbd> to solve again.</li>
-  <li><b>Calc &gt; World</b>: pick ground points, an origin and a scale.</li>
-  <li><b>File &gt; Save Project</b> (<kbd>Ctrl+S</kbd>), then export from the Export panel or <b>File &gt; Export Camera</b>.</li>
+  <li><b>Calc &gt; World</b>: pick ground points, an origin and a scale. In QC (<kbd>Alt+4</kbd>), if the scene came out
+      upside down or on its side, set it right with <b>Up</b>, and move the ground live with <b>Ground</b>.</li>
+  <li><b>File &gt; Save Project</b> (<kbd>Ctrl+S</kbd>), then export from the Export tab or <b>File &gt; Export Camera</b>.</li>
 </ol>
+<p>Something went wrong? <b>Help &gt; Report a Problem...</b> (<a href="#report">Reporting a problem</a>).</p>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: a shot just after Track and Solve, green markers on the plate, solve health showing the error.</div>
 
 <!-- ================================================================== -->
@@ -137,8 +141,10 @@ Movie files (MOV, MP4 and so on) are recognised but not decoded yet; convert the
 <table>
 <tr><th>Field</th><th>Meaning</th></tr>
 <tr><td>First frame / Last frame</td><td>The part of the run to work on. Use it to leave out a slate or handles. The dialog says which frames exist.</td></tr>
-<tr><td>Colour space</td><td>What the files' pixel values are encoded as. sRGB-encoded files and linear float files (EXR, HDR) get a sensible default; camera log spaces and Cineon are in the list.</td></tr>
+<tr><td>Colour space</td><td>What the files' pixel values are encoded as. When the files name their own colour space (an EXR's <code>colorInteropID</code> or the colour space the image library reads from the file, for example ACEScg), that is chosen for you, and the dialog warns when you pick another. Otherwise sRGB-encoded files and linear float files (EXR, HDR) get a sensible default; camera log spaces and Cineon are in the list.</td></tr>
 </table>
+<p>The frame rate is read from the files too when they carry one (EXR and DPX frame rate fields, a fraction such as
+24000/1001 included); otherwise it is 24 until you set it (<b>Calc &gt; Frame rate...</b>, or the Export tab).</p>
 <p><b>File &gt; Sequence Frame Range...</b> changes the range later. When the range grows, use
 <b>Calc &gt; Extend Tracks and Camera into New Frames</b> to carry the existing work into the new frames;
 the earlier camera guides the extension so solved frames stay put.</p>
@@ -146,6 +152,11 @@ the earlier camera guides the extension so solved frames stay put.</p>
 <p>Frames are read in the background ahead of the play head and kept in memory, so scrubbing and
 playback are fast. <b>View &gt; Cache size...</b> sets how much memory the cache may use (by default
 half of the machine's memory). The tracker keeps its own copy of the frames it has read.</p>
+<p><b>Once a frame is cached it stays cached</b> until you clear the cache yourself. Changing the look (exposure,
+channel, display, the undistorted view) does not throw the cached plate away: the other look is cached on top of it,
+in whatever memory is left under the limit, and gives way first when memory runs short. To free the memory, click
+the bin icon beside the cache use in the status bar (<b>Clear the frame cache</b>); it asks first, says how much it
+frees, and the frames are read again from disk as they are next needed.</p>
 
 <!-- ================================================================== -->
 <h2 id="view">5. Viewing the plate</h2>
@@ -206,13 +217,22 @@ places points; Select never adds.</p>
 <tr><td>Add tracker</td><td><kbd>A</kbd></td><td>Click the plate to place a tracker on the current frame.</td></tr>
 <tr><td>Marquee select</td><td><kbd>M</kbd></td><td>Drag a rectangle; the markers inside are selected. <kbd>Shift</kbd> adds.</td></tr>
 <tr><td>Lasso select</td><td><kbd>L</kbd></td><td>Draw an outline; the markers inside are selected. <kbd>Shift</kbd> adds.</td></tr>
-<tr><td>Marquee region</td><td><kbd>Shift+M</kbd></td><td>Drag a rectangle; auto-track places features only inside it, on this frame.</td></tr>
-<tr><td>Lasso region</td><td><kbd>Shift+L</kbd></td><td>Draw an outline; auto-track places features only inside it, on this frame.</td></tr>
+<tr><td>Marquee region</td><td><kbd>Shift+M</kbd></td><td>Drag a rectangle; auto-track places features only inside it, on this frame. Click outside the regions (without dragging) to clear them.</td></tr>
+<tr><td>Lasso region</td><td><kbd>Shift+L</kbd></td><td>Draw an outline; auto-track places features only inside it, on this frame. Click outside the regions to clear them.</td></tr>
 <tr><td>Isolate</td><td><kbd>I</kbd></td><td>Show only the selected points.</td></tr>
 <tr><td>Clear region</td><td></td><td>Auto-track works over the whole plate again.</td></tr>
 </table>
 <p>While a region is shown, the start points auto-track would use can be picked (click, <kbd>Shift</kbd>-click)
 and removed with <kbd>Delete</kbd> before running.</p>
+<h3>Growing and shrinking the selection</h3>
+<table>
+<tr><th>Action</th><th>Key</th></tr>
+<tr><td>Select all points</td><td><kbd>Ctrl+A</kbd></td></tr>
+<tr><td>Grow the selection: each press adds the points within a larger radius of the selection's centre</td><td><kbd>Shift+Up</kbd></td></tr>
+<tr><td>Shrink the selection: each press drops the points furthest from the centre, down to the one at the centre</td><td><kbd>Shift+Down</kbd></td></tr>
+</table>
+<p><kbd>Shift+Left</kbd> and <kbd>Shift+Right</kbd> never change the selection: they only track the selected points
+one frame (see <a href="#manual">Tracking a point</a>).</p>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Workflow panel with the tool buttons, and a lasso region drawn on the plate with its start points.</div>
 
 <!-- ================================================================== -->
@@ -230,7 +250,7 @@ point's own settings; otherwise it shows the settings for an auto-track or regio
 <tr><td>Point type</td><td>Pattern, Blob / marker, or Corner: how a point finds its feature (<kbd>P</kbd>, <kbd>B</kbd>, <kbd>C</kbd>).</td></tr>
 <tr><td>New pattern</td><td>When a point takes a fresh pattern from the frame it is on: never (always the first frame), while the first frame still agrees, every few frames, or where the match weakens.</td></tr>
 <tr><td>Grab under</td><td>The match score (1 is perfect) under which a new pattern is grabbed. The track stops at a lower score.</td></tr>
-<tr><td>Pick up after occlusion</td><td>A feature hidden for a while (something passes in front) is looked for on the far side and continued.</td></tr>
+<tr><td>Pick up after occlusion</td><td>A feature hidden for a while (something passes in front) is looked for on the far side and continued. It is looked for in its search box first, then in a box 20 % larger, then 50 % larger again (1.8 times the box) when it is really lost rather than just covered; a match on the edge of the widened box is not taken.</td></tr>
 <tr><td>Extend back and vet all points (slow)</td><td>After the forward run, points are followed backward too and checked against themselves; points that disagree are switched off with a reason. Roughly triples tracking time.</td></tr>
 <tr><td>Occluding matte...</td><td>An image sequence of things that move in front of the scene (white = occluder). Features under the matte are not used. Click again to clear it.</td></tr>
 </table>
@@ -251,6 +271,18 @@ point's own settings; otherwise it shows the settings for an auto-track or regio
 <h3>Regions</h3>
 <p>Draw a <b>Marquee region</b> or <b>Lasso region</b> to start features only inside an area, on the frame
 you drew it. Running auto-track then seeds that area and follows the new points through the shot. Hold <kbd>Shift</kbd> while drawing to add another region instead of replacing the first: features start in any of them (numbered on the plate, the first drawn taking a feature that lies in more than one). <b>Clear region</b> removes all of them.</p>
+<h3>Running auto-track again</h3>
+<p>Running auto-track on a shot that already has points adds new features where they are needed; it does not track
+the existing points again. Points you placed or repaired keep their keys and results, and the solve is kept (it is
+marked out of date when the tracks changed). To track an existing point again, select it and use <kbd>Shift+T</kbd>
+or the tracking keys in <a href="#manual">Placing and tracking points by hand</a>.</p>
+<h3>Staying inside the search box</h3>
+<p>A track never jumps out of its search box. A point you placed is held to its search box around its last good
+position on every frame, including when it is picked up again after a stop; a match outside it counts as lost, so
+the frame is left for you rather than filled with a wrong position. Auto-track's own features may follow very fast
+motion beyond the box (when the last move was more than half the box), but the match must still sit inside the box
+moved along with that motion. After each pass, single-frame spikes (one frame off the line through its neighbours
+by more than 2.5 px, or 15 % of the box) are dropped and left as lost.</p>
 <h3>Switched-off points</h3>
 <p>Auto-track never deletes. Points that fail the forward-backward check or that move by
 themselves (a person, a car) are switched off and say why in the Point inspector. Use the Show filter
@@ -271,7 +303,8 @@ The new point is a key on this frame.</p>
 </table>
 <p>Change the type at any moment from the <b>Tracker</b> menu. <b>Grab</b> (<kbd>G</kbd>) re-locks the point onto the
 feature as it is on the current frame: blob and corner trackers snap to the feature's centre and the
-frame becomes a key; a pattern tracker takes a fresh pattern where it is.</p>
+frame becomes a key; a pattern tracker takes a fresh pattern where it is. Grab works on auto-track's points too, so
+you can take one over and repair it by hand: grab it, then track it on from there.</p>
 <h3>Pattern and search boxes</h3>
 <p>The inner box is the pattern being followed; the outer box is where to look for it on the next
 frame. Drag any edge or corner of either box on the plate to resize it, or type the half sizes in the
@@ -313,9 +346,12 @@ auto-track region, the group its new points go to (draw regions with Shift to ge
 points return to the camera's scene). If an object cannot be placed (too few points, too little movement) the solve
 notes say why.</p>
 <h3>Refining a solve</h3>
-<p><b>Calc &gt; Refine from the current solve</b> runs one more adjustment that starts from the cameras and points already
-solved, with the tracks as they are now (points switched off stay out, tracks with no solved point yet are
-ignored). It is quick, and the ground, scale and up you set stay where they are.</p>
+<p><b>Calc &gt; Refine from the current solve</b> (<kbd>Shift+S</kbd>, also the <b>Refine</b> button in the Solve panel and
+the Error graph) runs one more adjustment that starts from the cameras and points already solved, with the tracks as
+they are now (points and frames switched off stay out, tracks with no solved point yet are ignored). The first solve
+guides the second: this is the step to take after trimming noisy frames or fixing keys, when a fresh solve would start
+over. It is robust: a few observations that are far off pull the camera much less than in a plain fit. It is quick, and
+the ground, scale and up you set stay where they are. Each refine is kept as a solve version.</p>
 <h3>Boxes on a key</h3>
 <p>A key can carry its own pattern and search boxes, which apply from that frame until the next key that has
 some. <b>Point &gt; Curves &gt; Copy the boxes to every key</b> gives every key of the selected points the boxes in
@@ -325,7 +361,7 @@ force on this frame. When a key carries boxes, resizing the boxes on the plate e
 <tr><th>Action</th><th>Key</th></tr>
 <tr><td>Track forward from the playhead to the next key (or the end)</td><td><kbd>Alt+Right</kbd></td></tr>
 <tr><td>Track backward from the playhead to the previous key (or the start)</td><td><kbd>Alt+Left</kbd></td></tr>
-<tr><td>Track one frame forward / backward (hold to keep stepping)</td><td><kbd>Shift+Right</kbd> / <kbd>Shift+Left</kbd></td></tr>
+<tr><td>Track one frame forward / backward (hold to keep stepping); never changes the selection</td><td><kbd>Shift+Right</kbd> / <kbd>Shift+Left</kbd></td></tr>
 <tr><td>Track the selected points both ways from their keys</td><td><kbd>Shift+T</kbd></td></tr>
 </table>
 <h3>Repairing a track</h3>
@@ -401,14 +437,18 @@ Buttons: <b>Track again</b> (<kbd>Shift+T</kbd>) and <b>Delete</b>.</p>
 
 <!-- ================================================================== -->
 <h2 id="timeline">12. The Tracks timeline</h2>
-<p>The bottom dock lists the tracks by group, with a row for the selected track showing its frames:
-yellow keys, green matched, blue filled in, red lost, violet stale (lost frames that a change to a key has made out
-of date: track them again), hatched switched off. The current frame and the
+<p>The bottom dock runs along the whole bottom of the window. It lists the tracks by group; click a group's arrow
+to fold it open, and every track in it gets a row of its own showing its frames: yellow keys, green matched, blue
+filled in, red lost, violet stale (lost frames that a change to a key has made out of date: track them again),
+hatched switched off. The selected tracks' rows are highlighted. The rows scroll, and the dock can be made as short as
+the timeline axis itself (drag its top edge down) when you want the room for the plate. The current frame and the
 cache are marked.</p>
 <table>
 <tr><th>Action</th><th>How</th></tr>
 <tr><td>Move the current frame</td><td>Click or drag in the timeline</td></tr>
 <tr><td>Select a group's points</td><td>Click the group; <kbd>Shift</kbd>-click adds</td></tr>
+<tr><td>Show a group's tracks one per row</td><td>Click the group's arrow (again to fold it)</td></tr>
+<tr><td>Select a track</td><td>Click its row; <kbd>Shift</kbd>-click adds</td></tr>
 <tr><td>Show or hide a group on the plate</td><td>The group's visibility control</td></tr>
 <tr><td>Pick frames of the selected track</td><td><kbd>Ctrl</kbd>+drag; <kbd>Shift</kbd> adds to the picked frames</td></tr>
 <tr><td>Delete the keys on the picked frames</td><td><kbd>Delete</kbd>, or right-click</td></tr>
@@ -454,7 +494,9 @@ submenus.</p>
 
 <!-- ================================================================== -->
 <h2 id="solve">14. Solving the camera</h2>
-<p>Press <kbd>S</kbd> (<b>Calc &gt; Solve</b>) or <b>Solve</b> in the Solve panel. <kbd>Esc</kbd> cancels.</p>
+<p>Press <kbd>S</kbd> (<b>Calc &gt; Solve</b>) or <b>Solve</b> in the Solve panel. <kbd>Esc</kbd> cancels. A position the
+solve cannot use at the start (a point behind the camera, or outside what the lens can map) is left out of that solve
+rather than stopping it.</p>
 <h3>Solve panel settings</h3>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Solve panel with the Camera, Strategy and Shutter sections.</div>
 <table>
@@ -468,6 +510,7 @@ submenus.</p>
 <tr><td>Shutter</td><td>Global shutter, or a rolling-shutter readout time (top row to bottom row, in frame periods).</td></tr>
 <tr><td>Switched-off tracks</td><td>A track with weight 0 takes no part in the solve, but after the solve it is placed in the scene from the solved cameras (a <b>passive point</b>) when its rays agree to within 3 px; the solve notes say how many were placed and how many could not be. Passive points never move the camera.</td></tr>
 <tr><td>Pixel aspect, Lens centre</td><td>For each: <b>Fixed</b> (as entered), <b>Fine adjust</b> (refined within about 2 % of the entered value) or <b>Unknown</b> (solved). They are refined in the final fit and the solved values are stored with the camera. Free them only when the shot has enough variety to tell them from the focal length.</td></tr>
+<tr><td>Scene units</td><td>What one world unit is: m (the default), cm, mm, ft or in. Also in <b>File &gt; Project Settings...</b>; see <a href="#units">Scene units</a>.</td></tr>
 <tr><td>Fade at frame edge, Fade in/out of tracks</td><td>Lower a track's weight in the final fit near the image edge (distortion and vignetting) and over its first and last frames, so tracks starting or stopping do not make the solve pop. Off by default; a faded observation never drops below 10 % of its weight.</td></tr>
 </table>
 <h3>Calc menu</h3>
@@ -475,7 +518,8 @@ submenus.</p>
 <tr><th>Item</th><th>Key</th><th>What it does</th></tr>
 <tr><td>Track</td><td><kbd>T</kbd></td><td>Auto-track (or track the selected points, depending on the Track settings mode).</td></tr>
 <tr><td>Solve</td><td><kbd>S</kbd></td><td>Solve the camera and points from the tracks.</td></tr>
-<tr><td>Track and Solve</td><td><kbd>R</kbd></td><td>Both in one go.</td></tr>
+<tr><td>Track and Solve</td><td><kbd>R</kbd></td><td>Both in one go. When the solve finds no pair of frames to start from (too few points seen on enough frames), it tracks more points and solves once more before giving up.</td></tr>
+<tr><td>Refine from the current solve</td><td><kbd>Shift+S</kbd></td><td>Solve again starting from the solve you have (<a href="#manual">Refining a solve</a>).</td></tr>
 <tr><td>Track Selected Points Both Ways</td><td><kbd>Shift+T</kbd></td><td>Follow the selected points from their keys forward and backward.</td></tr>
 <tr><td>Re-track with the solved Camera</td><td></td><td>After a solve: look for frames where a point was lost or tracked badly, at the place the camera and the point's 3D position say it should be.</td></tr>
 <tr><td>Extend Tracks and Camera into New Frames</td><td></td><td>After widening the frame range: carry tracks and the camera into the new frames, guided by the existing solve.</td></tr>
@@ -513,13 +557,22 @@ says when tracks have changed since the last solve. Estimated values are marked 
   <li>Fix a key by hand, re-track, or set the weight to 0.5 or 0.</li>
   <li>Use <b>Calc &gt; Error graph and trim</b> for many points at once.</li>
   <li>Use <b>Calc &gt; Re-track with the solved Camera</b> to recover lost frames.</li>
-  <li>Press <kbd>S</kbd> to solve again, and compare with the previous version.</li>
+  <li>Press <kbd>Shift+S</kbd> to refine from the solve you have (or <kbd>S</kbd> to solve again from scratch), and compare with the previous version.</li>
 </ol>
 <h3>Error graph and trim</h3>
-<p>Each line is one point's error over the shot. A <b>limit</b> (red) runs across it: drag its handles or
-segments, double-click to add a handle, or set a <b>Flat limit</b>. <b>Select points over the limit</b> selects
-them everywhere; <b>Trim</b> switches off the frames over the limit for those points (or only the
-selected points, if ticked). Undo a trim from <b>Point &gt; Frames in the solve</b>, then solve again.</p>
+<p>Each line is one point's error over the shot. A <b>limit</b> (red) runs across it. It does not have to be a
+straight line: give it as many handles as you like, so it can be strict where the shot is good and looser where it
+is struggling.</p>
+<table>
+<tr><th>Tool or button</th><th>What it does</th></tr>
+<tr><td><b>Select points</b></td><td>Click a handle on the limit, <kbd>Shift</kbd>-click to add more, or drag a box round several; drag them to move them together. Clicking a line selects that point.</td></tr>
+<tr><td><b>Add points</b></td><td>Click on the graph to put a handle on the limit there, then drag it into place.</td></tr>
+<tr><td><b>Delete points</b> (<kbd>Delete</kbd>)</td><td>Removes the selected handles; the two ends always stay. Right-click a handle to remove just that one.</td></tr>
+<tr><td><b>Flat limit</b></td><td>Puts the limit back to one straight line at this error.</td></tr>
+<tr><td><b>Select points over the limit</b></td><td>Selects them everywhere.</td></tr>
+<tr><td><b>Trim: switch off frames over the limit</b></td><td>Switches off the frames over the limit for those points (or only the selected points, if ticked). Undo a trim from <b>Point &gt; Frames in the solve</b>.</td></tr>
+<tr><td><b>Refine from this solve</b></td><td>Solves again from the current solve with the trimmed frames left out (<kbd>Shift+S</kbd>; see <a href="#manual">Refining a solve</a>).</td></tr>
+</table>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Error graph with a limit line and a few points going over it.</div>
 <h3>Camera path curves</h3>
 <p><b>Calc &gt; Camera path curves</b> opens the solved camera path as six curves over time (position X, Y, Z
@@ -706,33 +759,73 @@ adding points, keys, boxes, tracker types and the work range) are not shown in S
 <p>With no point selected the proxy goes on the solved point nearest the middle of the picture, so it appears where
 you are looking. <b>Up</b> for a proxy is the world's own up (see below), so it stands up whichever way the solve
 came out. The proxy box lists every proxy; <b>Size</b> is the chosen proxy's height (an imported mesh's scale) and
-changing it scales the proxy about its base, so it keeps standing where it is. <b>Duplicate</b> copies it beside the original, <b>Place</b> lets you type where its base stands (world X, Y, Z) and <b>Delete</b> removes it.</p>
+changing it scales the proxy about its base, so it keeps standing where it is. <b>W x H x D</b> sizes it on each axis
+separately, in scene units (Width along X, Height along Y, Depth along Z, so a 2 m wide, 1 m deep box is typed as
+such), or <b>Scale by this</b> factor; it scales about its base too. <b>Duplicate</b> copies it beside the original, <b>Place</b> lets you type where its base stands (world X, Y, Z) and <b>Delete</b> removes it.</p>
 <h3>Wire, transparent or solid</h3>
 <p><b>Wire</b>, <b>Transparent</b> and <b>Solid</b> choose how proxies are drawn in the 3D view; the choice is remembered.
 <b>Colours</b> sets the colour of the proxy wireframe, of the proxy surfaces, and of the ground grid's lines.</p>
 <h3>Which way is up</h3>
 <p>The world is <b>Z up</b>: X and Y lie in the ground (left/right and front/back) and a ground alignment puts the
 ground on Z = 0. Every new solve is turned at once so the way the cameras are held is +Z, before you add anything
-to it. Exports are written for Y-up packages, so they are turned a quarter circle on the way out. Up is a
-setting of the project: it starts as the way the cameras are held, it is saved with the project, and it
-stays put when you move the world (turning the world carries it along). Proxies stand along it, the ground grid lies
-across it and the 3D view keeps it at the top. If a solve came out upside down, or cones and boxes hang the wrong
-way, press <b>Flip up</b>: up is reversed and every proxy turns over about its base (a cone keeps its point on its
-point), without moving the solve. <b>Up from cameras</b> turns the world by the smallest turn that puts the way the
-cameras are held on +Z, and up is then +Z. Both are undoable (Edit, world undo).</p>
+to it. Up is a setting of the project: it starts as the way the cameras are held, it is saved with the project, and
+proxies stand along it, the ground grid lies across it and the 3D view keeps it at the top.</p>
+<p>When a solve comes out the wrong way up, the <b>Up</b> button on the QC bar sets it in one click. Each choice turns
+the whole world about the origin (cameras, points and proxies together), so the ground and the exported camera
+follow:</p>
+<table>
+<tr><th>Choice</th><th>What it does</th></tr>
+<tr><td><b>Turn the world over</b> (<kbd>Ctrl+Shift+U</kbd>)</td><td>What was down is up: for a scene upside down.</td></tr>
+<tr><td><b>+X is up</b> ... <b>-Z is up</b></td><td>That world axis becomes up: for a scene lying on its side.</td></tr>
+<tr><td><b>Up from the cameras</b></td><td>The smallest turn that puts the way the cameras are held on +Z.</td></tr>
+</table>
+<p>Every one is undone with <b>Edit &gt; Undo world move</b>. An export is written with the world levelled to the
+up you set (for a Y-up package, up becomes +Y). When up points more than 90 degrees away from the way the cameras are
+held, the export would come out upside down: the status line warns, and the export notes say so.</p>
 <h3>The ground</h3>
 <p>The <b>Ground</b> menu holds the grid's <b>Density</b> (lines per side; auto picks one from the scene) and
-<b>Size</b>, and <b>Tilt X</b>, <b>Turn Z</b> and <b>Tilt Z</b> in degrees with <b>Rotate the world by these</b>:
-that turns the whole world about the origin, so the ground can be levelled or turned and everything follows (up goes with it). The
-Ground button on the 3D view shows or hides the grid.</p>
+<b>Size</b>, and moves the ground live while you watch it in the 3D view or over the plate:</p>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td><b>Tilt X</b>, <b>Tilt Y</b></td><td>Raise or lower the far side, or the right side, of the ground (degrees).</td></tr>
+<tr><td><b>Turn Z</b></td><td>Turn the ground about the vertical axis.</td></tr>
+<tr><td><b>Height</b></td><td>Raise or lower the ground under the scene (scene units).</td></tr>
+<tr><td><b>Slide X</b>, <b>Slide Y</b></td><td>Slide the ground's origin.</td></tr>
+<tr><td><b>Ground at the selected point</b></td><td>The world moves so the selected solved point is the origin, on the ground.</td></tr>
+<tr><td><b>Done: zero the boxes</b></td><td>Keeps the ground where it is and starts the boxes from zero again.</td></tr>
+</table>
+<p>The ground stays where the scene is: moving it moves the whole world about it, so cameras, points and proxies
+keep their places relative to each other and up goes along. Undo with <b>Edit &gt; Undo world move</b>. The Ground
+button on the 3D view shows or hides the grid.</p>
+<h3 id="units">Scene units</h3>
+<p>One world unit is a metre unless you choose otherwise in <b>File &gt; Project Settings...</b> or the <b>Scene units</b>
+box of the Solve panel (m, cm, mm, ft, in). Proxy sizes, the ground's height and slides, and exports read in them,
+and USD files carry the matching <code>metersPerUnit</code>. When the scene already has points, changing the unit asks
+how: <b>Convert</b> keeps real sizes (2 m becomes 200 cm: the world is scaled), <b>Rename only</b> keeps the numbers
+and calls them the new unit (for a solve that was scaled in the wrong unit).</p>
 
 <!-- ================================================================== -->
 <h2 id="export">20. Exporting</h2>
-<p>Use the <b>Export</b> panel (format, folder, <b>Export...</b>) or <b>File &gt; Export Camera...</b>. Solve the shot first.
-The panel also sets the <b>frame rate</b> written into USD, Alembic and compositor scripts, the <b>scale</b> of the
-3D-package scripts (one world unit becomes this many units there), the <b>rotation order</b> of a chan file, and
-<b>only the work range</b>. <b>Up axis</b> says which way is up in the written file: Y up for most packages (the
-default; the world here is Z up and is turned a quarter circle on the way out) or Z up as in the 3D view.</p>
+<p>Everything that is written out is in the <b>Export</b> tab of the right dock (beside Solve, Point inspector and
+Distortion). It shows what fits the workspace you are in, and scrolls when the dock is short:</p>
+<table>
+<tr><th>Workspace</th><th>The Export tab offers</th></tr>
+<tr><td>Track</td><td><b>2D tracks and 3D points</b></td></tr>
+<tr><td>Solve, QC</td><td><b>Camera</b></td></tr>
+<tr><td>Distortion</td><td><b>Distortion</b>: STMaps, the undistorted plate, redistorting a render</td></tr>
+<tr><td>Export (<kbd>Alt+5</kbd>)</td><td>All three sections and nothing else: the tracks timeline is put away to give them the room</td></tr>
+</table>
+<p>Each section has its own folder box and button. The menu items (<b>File &gt; Export Camera...</b>, <b>Export 2D Tracks or
+3D Points...</b>, <b>Write Undistort / Redistort STMaps (EXR)...</b>) bring the right section forward.</p>
+<h3>Camera</h3>
+<p>Choose the <b>Format</b>, then <b>Export camera...</b>. Solve the shot first. The section also sets the <b>frame rate</b>
+written into USD, Alembic and compositor scripts (read from the plate when the files carry it; the same value as
+<b>Calc &gt; Frame rate</b>, and changing it here changes the shot's), the <b>frame number offset</b> (for a comp that
+starts at 1001 while the plate starts at 0), the <b>scale</b> of the 3D-package scripts (one world unit becomes this
+many units there), the <b>rotation order</b> of a chan file, and <b>only the work range</b>. <b>Up axis</b> says which way
+is up in the written file: Y up for most packages (the default) or Z up as in the 3D view. Either way the world is
+first levelled to the up you set (<a href="#qc">Which way is up</a>), so the exported camera stands the way the
+scene does.</p>
 <table>
 <tr><th>Format id</th><th>Writes</th></tr>
 <tr><td><code>json</code>, <code>csv</code>, <code>chan</code></td><td>Camera path, points and lens as plain data, for scripts and other tools</td></tr>
@@ -745,7 +838,8 @@ default; the world here is Z up and is turned a quarter circle on the way out) o
 whether each value was measured or estimated. A guessed filmback is a candidate from the image size,
 not a measurement; give the real one for work that needs it.</p>
 <h3>2D tracks and 3D points</h3>
-<p><b>File &gt; Export 2D Tracks or 3D Points...</b> writes the tracks themselves or the solved points:</p>
+<p>The <b>2D tracks and 3D points</b> section (in front in the Track workspace; also <b>File &gt; Export 2D Tracks or 3D
+Points...</b>) writes the tracks themselves or the solved points:</p>
 <table>
 <tr><th>Choice</th><th>Writes</th></tr>
 <tr><td>2D tracks: CSV / TSV</td><td>One row per point and frame: track, name, frame, x, y, state, quality</td></tr>
@@ -766,16 +860,27 @@ file's positions do and can be tracked again. One <b>Undo</b> takes the whole im
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export tracks or points dialog.</div>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export panel with a format chosen.</div>
 
-<h3>STMaps</h3>
-<p>Choose the <b>lens</b> format in the Export panel (the Export workspace, <kbd>Alt+5</kbd>, or the Export card at
-the bottom of every workspace) and the card shows the STMap options: the <b>undistort</b> map (distorted plate to
-straight), the <b>redistort</b> map (a straight render back onto the plate), the <b>overscan</b> in pixels, and
-<b>only the current frame</b> or every frame. <b>File &gt; Write Undistort / Redistort STMaps (EXR)...</b> asks the
-same questions and writes the same files. They are 32-bit float EXR files with linear data (red and green hold the
-lookup position, 0 to 1), the size of the plate plus the overscan. A lens that is the same on every frame gets one
-map of each kind either way; a zoom or focus shot gets one per frame, or just this frame's. The lens profile and the
-OFX parameter file are written beside the maps. A fitted lens is needed (<b>Calc &gt; Lens</b> or a solve); a solve
-is needed only when the lens changes from frame to frame.</p>
+<h3>Distortion: STMaps, undistorted plates and redistorting</h3>
+<p>The <b>Distortion</b> section (in front in the Distortion workspace; also <b>File &gt; Write Undistort / Redistort STMaps
+(EXR)...</b>) writes everything that carries the lens. First choose the <b>overscan</b>: how much bigger the undistorted
+image is than the plate, so nothing is cropped when the lens is taken off.</p>
+<table>
+<tr><th>Overscan</th><th>Meaning</th></tr>
+<tr><td><b>Pixels on every side</b></td><td>The same number of pixels added left, right, top and bottom.</td></tr>
+<tr><td><b>Percent of the plate</b></td><td>A share of the plate's own size: 10 % makes it 1.1 times as wide and 1.1 times as tall.</td></tr>
+<tr><td><b>Final size</b></td><td>The width and height the undistorted image should have; the margin is split evenly.</td></tr>
+</table>
+<p>The section shows the resulting sizes. The overscan applies to the <b>undistort</b> side only: the undistort map and
+the undistorted plate are the overscanned size. The <b>redistort</b> map and redistorted renders are <b>always the size of
+the plate</b>, so they lay straight over the footage.</p>
+<table>
+<tr><th>Button or choice</th><th>Writes</th></tr>
+<tr><td><b>Undistort map</b>, <b>Redistort map</b>, <b>Only the current frame's maps</b>, then <b>Write STMaps...</b></td><td>32-bit float EXR files with linear data (red and green hold the lookup position, 0 to 1). A lens that is the same on every frame gets one map of each kind either way; a zoom or focus shot gets one per frame, or just this frame's. The lens profile and the OFX parameter file are written beside the maps, and the margins are written into the maps' metadata.</td></tr>
+<tr><td><b>Write the undistorted plate...</b></td><td>Every frame with the lens taken off, as float EXR at the overscanned size, to render CG against an ideal camera.</td></tr>
+<tr><td><b>Redistort a render...</b></td><td>A render made on the undistorted plate (at its overscanned size, with the same overscan set here) gets the lens put back, at the plate's size.</td></tr>
+</table>
+<p>A fitted lens is needed (<b>Calc &gt; Lens</b>, the Distortion page or a solve); a solve is needed only when the lens
+changes from frame to frame.</p>
 
 <!-- ================================================================== -->
 <h2 id="project">21. Projects, saving and autosave</h2>
@@ -787,7 +892,11 @@ is needed only when the lens changes from frame to frame.</p>
 <tr><td>Save Project As...</td><td><kbd>Ctrl+Shift+S</kbd></td><td>Saves under a new name.</td></tr>
 <tr><td>Save Next Version</td><td><kbd>Ctrl+Alt+S</kbd></td><td>Saves as the next free version number beside the current file.</td></tr>
 <tr><td>Autosave interval...</td><td></td><td>Unsaved work is written into the project file every so many seconds (default 30; 0 turns it off). The file as it was opened is kept once as a <code>.bak</code>.</td></tr>
+<tr><td>Project Settings...</td><td></td><td>The scene units (<a href="#units">Scene units</a>).</td></tr>
 </table>
+<p><b>Backups.</b> Before a save or an autosave writes over the project, the file as it is is copied into a folder
+beside it, <code>&lt;project&gt;.backups</code>, named with the time (at most one copy every five minutes; the newest
+twenty are kept). If a step went wrong and the autosave already wrote it, open an earlier copy from there.</p>
 <p>The project file holds all the work: tracks and keys, tracking options and the tracking image, the
 work range, the auto-track region and matte, solve versions and health, the lens profile, the world
 transform and proxies. The window title shows <code>*</code> when there is unsaved work; quitting or opening
@@ -800,16 +909,16 @@ another project asks first.</p>
 <tr><td><b>Track</b></td><td>The plate with the tracking tools: placing points, auto-track, tracking, key and box editing.</td></tr>
 <tr><td><b>Solve</b></td><td>The plate, with the solved scene drawn on it: where the camera puts every point (the orange crosses) and the proxy geometry you added. The Solve panel has all its settings. Nothing here tracks or adds points.</td></tr>
 <tr><td><b>QC</b></td><td>The 3D view fills the middle, looking through the solved camera, with the plate behind it (button <b>Plate</b>), the ground plane (<b>Ground</b>) and the proxy geometry (<b>Proxies</b>). The <b>QC bar</b> adds proxies, sets which way is up and styles the ground and proxies (see <a href="#qc">QC: proxies, up and the ground</a>). The Point inspector is in front: weight points, switch them or their frames off and on, group them, then solve again. The tracking tools are not shown here.</td></tr>
-<tr><td><b>Export</b></td><td>The Export panel, given the room beside the timeline: pick a format and a folder. The <b>lens</b> format writes the STMaps.</td></tr>
+<tr><td><b>Export</b></td><td>Every export section (camera, 2D tracks and 3D points, distortion) and nothing else; the tracks timeline is put away.</td></tr>
 </table>
-<p>The timeline, the frame slider and the playbar stay in every workspace. In Solve and QC the tracking
+<p>The timeline, the frame slider and the playbar stay in every workspace but Export. In Solve and QC the tracking
 tools, tracker types, key and box editing and the Retrack button are not shown; point picking, switching points
 on and off in the solve (<kbd>X</kbd>, <kbd>D</kbd>, <kbd>Shift+D</kbd>, frames in the solve), weights, grouping and
 delete stay available. Go back to Track (<kbd>Alt+1</kbd>) to track.</p>
 <table>
 <tr><th>Item</th><th>Where</th></tr>
 <tr><td>Track / Solve / Distortion / QC / Export workspace</td><td>Workspaces bar, or <kbd>Alt+1</kbd>..<kbd>Alt+5</kbd></td></tr>
-<tr><td>Show or hide a panel or toolbar</td><td>Window menu (Workflow, Solve, Point inspector, 3D view, Tracks, Export; Display, Tools, Overlays, Transport toolbars)</td></tr>
+<tr><td>Show or hide a panel or toolbar</td><td>Window menu (Workflow, Solve, Point inspector, Distortion, 3D view, Tracks, Export; Display, Tools, Overlays, Transport toolbars)</td></tr>
 <tr><td>Detach the 3D view</td><td>Window &gt; Detach the 3D view</td></tr>
 <tr><td>Command search</td><td><kbd>Ctrl+K</kbd>: type part of a command's name and run it</td></tr>
 <tr><td>Keyboard shortcuts...</td><td>Window menu: change any command's key; changes are remembered</td></tr>
@@ -845,6 +954,7 @@ with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
 <tr><td><code>librecam gpu</code></td><td>GPU checks and benchmarks.</td></tr>
 <tr><td><code>librecam version</code></td><td>Prints the version.</td></tr>
 <tr><td><code>librecam-grid-check</code></td><td>Lens calibration from checkerboard images.</td></tr>
+<tr><td><code>librecam-report</code></td><td>Problem reports: <code>make</code>, <code>probe</code>, <code>inspect</code>, <code>replay</code> (<a href="#report">Reporting a problem</a>).</td></tr>
 </table>
 <p>Exit codes: 0 success, 1 solver did not converge, 2 usage error.</p>
 <p>A Python batch helper with a folder crawler and a three-step wizard is in <code>tools/batch</code>.</p>
@@ -870,6 +980,7 @@ with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
 <tr><td>Write Preview...</td><td></td></tr>
 <tr><td>Write Stabilised Plate...</td><td></td></tr>
 <tr><td>Autosave interval...</td><td></td></tr>
+<tr><td>Project Settings...</td><td></td></tr>
 <tr><td>Quit</td><td><kbd>Ctrl+Q</kbd></td></tr>
 </table>
 <h3>Edit</h3>
@@ -879,6 +990,8 @@ with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
 <tr><td>Redo point edit</td><td><kbd>Ctrl+Shift+Z</kbd>, <kbd>Ctrl+Y</kbd></td></tr>
 <tr><td>Delete selected points (undoable)</td><td><kbd>Delete</kbd></td></tr>
 <tr><td>Select all points</td><td><kbd>Ctrl+A</kbd></td></tr>
+<tr><td>Grow selection</td><td><kbd>Shift+Up</kbd></td></tr>
+<tr><td>Shrink selection</td><td><kbd>Shift+Down</kbd></td></tr>
 <tr><td>Deselect</td><td><kbd>Esc</kbd>, or click empty plate</td></tr>
 </table>
 <h3>Calc</h3>
@@ -920,6 +1033,11 @@ numpy and the <code>librecam</code> module, which is built with <code>-DLIBRECAM
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Script console with code and output.</div>
 <h3>Window</h3>
 <p>See <a href="#custom">Workspaces, layouts and shortcuts</a>.</p>
+<h3>Help</h3>
+<table>
+<tr><th>Item</th><th>Key</th></tr>
+<tr><td>Report a Problem...</td><td></td></tr>
+</table>
 
 <!-- ================================================================== -->
 <h2 id="keys">25. Keyboard and mouse reference</h2>
@@ -936,7 +1054,10 @@ numpy and the <code>librecam</code> module, which is built with <code>-DLIBRECAM
 <tr><td><kbd>T</kbd> / <kbd>S</kbd> / <kbd>R</kbd></td><td>Track / Solve / Track and Solve</td></tr>
 <tr><td><kbd>Shift+T</kbd></td><td>Track the selected points both ways</td></tr>
 <tr><td><kbd>Alt+Right</kbd> / <kbd>Alt+Left</kbd></td><td>Track forward / backward from the playhead to the next key (keys are not changed)</td></tr>
-<tr><td><kbd>Shift+Right</kbd> / <kbd>Shift+Left</kbd></td><td>Track one frame forward / backward</td></tr>
+<tr><td><kbd>Shift+Right</kbd> / <kbd>Shift+Left</kbd></td><td>Track one frame forward / backward (never selects anything)</td></tr>
+<tr><td><kbd>Shift+Up</kbd> / <kbd>Shift+Down</kbd></td><td>Grow / shrink the selection about its centre</td></tr>
+<tr><td><kbd>Shift+S</kbd></td><td>Refine from the current solve</td></tr>
+<tr><td><kbd>Ctrl+Shift+U</kbd></td><td>Turn the world over (QC)</td></tr>
 <tr><td><kbd>Esc</kbd></td><td>Cancel the running step; otherwise deselect</td></tr>
 <tr><td><kbd>V</kbd> <kbd>A</kbd> <kbd>M</kbd> <kbd>L</kbd></td><td>Select, Add, Marquee select, Lasso select tools</td></tr>
 <tr><td><kbd>Shift+M</kbd> / <kbd>Shift+L</kbd></td><td>Marquee / Lasso region tools</td></tr>
@@ -980,26 +1101,62 @@ numpy and the <code>librecam</code> module, which is built with <code>-DLIBRECAM
 </table>
 
 <!-- ================================================================== -->
-<h2 id="limits">26. Not available yet</h2>
+<h2 id="report">26. Reporting a problem</h2>
+<p>When something goes wrong (a track jumps, a solve fails, the camera comes out upside down, the program crashes),
+<b>Help &gt; Report a Problem...</b> makes a <b>problem report</b>: one file that lets the developers see and replay
+the problem without anything of your shot's pictures. <b>LibreCam sends nothing</b>; you e-mail the file yourself, to
+<b>ping@hifx.io</b>.</p>
+<ol>
+  <li>Say what went wrong, and, if it helps, that it shows on the current frame or is about the selected points. A
+      description is optional; leave client, show and shot names out of it (paths and e-mail addresses in it are
+      taken out, other words go in as you write them).</li>
+  <li>Choose what to add: <b>Measure the frames that look wrong</b> (on by default: reads the plates on this machine
+      and puts in only match scores and a few numbers per pattern), <b>Also track those frames again with other
+      settings</b> (slower; only the results go in), <b>Move, turn and scale the solved scene at random</b> (hides the
+      layout of the set).</li>
+  <li><b>Make the report</b>. It is made on your machine; the next page says what it holds, and <b>Show everything</b>
+      shows every byte of it.</li>
+  <li><b>Save...</b>, then attach the file to an e-mail to ping@hifx.io with a line about what you were doing. The
+      saved message has a button to copy the address. Please do not attach a report to a public issue.</li>
+</ol>
+<div class="placeholder">SCREENSHOT PLACEHOLDER: the Report a problem dialog, and its summary page.</div>
+<table>
+<tr><th>In the report</th><th>Never in the report</th></tr>
+<tr><td>The build and the machine (version, operating system, processor, memory; no host or user name); the plate's
+size, frame range, frame rate, file type and colour space; the project as numbers (tracks, keys, the solve, lens,
+ground and proxies) with names replaced by numbers; at the frames that look wrong, the tracker's match scores over
+its search box and six numbers about the pattern; what the window did lately (counts, times, yes or no); a crash
+trace after a crash (function names).</td><td>Pixels of any kind: no frame, thumbnail or patch. File and folder names
+and paths, tracker and object names, notes and labels, the machine's or your name. Memory contents.</td></tr>
+</table>
+<p>The file is gzip-compressed JSON: any unzip tool opens it as plain text. It is usually 1 to 5 MB. The full list of
+what it holds is in <code>docs/report/README.md</code>.</p>
+<h3>After a crash</h3>
+<p>A crash leaves a short trace (function and module names only): next to the program on Windows, in
+<code>~/Library/Caches/LibreCam/</code> on macOS, in <code>~/.cache/LibreCam/</code> on Linux. On the next start LibreCam
+offers to make a problem report with it; the trace is removed either way.</p>
+<h3>From the command line</h3>
+<p><code>librecam-report make project.json -o problem.lcreport --category tracking</code> makes the same report
+(<code>--description</code>, <code>--frame</code>, <code>--tracker ID</code>, <code>--probe</code>, <code>--no-frames</code>,
+<code>--randomise-world</code>); <code>librecam-report inspect problem.lcreport</code> shows what a report holds.</p>
+
+<!-- ================================================================== -->
+<h2 id="limits">27. Not available yet</h2>
 <p>The full list, with plans, is in <code>docs/parity/full-parity-gap.md</code>. The main items:</p>
 <ul>
   <li>Several sequences, still reference photos and several cameras in one project.</li>
-  <li>Object tracking (moving rigid objects) and non-rigid / motion-capture points.</li>
+  <li>Non-rigid / motion-capture points (rigid moving objects are solved as object groups).</li>
   <li>Curve editors for focal length and distortion over time, tangent editing, and a filter re-applied after every solve
       (the camera path curves are available).</li>
-  <li>Dragging the lens grid and handles directly on the plate; per-parameter camera controls (pixel aspect, lens
-      centre, squeeze) with fixed / approximate / unknown states in the solve.</li>
+  <li>Dragging the lens grid and handles directly on the plate.</li>
   <li>Survey points used inside the solve (they place the world today); movement constraints (on a plane, a line; no roll).</li>
-  <li>Python scripting beyond the version number; a script console and a Scripts menu.</li>
-  <li>Tracking boxes that change size from key to key; a separate "outdated" state for frames tracked from a moved key.</li>
-  <li>Animated (keyframed) spline mattes and several prioritised auto-track regions.</li>
+  <li>Animated (keyframed) spline mattes.</li>
   <li>An image plane and transform handles in the 3D view.</li>
-  <li>New Project; loop and real-time playback at the shot's frame rate; movie-file input; interlaced footage.</li>
-  <li>Overscan / render-size options and up-axis choice in exports.</li>
+  <li>Loop and real-time playback at the shot's frame rate; movie-file input; interlaced footage.</li>
 </ul>
 
 <!-- ================================================================== -->
-<h2 id="glossary">27. Glossary</h2>
+<h2 id="glossary">28. Glossary</h2>
 <table>
 <tr><th>Term</th><th>Meaning</th></tr>
 <tr><td>Plate</td><td>The filmed footage you are tracking.</td></tr>
@@ -1015,10 +1172,14 @@ numpy and the <code>librecam</code> module, which is built with <code>-DLIBRECAM
 <tr><td>Nodal</td><td>A camera that only rotates (on a tripod head), so depth cannot be measured.</td></tr>
 <tr><td>Work range</td><td>The In/Out frames tracking is limited to.</td></tr>
 <tr><td>Tracking image</td><td>The picture the tracker reads, which can differ from what you see.</td></tr>
-<tr><td>Proxy</td><td>Simple geometry (box, plane, locator) placed on solved points to check the solve.</td></tr>
+<tr><td>Proxy</td><td>Simple geometry (box, cone, cylinder, sphere, locator, or an imported mesh) placed on solved points to check the solve.</td></tr>
 <tr><td>Estimated / measured</td><td>Whether a value was guessed by LibreCam or supplied by you.</td></tr>
 <tr><td>Undistorted plate / redistort</td><td>The plate with the lens removed, and putting the lens back on a render.</td></tr>
 <tr><td>STMap</td><td>An image that stores, per pixel, where to sample from: a portable way to apply a lens warp in a compositor.</td></tr>
+<tr><td>Overscan</td><td>The margin added around the plate when the lens is taken off, so nothing is cropped. Only undistorted images have it; redistorted ones are the plate's size.</td></tr>
+<tr><td>Refine</td><td>Solving again starting from the current solve, rather than from scratch.</td></tr>
+<tr><td>Scene units</td><td>What one world unit is (metres by default).</td></tr>
+<tr><td>Problem report</td><td>A file you make and send yourself when something goes wrong; it holds numbers about the shot, never its pixels or names.</td></tr>
 </table>
 
 </body>

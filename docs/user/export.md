@@ -1,23 +1,61 @@
 # Export
 
-**File > Export Camera** lists every exporter, then asks for a folder.
+Everything that is written out is in the **Export** tab of the right dock (beside Solve, Point inspector and
+Distortion). It shows what fits the workspace you are in: 2D tracks in Track, the camera in Solve and QC, the lens
+maps and plates in Distortion, and all of them in the Export workspace (Alt+5). The full manual is
+[librecam-user-guide.html](librecam-user-guide.html#export).
+
+## Camera
 
 | Exporter | Writes |
 |---|---|
 | `json`, `csv`, `chan` | camera path, points and lens as plain data, for scripts and other tools |
 | `blender`, `maya`, `houdini` | a script that builds the camera and points in that program when you run it there |
+| `nuke` | a compositor script with the camera and the lens (STMap nodes; the maps are written beside it) |
+| `usd` | a USD stage with the camera and points; `metersPerUnit` follows the scene units |
+| `alembic` | an Alembic (Ogawa) archive with the camera and points |
+
+FBX is a recipe through Blender, not an exporter ([fbx-recipe.md](../export/fbx-recipe.md)).
+
+The section sets the frame rate (read from the plate when the files carry it), a frame number offset, the scale for
+the 3D-package scripts, the chan rotation order, only the work range, and the **up axis** of the file (Y up for most
+packages, or Z up). The world is first levelled to the up you set in QC, so the camera stands the way the scene does;
+if up points away from the way the camera is held, the export notes warn that it will come out upside down.
 
 Every export also writes `export_report.json`: what was written, the filmback and lens used, and the
 provenance of each: a value you gave is `measured`; a fitted lens, a profile adjusted on this shot, a
 guessed sensor size or a scale nobody fixed is `estimated`. A guessed filmback is a candidate from the
 image size, not a measurement; give the real one for work that needs it.
 
-## For other programs
-* Lens: **File > Write Undistorted Plate** and **Redistort a Render** ([lens.md](lens.md)); the shot's
-  lens parameters and STMaps are written by the lens export.
-* Nuke, USD and Alembic exporters and the OFX plugin are planned (sprint S15, `docs/plan/S15`); FBX
-  will be a recipe through Blender, not an exporter.
+## 2D tracks and 3D points
+
+CSV, TSV, JSON, one text file per point, or compositor text (bottom-left origin) for the tracks; CSV, JSON, PLY,
+XYZ or OBJ for the solved points. Choose where 2D positions are measured from, only the selected points, and whether
+lost and switched-off frames are included.
+
+## Distortion: STMaps, undistorted plates, redistorting
+
+Choose the **overscan** first, as **Pixels on every side**, **Percent of the plate** (10 % makes it 1.1 times as
+wide and as tall) or a **Final size**. It applies to the undistort side only: the undistort map and the undistorted
+plate are the overscanned size, while the **redistort map and redistorted renders are always the plate's size**, so
+they lay straight over the footage.
+
+* **Write STMaps...**: undistort and redistort maps as 32-bit float EXR (red and green hold the lookup position, 0 to
+  1), with the lens profile and the OFX parameter file (`lens.ofx.json`) beside them.
+* **Write the undistorted plate...**: every frame with the lens taken off, at the overscanned size, to render against.
+* **Redistort a render...**: a render made on the undistorted plate gets the lens put back, at the plate's size.
+
+## The OFX plugin
+
+`LibreCamLens.ofx` is a lens node for compositors that load OpenFX plugins. It reads the `lens.ofx.json` written
+with the STMaps and applies the shot's lens to an image: **Direction** is *Remove lens (undistort)* or *Apply lens
+(redistort)*, and **Lens file** is the `lens.ofx.json`. It is the same warp as the STMaps, so the two agree; for a zoom
+or focus shot it follows the lens frame by frame, and it scales with a proxy resolution. It appears under the
+*LibreCam* group. Install it by copying the `LibreCamLens.ofx.bundle` folder into the host's OFX plugin folder
+(on Linux usually `/usr/OFX/Plugins`, on Windows `C:\Program Files\Common Files\OFX\Plugins`, on macOS
+`/Library/OFX/Plugins`).
 
 ## Scripted
+
 `librecam_gui <plate> --auto --export DIR` (JSON) works offscreen; `docs/ui/window.md` lists the
 options.
