@@ -4,5 +4,5 @@ Name=LibreCam
 Comment=Open-source match-move tracker
 Exec=librecam_gui %f
 Icon=librecam
-Categories=Graphics;Video;
+Categories=AudioVideo;Video;Graphics;3DGraphics;
 Terminal=false

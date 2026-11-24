@@ -245,3 +245,7 @@ target_link_libraries(librecam_report_session PUBLIC librecam::session librecam:
 add_executable(librecam_report_tool report_tool/main.cpp)
 set_target_properties(librecam_report_tool PROPERTIES OUTPUT_NAME librecam-report)
 target_link_libraries(librecam_report_tool PRIVATE librecam::report_session)
+install(TARGETS librecam_report_tool RUNTIME DESTINATION bin)
+if(NOT WIN32)
+  set_target_properties(librecam_report_tool PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+endif()

@@ -87,3 +87,24 @@ build.
 
 Sanity check that the build works: `ctest --preset linux-debug -R graph` is a quick, small set (a
 second or two) that exercises the library end to end.
+
+## Linux release package (AppImage)
+
+    cmake --preset <your-release-preset> && cmake --build --preset <your-release-preset>
+    BUILD_DIR=$PWD/build/<your-release-preset> QMAKE=/usr/bin/qmake6 packaging/linux/appimage.sh
+
+It writes `build/LibreCam-<version>-x86_64.AppImage` holding `librecam_gui` (what the AppImage runs),
+`librecam`, `librecam-report`, `librecam-grid-check`, the OFX plugin (`usr/OFX/LibreCamLens.ofx.bundle`), the
+licence and the notices.
+
+- It needs `linuxdeploy`, `linuxdeploy-plugin-qt` and `appimagetool` on `PATH` (MIT; build-time only, not
+  shipped). Without them the script stops with exit 3 after making the AppDir.
+- No desktop platform themes are deployed, and `packaging/linux/prune_appdir.py` keeps only Qt's own plugins and the
+  libraries something kept needs: a desktop's plugins otherwise pull in its whole framework, under licences this
+  project has not approved. glib, systemd and dbus are used from the system, not bundled.
+- `tests/packaging/linux_manifest_test.py` with `LIBRECAM_STAGE=build/LibreCam.AppDir/usr` fails on any bundled
+  library with no row in `packaging/bundled_libraries.json` and `THIRD_PARTY_NOTICES.md`. Run it before publishing.
+- The OFX plugin links the C++ runtime statically, so it needs the static libstdc++ (`libstdc++-static` on
+  Fedora-family systems).
+- `NO_STRIP=1` is the default: linuxdeploy's bundled `strip` cannot read newer distributions' libraries.
+- The AppImage is built against this machine's glibc; it runs on distributions with the same or a newer one.

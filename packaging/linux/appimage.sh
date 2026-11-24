@@ -24,6 +24,15 @@ done
 [ "$missing" = 0 ] || exit 3
 
 cd "$repo/build"
-DEPLOY_PLATFORM_THEMES=1 linuxdeploy --appdir "$appdir" --plugin qt \
-  --desktop-file "$here/librecam.desktop" --icon-file "$here/librecam.svg" --output appimage
-echo "AppImage written in $repo/build"
+# No desktop platform themes: they pull in a desktop's whole framework (LGPL, no notice here). The window
+# draws its own theme. Wayland as well as X11. NO_STRIP: linuxdeploy's bundled strip cannot read the
+# .relr.dyn sections of newer distributions' libraries.
+export NO_STRIP="${NO_STRIP:-1}"
+export EXTRA_PLATFORM_PLUGINS="${EXTRA_PLATFORM_PLUGINS:-libqwayland.so;libqoffscreen.so}"
+linuxdeploy --appdir "$appdir" --plugin qt \
+  --desktop-file "$here/librecam.desktop" --icon-file "$here/librecam.svg"
+# Keep only Qt's own plugins, and the libraries something kept needs (packaging/bundled_libraries.json).
+python3 "$here/prune_appdir.py" "$appdir"
+version="$(sed -n 's/^project(LibreCam VERSION \([0-9.]*\).*/\1/p' "$repo/CMakeLists.txt")"
+ARCH=x86_64 appimagetool "$appdir" "$repo/build/LibreCam-${version:-dev}-x86_64.AppImage"
+echo "AppImage written: $repo/build/LibreCam-${version:-dev}-x86_64.AppImage"

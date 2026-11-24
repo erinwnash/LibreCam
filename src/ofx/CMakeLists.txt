@@ -7,6 +7,8 @@ add_library(librecam_ofx_render STATIC render.cpp)
 target_include_directories(librecam_ofx_render PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(librecam_ofx_render PUBLIC librecam_lens_min)
 target_compile_features(librecam_ofx_render PUBLIC cxx_std_20)
+# Linked into the plugin, a shared module: position-independent like librecam_lens_min.
+set_target_properties(librecam_ofx_render PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 find_package(unofficial-openfx CONFIG REQUIRED)
 add_library(librecam_ofx_layer STATIC plugin.cpp params.cpp)
