@@ -8,6 +8,7 @@
     "sophus",
     "nlohmann-json",
     "picosha2",
+    "zlib",
     {
       "name": "ceres",
       "default-features": false,

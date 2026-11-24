@@ -13,6 +13,7 @@ option(LIBRECAM_TIDY "Run clang-tidy bugprone checks (errors) while compiling ou
 option(LIBRECAM_BUILD_PYTHON "Build the nanobind Python module (Release; needs pip install nanobind)" OFF)
 option(LIBRECAM_BUILD_FUZZ "Build the libFuzzer harness for the file loaders (clang)" OFF)
 option(LIBRECAM_BUILD_GUI "Build the Qt6 desktop GUI application (src/app) and its headless smoke test" ON)
+option(LIBRECAM_PROBLEM_REPORTS "Help > Report a Problem and the in-memory flight recorder (on through the alpha; see docs/report/README.md)" ON)
 
 # The core library is static on every platform (src/core/CMakeLists.txt): a Windows DLL exports nothing
 # unless told to and the core is far too large to export wholesale. Qt is the only dynamic dependency
@@ -34,6 +35,7 @@ endif()
 add_subdirectory(src/core)
 add_subdirectory(src/calib)
 add_subdirectory(src/track)
+add_subdirectory(src/report)
 add_subdirectory(src/export)
 add_subdirectory(src/ofx)
 add_subdirectory(src/batch)
