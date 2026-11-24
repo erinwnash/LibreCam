@@ -34,6 +34,9 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | libspng | vcpkg (transitive) | BSD-2-Clause (verified in installed copyright file) | https://github.com/randy408/libspng | PNG files |
 | libjpeg-turbo | vcpkg (transitive) | BSD-3-Clause, IJG and zlib terms (verified in installed copyright file) | https://github.com/libjpeg-turbo/libjpeg-turbo | JPEG files |
 | LibTIFF | vcpkg (transitive) | libtiff licence, BSD-style (verified in installed copyright file) | https://gitlab.com/libtiff/libtiff | TIFF files |
+| shaderc | vcpkg (host tool, build-time only) | Apache-2.0 (verified in installed copyright file) | https://github.com/google/shaderc | `glslc` compiles the GPU compute kernels to SPIR-V while building (`src/gpu`); only the compiled kernels ship, nothing of shaderc |
+| glslang | vcpkg (transitive, build-time only, through shaderc) | BSD-3-Clause, BSD-2-Clause, MIT and Apache-2.0 (verified in installed copyright file) | https://github.com/KhronosGroup/glslang | GLSL parsing for `glslc`; does not ship |
+| SPIRV-Tools | vcpkg (transitive, build-time only, through shaderc) | Apache-2.0 (verified in installed copyright file); SPIRV-Headers MIT-style Khronos licence (verified in installed copyright file) | https://github.com/KhronosGroup/SPIRV-Tools | SPIR-V optimisation for `glslc`; does not ship |
 | zlib | vcpkg | zlib licence (verified in installed copyright file) | https://github.com/madler/zlib | Compression; problem report files (`src/report/`) |
 | minizip-ng | vcpkg (transitive) | zlib licence (verified in installed copyright file) | https://github.com/zlib-ng/minizip-ng | Archive reading for colour configurations |
 | bzip2 | vcpkg (transitive) | bzip2 licence, BSD-style (verified in installed copyright file) | https://sourceware.org/bzip2/ | Compression |
