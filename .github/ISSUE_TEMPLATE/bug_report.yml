@@ -1,0 +1,55 @@
+name: Bug report
+description: Something in LibreCam does not work, crashes, or gives a wrong result.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. LibreCam can make a problem report for you: **Help > Report a Problem...**
+        It holds the version, the platform and the recent log, and never any pictures. Attach the file it makes below.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Help > About, or the name of the file you downloaded.
+      placeholder: "0.0.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Linux (AppImage)
+        - Linux (built from source)
+        - Windows
+        - macOS
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest way to make it happen again, if you know one.
+      placeholder: |
+        1. Open a sequence...
+        2. Track point...
+        3. ...
+  - type: textarea
+    id: shot
+    attributes:
+      label: About the shot
+      description: Resolution, frame count, camera and lens if known, and anything unusual (fast motion, rolling shutter, a moving camera through the floor...). No footage is needed.
+  - type: textarea
+    id: report
+    attributes:
+      label: Problem report and screenshots
+      description: Drag the problem report file (Help > Report a Problem...) and any screenshots here.

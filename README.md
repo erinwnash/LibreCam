@@ -10,6 +10,12 @@ Status: **Phase 0 - planning.**
 - Agent rules: `CLAUDE.md`; terms: `CONTEXT.md`
 
 
+## Reporting problems
+
+Open an issue at <https://github.com/erinwnash/LibreCam/issues> and pick **Bug report** or **Feature request**. For a
+bug, attach the file from **Help > Report a Problem...** in the app: it holds the version, the platform and the recent
+log, and never any pictures.
+
 ## Licence
 
 Apache-2.0 (see `LICENSE`). Third-party components are listed in `THIRD_PARTY_NOTICES.md`.
