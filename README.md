@@ -12,6 +12,8 @@ Status: **Phase 0 - planning.**
 
 ## Reporting problems
 
+Known problems and what to do about them: [docs/known-issues.md](docs/known-issues.md).
+
 Open an issue at <https://github.com/erinwnash/LibreCam/issues> and pick **Bug report** or **Feature request**. For a
 bug, attach the file from **Help > Report a Problem...** in the app: it holds the version, the platform and the recent
 log, and never any pictures.
