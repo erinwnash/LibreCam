@@ -348,13 +348,40 @@ Result<SfmResult> solve_shot(const Project& project, const StrategyOptions& opti
     GlobalSfmOptions global;
     global.sfm = options.sfm;
     auto solved = solve_global(project, global);
-    if (solved.ok() || options.strategy == SolveStrategy::kGlobal) {
+    if (options.strategy == SolveStrategy::kGlobal) {
       if (used != nullptr) {
         *used = SolveStrategy::kGlobal;
       }
       return solved;
     }
-    // Auto: the global averaging failed (a weak pair graph); the incremental solve may not.
+    // Auto: a global solve that places most of the shot is kept. One that fails (a weak pair graph), or that places
+    // under half the frames, is checked against the incremental solve, and the one placing more frames is kept (the
+    // lower error on a tie). A short placement is otherwise final when too few points come out for the later steps
+    // to place the rest: a real shot went from all its frames to two on a change of a few observations.
+    const bool most = solved.ok() && 2 * solved.value().registered.size() >= frames.size();
+    if (most) {
+      if (used != nullptr) {
+        *used = SolveStrategy::kGlobal;
+      }
+      return solved;
+    }
+    if (options.sfm.cancel != nullptr && options.sfm.cancel->load()) {
+      return solved.ok() ? solved : solved.error();
+    }
+    auto incremental = solve_from_tracks(project, options.sfm);
+    if (solved.ok() && (!incremental.ok() ||
+                        solved.value().registered.size() > incremental.value().registered.size() ||
+                        (solved.value().registered.size() == incremental.value().registered.size() &&
+                         solved.value().rms_px <= incremental.value().rms_px))) {
+      if (used != nullptr) {
+        *used = SolveStrategy::kGlobal;
+      }
+      return solved;
+    }
+    if (used != nullptr) {
+      *used = SolveStrategy::kIncremental;
+    }
+    return incremental;
   }
   if (used != nullptr) {
     *used = SolveStrategy::kIncremental;
