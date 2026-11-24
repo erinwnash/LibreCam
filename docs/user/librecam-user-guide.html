@@ -521,6 +521,7 @@ rather than stopping it.</p>
 <tr><td>Track and Solve</td><td><kbd>R</kbd></td><td>Both in one go. When the solve finds no pair of frames to start from (too few points seen on enough frames), it tracks more points and solves once more before giving up.</td></tr>
 <tr><td>Refine from the current solve</td><td><kbd>Shift+S</kbd></td><td>Solve again starting from the solve you have (<a href="#manual">Refining a solve</a>).</td></tr>
 <tr><td>Track Selected Points Both Ways</td><td><kbd>Shift+T</kbd></td><td>Follow the selected points from their keys forward and backward.</td></tr>
+<tr><td>Fill Dead Frames of Selected Points</td><td></td><td>Mend frames a point lost for a moment between good ones (the timeline shows them as gaps). Each is matched again from the good frame before it and the good frame after it, and kept only where both find the same place; the rest stay dead and the status line says how many. Stretches of up to 3 dead frames. Also on the right-click menu of the viewer, the point list and the timeline. Undoable.</td></tr>
 <tr><td>Re-track with the solved Camera</td><td></td><td>After a solve: look for frames where a point was lost or tracked badly, at the place the camera and the point's 3D position say it should be.</td></tr>
 <tr><td>Extend Tracks and Camera into New Frames</td><td></td><td>After widening the frame range: carry tracks and the camera into the new frames, guided by the existing solve.</td></tr>
 <tr><td>Switch Off Moving-Object Tracks</td><td></td><td>Find tracks that move by themselves and switch them off (kept).</td></tr>
@@ -556,6 +557,7 @@ says when tracks have changed since the last solve. Estimated values are marked 
   <li>In the track list, sort by <b>Error</b>; look at the worst points and the frames where they jump.</li>
   <li>Fix a key by hand, re-track, or set the weight to 0.5 or 0.</li>
   <li>Use <b>Calc &gt; Error graph and trim</b> for many points at once.</li>
+  <li>Right-click a point and use <b>Fill Dead Frames</b> to mend single frames it lost between good ones.</li>
   <li>Use <b>Calc &gt; Re-track with the solved Camera</b> to recover lost frames.</li>
   <li>Press <kbd>Shift+S</kbd> to refine from the solve you have (or <kbd>S</kbd> to solve again from scratch), and compare with the previous version.</li>
 </ol>
@@ -868,6 +870,13 @@ file's positions do and can be tracked again. One <b>Undo</b> takes the whole im
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export tracks or points dialog.</div>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export panel with a format chosen.</div>
 
+<h3>File names</h3>
+<p>The <b>Name</b> field under the folder names every file an export writes. It starts as the project's file name, so
+<code>astro_v004.json</code> gives <code>astro_v004.nk</code>, <code>astro_v004.usda</code>, <code>astro_v004.abc</code>,
+<code>astro_v004_undistort.exr</code>, <code>astro_v004_redistort.exr</code> and <code>astro_v004_nuke_report.json</code>.
+Type another name to change it; a Nuke script reads its maps, geometry and stage by the same name. The JSON export is
+<code>&lt;name&gt;_scene.json</code>, so it never takes the project file's own name.</p>
+
 <h3>Distortion: STMaps, undistorted plates and redistorting</h3>
 <p>The <b>Distortion</b> section (in front in the Distortion workspace; also <b>File &gt; Write Undistort / Redistort STMaps
 (EXR)...</b>) writes everything that carries the lens. First choose the <b>overscan</b>: how much bigger the undistorted
@@ -878,7 +887,10 @@ image is than the plate, so nothing is cropped when the lens is taken off.</p>
 <tr><td><b>Percent of the plate</b></td><td>A share of the plate's own size: 10 % makes it 1.1 times as wide and 1.1 times as tall.</td></tr>
 <tr><td><b>Final size</b></td><td>The width and height the undistorted image should have; the margin is split evenly.</td></tr>
 </table>
-<p>The section shows the resulting sizes. The overscan applies to the <b>undistort</b> side only: the undistort map and
+<p>The section shows the resulting sizes, and how much overscan this lens needs so that <b>every pixel of the
+plate</b> lands in the undistorted image. Set at least that much: what the undistort crops off cannot come back in the
+redistort. A setting under it is shown in red, and the export report says so too. The Nuke exports write their STMaps
+with the overscan set here. The overscan applies to the <b>undistort</b> side only: the undistort map and
 the undistorted plate are the overscanned size. The <b>redistort</b> map and redistorted renders are <b>always the size of
 the plate</b>, so they lay straight over the footage.</p>
 <table>

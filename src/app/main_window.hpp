@@ -112,6 +112,7 @@ class MainWindow : public QMainWindow {
   void quickLook();
   /// Tracks the selected track again between its keys.
   void retrackSelected();
+  void fillDeadFrames();
   /// Stops the running step at its next check; nothing it was doing is kept.
   void cancelStep();
   void showLastFrame() {
@@ -512,6 +513,7 @@ class MainWindow : public QMainWindow {
   QAction* m_runAction = nullptr;
   QAction* m_cancelAction = nullptr;
   QAction* m_retrackAction = nullptr;
+  QAction* m_fillDeadAction = nullptr;  ///< Mend frames left dead between good ones, matched from both sides.
   QAction* m_extendAction = nullptr;
   QAction* m_movingAction = nullptr;
   QAction* m_rangeAction = nullptr;

@@ -1,5 +1,8 @@
 #include "export_panel.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -51,6 +54,16 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
         m_folder->setText(dir);
       }
     });
+  }
+  {
+    auto* row = new QHBoxLayout;
+    row->addWidget(new QLabel(tr("Name"), this));
+    m_name = new QLineEdit(this);
+    m_name->setToolTip(tr("Every file of an export starts with this: name.nk, name.usda, name_undistort.exr, "
+                          "name_redistort.exr... Empty: the project's name. Letters, digits, '.', '-' and '_'; "
+                          "anything else becomes '_'."));
+    row->addWidget(m_name, 1);
+    layout->addLayout(row);
   }
 
   // ----- The camera -----
@@ -342,6 +355,34 @@ void ExportPanel::updateOverscanReadout() {
                                  .arg(o.bottom)
                                  .arg(m_plateWidth)
                                  .arg(m_plateHeight));
+  if (m_neededOverscan.has_value()) {
+    const librecam::Overscan& n = *m_neededOverscan;
+    const bool enough = o.left >= n.left && o.top >= n.top && o.right >= n.right && o.bottom >= n.bottom;
+    const double share = 100.0 * std::max(static_cast<double>(n.left + n.right) / m_plateWidth,
+                                          static_cast<double>(n.top + n.bottom) / m_plateHeight);
+    QString line = tr("Keeping every plate pixel through this lens needs at least left %1, top %2, right %3, bottom %4 "
+                      "(about %5 %).")
+                       .arg(n.left)
+                       .arg(n.top)
+                       .arg(n.right)
+                       .arg(n.bottom)
+                       .arg(std::ceil(share * 10.0) / 10.0);
+    if (!enough) {
+      line = QStringLiteral("<span style='color:#d33'>") +
+             tr("Too little overscan: the undistorted plate loses its edges and the redistort cannot bring them back. ")
+                 .toHtmlEscaped() +
+             line.toHtmlEscaped() + QStringLiteral("</span>");
+    }
+    m_overscanReadout->setText(m_overscanReadout->text().toHtmlEscaped() + QStringLiteral("<br>") + line);
+  }
+}
+
+void ExportPanel::setNeededOverscan(std::optional<librecam::Overscan> needed) {
+  if (needed == m_neededOverscan) {
+    return;
+  }
+  m_neededOverscan = needed;
+  updateOverscanReadout();
 }
 
 librecam::OverscanSpec ExportPanel::overscan() const {
@@ -362,6 +403,21 @@ librecam::OverscanSpec ExportPanel::overscan() const {
       break;
   }
   return spec;
+}
+
+void ExportPanel::setDefaultName(const QString& name) {
+  if (name == m_defaultName) {
+    return;
+  }
+  // A new project starts from its own name; a name typed for the previous project does not carry over.
+  m_defaultName = name;
+  m_name->clear();
+  m_name->setPlaceholderText(name);
+}
+
+std::string ExportPanel::exportName() const {
+  const QString typed = m_name->text().trimmed();
+  return (typed.isEmpty() ? m_defaultName : typed).toStdString();
 }
 
 std::string ExportPanel::lensKind() const {

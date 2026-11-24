@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace librecam::track {
 
@@ -260,11 +261,16 @@ ZnccMatch refine_zncc_peak(const GrayImage& reference, const Vec2& reference_cen
 
   // Refinement: minimise | gain * target(p + d) + offset - pattern | over (d, gain, offset).
   // At the optimum of gain and offset this is the ZNCC maximum, so the fit is unchanged by
-  // brightness and contrast. The step may wander at most a pixel and a half from the peak.
+  // brightness and contrast. The step may wander at most two and a half pixels from the peak: on a soft pattern the
+  // whole-pixel peak can sit a pixel and a half off (seen on a real plate), and a tighter limit left such a match on
+  // whole pixels. A refined result is still kept only if it scores at least as well as the peak.
   const Eigen::VectorXd raw_pattern = window(reference, reference_centre, hw, hh);
   const Eigen::Index n = raw_pattern.size();
   Vec2 p = best;
+  double last_step = std::numeric_limits<double>::infinity();
+  bool wandered = false;
   constexpr double kGradientStep = 0.5;
+  constexpr double kMaxWander = 2.5;
   for (int it = 0; it < options.max_refine_iterations; ++it) {
     const Vec2 gx(kGradientStep, 0.0);
     const Vec2 gy(0.0, kGradientStep);
@@ -306,7 +312,9 @@ ZnccMatch refine_zncc_peak(const GrayImage& reference, const Vec2& reference_cen
     }
     p += step.head<2>();
     match.refine_iterations = it + 1;
-    if ((p - best).cwiseAbs().maxCoeff() > 1.5) {
+    last_step = step.head<2>().norm();
+    if ((p - best).cwiseAbs().maxCoeff() > kMaxWander) {
+      wandered = true;
       break;
     }
     if (step.head<2>().norm() < options.refine_tolerance_px) {
@@ -315,6 +323,14 @@ ZnccMatch refine_zncc_peak(const GrayImage& reference, const Vec2& reference_cen
     }
   }
 
+  // Out of iterations but settled: the steps are approximate (finite-difference gradients), so they can creep
+  // towards the tolerance for longer than the loop runs. A position that moves by less than a hundredth of a pixel is
+  // far finer than any track is measured, and is taken; falling back to the whole pixel would throw it away.
+  constexpr double kSettledPx = 1e-2;
+  if (!match.refined && !wandered && match.refine_iterations == options.max_refine_iterations &&
+      last_step < kSettledPx) {
+    match.refined = true;
+  }
   match.position = best;
   match.score = best_score;
   if (match.refined) {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <QString>
 #include <QStringList>
 #include <QWidget>
@@ -41,6 +43,9 @@ class ExportPanel : public QWidget {
   void setTracksReady(bool ready);
   /// The plate's size, for the overscan readout and as the smallest final size.
   void setPlateSize(int width, int height);
+  /// The least overscan that keeps every plate pixel through the lens (nothing without a lens): shown beside the
+  /// sizes, and a setting under it is flagged.
+  void setNeededOverscan(std::optional<librecam::Overscan> needed);
 
   // ----- Camera -----
   /// The exporters' own options as chosen: frame rate, scale, rotation order (for chan) and whether
@@ -69,6 +74,10 @@ class ExportPanel : public QWidget {
   /// "both", "undistort" or "redistort" (empty when neither map is ticked), and whether only the current
   /// frame's maps are written.
   [[nodiscard]] std::string lensKind() const;
+  /// What the export's files are called (the typed name, else the project's), for settings "name".
+  [[nodiscard]] std::string exportName() const;
+  /// The project's name, used when no name is typed. A different project clears a typed name.
+  void setDefaultName(const QString& name);
   [[nodiscard]] bool lensSingleFrame() const;
   /// The overscan as asked for: pixels, a share of the plate, or the final size of the straight image. It
   /// widens the undistort map and the undistorted plate; redistort maps and redistorted renders are always
@@ -93,6 +102,8 @@ class ExportPanel : public QWidget {
   void updateOverscanReadout();
 
   QLineEdit* m_folder = nullptr;
+  QLineEdit* m_name = nullptr;
+  QString m_defaultName;
   QGroupBox* m_camera = nullptr;
   QGroupBox* m_tracks = nullptr;
   QGroupBox* m_lens = nullptr;
@@ -131,6 +142,7 @@ class ExportPanel : public QWidget {
   QLabel* m_lensNote = nullptr;
   int m_plateWidth = 0;
   int m_plateHeight = 0;
+  std::optional<librecam::Overscan> m_neededOverscan;
 };
 
 }  // namespace LibreCam

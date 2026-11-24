@@ -2344,6 +2344,53 @@ Result<Vec2> Session::step_tracker(int id, int frame, bool forward) {
   return stepped.value().position;
 }
 
+Result<Session::FillSummary> Session::fill_dead_frames(const std::vector<int>& ids) {
+  if (!source_) {
+    return no_sequence();
+  }
+  // No working_ check: like retrack, this runs as the window's job (it reads the grey frames that job owns).
+  {
+    const std::lock_guard<std::mutex> lock(gray_mutex_);
+    if (gray_.size() < static_cast<std::size_t>(source_->last_frame()) + 1) {
+      gray_.resize(static_cast<std::size_t>(source_->last_frame()) + 1);
+    }
+  }
+  FillSummary summary;
+  begin_edit_group();
+  for (const int id : ids) {
+    if (track_frozen(id)) {
+      continue;
+    }
+    Tracker* found = ensure_tracker(id);
+    if (found == nullptr) {
+      continue;
+    }
+    const std::vector<int> needs = track::dead_frame_needs(*found);
+    if (needs.empty()) {
+      continue;
+    }
+    for (const int f : needs) {
+      if (const Status read = read_gray_frame(f); !read.ok()) {
+        end_edit_group();
+        return read.error();
+      }
+    }
+    ++summary.points;
+    Tracker work = *found;
+    const track::FillReport report = track::fill_dead_frames(work, std::span<const track::GrayImage>(gray_));
+    summary.left += static_cast<int>(report.left.size());
+    if (!report.filled.empty()) {
+      remember(id);
+      *found = std::move(work);
+      refresh_track(*found);
+      summary.filled += static_cast<int>(report.filled.size());
+      edited_ = true;
+    }
+  }
+  end_edit_group();
+  return summary;
+}
+
 Result<Session::SpanReport> Session::track_from(int id, int frame, bool forward, const Progress& progress,
                                                 const std::atomic<bool>* cancel) {
   if (!source_) {
@@ -3471,8 +3518,8 @@ std::vector<Marker> Session::markers_at_distorted(int frame) const {
                                    [&](const Marker& m) { return m.track_id == tracker.id; });
     const auto sample = shown ? std::nullopt : tracker.sample(frame);
     if (sample.has_value()) {
-      Marker m{tracker.id, sample->position.x(), sample->position.y(), false,
-               sample->state == TrackerState::kInvalid};
+      const Vec2 at = tracker.shown_position(frame).value_or(sample->position);
+      Marker m{tracker.id, at.x(), at.y(), false, sample->state == TrackerState::kInvalid};
       const auto w = weight.find(tracker.id);
       m.off = !tracker.is_enabled(frame) || (w != weight.end() && w->second <= 0.0);
       out.push_back(m);
@@ -3896,6 +3943,19 @@ Result<std::shared_ptr<const ImageFrame>> Session::frame_view(int frame_number,
   }
   return std::shared_ptr<const ImageFrame>(
       std::make_shared<const ImageFrame>(std::move(warped.value())));
+}
+
+std::optional<Overscan> Session::plate_overscan() const {
+  const auto lens = active_lens(project_);
+  if (!lens) {
+    return std::nullopt;
+  }
+  const auto need = overscan_for_plate(*lens->model, lens->params, camera_intrinsics(project_),
+                                       project_.camera.image_width, project_.camera.image_height);
+  if (!need.ok()) {
+    return std::nullopt;
+  }
+  return need.value();
 }
 
 Vec2 Session::undistort_point(const Vec2& uv) const {
@@ -5230,7 +5290,20 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   const bool with_ground = passed.value("ground", true);
   const double ground_scale = passed.value("ground_scale", 1.0);
   const int ground_lines = passed.value("ground_lines", 0);
-  for (const char* key : {"geometry", "ground", "ground_scale", "ground_lines"}) {
+  // "name": what every file of the export is called (astro_v004.nk, astro_v004_undistort.exr); left out, the fixed
+  // names. Only letters, digits, '.', '-' and '_' are kept, so it is always a plain file name.
+  std::string file_stem;
+  if (passed.contains("name") && passed["name"].is_string()) {
+    for (const char ch : passed["name"].get<std::string>()) {
+      const bool plain = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' ||
+                         ch == '-' || ch == '_';
+      file_stem += plain ? ch : '_';
+    }
+    while (!file_stem.empty() && file_stem.front() == '.') {
+      file_stem.erase(file_stem.begin());  // never a hidden file, never ".."
+    }
+  }
+  for (const char* key : {"geometry", "ground", "ground_scale", "ground_lines", "name"}) {
     passed.erase(key);
   }
   // A squeezed (anamorphic) plate is exported desqueezed unless settings["desqueeze"] is false: the image is taken as
@@ -5276,6 +5349,7 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   ExportInput input;
   input.project = &y_up;
   input.up_axis = keep_z_up ? 'z' : 'y';
+  input.file_stem = file_stem;
   if (with_geometry) {
     input.geometry = export_geometry(level.rotation, with_ground, ground_scale, ground_lines);
   }

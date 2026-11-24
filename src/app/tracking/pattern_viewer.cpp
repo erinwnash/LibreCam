@@ -126,7 +126,7 @@ class PatternViewerOverlay final : public LibreCam::Overlay {
     if (!sample) {
       return;
     }
-    const Vec2 pos = sample->position;
+    const Vec2 pos = tracker->shown_position(context.frame).value_or(sample->position);
 
     // Search box
     const double sw = tracker->search.half_width;
@@ -452,7 +452,7 @@ void PatternViewer::recompute_search_and_correlation() {
     return;
   }
 
-  const Vec2 search_centre = sample->position;
+  const Vec2 search_centre = t->shown_position(current_frame_).value_or(sample->position);
   const int sw = std::max(1, static_cast<int>(std::lround(t->search.half_width)));
   const int sh = std::max(1, static_cast<int>(std::lround(t->search.half_height)));
   const int hw = std::max(1, static_cast<int>(std::lround(t->pattern.half_width)));

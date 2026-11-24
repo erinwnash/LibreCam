@@ -282,3 +282,29 @@ TEST_CASE("tracker: a key can carry its own boxes, which apply until the next ke
   CHECK(t.clear_key_boxes(7));
   CHECK(t.pattern_at(7).half_width == 5.0);  // Falls back to the start's.
 }
+
+TEST_CASE("tracker: a frame without a result is shown between the results beside it, not at its stored hint",
+          "[core][tracker]") {
+  Tracker t;
+  t.set_start(10, Vec2(0.0, 0.0));
+  for (int f = 11; f <= 16; ++f) {
+    REQUIRE(t.set_tracked(f, Vec2(f - 10.0, 2.0 * (f - 10.0))));
+  }
+  // Lost on 13, its hint left at the start, as a pass with only a start used to leave it.
+  REQUIRE(t.set_tracked(13, Vec2(0.0, 0.0)));
+  REQUIRE(t.invalidate(13));
+  REQUIRE(t.shown_position(13).has_value());
+  CHECK((*t.shown_position(13) - Vec2(3.0, 6.0)).norm() < 1e-12);
+  CHECK((*t.between_results(13) - Vec2(3.0, 6.0)).norm() < 1e-12);
+  // A result is shown where it is; a frame with no sample shows nothing.
+  CHECK((*t.shown_position(12) - Vec2(2.0, 4.0)).norm() < 1e-12);
+  CHECK_FALSE(t.shown_position(40).has_value());
+  // Past the last result: at the last one.
+  REQUIRE(t.set_tracked(18, Vec2(99.0, 99.0)));
+  REQUIRE(t.invalidate(18));
+  CHECK((*t.shown_position(18) - Vec2(6.0, 12.0)).norm() < 1e-12);
+  // Made stale by a key edit: its own old position is the better hint and is kept.
+  t.set_key(15, Vec2(5.5, 10.0));
+  REQUIRE(t.is_outdated(14));
+  CHECK((*t.shown_position(14) - t.sample(14)->position).norm() < 1e-12);
+}

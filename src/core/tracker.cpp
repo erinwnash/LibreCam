@@ -454,6 +454,47 @@ std::optional<TrackerSample> Tracker::sample(int frame) const {
   return it->second;
 }
 
+std::optional<Vec2> Tracker::between_results(int frame) const {
+  const auto valid = [](const TrackerSample& s) { return s.state != TrackerState::kInvalid; };
+  const std::pair<const int, TrackerSample>* before = nullptr;
+  const std::pair<const int, TrackerSample>* after = nullptr;
+  for (auto it = samples_.lower_bound(frame); it != samples_.begin();) {
+    --it;
+    if (valid(it->second)) {
+      before = &*it;
+      break;
+    }
+  }
+  for (auto it = samples_.upper_bound(frame); it != samples_.end(); ++it) {
+    if (valid(it->second)) {
+      after = &*it;
+      break;
+    }
+  }
+  if (before != nullptr && after != nullptr) {
+    const double t = static_cast<double>(frame - before->first) / (after->first - before->first);
+    return Vec2((1.0 - t) * before->second.position + t * after->second.position);
+  }
+  if (before != nullptr) {
+    return before->second.position;
+  }
+  if (after != nullptr) {
+    return after->second.position;
+  }
+  return std::nullopt;
+}
+
+std::optional<Vec2> Tracker::shown_position(int frame) const {
+  const auto it = samples_.find(frame);
+  if (it == samples_.end()) {
+    return std::nullopt;
+  }
+  if (it->second.state != TrackerState::kInvalid || outdated_.contains(frame)) {
+    return it->second.position;
+  }
+  return between_results(frame).value_or(it->second.position);
+}
+
 bool Tracker::usable(int frame) const {
   const auto it = samples_.find(frame);
   return it != samples_.end() && it->second.state != TrackerState::kInvalid && is_enabled(frame);

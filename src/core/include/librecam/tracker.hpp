@@ -190,6 +190,14 @@ class Tracker {
   /// (its old position is kept as a hint), as opposed to lost or marked invalid by hand. Not saved:
   /// a reloaded project shows such frames as plain invalid.
   [[nodiscard]] bool is_outdated(int frame) const;
+  /// Where to show the tracker on `frame`, or nothing when the frame holds no sample. A result is shown where it is.
+  /// A frame left without one (lost for a frame, or outside the tracked stretch) is shown on the straight line between
+  /// the nearest results on each side, or at the nearest one when there is only one side: its stored hint can be far
+  /// away (an old pass's guess), and a mark drawn there jumps. A frame made stale by an anchor edit keeps its own.
+  [[nodiscard]] std::optional<Vec2> shown_position(int frame) const;
+  /// The straight-line estimate above for `frame` from the nearest usable-state results (not invalid) on each side;
+  /// nothing when the tracker has none.
+  [[nodiscard]] std::optional<Vec2> between_results(int frame) const;
 
   [[nodiscard]] nlohmann::json to_json() const;
   [[nodiscard]] static Result<Tracker> from_json(const nlohmann::json& json);

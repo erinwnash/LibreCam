@@ -313,6 +313,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                 [this] { trackAndSolve(); });
   m_retrackAction = calc->addAction(tr("Track Selected Points &Both Ways  (Shift+T)"), QKeySequence(Qt::SHIFT | Qt::Key_T), this,
                                     [this] { retrackSelected(); });
+  m_fillDeadAction = calc->addAction(tr("&Fill Dead Frames of Selected Points"), this, [this] { fillDeadFrames(); });
+  m_fillDeadAction->setToolTip(tr("Frames lost for a moment between good ones: each is matched again from the frame "
+                                  "before and the frame after, and kept only where both find the same place."));
   m_recoverAction = calc->addAction(tr("Re-track with the solved &Camera (recover lost frames)"), this,
                                     [this] { retrackWithCamera(); });
   m_recoverAction->setToolTip(tr("After a solve: look for frames a point was lost or tracked badly on, where the "
@@ -1211,6 +1214,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   });
   connect(m_timeline, &GroupTimeline::fillRequested, this,
           [this](std::vector<int> frames) { editPickedFrames(frames, EditKind::kFill); });
+  connect(m_timeline, &GroupTimeline::fillDeadRequested, this, [this] { fillDeadFrames(); });
   connect(m_timeline, &GroupTimeline::splitRequested, this,
           [this](std::vector<int> frames) { editPickedFrames(frames, EditKind::kSplit); });
   connect(m_timeline, &GroupTimeline::groupVisibilityChanged, this, [this](int group, bool visible) {
@@ -3730,6 +3734,7 @@ void MainWindow::onTrackSelected(int id) {
   refreshRegions();
   updateTimeline();
   m_retrackAction->setEnabled(!m_busy && id >= 0 && trackingAllowed());
+  m_fillDeadAction->setEnabled(!m_busy && id >= 0 && trackingAllowed());
 }
 
 void MainWindow::editPickedFrames(const std::vector<int>& frames, EditKind kind) {
@@ -4178,6 +4183,29 @@ void MainWindow::retrackSelected() {
   trackSelected(librecam::track::TrackDirection::kBoth);
 }
 
+void MainWindow::fillDeadFrames() {
+  const std::vector<int> ids = selection();
+  if (ids.empty()) {
+    statusLine(tr("Select a point first (click it, or its row in the list)"));
+    return;
+  }
+  startJob([this, ids](const librecam::Session::Progress&) -> JobResult {
+    const auto filled = m_session.fill_dead_frames(ids);
+    if (!filled.ok()) {
+      return {false, QString::fromStdString(filled.error().message)};
+    }
+    const librecam::Session::FillSummary& f = filled.value();
+    if (f.points == 0) {
+      return {true, tr("no dead frames between good ones on the selected points")};
+    }
+    QString text = tr("mended %1 dead frame(s)").arg(f.filled);
+    if (f.left > 0) {
+      text += tr("; %1 left dead (the frames either side did not find the same place: key them by hand)").arg(f.left);
+    }
+    return {true, text};
+  });
+}
+
 std::vector<int> MainWindow::selection() const {
   return m_tracks->selectedIds();
 }
@@ -4555,6 +4583,7 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
     menu.addAction(m_trackFwdAction);
     menu.addAction(m_trackBackAction);
     menu.addAction(m_retrackAction);
+    menu.addAction(m_fillDeadAction);
     menu.addSeparator();
     menu.addAction(m_clearFwdAction);
     menu.addAction(m_clearBackAction);
@@ -5279,6 +5308,7 @@ void MainWindow::refreshToolAvailability() {
   m_trackAction->setEnabled(allowed && idle);
   m_runAction->setEnabled(allowed && idle);
   m_retrackAction->setEnabled(allowed && idle && m_tracks->selectedId() >= 0);
+  m_fillDeadAction->setEnabled(allowed && idle && m_tracks->selectedId() >= 0);
   m_extendAction->setEnabled(allowed && idle && !m_session.project().trackers.empty());
   m_recoverAction->setEnabled(allowed && idle && m_session.project().poses.size() >= 2 &&
                               m_session.project().points.size() >= 4);
@@ -5308,7 +5338,7 @@ void MainWindow::refreshToolAvailability() {
         a->setVisible(allowed);
       }
     }
-    for (QAction* a : {m_trackAction, m_runAction, m_retrackAction, m_extendAction, m_recoverAction, m_rangeAction, m_grabAction,
+    for (QAction* a : {m_trackAction, m_runAction, m_retrackAction, m_fillDeadAction, m_extendAction, m_recoverAction, m_rangeAction, m_grabAction,
                        m_trackBackAction, m_trackFwdAction, m_stepBackAction, m_stepFwdAction}) {
       show(a);
     }
@@ -5553,6 +5583,15 @@ void MainWindow::updateWorkflow() {
                                    : tr("Open a plate first."));
   m_exportPanel->setTracksReady(open && (!project.trackers.empty() || !project.tracks.empty()));
   m_exportPanel->setPlateSize(project.camera.image_width, project.camera.image_height);
+  m_exportPanel->setNeededOverscan(open ? m_session.plate_overscan() : std::nullopt);
+  {
+    // The export is named after the project file (astro_v004.json gives astro_v004); unsaved, after the plate.
+    QString name = QFileInfo(m_projectPath).completeBaseName();
+    if (name.isEmpty() && open) {
+      name = QFileInfo(QString::fromStdWString(m_session.sequence_spec().wstring())).completeBaseName().section(QLatin1Char('.'), 0, 0);
+    }
+    m_exportPanel->setDefaultName(name);
+  }
   m_movingAction->setEnabled(!m_busy && open && !project.tracks.empty());
   m_workflow->setMatteActive(m_session.has_exclusion_matte());
   m_infoLabel->setText(open ? tr("%1 x %2  |  frames %3-%4")
@@ -7148,7 +7187,7 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
       statusLine(tr("Tick at least one map to write"));
       return false;
     }
-    nlohmann::json lens_settings = {{"kind", kind}, {"overscan", overscanSettings()}};
+    nlohmann::json lens_settings = {{"kind", kind}, {"overscan", overscanSettings()}, {"name", m_exportPanel->exportName()}};
     if (m_exportPanel->lensSingleFrame()) {
       lens_settings["frames"] = {m_slider->value(), m_slider->value()};
     }
@@ -7173,7 +7212,8 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
                              {"frame_offset", m_exportPanel->frameOffset()},
                              {"geometry", m_exportPanel->withGeometry()},
                              {"ground_scale", QSettings().value("qc/groundExtent", 1.0).toDouble()},
-                             {"ground_lines", QSettings().value("qc/groundLines", 0).toInt()}};
+                             {"ground_lines", QSettings().value("qc/groundLines", 0).toInt()},
+                             {"name", m_exportPanel->exportName()}};
   if (m_exportPanel->onlyWorkRange() && (m_in >= 0 || m_out >= 0)) {
     settings["frames"] = {m_in >= 0 ? m_in : m_session.first_frame(), m_out >= 0 ? m_out : m_session.last_frame()};
   }
@@ -7184,10 +7224,13 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
     return false;
   }
   QString lensNote;
-  if (exporterId == QLatin1String("nuke")) {
-    // The script's STMap nodes read maps from its own folder, so write them there too.
+  if (exporterId == QLatin1String("nuke") || exporterId == QLatin1String("nuke15")) {
+    // The script's STMap nodes read maps from its own folder, so write them there too: both maps, with the overscan
+    // and the name the Export tab sets, so they are the maps the script names and the straight plate keeps its edges.
     if (m_session.project().lens.has_value()) {
-      const auto maps = m_session.export_to("lens", directory.toStdString(), {{"kind", "both"}});
+      const auto maps = m_session.export_to(
+          "lens", directory.toStdString(),
+          {{"kind", "both"}, {"overscan", overscanSettings()}, {"name", m_exportPanel->exportName()}});
       lensNote = maps.ok() ? tr("; lens maps (STMap) written beside it")
                            : tr("; the lens maps could not be written: %1")
                                  .arg(QString::fromStdString(maps.error().message));

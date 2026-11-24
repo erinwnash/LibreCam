@@ -77,6 +77,8 @@ class GroupTimeline : public QWidget {
   void splitRequested(std::vector<int> frames);
   /// Fill the picked frames of every selected point from its keys with a smooth curve.
   void fillRequested(std::vector<int> frames);
+  /// Mend the selected points' frames left dead between good ones (matched again from both sides).
+  void fillDeadRequested();
   void groupVisibilityChanged(int groupId, bool visible);
   /// A group's name was clicked: select its tracks (Shift adds them to the selection).
   void groupClicked(int groupId, bool additive);

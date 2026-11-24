@@ -517,6 +517,9 @@ class Session {
                                                                      bool undistorted) const;
   /// Pixel position of a point of the plate in the undistorted image; the input when no lens.
   [[nodiscard]] Vec2 undistort_point(const Vec2& uv) const;
+  /// The least overscan that keeps every plate pixel in the undistorted image, for the project's lens (see
+  /// overscan_for_plate). Nothing without a lens, or when the plate's edge cannot all be undistorted.
+  [[nodiscard]] std::optional<Overscan> plate_overscan() const;
 
   /// The same frames and markers through the lens again: for matching a render to the plate.
   [[nodiscard]] Result<ImageFrame> redistort(const ImageFrame& render, const Overscan& overscan = {}) const;
@@ -651,6 +654,16 @@ class Session {
   /// off. Undoable. Meant to run as the window's job (it reads the grey frames that job owns).
   [[nodiscard]] Result<SpanReport> track_from(int id, int frame, bool forward, const Progress& progress = {},
                                               const std::atomic<bool>* cancel = nullptr);
+  /// What `fill_dead_frames` did over the points it was given.
+  struct FillSummary {
+    int filled = 0;  ///< Dead frames matched again from both sides and kept.
+    int left = 0;    ///< Dead frames looked at whose two sides did not agree: still dead.
+    int points = 0;  ///< Points that had any dead frame to look at.
+  };
+  /// Mends the frames of `ids` left dead between good frames (see track::fill_dead_frames): each is matched again
+  /// from the frame before and the frame after, and kept only where both agree. One undoable step. Meant to run as the
+  /// window's job.
+  [[nodiscard]] Result<FillSummary> fill_dead_frames(const std::vector<int>& ids);
   /// Refine: one more bundle adjustment that starts from the cameras and points already solved (no new
   /// initialisation, so it is quick and the world, its alignment and its up stay where they are). Uses the
   /// tracks as they are now, minus those at weight 0 and any that have no solved point yet. Undo restores

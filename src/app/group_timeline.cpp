@@ -135,6 +135,8 @@ void GroupTimeline::showPickMenu(const QPoint& global) {
   menu.addSeparator();
   QAction* fill = menu.addAction(tr("Fill the picked frames from the keys (smooth curve)"));
   QAction* split = menu.addAction(tr("Split the picked stretch into a new point"));
+  QAction* dead = menu.addAction(tr("Fill dead frames of the selected points (match from both sides)"));
+  dead->setEnabled(m_data.has_value());
   menu.addSeparator();
   QAction* clear = menu.addAction(tr("Clear the picked frames  (Esc)"));
   for (QAction* a : {del, off, on, fill, split, clear}) {
@@ -161,6 +163,8 @@ void GroupTimeline::showPickMenu(const QPoint& global) {
     emit framesEnableRequested(pickedFrames(), true);
   } else if (chosen == fill) {
     emit fillRequested(pickedFrames());
+  } else if (chosen == dead) {
+    emit fillDeadRequested();
   } else if (chosen == split) {
     emit splitRequested(pickedFrames());
   } else if (chosen == clear) {

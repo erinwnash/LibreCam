@@ -7,8 +7,10 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "librecam/track/modes.hpp"
+#include "librecam/track/zncc.hpp"
 
 namespace librecam::track {
 
@@ -118,7 +120,18 @@ class Pass {
       if (again) {
         stop.reacquired_frame = again->frame;
       }
-      stops.push_back(stop);
+      const std::optional<Suspect> suspect = std::exchange(suspect_, std::nullopt);
+      if (again && suspect && keep_suspect(*suspect, stop.frame, *again)) {
+        // Only the way back disagreed, on one frame, and the frames on both sides put the feature where the match
+        // did: the frame is kept, and the pass carries on as if it had not stopped.
+        positions_[suspect->frame] = suspect->position;
+        notes_[suspect->frame] = suspect->note;
+        if (options_.on_frame) {
+          options_.on_frame(tracker_.id, suspect->frame, suspect->position);
+        }
+      } else {
+        stops.push_back(stop);
+      }
       if (!again) {
         drop_spikes();
         return;
@@ -193,6 +206,9 @@ class Pass {
       const SequenceFrame& f = track[i];
       if (const auto reason =
               error_stop(f.found, f.score, f.forward_backward_px, previous_score, options_)) {
+        if (*reason == StopReason::kForwardBackward) {
+          suspect_ = Suspect{.frame = f.frame, .position = f.position, .note = FrameNote{f.score, f.sigma_px}};
+        }
         return event(f.frame, *reason);
       }
       previous_score = f.score;
@@ -353,6 +369,25 @@ class Pass {
   PassPlan plan_;
   int step_;
   SequenceOptions sequence_;
+  // The match on a frame the pass stopped at because only the way back disagreed (kForwardBackward).
+  struct Suspect {
+    int frame = 0;
+    Vec2 position = Vec2::Zero();
+    FrameNote note;
+  };
+  std::optional<Suspect> suspect_;
+
+  // The way back can land on a neighbouring texture while the way forward found the feature: the match is kept when
+  // the feature was picked up again on the very next frame and the match sits on the line between the frames either
+  // side, within the forward-backward limit itself.
+  [[nodiscard]] bool keep_suspect(const Suspect& suspect, int stopped, const Anchor& again) const {
+    if (suspect.frame != stopped || again.frame != stopped + step_ || last_good_.frame != stopped - step_) {
+      return false;
+    }
+    const Vec2 line = 0.5 * (last_good_.position + again.position);
+    return (suspect.position - line).norm() <= options_.max_forward_backward_px;
+  }
+
   Anchor last_good_;
   Vec2 velocity_ = Vec2::Zero();
   Vec2 search_half_ = Vec2::Zero();
@@ -409,6 +444,7 @@ Result<DriverReport> run_tracker(Tracker& tracker, std::span<const GrayImage> fr
   // up to and including a range end when that side has no anchor).
   const auto write = [&](int lo, int hi, const Anchor* before, const Anchor* after,
                          const Positions& from_before, const Positions& from_after) {
+    std::vector<int> holes;
     for (int frame = lo; frame <= hi; ++frame) {
       const auto f = from_before.find(frame);
       const auto b = from_after.find(frame);
@@ -433,6 +469,15 @@ Result<DriverReport> run_tracker(Tracker& tracker, std::span<const GrayImage> fr
         tracker.set_tracked(frame, hint);
         tracker.invalidate(frame);
         add_invalid(report.invalid, frame);
+        holes.push_back(frame);
+      }
+    }
+    // A frame lost between results is shown between them, not on the line between the anchors: with a start and no
+    // end that line is the start itself, and the mark would jump there and back.
+    for (const int frame : holes) {
+      if (const auto between = tracker.between_results(frame)) {
+        tracker.set_tracked(frame, *between);
+        tracker.invalidate(frame);
       }
     }
   };
@@ -665,6 +710,102 @@ Result<ExtendReport> extend_tracker(Tracker& tracker, std::span<const GrayImage>
         if (tracker.set_tracked(f, s->position)) {
           ++report.added_after;
         }
+      }
+    }
+  }
+  return report;
+}
+
+namespace {
+
+/// The dead stretches `fill_dead_frames` looks at: (good frame before, good frame after), each holding at most
+/// `max_run` dead frames between them.
+std::vector<std::pair<int, int>> dead_runs(const Tracker& tracker, const FillOptions& options) {
+  std::vector<std::pair<int, int>> out;
+  std::optional<int> good;
+  for (const auto& [frame, sample] : tracker.samples()) {
+    if (sample.state == TrackerState::kInvalid) {
+      continue;
+    }
+    if (good.has_value() && frame - *good > 1 && frame - *good - 1 <= options.max_run) {
+      bool all_dead = true;
+      for (int f = *good + 1; f < frame && all_dead; ++f) {
+        const auto s = tracker.sample(f);
+        all_dead = s.has_value() && s->state == TrackerState::kInvalid && !tracker.is_forced_disabled(f);
+      }
+      if (all_dead) {
+        out.emplace_back(*good, frame);
+      }
+    }
+    good = frame;
+  }
+  return out;
+}
+
+}  // namespace
+
+std::vector<int> dead_frame_needs(const Tracker& tracker, const FillOptions& options) {
+  std::vector<int> out;
+  for (const auto& [before, after] : dead_runs(tracker, options)) {
+    for (int f = before; f <= after; ++f) {
+      out.push_back(f);
+    }
+  }
+  return out;
+}
+
+FillReport fill_dead_frames(Tracker& tracker, std::span<const GrayImage> frames, const FillOptions& options) {
+  FillReport report;
+  if (tracker.mode != TrackerMode::kPattern) {
+    return report;
+  }
+  const auto usable_frame = [&](int f) {
+    return f >= 0 && f < static_cast<int>(frames.size()) && frames[static_cast<std::size_t>(f)].width > 0;
+  };
+  for (const auto& [first_good, after] : dead_runs(tracker, options)) {
+    int before = first_good;  // moves on as frames are filled, so a stretch is mended from its near end
+    for (int f = first_good + 1; f < after; ++f) {
+      if (!usable_frame(before) || !usable_frame(after) || !usable_frame(f)) {
+        report.left.push_back(f);
+        continue;
+      }
+      const Vec2 p_before = tracker.sample(before)->position;
+      const Vec2 p_after = tracker.sample(after)->position;
+      const double t = static_cast<double>(f - before) / (after - before);
+      const Vec2 guess = (1.0 - t) * p_before + t * p_after;
+      const auto match_from = [&](int side, const Vec2& at) {
+        const TrackerRegion box = tracker.pattern_at(side);
+        const Vec2 offset(box.offset_x, box.offset_y);
+        ZnccOptions z;
+        z.pattern_half_width = std::max(2, static_cast<int>(std::lround(box.half_width)));
+        z.pattern_half_height = std::max(2, static_cast<int>(std::lround(box.half_height)));
+        z.search_half_width = options.search_half_px;
+        z.search_half_height = options.search_half_px;
+        z.min_score = options.min_score;
+        z.exhaustive = true;
+        ZnccMatch m = match_zncc(frames[static_cast<std::size_t>(side)], at + offset,
+                                 frames[static_cast<std::size_t>(f)], guess + offset, z);
+        m.position -= offset;
+        return m;
+      };
+      const ZnccMatch a = match_from(before, p_before);
+      const ZnccMatch b = match_from(after, p_after);
+      // Both sides must have found a sub-pixel peak inside the area looked at (not its edge), and the same one.
+      const auto good = [&](const ZnccMatch& m) {
+        return m.found && m.refined && m.score >= options.min_score &&
+               (m.position - guess).cwiseAbs().maxCoeff() < options.search_half_px - 0.5;
+      };
+      if (!good(a) || !good(b) || (a.position - b.position).norm() > options.max_disagreement_px) {
+        report.left.push_back(f);
+        continue;
+      }
+      const Vec2 position = (a.score * a.position + b.score * b.position) / (a.score + b.score);
+      if (tracker.set_tracked(f, position)) {
+        tracker.quality[f] = std::clamp(std::min(a.score, b.score), 0.0, 1.0);
+        report.filled.push_back(f);
+        before = f;
+      } else {
+        report.left.push_back(f);
       }
     }
   }

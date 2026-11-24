@@ -187,7 +187,8 @@ std::optional<LibreCam::Hit> TrackerTool::hit_test(const LibreCam::Point2& pos,
     if (!sample.has_value()) {
       continue;
     }
-    const LibreCam::Point2 centre{.x = sample->position.x(), .y = sample->position.y()};
+    const Vec2 at = t.shown_position(current_frame_).value_or(sample->position);
+    const LibreCam::Point2 centre{.x = at.x(), .y = at.y()};
     const std::string id_str = std::to_string(t.id);
 
     // 1. Check handles
@@ -315,14 +316,14 @@ bool TrackerTool::drag_handle(int tracker_id, std::string_view handle_id,
     t->set_key(current_frame_, Vec2(to.x, to.y));
   } else if (handle_id == "pattern") {
     const auto sample = t->sample(current_frame_);
-    const Vec2 pos = sample.has_value() ? sample->position : Vec2::Zero();
+    const Vec2 pos = sample.has_value() ? t->shown_position(current_frame_).value_or(sample->position) : Vec2::Zero();
     const double half =
         std::clamp(std::max(to.x - pos.x(), to.y - pos.y()), 2.0, t->search.half_width);
     t->pattern.half_width = half;
     t->pattern.half_height = half;
   } else if (handle_id == "search") {
     const auto sample = t->sample(current_frame_);
-    const Vec2 pos = sample.has_value() ? sample->position : Vec2::Zero();
+    const Vec2 pos = sample.has_value() ? t->shown_position(current_frame_).value_or(sample->position) : Vec2::Zero();
     const double half = std::max({to.x - pos.x(), to.y - pos.y(), t->pattern.half_width});
     t->search.half_width = half;
     t->search.half_height = half;
@@ -410,9 +411,10 @@ std::vector<LibreCam::TrackerMark> TrackerTool::marks() const {
   for (const auto& t : project_.trackers) {
     const auto sample = t.sample(current_frame_);
     if (sample.has_value()) {
+      const Vec2 at = t.shown_position(current_frame_).value_or(sample->position);
       LibreCam::TrackerMark m{
           .id = std::to_string(t.id),
-          .position = LibreCam::Point2{.x = sample->position.x(), .y = sample->position.y()},
+          .position = LibreCam::Point2{.x = at.x(), .y = at.y()},
           .patternHalf = t.pattern.half_width,
           .searchHalf = t.search.half_width,
           .state = to_string(sample->state)};

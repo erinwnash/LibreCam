@@ -17,7 +17,11 @@ using librecam::TrackerMode;
 using librecam::TrackerState;
 using librecam::Vec2;
 using librecam::track::DriverOptions;
+using librecam::track::dead_frame_needs;
 using librecam::track::DriverReport;
+using librecam::track::fill_dead_frames;
+using librecam::track::FillOptions;
+using librecam::track::FillReport;
 using librecam::track::GrayImage;
 using librecam::track::run_tracker;
 using librecam::track::StopEvent;
@@ -682,4 +686,71 @@ TEST_CASE("driver: a step is checked against the good frame ahead and a bump is 
     CHECK_FALSE(stepped.value().validated);
     CHECK(stepped.value().disagreement_px > 1.0);
   }
+}
+
+TEST_CASE("driver: a frame lost between results carries a position between them, not the start's",
+          "[track][driver][dead]") {
+  // One frame hidden, the track picked up on the next: the hole's stored position is on the path, so a mark drawn
+  // there does not jump back to where the track began.
+  const Shot shot = render_shot(30, 6, {14}, 1.0);
+  DriverOptions options;
+  options.direction = TrackDirection::kForward;
+  options.reacquire = true;
+  Tracker tracker = make_tracker();
+  tracker.set_start(0, shot.truth.at(0));
+  const DriverReport report = run(tracker, shot, options);
+  REQUIRE(report.invalid.size() == 1);
+  REQUIRE(report.invalid.front().first == 14);
+  REQUIRE(report.invalid.front().last == 14);
+  const auto hole = tracker.sample(14);
+  REQUIRE(hole.has_value());
+  CHECK(hole->state == librecam::TrackerState::kInvalid);
+  const Vec2 between = 0.5 * (tracker.sample(13)->position + tracker.sample(15)->position);
+  CHECK((hole->position - between).norm() < 1e-9);
+  CHECK((hole->position - shot.truth.at(14)).norm() < 1.0);
+}
+
+TEST_CASE("driver: dead frames are mended from both sides where they agree, and left where they do not",
+          "[track][driver][dead]") {
+  const Shot shot = render_shot(30, 6);
+  DriverOptions options;
+  options.direction = TrackDirection::kForward;
+  Tracker tracker = make_tracker();
+  tracker.set_start(0, shot.truth.at(0));
+  run(tracker, shot, options);
+  REQUIRE(worst_error(tracker, shot, 0, 29) < 0.08);
+  // Frames 10 (alone) and 20-21 (a pair) left dead with their stored positions far off, as an old pass left them.
+  for (const int f : {10, 20, 21}) {
+    REQUIRE(tracker.set_tracked(f, shot.truth.at(0)));
+    REQUIRE(tracker.invalidate(f));
+  }
+  const auto needs = dead_frame_needs(tracker);
+  CHECK(needs == std::vector<int>{9, 10, 11, 19, 20, 21, 22});
+  const FillReport filled = fill_dead_frames(tracker, shot.frames);
+  CHECK(filled.filled == std::vector<int>{10, 20, 21});
+  CHECK(filled.left.empty());
+  CHECK(worst_error(tracker, shot, 0, 29) < 0.08);
+
+  // A dead frame on which the feature is hidden: neither side finds it, so it stays dead.
+  const Shot hidden = render_shot(30, 6, {10}, 1.0);
+  Tracker other = make_tracker();
+  other.set_start(0, hidden.truth.at(0));
+  DriverOptions again;
+  again.direction = TrackDirection::kForward;
+  again.reacquire = true;
+  run(other, hidden, again);
+  REQUIRE(other.sample(10)->state == librecam::TrackerState::kInvalid);
+  const FillReport none = fill_dead_frames(other, hidden.frames);
+  CHECK(none.filled.empty());
+  CHECK(none.left == std::vector<int>{10});
+  CHECK(other.sample(10)->state == librecam::TrackerState::kInvalid);
+
+  // Longer stretches than asked for are not looked at.
+  Tracker gap = tracker;
+  for (int f = 5; f <= 9; ++f) {
+    REQUIRE(gap.invalidate(f));
+  }
+  FillOptions three;
+  three.max_run = 3;
+  CHECK(dead_frame_needs(gap, three).empty());
 }

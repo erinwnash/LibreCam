@@ -123,6 +123,31 @@ struct SpanResult {
 [[nodiscard]] Result<SpanResult> track_span(const Tracker& tracker, int from, bool forward,
                                             std::span<const GrayImage> frames, const DriverOptions& options = {});
 
+/// What `fill_dead_frames` did.
+struct FillReport {
+  std::vector<int> filled;  ///< Frames matched again and kept.
+  std::vector<int> left;    ///< Frames looked at and left dead: the two sides did not find the same place.
+};
+
+struct FillOptions {
+  int max_run = 3;             ///< Dead stretches up to this many frames long are looked at; longer ones are left.
+  int search_half_px = 4;      ///< How far round the straight-line guess each side looks, pixels.
+  double min_score = 0.85;     ///< Each side's match must score at least this.
+  double max_disagreement_px = 1.0;  ///< The two sides' matches must agree this closely.
+};
+
+/// Mends frames a pass left dead between good ones (a frame lost for a moment, a back-check that failed). For each
+/// dead frame with a good frame on each side, the pattern on the frame before and the pattern on the frame after are
+/// each matched into it, around the straight line between them. When both find it, well, and agree, the frame takes
+/// their average (weighted by score); otherwise it stays dead. Frames that are switched off by hand stay as they are.
+/// `frames` is indexed by frame number and must hold the frames needed (the dead ones and their neighbours).
+/// Pattern mode only; for a marker or corner point nothing is done.
+[[nodiscard]] FillReport fill_dead_frames(Tracker& tracker, std::span<const GrayImage> frames,
+                                          const FillOptions& options = {});
+
+/// The frames `fill_dead_frames` would look at, with the good frames beside them: what must be read first.
+[[nodiscard]] std::vector<int> dead_frame_needs(const Tracker& tracker, const FillOptions& options = {});
+
 /// Follows `tracker` from its position on `from` to the next frame (`forward`) or the previous one,
 /// and no further. The tracker is only read; the caller keeps the result or not. An error when the
 /// tracker has no position on `from`, or there is no frame to step to in `frames`.
