@@ -29,7 +29,7 @@ The first configure builds every dependency from source (Ceres, OpenImageIO with
 and took about 30 minutes on a desktop CPU; later configures use vcpkg's binary cache.
 
 Python tooling (synthetic generators, gates) needs numpy and pytest in a virtualenv:
-`python -m venv ~/.venvs/librecam && ~/.venvs/librecam/bin/pip install numpy pytest`.
+`python -m venv ~/.venvs/librecam && ~/.venvs/librecam/bin/pip install numpy pytest pyyaml`.
 
 Debug builds are slow for the lens conformance and solver tests; use the Release preset for gates.
 
@@ -48,7 +48,7 @@ configure succeeds. vcpkg verifies hashes, so this is safe.
 
 ## Optional Python module
 ```
-python -m pip install nanobind numpy pytest
+python -m pip install nanobind numpy pytest pyyaml
 cmake --preset windows-release -DLIBRECAM_BUILD_PYTHON=ON
 cmake --build --preset windows-release --target librecam_python
 python -I -m pytest tests/python

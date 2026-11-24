@@ -6,7 +6,7 @@ the first error you hit, with the last 40 lines of output, and it gets fixed.
 
 ## Install once
 - Visual Studio 2022 or 2026, workload "Desktop development with C++".
-- CMake 3.25+, Git, Python 3 with `pip install numpy pytest`.
+- CMake 3.25+, Git, Python 3 with `pip install numpy pytest pyyaml`.
 - vcpkg: `git clone https://github.com/microsoft/vcpkg C:\vcpkg`, `C:\vcpkg\bootstrap-vcpkg.bat`,
   then `setx VCPKG_ROOT C:\vcpkg` and open a new PowerShell.
 - Use a short path for the checkout (for example `C:\src\LibreCam`): vcpkg and Qt hit the 260
