@@ -1,0 +1,84 @@
+{
+  "_doc": "Where to look for each finding class of tools/report_ingest/ingest.py. Paths are relative to the repository; a path that does not exist in the checkout is left out of the prompt, so a fork can keep this file as it is or point it at its own code.",
+  "tracking_jump": {
+    "title": "Tracker jumps (a one-frame spike or a step beyond the search box)",
+    "files": ["src/track/driver.cpp", "src/track/template_update.cpp", "src/track/zncc.cpp",
+              "src/track/include/librecam/track/driver.hpp"],
+    "tests": ["tests/track/driver_test.cpp", "tests/track/template_update_test.cpp", "tests/track/zncc_test.cpp"],
+    "look_for": ["how the search box is centred (box_centre) and enforced (inside_box)",
+                 "which peak is taken when two score alike (ZnccOptions::exhaustive, the early exit near the prediction)",
+                 "spike removal after a pass (drop_spikes) and its limit",
+                 "the drift-bounded template update and its confirmation search"]
+  },
+  "tracking_lost": {
+    "title": "Tracks stop where the pattern can still be found",
+    "files": ["src/track/driver.cpp", "src/track/error_gate.cpp", "src/track/quality.cpp",
+              "src/track/template_update.cpp"],
+    "tests": ["tests/track/driver_test.cpp", "tests/track/error_gate_test.cpp", "tests/track/quality_test.cpp"],
+    "look_for": ["the stop tests (min_correlation, forward-backward, residual jump) against the scores in the maps",
+                 "the staged re-acquire (1.2x then 1.8x box) and its gap limit"]
+  },
+  "tracking_ambiguous": {
+    "title": "Patterns that match in more than one place (repeating or flat texture)",
+    "files": ["src/track/autotrack.cpp", "src/track/zncc.cpp", "src/track/quality.cpp"],
+    "tests": ["tests/track/autotrack_test.cpp", "tests/track/quality_test.cpp"],
+    "look_for": ["feature selection: patterns whose own score map has a strong second peak should not be picked",
+                 "a uniqueness test (best against second peak) before a match is accepted"]
+  },
+  "tracking_soft": {
+    "title": "Soft, noisy or clipped patterns",
+    "files": ["src/track/template_update.cpp", "src/track/klt.cpp", "src/track/profile.cpp"],
+    "tests": ["tests/track/template_update_test.cpp", "tests/track/klt_test.cpp"],
+    "look_for": ["motion blur handling (SequenceOptions::motion_blur)", "pattern size against noise"]
+  },
+  "user_repairs": {
+    "title": "Frames a person had to fix by hand",
+    "files": ["src/track/driver.cpp", "src/app/session/session.cpp"],
+    "tests": ["tests/track/driver_test.cpp", "tests/app/session_test.cpp"],
+    "look_for": ["what the tracker held on the repaired frames compared with the score map's best peak"]
+  },
+  "solve_failure": {
+    "title": "The solve fails or comes out wrong",
+    "files": ["src/app/session/session.cpp", "src/core/pipeline.cpp", "src/core/sfm.cpp", "src/core/global_sfm.cpp",
+              "src/core/two_view.cpp", "src/core/solver.cpp"],
+    "tests": ["tests/app/session_test.cpp", "tests/core/pipeline_test.cpp", "tests/core/sfm_test.cpp",
+              "tests/core/solver_test.cpp"],
+    "look_for": ["Session::solve and its retries", "the starting pair choice", "which observations were dropped"]
+  },
+  "solve_error": {
+    "title": "Points whose solved error is high",
+    "files": ["src/core/bad_tracks.cpp", "src/core/solver.cpp", "src/core/loss.cpp", "src/app/session/session.cpp"],
+    "tests": ["tests/core/bad_tracks_test.cpp", "tests/core/loss_test.cpp", "tests/app/session_test.cpp"],
+    "look_for": ["robust loss and refine", "trim by error"]
+  },
+  "wrong_up": {
+    "title": "The scene comes out upside down or tilted",
+    "files": ["src/app/session/session.cpp", "src/core/gravity.cpp", "src/core/alignment.cpp"],
+    "tests": ["tests/app/session_test.cpp", "tests/core/gravity_test.cpp", "tests/core/alignment_test.cpp"],
+    "look_for": ["up_direction, make_up and up_against_cameras_degrees"]
+  },
+  "lens": {
+    "title": "Lens distortion",
+    "files": ["src/core/lens_stage.cpp", "src/core/lens_block.cpp", "src/core/model_select.cpp", "src/core/lens_model.cpp"],
+    "tests": ["tests/core/lens_stage_test.cpp", "tests/core/lens_bundle_test.cpp", "tests/core/model_select_test.cpp"],
+    "look_for": ["model selection and the lens fit during the solve"]
+  },
+  "export": {
+    "title": "Export",
+    "files": ["src/export/exporter.cpp", "src/export/lens_export.cpp", "src/app/session/session.cpp"],
+    "tests": ["tests/export/exporter_test.cpp", "tests/export/lens_export_test.cpp"],
+    "look_for": ["the export the events show was run last"]
+  },
+  "crash": {
+    "title": "A crash",
+    "files": [],
+    "tests": [],
+    "look_for": ["the top frames of the trace"]
+  },
+  "performance": {
+    "title": "Slow operations",
+    "files": ["src/app/session/session.cpp", "src/app/playback/frame_store.cpp", "src/app/frame_prefetcher.cpp"],
+    "tests": ["tests/app/frame_store_test.cpp"],
+    "look_for": ["the slowest events and what they did"]
+  }
+}
