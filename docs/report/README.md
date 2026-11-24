@@ -59,8 +59,11 @@ to 1.8 MB. The project (tracks and solve) is most of it and grows with trackers 
 
 ## Sending a report
 
-During the alpha, send the file to the developers privately, by the channel you were given for alpha feedback. Do not attach
-it to a public issue: it holds no pixels or names, but it is still a description of your shot.
+E-mail the file to **ping@hifx.io**, attached, with a line about what you were doing. The dialog shows the address
+after saving (with a button to copy it) and `librecam-report make` prints it. Please do not attach a report to a public
+issue: it holds no pixels or names, but it is still a description of your shot.
+
+A build can be made to show another address: `-DLIBRECAM_REPORT_EMAIL=reports@example.org` (forks).
 
 ## Local probes
 

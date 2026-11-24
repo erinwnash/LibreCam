@@ -426,3 +426,8 @@ TEST_CASE("frames switched off by hand are not flagged as lost", "[report]") {
   t.disable({10, 14});
   CHECK(find_flags(t).empty());
 }
+
+TEST_CASE("reports name an address to send them to", "[report]") {
+  const std::string_view contact = report_contact();
+  CHECK(contact.find('@') != std::string_view::npos);
+}

@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDate>
 #include <QDialogButtonBox>
@@ -64,10 +65,12 @@ ReportDialog::ReportDialog(librecam::Session& session, const report::FlightRecor
   auto* ask = new QWidget(m_pages);
   auto* form = new QFormLayout(ask);
   auto* intro = new QLabel(
-      tr("A problem report is one file you send to the LibreCam developers yourself. LibreCam sends nothing.\n"
+      tr("A problem report is one file you e-mail to the LibreCam developers yourself (%1). LibreCam sends "
+         "nothing.\n"
          "It holds no pixels of your plates and no names: tracks, the solve and the match scores at the frames that "
          "look wrong, with tracker names replaced by numbers and paths and notes left out. You see what it holds "
-         "before you save it."),
+         "before you save it.")
+          .arg(QString::fromUtf8(report::report_contact().data(), static_cast<int>(report::report_contact().size()))),
       ask);
   intro->setWordWrap(true);
   form->addRow(intro);
@@ -239,9 +242,18 @@ void ReportDialog::save() {
                          tr("Not saved: %1").arg(QString::fromStdString(written.error().message)));
     return;
   }
-  QMessageBox::information(this, tr("Report a problem"),
-                           tr("Saved %1.\n\nSend this file to the LibreCam developers the way the project asks "
-                              "(see docs/report/README.md). LibreCam has not sent it anywhere.")
-                               .arg(QDir::toNativeSeparators(path)));
+  const QString contact = QString::fromUtf8(report::report_contact().data(),
+                                            static_cast<int>(report::report_contact().size()));
+  QMessageBox done(QMessageBox::Information, tr("Report a problem"),
+                   tr("Saved %1.\n\nPlease e-mail this file to %2, attached, with a line about what you were doing. "
+                      "LibreCam has not sent it anywhere.")
+                       .arg(QDir::toNativeSeparators(path), contact),
+                   QMessageBox::Ok, this);
+  QPushButton* copy = done.addButton(tr("Copy the address"), QMessageBox::ActionRole);
+  done.setTextInteractionFlags(Qt::TextSelectableByMouse);
+  done.exec();
+  if (done.clickedButton() == copy) {
+    QApplication::clipboard()->setText(contact);
+  }
   accept();
 }

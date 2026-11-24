@@ -187,7 +187,9 @@ int make(const std::vector<std::string>& args, bool probe_only) {
     std::cerr << "error: " << written.error().message << "\n";
     return 1;
   }
-  std::cout << report::describe_report(made.value()) << "wrote " << out.string() << "\n";
+  std::cout << report::describe_report(made.value()) << "wrote " << out.string() << "\n"
+            << "Read it (librecam-report inspect), then send it to " << report::report_contact()
+            << ". LibreCam has not sent it anywhere.\n";
   return 0;
 }
 

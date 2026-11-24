@@ -38,6 +38,9 @@
 #ifndef LIBRECAM_COMMIT
 #define LIBRECAM_COMMIT "unknown"
 #endif
+#ifndef LIBRECAM_REPORT_EMAIL
+#define LIBRECAM_REPORT_EMAIL "ping@hifx.io"
+#endif
 
 namespace librecam::report {
 
@@ -556,6 +559,10 @@ std::string scrub_text(std::string_view text) {
   }
   flush();
   return out;
+}
+
+std::string_view report_contact() {
+  return LIBRECAM_REPORT_EMAIL;
 }
 
 Environment current_environment() {

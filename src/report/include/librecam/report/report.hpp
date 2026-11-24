@@ -34,6 +34,10 @@ inline constexpr std::string_view kReportExtension = ".lcreport";
 inline constexpr std::string_view kCategories[] = {"tracking", "solve", "lens", "export", "crash",
                                                    "performance", "interface", "other"};
 
+/// The address users are asked to send reports to (LIBRECAM_REPORT_EMAIL at build time, ping@hifx.io by default).
+/// LibreCam never sends anything itself; this is only shown.
+[[nodiscard]] std::string_view report_contact();
+
 /// The build and the machine. Nothing in it names a person, a host or a place on disk.
 struct Environment {
   std::string version;

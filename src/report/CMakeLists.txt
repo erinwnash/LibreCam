@@ -26,7 +26,11 @@ if(GIT_FOUND)
     set(LIBRECAM_COMMIT "${_commit}")
   endif()
 endif()
-set_source_files_properties(report.cpp PROPERTIES COMPILE_DEFINITIONS "LIBRECAM_COMMIT=\"${LIBRECAM_COMMIT}\"")
+# Where users send problem reports (shown in the dialog and by librecam-report; LibreCam itself sends nothing).
+# A fork sets its own: -DLIBRECAM_REPORT_EMAIL=reports@example.org
+set(LIBRECAM_REPORT_EMAIL "ping@hifx.io" CACHE STRING "Address users are told to send problem reports to")
+set_source_files_properties(report.cpp PROPERTIES COMPILE_DEFINITIONS
+  "LIBRECAM_COMMIT=\"${LIBRECAM_COMMIT}\";LIBRECAM_REPORT_EMAIL=\"${LIBRECAM_REPORT_EMAIL}\"")
 if(WIN32)
   target_link_libraries(librecam_report PRIVATE advapi32)  # report.cpp: the processor's name and the Windows build
 endif()
