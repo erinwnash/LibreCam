@@ -19,12 +19,20 @@
 #include "librecam/version.hpp"
 
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
+#include <winreg.h>
 #else
 #include <sys/utsname.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #endif
 
 #ifndef LIBRECAM_COMMIT
@@ -574,6 +582,16 @@ Environment current_environment() {
   e.arch = info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64   ? "x86_64"
            : info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64 ? "arm64"
                                                                           : "other";
+  const auto registry_text = [](const char* key, const char* value) {
+    char buffer[256] = {};
+    DWORD size = sizeof buffer;
+    if (RegGetValueA(HKEY_LOCAL_MACHINE, key, value, RRF_RT_REG_SZ, nullptr, buffer, &size) == ERROR_SUCCESS) {
+      return std::string(buffer);
+    }
+    return std::string();
+  };
+  e.cpu = registry_text("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString");
+  e.os_release = registry_text("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "CurrentBuild");
   MEMORYSTATUSEX memory;
   memory.dwLength = sizeof memory;
   if (GlobalMemoryStatusEx(&memory)) {
@@ -591,7 +609,15 @@ Environment current_environment() {
   if (pages > 0 && page > 0) {
     e.memory_gb = static_cast<double>(pages) * static_cast<double>(page) / (1024.0 * 1024.0 * 1024.0);
   }
-  std::ifstream cpuinfo("/proc/cpuinfo");
+#ifdef __APPLE__
+  char brand[256] = {};
+  std::size_t brand_size = sizeof brand;
+  if (sysctlbyname("machdep.cpu.brand_string", brand, &brand_size, nullptr, 0) == 0) {
+    e.cpu = brand;
+  }
+  e.os = "macOS";
+#endif
+  std::ifstream cpuinfo("/proc/cpuinfo");  // Linux; absent elsewhere
   for (std::string line; std::getline(cpuinfo, line);) {
     if (line.rfind("model name", 0) == 0) {
       const auto colon = line.find(':');

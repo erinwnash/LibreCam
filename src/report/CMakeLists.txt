@@ -3,6 +3,7 @@
 find_package(ZLIB REQUIRED)
 
 add_library(librecam_report STATIC
+  crash_trace.cpp
   flags.cpp
   flight_recorder.cpp
   probes.cpp
@@ -26,3 +27,6 @@ if(GIT_FOUND)
   endif()
 endif()
 set_source_files_properties(report.cpp PROPERTIES COMPILE_DEFINITIONS "LIBRECAM_COMMIT=\"${LIBRECAM_COMMIT}\"")
+if(WIN32)
+  target_link_libraries(librecam_report PRIVATE advapi32)  # report.cpp: the processor's name and the Windows build
+endif()

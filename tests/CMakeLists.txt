@@ -148,6 +148,7 @@ if(LIBRECAM_BUILD_GUI)
     app/rig_panel_test.cpp
     app/s11_parity_test.cpp
     app/session_test.cpp
+    app/crash_report_test.cpp
     app/stabilise_panel_test.cpp
     app/tracking_bridge_test.cpp
     app/wizard_test.cpp
@@ -181,7 +182,7 @@ if(LIBRECAM_BUILD_GUI)
     app/workspaces_test.cpp
   )
   target_link_libraries(librecam_tests PRIVATE
-    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands librecam::project librecam::camera librecam::solve librecam::qa librecam::curves librecam::view3d librecam::graph librecam::lens librecam::python_host librecam::session)
+    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands librecam::project librecam::camera librecam::solve librecam::qa librecam::curves librecam::view3d librecam::graph librecam::lens librecam::python_host librecam::session librecam::crash_report)
 endif()
 
 include(Catch)
