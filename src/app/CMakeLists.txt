@@ -226,3 +226,8 @@ if(WIN32)
 endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
         DESTINATION share/doc/librecam)
+
+# Problem reports from the command line: make (on the user's machine), inspect, replay (on ours). docs/report/README.md.
+add_executable(librecam_report_tool report_tool/main.cpp)
+set_target_properties(librecam_report_tool PROPERTIES OUTPUT_NAME librecam-report)
+target_link_libraries(librecam_report_tool PRIVATE librecam::session librecam::report)
