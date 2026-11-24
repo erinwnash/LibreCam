@@ -141,7 +141,7 @@ class ChanExporter final : public Exporter {
       text += '\n';
     }
     ExportResult r;
-    r.files.push_back(ExportFile{.name = "camera.chan", .bytes = std::move(text)});
+    r.files.push_back(ExportFile{.name = export_file_name(input, "camera.chan", ".chan"), .bytes = std::move(text)});
     return r;
   }
 };

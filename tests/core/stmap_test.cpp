@@ -294,3 +294,64 @@ TEST_CASE("stmap: an undistorted plate with overscan is bigger, and redistorting
   }
   CHECK(worst < 0.1);  // in plate pixels, away from the edges
 }
+
+TEST_CASE("stmap: the overscan a lens needs keeps every plate pixel in the undistorted image, and no less does",
+          "[stmap][overscan]") {
+  auto made = make_lens_model("brown_conrady");
+  REQUIRE(made.ok());
+  const LensModel& lens = *made.value();
+  constexpr int kW = 96;
+  constexpr int kH = 64;
+  const Intrinsics k{.fx = 80.0, .fy = 80.0, .cx = 47.5, .cy = 31.5};
+  // No distortion: none needed. A lens that pulls the edges in (pincushion): none either.
+  const auto none = overscan_for_plate(lens, {0.0, 0.0, 0.0, 0.0}, k, kW, kH);
+  REQUIRE(none.ok());
+  CHECK(none.value().none());
+  const auto pin = overscan_for_plate(lens, {0.1, 0.0, 0.0, 0.0}, k, kW, kH);
+  REQUIRE(pin.ok());
+  CHECK(pin.value().none());
+
+  // Barrel: the straight image reaches past the plate on every side.
+  const std::vector<double> barrel = {-0.12, 0.0, 0.0, 0.0};
+  const auto need = overscan_for_plate(lens, barrel, k, kW, kH);
+  REQUIRE(need.ok());
+  const Overscan n = need.value();
+  CHECK(n.left > 0);
+  CHECK(n.top > 0);
+  CHECK(n.right > 0);
+  CHECK(n.bottom > 0);
+
+  // The redistort map says where each plate pixel sits in the straight image: with the overscan found, inside it;
+  // one pixel less on the left, some fall outside.
+  const auto all_inside = [&](const Overscan& o) {
+    StmapRequest rq;
+    rq.model = &lens;
+    rq.params = barrel;
+    rq.kind = StmapKind::kRedistort;
+    rq.width = kW;
+    rq.height = kH;
+    rq.source_intrinsics = k;
+    rq.output_intrinsics = overscanned(k, o);
+    rq.output_width = kW + o.left + o.right;
+    rq.output_height = kH + o.top + o.bottom;
+    const auto grid = build_stmap(rq);
+    REQUIRE(grid.ok());
+    const int ow = rq.output_width;
+    const int oh = rq.output_height;
+    for (int i = 0; i < grid.value().width * grid.value().height; ++i) {
+      const float* px = &grid.value().rgba[static_cast<std::size_t>(i) * 4];
+      if (px[3] == 0.0F) {
+        return false;
+      }
+      // Normalised to the straight image, pixel centres; its pixels' outer edges are at -0.5/ow and 1 + 0.5/ow.
+      const double x = px[0] * ow - 0.5;
+      const double y = px[1] * oh - 0.5;
+      if (x < -0.5 - 1e-6 || y < -0.5 - 1e-6 || x > ow - 0.5 + 1e-6 || y > oh - 0.5 + 1e-6) {
+        return false;
+      }
+    }
+    return true;
+  };
+  CHECK(all_inside(n));
+  CHECK_FALSE(all_inside(Overscan(n.left - 1, n.top, n.right, n.bottom)));
+}

@@ -1,5 +1,6 @@
 #include "librecam/stmap.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -44,6 +45,51 @@ Result<Overscan> resolve_overscan(const OverscanSpec& spec, int width, int heigh
     }
   }
   return fail("unknown overscan mode");
+}
+
+Result<Overscan> overscan_for_plate(const LensModel& model, const std::vector<double>& params, const Intrinsics& k,
+                                    int width, int height) {
+  if (width <= 0 || height <= 0) {
+    return Error{"The plate has no size."};
+  }
+  if (static_cast<int>(params.size()) != model.parameter_count()) {
+    return Error{"The lens parameters do not match the lens model."};
+  }
+  // The outer edges of the plate's border pixels, every half pixel along each side.
+  const double x0 = -0.5;
+  const double y0 = -0.5;
+  const double x1 = width - 0.5;
+  const double y1 = height - 0.5;
+  double min_x = x0;
+  double min_y = y0;
+  double max_x = x1;
+  double max_y = y1;
+  const auto take = [&](double x, double y) -> bool {
+    Vec2 u;
+    if (!model.undistort(params.data(), pixel_to_normalized(k, Vec2(x, y)), u)) {
+      return false;
+    }
+    const Vec2 p = normalized_to_pixel(k, u);
+    min_x = std::min(min_x, p.x());
+    min_y = std::min(min_y, p.y());
+    max_x = std::max(max_x, p.x());
+    max_y = std::max(max_y, p.y());
+    return true;
+  };
+  for (double x = x0; x <= x1 + 1e-9; x += 0.5) {
+    if (!take(x, y0) || !take(x, y1)) {
+      return Error{"Part of the plate's edge lies outside what the lens model can undistort."};
+    }
+  }
+  for (double y = y0; y <= y1 + 1e-9; y += 0.5) {
+    if (!take(x0, y) || !take(x1, y)) {
+      return Error{"Part of the plate's edge lies outside what the lens model can undistort."};
+    }
+  }
+  // A thousandth of a pixel of slack, so a lens with no distortion needs no overscan.
+  constexpr double kSlack = 1e-3;
+  const auto margin = [](double beyond) { return beyond > kSlack ? static_cast<int>(std::ceil(beyond - kSlack)) : 0; };
+  return Overscan(margin(x0 - min_x), margin(y0 - min_y), margin(max_x - x1), margin(max_y - y1));
 }
 
 Intrinsics overscanned(const Intrinsics& k, const Overscan& margins) {

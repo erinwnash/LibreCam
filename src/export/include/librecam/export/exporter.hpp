@@ -66,7 +66,16 @@ struct ExportInput {
   char up_axis = 'y';
   /// The ground and the proxies, for the exporters that write geometry (USD and Alembic). Empty: none.
   std::vector<ExportGeometry> geometry;
+  /// The name every file of the export starts with ("astro_v004" gives astro_v004.nk, astro_v004_undistort.exr):
+  /// letters, digits, '.', '-' and '_' only. Empty: the fixed names (scene.nk, stmap_undistort.exr, camera.usda).
+  std::string file_stem;
 };
+
+/// The name of one file of an export: the export's name followed by `suffix` when it has one, else `fixed`.
+[[nodiscard]] inline std::string export_file_name(const ExportInput& input, const std::string& fixed,
+                                                  const std::string& suffix) {
+  return input.file_stem.empty() ? fixed : input.file_stem + suffix;
+}
 
 struct ExportFile {
   std::string name;   ///< A plain file name: no directory, no "..".

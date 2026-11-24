@@ -201,6 +201,35 @@ Result<ExportResult> LensExporter::run(const ExportInput& input,
   }
   const Overscan& o = margins.value();
   ExportResult result;
+  if (s.value().undistort) {
+    // The straight image must hold every pixel of the plate, or what the undistort drops cannot come back in the
+    // redistort. Said out loud when the overscan asked for is less than the lens needs on any frame.
+    Overscan need;
+    bool measured = true;
+    for (const FrameLens& fl : frames) {
+      const auto n_fl = overscan_for_plate(*input.lens, fl.params, fl.k, project.camera.image_width,
+                                           project.camera.image_height);
+      if (!n_fl.ok()) {
+        measured = false;
+        break;
+      }
+      need = Overscan(std::max(need.left, n_fl.value().left), std::max(need.top, n_fl.value().top),
+                      std::max(need.right, n_fl.value().right), std::max(need.bottom, n_fl.value().bottom));
+    }
+    if (!measured) {
+      result.report.warnings.push_back(
+          "The plate's edge could not all be taken through the lens, so whether the overscan keeps every plate pixel "
+          "is not known.");
+    } else if (o.left < need.left || o.top < need.top || o.right < need.right || o.bottom < need.bottom) {
+      result.report.warnings.push_back(
+          "The overscan (left " + std::to_string(o.left) + ", top " + std::to_string(o.top) + ", right " +
+          std::to_string(o.right) + ", bottom " + std::to_string(o.bottom) +
+          ") is less than the lens needs to keep every plate pixel (left " + std::to_string(need.left) + ", top " +
+          std::to_string(need.top) + ", right " + std::to_string(need.right) + ", bottom " +
+          std::to_string(need.bottom) + "): the undistorted plate loses its edges, and a redistort cannot bring them "
+          "back.");
+    }
+  }
   const auto add_map = [&](StmapKind kind, const std::string& stem) -> Status {
     for (const FrameLens& fl : frames) {
       StmapRequest rq;
@@ -234,12 +263,12 @@ Result<ExportResult> LensExporter::run(const ExportInput& input,
     return ok_status();
   };
   if (s.value().undistort) {
-    if (const Status st = add_map(StmapKind::kUndistort, "stmap_undistort"); !st.ok()) {
+    if (const Status st = add_map(StmapKind::kUndistort, export_file_name(input, "stmap_undistort", "_undistort")); !st.ok()) {
       return Error{st.error().message};
     }
   }
   if (s.value().redistort) {
-    if (const Status st = add_map(StmapKind::kRedistort, "stmap_redistort"); !st.ok()) {
+    if (const Status st = add_map(StmapKind::kRedistort, export_file_name(input, "stmap_redistort", "_redistort")); !st.ok()) {
       return Error{st.error().message};
     }
   }
@@ -272,7 +301,7 @@ Result<ExportResult> LensExporter::run(const ExportInput& input,
       {"animated", animated},
       {"frames", frame_list},
       {"estimated", estimated}};
-  result.files.push_back(ExportFile{.name = "lens.ofx.json", .bytes = ofx.dump(2) + "\n"});
+  result.files.push_back(ExportFile{.name = export_file_name(input, "lens.ofx.json", "_lens.ofx.json"), .bytes = ofx.dump(2) + "\n"});
 
   // The lens profile, with the per-frame values for an animated lens.
   LensProfile profile = make_lens_profile(input.lens, input.lens_provenance);
@@ -287,7 +316,7 @@ Result<ExportResult> LensExporter::run(const ExportInput& input,
     profile.extra["animated"] = {{"frames", frame_ids}, {"parameters", values}};
   }
   result.files.push_back(
-      ExportFile{.name = "lens_profile.json", .bytes = serialize_lens_profile(profile) + "\n"});
+      ExportFile{.name = export_file_name(input, "lens_profile.json", "_lens_profile.json"), .bytes = serialize_lens_profile(profile) + "\n"});
 
   if (animated) {
     result.report.warnings.push_back(

@@ -69,6 +69,13 @@ struct OverscanSpec {
 /// The intrinsics of the overscanned image: the same lens, the centre moved by the left and top margins.
 [[nodiscard]] Intrinsics overscanned(const Intrinsics& k, const Overscan& margins);
 
+/// The least overscan that keeps every pixel of a `width` x `height` plate in its undistorted image, with the
+/// undistorted image's intrinsics `k` (the plate's): the plate's outline is taken through the lens, and the margins
+/// are how far it reaches past the plate on each side, rounded up to whole pixels. A lens that pulls the edges in
+/// (pincushion) needs none. An error when part of the outline cannot be undistorted (outside the lens's validity).
+[[nodiscard]] Result<Overscan> overscan_for_plate(const LensModel& model, const std::vector<double>& params,
+                                                  const Intrinsics& k, int width, int height);
+
 /// One lens parameter as recorded in the file. `estimated` is true for guessed or solved values and
 /// false for values known from a calibration; unknown provenance must be recorded as estimated.
 struct StmapParam {

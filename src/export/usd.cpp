@@ -219,7 +219,7 @@ class UsdExporter final : public Exporter {
 
     ExportResult result;
     result.report = std::move(report);
-    result.files.push_back(ExportFile{.name = "camera.usda", .bytes = std::move(t)});
+    result.files.push_back(ExportFile{.name = export_file_name(input, "camera.usda", ".usda"), .bytes = std::move(t)});
     return result;
   }
 };

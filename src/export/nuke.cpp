@@ -137,8 +137,10 @@ class NukeExporter final : public Exporter {
 
     if (input.lens) {
       report.warnings.emplace_back(
-          "The STMap nodes read stmap_undistort.exr and stmap_redistort.exr from the script's folder; "
-          "the app writes them next to scene.nk, but a script saved elsewhere needs them copied.");
+          "The STMap nodes read " + export_file_name(input, "stmap_undistort", "_undistort") + ".exr and " +
+          export_file_name(input, "stmap_redistort", "_redistort") +
+          ".exr from the script's folder; the app writes them next to the script, but a script saved elsewhere "
+          "needs them copied.");
     } else {
       report.warnings.emplace_back(
           "This script has no lens distortion: the solve kept no lens (none was set, and the fit found "
@@ -196,7 +198,7 @@ class NukeExporter final : public Exporter {
       for (const auto& tri : g.triangles) {  // OBJ: anticlockwise faces are the front, counted from 1
         obj += "f " + std::to_string(tri[0] + 1) + " " + std::to_string(tri[1] + 1) + " " + std::to_string(tri[2] + 1) + "\n";
       }
-      const std::string file = "geo_" + g.name + ".obj";
+      const std::string file = export_file_name(input, "geo_" + g.name + ".obj", "_geo_" + g.name + ".obj");
       objects.push_back(ExportFile{.name = file, .bytes = std::move(obj)});
       t += "ReadGeo2 {\n inputs 0\n file " + file + "\n name " + g.name + "\n}\n";
       ++meshes;
@@ -211,21 +213,22 @@ class NukeExporter final : public Exporter {
     }
     if (meshes > 0) {
       t += "Scene {\n inputs " + std::to_string(meshes) + "\n name proxy_geometry\n}\n";
-      report.warnings.emplace_back("The ground and the proxies are OBJ files beside scene.nk (geo_<name>.obj), read by "
+      report.warnings.emplace_back("The ground and the proxies are OBJ files beside the script (" +
+                                   export_file_name(input, "geo_<name>.obj", "_geo_<name>.obj") + "), read by "
                                    "ReadGeo2 nodes: keep them with the script.");
     }
 
     if (input.lens) {
       for (const char* kind : {"undistort", "redistort"}) {
-        t += "Read {\n inputs 0\n file stmap_" + std::string(kind) +
-             ".exr\n colorspace linear\n name stmap_" + kind + "\n}\n";
+        const std::string map = export_file_name(input, "stmap_" + std::string(kind), "_" + std::string(kind)) + ".exr";
+        t += "Read {\n inputs 0\n file " + map + "\n colorspace linear\n name stmap_" + kind + "\n}\n";
       }
       t += "STMap {\n inputs 2\n uv rgb\n name undistort\n}\n";
     }
 
     ExportResult result;
     result.report = std::move(report);
-    result.files.push_back(ExportFile{.name = "scene.nk", .bytes = std::move(t)});
+    result.files.push_back(ExportFile{.name = export_file_name(input, "scene.nk", ".nk"), .bytes = std::move(t)});
     for (ExportFile& f : objects) {
       result.files.push_back(std::move(f));
     }
@@ -272,8 +275,9 @@ class Nuke15Exporter final : public Exporter {
     report.target_verified = false;
     report.warnings.emplace_back(
         "No scene saved by Nuke's new 3D system has been compared with this script: the GeoImport node and its "
-        "knob are written from the documentation. Open scene.nk, check the camera against the plate, and if the "
-        "node does not load, import camera.usda with a GeoImport node by hand.");
+        "knob are written from the documentation. Open " + export_file_name(input, "scene.nk", "_nuke15.nk") +
+        ", check the camera against the plate, and if the node does not load, import " +
+        export_file_name(input, "camera.usda", ".usda") + " with a GeoImport node by hand.");
     report.warnings.emplace_back(
         "In the imported stage the camera is /LibreCam/camera, a locator for each point is under /LibreCam/locators "
         "and the ground and the proxies are under /LibreCam/geometry.");
@@ -281,8 +285,9 @@ class Nuke15Exporter final : public Exporter {
         "The scale of a solve is arbitrary unless a survey constraint fixed it (estimated).");
     if (input.lens) {
       report.warnings.emplace_back(
-          "The STMap nodes read stmap_undistort.exr and stmap_redistort.exr from the script's folder; the app "
-          "writes them next to scene.nk.");
+          "The STMap nodes read " + export_file_name(input, "stmap_undistort", "_undistort") + ".exr and " +
+          export_file_name(input, "stmap_redistort", "_redistort") +
+          ".exr from the script's folder; the app writes them next to the script.");
     }
 
     std::string t = "#! LibreCam export for Nuke 15+, new 3D system (unverified syntax)\n";
@@ -294,18 +299,18 @@ class Nuke15Exporter final : public Exporter {
     t += " fps " + num(fps) + "\n";
     t += " format \"" + std::to_string(c.width) + " " + std::to_string(c.height) + " 0 0 " +
          std::to_string(c.width) + " " + std::to_string(c.height) + " 1 LibreCam\"\n}\n";
-    t += "GeoImport {\n inputs 0\n file_path camera.usda\n name LibreCam_stage\n}\n";
+    t += "GeoImport {\n inputs 0\n file_path " + export_file_name(input, "camera.usda", ".usda") + "\n name LibreCam_stage\n}\n";
     if (input.lens) {
       for (const char* kind : {"undistort", "redistort"}) {
-        t += "Read {\n inputs 0\n file stmap_" + std::string(kind) +
-             ".exr\n colorspace linear\n name stmap_" + kind + "\n}\n";
+        const std::string map = export_file_name(input, "stmap_" + std::string(kind), "_" + std::string(kind)) + ".exr";
+        t += "Read {\n inputs 0\n file " + map + "\n colorspace linear\n name stmap_" + kind + "\n}\n";
       }
       t += "STMap {\n inputs 2\n uv rgb\n name undistort\n}\n";
     }
 
     ExportResult result;
     result.report = std::move(report);
-    result.files.push_back(ExportFile{.name = "scene.nk", .bytes = std::move(t)});
+    result.files.push_back(ExportFile{.name = export_file_name(input, "scene.nk", "_nuke15.nk"), .bytes = std::move(t)});
     for (ExportFile& f : stage.value().files) {
       result.files.push_back(std::move(f));
     }

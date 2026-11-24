@@ -212,7 +212,7 @@ class AlembicExporter final : public Exporter {
 
     ExportResult result;
     result.report = std::move(report);
-    result.files.push_back(ExportFile{.name = "camera.abc", .bytes = stream.str()});
+    result.files.push_back(ExportFile{.name = export_file_name(input, "camera.abc", ".abc"), .bytes = stream.str()});
     return result;
   }
 };

@@ -110,7 +110,9 @@ class DccExporter final : public Exporter {
         text = emit_houdini(cam.value(), header, note);
         break;
     }
-    result.files.push_back(ExportFile{.name = file_of(app_), .bytes = std::move(text)});
+    result.files.push_back(ExportFile{.name = export_file_name(input, file_of(app_), std::string("_") + to_string(app_) +
+                                                                        (app_ == DccApp::kMaya ? ".mel" : ".py")),
+                                      .bytes = std::move(text)});
     return result;
   }
 

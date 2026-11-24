@@ -194,14 +194,17 @@ Result<ExportOutcome> run_export(const ExporterRegistry& registry, const std::st
   if (result.files.empty()) {
     return Error{"Exporter '" + exporter_id + "' produced no files."};
   }
+  // A named export's report says which export it belongs to, so several exports can share a folder.
+  const std::string report_name =
+      export_file_name(input, kReportFileName, "_" + exporter_id + "_report.json");
   std::set<std::string> names;
   for (const ExportFile& f : result.files) {
     if (!plain_file_name(f.name)) {
       return Error{"Exporter '" + exporter_id + "' returned the file name '" + f.name +
                    "', which is not a plain file name."};
     }
-    if (f.name == kReportFileName) {
-      return Error{std::string("The file name '") + kReportFileName + "' is reserved."};
+    if (f.name == report_name) {
+      return Error{"The file name '" + report_name + "' is reserved."};
     }
     if (!names.insert(f.name).second) {
       return Error{"Exporter '" + exporter_id + "' returned '" + f.name + "' twice."};
@@ -229,8 +232,8 @@ Result<ExportOutcome> run_export(const ExporterRegistry& registry, const std::st
     managed.push_back(ManagedFile{f.name, f.bytes});
     outcome.files.push_back(directory / f.name);
   }
-  managed.push_back(ManagedFile{kReportFileName, report.to_json().dump(2) + "\n"});
-  outcome.files.push_back(directory / kReportFileName);
+  managed.push_back(ManagedFile{report_name, report.to_json().dump(2) + "\n"});
+  outcome.files.push_back(directory / report_name);
   if (const Status s = write_managed_files(directory, managed); !s.ok()) {
     return Error{s.error().message};
   }

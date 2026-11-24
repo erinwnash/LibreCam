@@ -351,3 +351,34 @@ TEST_CASE("lens export: the exporter is registered under the id the panel and th
   CHECK(registry.find("lens") != nullptr);
   CHECK_FALSE(register_lens_exporter(registry).ok());  // an id can be taken once
 }
+
+TEST_CASE("lens_export: a named export names its maps after it", "[lens_export]") {
+  const Project p = make_project();
+  ExportInput in = make_input(p);
+  in.file_stem = "astro_v004";
+  const ExportResult r = run(in, json{{"kind", "both"}});
+  CHECK(find_file(r, "astro_v004_undistort.exr") != nullptr);
+  CHECK(find_file(r, "astro_v004_redistort.exr") != nullptr);
+  CHECK(find_file(r, "astro_v004_lens.ofx.json") != nullptr);
+  CHECK(find_file(r, "astro_v004_lens_profile.json") != nullptr);
+  CHECK(find_file(r, "stmap_undistort.exr") == nullptr);
+}
+
+TEST_CASE("lens_export: an overscan too small to keep every plate pixel is said; enough is not", "[lens_export]") {
+  const Project p = make_project();
+  const ExportInput in = make_input(p);
+  const auto need = overscan_for_plate(*in.lens, in.lens_params,
+                                       Intrinsics{.fx = 60.0, .fy = 60.0, .cx = kW / 2.0, .cy = kH / 2.0}, kW, kH);
+  REQUIRE(need.ok());
+  REQUIRE_FALSE(need.value().none());
+  const auto warned = [](const ExportResult& r) {
+    return std::ranges::any_of(r.report.warnings,
+                               [](const std::string& w) { return w.find("keep every plate pixel") != std::string::npos; });
+  };
+  CHECK(warned(run(in, json{{"overscan", 0}, {"kind", "undistort"}})));
+  const Overscan& n = need.value();
+  const int enough = std::max({n.left, n.top, n.right, n.bottom});
+  CHECK_FALSE(warned(run(in, json{{"overscan", enough}, {"kind", "undistort"}})));
+  // Only the undistort map loses pixels: the redistort map alone says nothing.
+  CHECK_FALSE(warned(run(in, json{{"overscan", 0}, {"kind", "redistort"}})));
+}

@@ -14,6 +14,12 @@ known, estimated or typed in. A guessed value stays flagged `estimated`.
 | `nuke` | `scene.nk`, `geo_<name>.obj` | **unverified**: no real scene for any version has been compared |
 | `nuke15` | `scene.nk`, `camera.usda` | **unverified**: the USD stage is the `usd` export; the script's GeoImport node is untested |
 
+Setting `name` (the Export tab's Name) prefixes every file instead: `<name>.nk`, `<name>_nuke15.nk`, `<name>.usda`,
+`<name>.abc`, `<name>.chan`, `<name>.csv`, `<name>_scene.json`, `<name>_<package>.py|mel`, `<name>_undistort.exr`,
+`<name>_redistort.exr`, `<name>_lens.ofx.json`, `<name>_lens_profile.json`, `<name>_geo_<object>.obj`, and the report
+`<name>_<exporter>_report.json`. Without it the fixed names above are used. The `lens` export warns when the overscan is
+less than the lens needs to keep every plate pixel in the undistorted image (`overscan_for_plate`).
+
 ## Conventions shared by usd, alembic and nuke
 Y up (Blender's script: Z up), the camera looks down -z with +y up. The world handed over is levelled to the chosen
 up (`up_axis`, Y by default), and a package with the other up gets the quarter turn about X that keeps the ground at

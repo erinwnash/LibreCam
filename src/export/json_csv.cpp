@@ -56,7 +56,7 @@ class CsvExporter final : public Exporter {
       text += '\n';
     }
     ExportResult r;
-    r.files.push_back(ExportFile{.name = "camera.csv", .bytes = std::move(text)});
+    r.files.push_back(ExportFile{.name = export_file_name(input, "camera.csv", ".csv"), .bytes = std::move(text)});
     return r;
   }
 };
@@ -126,7 +126,7 @@ class JsonExporter final : public Exporter {
         {"points", points},
         {"report", report}};
     ExportResult r;
-    r.files.push_back(ExportFile{.name = "scene.json", .bytes = doc.dump(2) + "\n"});
+    r.files.push_back(ExportFile{.name = export_file_name(input, "scene.json", "_scene.json"), .bytes = doc.dump(2) + "\n"});
     return r;
   }
 };

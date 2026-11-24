@@ -260,3 +260,28 @@ TEST_CASE("nuke: settings are checked and the frame range applies", "[nuke]") {
   CHECK_FALSE(run_nuke(input_for(p), json{{"frames", {5, 1}}}).ok());
   CHECK_FALSE(run_nuke(input_for(p), json{{"scale", -1.0}}).ok());
 }
+
+TEST_CASE("nuke: a named export names the script and the maps, OBJ and stage it reads", "[nuke]") {
+  const Project p = make_project();
+  ExportInput in = input_for(p);
+  in.file_stem = "astro_v004";
+  auto lens = make_lens_model("brown_conrady");
+  REQUIRE(lens.ok());
+  in.lens = std::shared_ptr<const LensModel>(std::move(lens.value()));
+  in.lens_params = {-0.1, 0.0, 0.0, 0.0};
+  const auto made = run_nuke(in);
+  REQUIRE(made.ok());
+  CHECK(made.value().files.at(0).name == "astro_v004.nk");
+  const std::string& text = made.value().files.at(0).bytes;
+  CHECK(text.find("file astro_v004_undistort.exr") != std::string::npos);
+  CHECK(text.find("file astro_v004_redistort.exr") != std::string::npos);
+  CHECK(text.find("stmap_undistort.exr") == std::string::npos);
+
+  ExporterRegistry reg;
+  REQUIRE(register_nuke_exporter(reg).ok());
+  const auto fifteen = reg.find("nuke15")->run(in, json::object());
+  REQUIRE(fifteen.ok());
+  CHECK(fifteen.value().files.at(0).name == "astro_v004_nuke15.nk");
+  CHECK(fifteen.value().files.at(0).bytes.find("file_path astro_v004.usda") != std::string::npos);
+  CHECK(std::ranges::any_of(fifteen.value().files, [](const ExportFile& f) { return f.name == "astro_v004.usda"; }));
+}
