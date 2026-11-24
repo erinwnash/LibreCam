@@ -30,6 +30,7 @@
 #include "librecam/output_guard.hpp"
 #include "librecam/report/probes.hpp"
 #include "librecam/report/report.hpp"
+#include "report/report_session.hpp"
 #include "session/session.hpp"
 
 namespace {
@@ -59,47 +60,8 @@ std::optional<std::string> read_text(const fs::path& path) {
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-std::map<int, std::map<int, double>> errors_of(const Session& session) {
-  std::map<int, std::map<int, double>> out;
-  for (const auto& t : session.track_errors()) {
-    for (const auto& [frame, px] : t.by_frame) {
-      out[t.id][frame] = px;
-    }
-  }
-  return out;
-}
-
-json error_stats(const Session& session) {
-  std::vector<double> all;
-  for (const auto& t : session.track_errors()) {
-    for (const auto& [frame, px] : t.by_frame) {
-      all.push_back(px);
-    }
-  }
-  if (all.empty()) {
-    return {{"observations", 0}};
-  }
-  std::sort(all.begin(), all.end());
-  const auto q = [&](double p) { return all[std::min(all.size() - 1, static_cast<std::size_t>(p * all.size()))]; };
-  const auto r = [](double v) { return std::round(v * 1e4) / 1e4; };
-  return {{"observations", all.size()}, {"median_px", r(q(0.5))}, {"p90_px", r(q(0.9))},
-          {"p99_px", r(q(0.99))},       {"max_px", r(all.back())}};
-}
-
 json solve_state(const Session& session) {
-  const Project& p = session.project();
-  json out = {{"poses", p.poses.size()}, {"points", p.points.size()}, {"fx", p.camera.fx},
-              {"kept_solves", session.solve_versions().size()}};
-  if (!session.solve_versions().empty()) {
-    const SolveVersion& v = session.solve_versions().back();
-    out["last"] = {{"frames", v.frames}, {"registered_frames", v.registered_frames}, {"points", v.points},
-                   {"rms_px", v.rms_px}};
-  }
-  if (const auto against = session.up_against_cameras_degrees()) {
-    out["up_against_cameras_deg"] = std::round(*against * 100.0) / 100.0;
-  }
-  out["errors"] = error_stats(session);
-  return out;
+  return report::session_solve_state(session);
 }
 
 // Opens the project and its plates (from the path the project records). The plates stay on this machine.
@@ -117,21 +79,6 @@ Status open_project(Session& session, const fs::path& project, bool with_frames)
     return Error{"the project does not say where its plates are; use --no-frames"};
   }
   return session.attach_sequence(doc["provenance"]["sequence"]["spec"].get<std::string>());
-}
-
-// The plate files' extension and colour space as the project records them (the extension only: not the name).
-std::pair<std::string, std::string> plate_kind(const fs::path& project) {
-  const auto text = read_text(project);
-  const json doc = text ? json::parse(*text, nullptr, false) : json();
-  if (!doc.is_object()) {
-    return {};
-  }
-  const json seq = doc.value("provenance", json::object()).value("sequence", json::object());
-  std::string ext = fs::path(seq.value("spec", std::string())).extension().string();
-  if (!ext.empty() && ext[0] == '.') {
-    ext.erase(0, 1);
-  }
-  return {ext, seq.value("input_space", std::string())};
 }
 
 int make(const std::vector<std::string>& args, bool probe_only) {
@@ -201,11 +148,9 @@ int make(const std::vector<std::string>& args, bool probe_only) {
     std::cerr << "error: " << opened.error().message << "\n";
     return 1;
   }
-  report::FrameSource frames;
-  if (with_frames) {
-    frames = [&session](int frame) { return session.tracking_gray(frame); };
-  }
-  const auto errors = errors_of(session);
+  report::ReportInput in = report::session_report_input(session, with_frames || probe_only);
+  const report::FrameSource frames = in.frames;
+  const auto errors = in.errors;
 
   json probes = json::array();
   if (probe) {
@@ -231,19 +176,7 @@ int make(const std::vector<std::string>& args, bool probe_only) {
     probes.push_back(std::move(extra));
   }
 
-  report::ReportInput in;
-  in.project = &session.project();
   in.problem = problem;
-  in.environment = report::current_environment();
-  in.first_frame = session.first_frame();
-  in.last_frame = session.last_frame();
-  in.fps = session.fps();
-  const auto [format, space] = plate_kind(project);
-  in.plate_format = format;
-  in.input_space = session.input_space().empty() ? space : session.input_space();
-  in.frames = frames;
-  in.errors = errors;
-  in.solve = solve_state(session);
   in.probes = probes;
   const auto made = report::build_report(in, options);
   if (!made.ok()) {

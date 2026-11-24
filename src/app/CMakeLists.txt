@@ -111,8 +111,6 @@ target_link_libraries(librecam_lens PUBLIC librecam::core librecam::calib)
 
 add_executable(librecam_gui
   main.cpp
-  crash_report.cpp
-  crash_report.hpp
   frame_prefetcher.cpp
   frame_prefetcher.hpp
   main_window.cpp
@@ -156,10 +154,23 @@ add_executable(librecam_gui
   distortion_panel.hpp
   workflow_panel.cpp
   workflow_panel.hpp
+  report/report_dialog.cpp
+  report/report_dialog.hpp
 )
 
+# The crash handler (Qt-free, so the tests can crash a child process on purpose and read what it wrote).
+librecam_app_library(librecam_crash_report crash_report crash_report.cpp)
 if(WIN32)
-  target_link_libraries(librecam_gui PRIVATE dbghelp)  # crash_report.cpp: symbolised crash stacks
+  target_link_libraries(librecam_crash_report PUBLIC dbghelp)  # symbolised crash stacks
+endif()
+target_link_libraries(librecam_gui PRIVATE librecam::crash_report)
+
+if(NOT WIN32)
+  # crash_report.cpp (macOS, Linux): backtrace_symbols names only exported functions, so export them all.
+  set_target_properties(librecam_gui PROPERTIES ENABLE_EXPORTS ON)
+endif()
+if(LIBRECAM_PROBLEM_REPORTS)
+  target_compile_definitions(librecam_gui PRIVATE LIBRECAM_PROBLEM_REPORTS=1)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -189,6 +200,7 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::session
   librecam::lens
   librecam::graph
+  librecam::report_session
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
@@ -228,6 +240,8 @@ install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY
         DESTINATION share/doc/librecam)
 
 # Problem reports from the command line: make (on the user's machine), inspect, replay (on ours). docs/report/README.md.
+librecam_app_library(librecam_report_session report_session report/report_session.cpp)
+target_link_libraries(librecam_report_session PUBLIC librecam::session librecam::report)
 add_executable(librecam_report_tool report_tool/main.cpp)
 set_target_properties(librecam_report_tool PROPERTIES OUTPUT_NAME librecam-report)
-target_link_libraries(librecam_report_tool PRIVATE librecam::session librecam::report)
+target_link_libraries(librecam_report_tool PRIVATE librecam::report_session)

@@ -161,6 +161,10 @@ int main(int argc, char* argv[]) {
   window.setWindowTitle(
       QStringLiteral("LibreCam %1").arg(QString::fromUtf8(librecam::version().data())));
   window.show();
+  if (!parser.isSet(autoOpt)) {
+    // A crash trace the last run left: offered as a problem report once the window is up.
+    QTimer::singleShot(0, &window, [&window] { window.offerCrashReport(); });
+  }
 
   const QStringList args = parser.positionalArguments();
   std::optional<std::pair<int, int>> frameRange;

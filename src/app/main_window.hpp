@@ -20,6 +20,7 @@
 #include <set>
 
 #include "error_panel.hpp"
+#include "librecam/report/flight_recorder.hpp"
 #include "shortcut_settings.hpp"
 #include "world_panel.hpp"
 #include <utility>
@@ -407,7 +408,13 @@ class MainWindow : public QMainWindow {
  public:
   /// Show workspace 1..5 (Track, Solve, Distortion, QC, Export), for scripted runs.
   void showWorkspace(int number) { applyWorkspace(std::clamp(number, 1, 5) - 1); }
+  /// Help > Report a Problem (docs/report/README.md); with a crash trace of the last run when one is given.
+  void reportProblem(const nlohmann::json& crash = nlohmann::json::object());
+  /// On start: a crash trace the last run left is offered as a problem report, then removed.
+  void offerCrashReport();
  private:
+  /// Notes an event in the flight recorder (memory only; see librecam/report/flight_recorder.hpp).
+  void note(std::string_view kind, const nlohmann::json& fields = nlohmann::json::object());
   /// The workflow steps, the solve summary and the export button follow the session.
   void updateWorkflow();
   void updateSolveSummary();
@@ -432,6 +439,8 @@ class MainWindow : public QMainWindow {
   void displayChanged();
   [[nodiscard]] QString cancelledText() const;
 
+  // What the window did lately, in memory only, for a problem report the user makes (docs/report/README.md).
+  librecam::report::FlightRecorder m_recorder;
   librecam::Session m_session;
   DisplayPipeline m_display;
   DisplaySettings m_displaySettings;

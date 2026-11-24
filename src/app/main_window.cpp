@@ -1,5 +1,9 @@
 #include "main_window.hpp"
 
+#include "crash_report.hpp"
+#include "librecam/report/crash_trace.hpp"
+#include "report/report_dialog.hpp"
+
 #include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
 #include <numbers>
@@ -59,6 +63,8 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <fstream>
+#include <iterator>
 #include <QMetaObject>
 #include <QIcon>
 #include <QPainter>
@@ -1488,6 +1494,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     restoreState(m_defaultLayout);
     applyWorkspace(0);
   });
+#ifdef LIBRECAM_PROBLEM_REPORTS
+  auto* helpMenu = menuBar()->addMenu(tr("&Help"));
+  helpMenu->addAction(tr("Report a &Problem..."), this, [this] { reportProblem(); });
+#endif
 
   resize(1280, 820);
   applyWorkspace(0);
@@ -2432,9 +2442,16 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
   const auto opened = keepProject ? m_session.attach_sequence(spec.toStdString(), frameRange)
                                   : m_session.open_sequence(spec.toStdString(), frameRange);
   if (!opened.ok()) {
+    note("sequence.open", {{"ok", false}, {"keep_project", keepProject}});
     statusLine(QString::fromStdString(opened.error().message));
     return false;
   }
+  note("sequence.open", {{"ok", true},
+                         {"keep_project", keepProject},
+                         {"width", m_session.project().camera.image_width},
+                         {"height", m_session.project().camera.image_height},
+                         {"frames", m_session.last_frame() - m_session.first_frame() + 1},
+                         {"format", m_session.sequence_spec().extension().string()}});
   if (m_session.sequence_spec() != before) {
     m_store.clear();  // another plate: the frames held are not its frames
   }
@@ -6535,9 +6552,16 @@ void MainWindow::startJob(Work work, bool modal) {
   m_cancel = false;
   m_modalJob = modal;
   setBusy(true);
+  note("job.start");
+  const auto started = std::chrono::steady_clock::now();
+  // The first stage the job names ("tracking", "solving", ...), kept for the flight recorder.
+  auto firstStage = std::make_shared<std::string>();
   // The worker owns the session while it runs; the UI reads it again once it has finished.
-  m_worker = QThread::create([this, work = std::move(work)] {
-    const librecam::Session::Progress progress = [this](const std::string& stage, double f) {
+  m_worker = QThread::create([this, work = std::move(work), started, firstStage] {
+    const librecam::Session::Progress progress = [this, firstStage](const std::string& stage, double f) {
+      if (firstStage->empty()) {
+        *firstStage = stage;  // only this thread writes it, before the result is handed back
+      }
       QMetaObject::invokeMethod(
           this, [this, stage, f] { emit progressed(QString::fromStdString(stage), f); }, Qt::QueuedConnection);
     };
@@ -6550,10 +6574,20 @@ void MainWindow::startJob(Work work, bool modal) {
     } catch (...) {
       result = {false, tr("internal error (unknown); save and restart")};
     }
+    const long long ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
     QMetaObject::invokeMethod(
         this,
-        [this, result] {
+        [this, result, ms, firstStage] {
           setBusy(false);
+          note("job.done", {{"ok", result.ok},
+                            {"ms", ms},
+                            {"stage", *firstStage},
+                            {"cancelled", result.message == cancelledText()},
+                            {"trackers", m_session.project().trackers.size()},
+                            {"poses", m_session.project().poses.size()},
+                            {"points", m_session.project().points.size()},
+                            {"rms_px", m_session.solve_versions().empty() ? -1.0 : m_session.solve_versions().back().rms_px}});
           statusLine(result.message);
           showFrame(m_slider->value());
           refreshPanels();
@@ -6778,6 +6812,9 @@ bool MainWindow::openProject(const QString& path) {
   m_prefetch->stop();
   const std::filesystem::path before = m_session.sequence_spec();
   const auto loaded = m_session.load(path.toStdString());
+  note("project.load", {{"ok", loaded.ok()},
+                        {"trackers", m_session.project().trackers.size()},
+                        {"poses", m_session.project().poses.size()}});
   if (!loaded.ok()) {
     statusLine(QString::fromStdString(loaded.error().message));
     startPrefetch();
@@ -6882,6 +6919,7 @@ bool MainWindow::saveProjectTo(const QString& path) {
     statusLine(tr("no backup was made: %1").arg(QString::fromStdString(kept.error().message)));
   }
   const auto saved = m_session.save(path.toStdString());
+  note("project.save", {{"ok", saved.ok()}});
   if (!saved.ok()) {
     statusLine(QString::fromStdString(saved.error().message));
     return false;
@@ -7088,6 +7126,7 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
     settings["frames"] = {m_in >= 0 ? m_in : m_session.first_frame(), m_out >= 0 ? m_out : m_session.last_frame()};
   }
   const auto written = m_session.export_to(exporterId.toStdString(), directory.toStdString(), settings);
+  note("export", {{"ok", written.ok()}, {"format", exporterId.toStdString()}});
   if (!written.ok()) {
     statusLine(QString::fromStdString(written.error().message));
     return false;
@@ -7183,6 +7222,55 @@ void MainWindow::redistortDialog() {
   if (!dir.isEmpty()) {
     redistortRender(render, dir);
   }
+}
+
+void MainWindow::note(std::string_view kind, const nlohmann::json& fields) {
+#ifdef LIBRECAM_PROBLEM_REPORTS
+  m_recorder.record(kind, fields);
+#else
+  (void)kind;
+  (void)fields;
+#endif
+}
+
+void MainWindow::reportProblem(const nlohmann::json& crash) {
+  if (m_busy) {
+    statusLine(tr("a step is running; report the problem when it has finished"));
+    return;
+  }
+  m_prefetch->stop();  // the report reads frames; nothing else should while it does
+  ReportDialog dialog(m_session, m_recorder, m_slider->value(), selection(), crash, this);
+  dialog.exec();
+  startPrefetch();
+}
+
+void MainWindow::offerCrashReport() {
+#ifdef LIBRECAM_PROBLEM_REPORTS
+  const std::filesystem::path trace = LibreCam::crash_trace_path();
+  std::error_code ec;
+  if (trace.empty() || !std::filesystem::is_regular_file(trace, ec)) {
+    return;
+  }
+  std::string text;
+  {
+    std::ifstream in(trace, std::ios::binary);
+    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  // Read once, then gone: the next crash writes a new one.
+  (void)librecam::remove_own_file(trace, librecam::OutputKind::kAppOwned);
+  const nlohmann::json crash = librecam::report::parse_crash_trace(text);
+  if (crash.value("frames", nlohmann::json::array()).empty()) {
+    return;
+  }
+  const auto answer = QMessageBox::question(
+      this, tr("LibreCam closed unexpectedly"),
+      tr("LibreCam crashed the last time it ran (%1). Make a problem report with the crash trace? It holds function "
+         "names only; you see everything in it before you save it, and LibreCam sends nothing.")
+          .arg(QString::fromStdString(crash.value("what", std::string("unknown")))));
+  if (answer == QMessageBox::Yes) {
+    reportProblem(crash);
+  }
+#endif
 }
 
 }  // namespace LibreCam
