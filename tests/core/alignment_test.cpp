@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <random>
 
 #include "support/synth_scene.hpp"
 
@@ -159,4 +160,77 @@ TEST_CASE("alignment: dummies are stored with the project and survive a save", "
   CHECK((back[0].world_from_dummy.so3().inverse() * marker.world_from_dummy.so3()).log().norm() < 1e-9);
   CHECK(back[1].kind == "plane");
   CHECK((back[1].size - Vec3(10.0, 0.0, 10.0)).norm() < 1e-12);
+}
+
+TEST_CASE("alignment: many small turns in a row keep every camera a proper rotation", "[alignment]") {
+  // The ground boxes turn the world a little at each wheel step. Each step multiplies every camera's rotation by
+  // the turn; built back through Sophus's matrix constructor the rounding grew until, after a few hundred steps,
+  // Sophus aborted the program ("R is not orthogonal" / "det(R) is not positive").
+  Project p = solved_planar_project();
+  const Vec3 before = point_of(p, 5);
+  const double to_rad = 3.14159265358979323846 / 180.0;
+  Eigen::Matrix3d total = Eigen::Matrix3d::Identity();
+  for (int i = 0; i < 1500; ++i) {
+    Similarity step;
+    const double degrees = (i % 2 == 0 ? 0.25 : 2.5) * (i % 300 < 150 ? 1.0 : -1.0);
+    step.rotation = (Eigen::AngleAxisd(degrees * to_rad, Vec3::UnitX()) *
+                     Eigen::AngleAxisd(0.37 * degrees * to_rad, Vec3::UnitZ()))
+                        .toRotationMatrix();
+    apply_alignment(p, step);
+    total = step.rotation * total;
+  }
+  for (const FramePose& pose : p.poses) {
+    const Eigen::Matrix3d r = pose.camera_from_world.so3().matrix();
+    CHECK((r * r.transpose() - Eigen::Matrix3d::Identity()).norm() < 1e-12);
+    CHECK(std::abs(pose.camera_from_world.so3().unit_quaternion().norm() - 1.0) < 1e-14);
+  }
+  CHECK((point_of(p, 5) - total * before).norm() < 1e-9 * std::max(1.0, before.norm()));
+}
+
+TEST_CASE("alignment: a rotation is taken from a matrix that is only nearly one", "[alignment]") {
+  // Rodrigues, SVD and products of rotations give matrices a little off orthonormal; Sophus aborts on them.
+  Eigen::Matrix3d r = Eigen::AngleAxisd(0.7, Vec3(0.2, -0.5, 0.8).normalized()).toRotationMatrix();
+  r(0, 1) += 3e-9;
+  r(2, 2) -= 2e-9;
+  const Sophus::SO3d so3 = rotation_from_matrix(r);
+  CHECK((so3.matrix() - r).norm() < 1e-8);
+  CHECK(std::abs(so3.unit_quaternion().norm() - 1.0) < 1e-15);
+}
+
+TEST_CASE("alignment: the ground is found in the solved points, below the cameras", "[alignment]") {
+  // A ground (z = 0 after a tilt) under cameras, a wall standing on it (bigger than the ground, but the cameras
+  // stand beside it, on both sides of its plane) and points scattered above.
+  Project p;
+  const Eigen::Matrix3d tilt = Eigen::AngleAxisd(0.4, Vec3(1, 2, 0).normalized()).toRotationMatrix();
+  const Vec3 shift(3.0, -2.0, 5.0);
+  int id = 1;
+  const auto put = [&](const Vec3& x) { p.points.push_back(PointEntry{id++, Vec3(tilt * x + shift)}); };
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> u(-10.0, 10.0);
+  std::vector<int> ground;
+  for (int i = 0; i < 30; ++i) {
+    ground.push_back(id);
+    put(Vec3(u(rng), u(rng), 0.002 * u(rng)));
+  }
+  for (int i = 0; i < 40; ++i) {
+    put(Vec3(0.002 * u(rng), u(rng), 10.0 + u(rng)));  // the wall x = 0
+  }
+  for (int i = 0; i < 20; ++i) {
+    put(Vec3(u(rng), u(rng), 3.0 + std::abs(u(rng))));
+  }
+  for (int f = 0; f < 10; ++f) {
+    const Vec3 eye(f % 2 == 0 ? -6.0 : 6.0, -15.0 + f, 8.0);  // on both sides of the wall, above the ground
+    const Sophus::SE3d world_from_camera(Sophus::SO3d(), tilt * eye + shift);
+    p.poses.push_back(FramePose{1001 + f, world_from_camera.inverse()});
+  }
+  const auto found = find_ground(p);
+  REQUIRE(found.ok());
+  CHECK(found.value().tracks == ground);
+  CHECK(found.value().normal.dot(tilt * Vec3::UnitZ()) > 0.9999);  // up, towards the cameras
+  CHECK(found.value().rms < 0.02);
+
+  // Too few points, or no flat set below the cameras: refused with a reason.
+  Project few;
+  few.points = {PointEntry{1, Vec3(0, 0, 0)}, PointEntry{2, Vec3(1, 0, 0)}, PointEntry{3, Vec3(0, 1, 0)}};
+  CHECK_FALSE(find_ground(few).ok());
 }

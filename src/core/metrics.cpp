@@ -19,7 +19,7 @@ Error fail(const std::string& message) {
 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
 
 double rotation_angle_deg(const Eigen::Matrix3d& r) {
-  return Sophus::SO3d(r).log().norm() * kRadToDeg;
+  return rotation_from_matrix(r).log().norm() * kRadToDeg;
 }
 
 Vec3 camera_center(const Sophus::SE3d& camera_from_world) {

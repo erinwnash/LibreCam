@@ -295,7 +295,7 @@ Result<SfmResult> solve_global(const Project& project, const GlobalSfmOptions& o
                        ? Vec3(centres.segment<3>(3 * index_of[static_cast<std::size_t>(i)]))
                        : Vec3::Zero();
     model.cameras[frames[static_cast<std::size_t>(i)]] =
-        Sophus::SE3d(Sophus::SO3d(rotation[static_cast<std::size_t>(i)]),
+        Sophus::SE3d(rotation_from_matrix(rotation[static_cast<std::size_t>(i)]),
                      -(rotation[static_cast<std::size_t>(i)] * c));
     result.registered.push_back(frames[static_cast<std::size_t>(i)]);
   }

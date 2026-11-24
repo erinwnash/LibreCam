@@ -213,7 +213,7 @@ Result<TwoViewResult> homography_relative_pose(const std::vector<Match>& matches
   Vec3 t(translations[best].at<double>(0), translations[best].at<double>(1),
          translations[best].at<double>(2));
   t.normalize();
-  result.relative = Pose{Sophus::SE3d(Sophus::SO3d(r), t)};
+  result.relative = Pose{Sophus::SE3d(rotation_from_matrix(r), t)};
   std::vector<double> angles;
   for (const int i : inliers) {
     const Match& m = matches[static_cast<std::size_t>(i)];

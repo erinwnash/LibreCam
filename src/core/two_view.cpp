@@ -114,7 +114,7 @@ Result<TwoViewResult> estimate_relative_pose(const std::vector<Match>& matches,
     }
   }
   translation.normalize();
-  result.relative = Pose{Sophus::SE3d{Sophus::SO3d(rotation), translation}};
+  result.relative = Pose{Sophus::SE3d{rotation_from_matrix(rotation), translation}};
 
   std::vector<double> angles;
   angles.reserve(result.inliers.size());

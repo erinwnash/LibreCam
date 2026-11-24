@@ -399,7 +399,7 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
         const auto fit = align_similarity(from, to);
         if (fit.ok()) {
           const Similarity& m = fit.value();
-          const Sophus::SO3d rotation = Sophus::SO3d(m.rotation);
+          const Sophus::SO3d rotation = rotation_from_matrix(m.rotation);
           for (Vec3& x : sp.points) {
             x = m.scale * (m.rotation * x) + m.translation;
           }

@@ -246,7 +246,7 @@ Result<NodalResult> solve_nodal(const Project& project, const NodalOptions& opti
     frame_focal[frame] = f;
     Mat3 r = camera_matrix(f, k0).inverse() * pairing.homography * km;
     r /= std::cbrt(r.determinant());
-    rotation[frame] = Sophus::SO3d(nearest_rotation(r));
+    rotation[frame] = rotation_from_matrix(nearest_rotation(r));
   }
   // Frames that share too few tracks with the reference are placed from tracks they share with
   // frames already placed: two points are enough (4 equations for 3 angles and a focal length).

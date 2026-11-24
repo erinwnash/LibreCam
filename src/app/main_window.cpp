@@ -5134,6 +5134,56 @@ void MainWindow::buildQcBar() {
   m_unitBoxes.push_back(height);
   m_unitBoxes.push_back(slideX);
   m_unitBoxes.push_back(slideY);
+  // Levelling the ground: found in the solved points, or through the points picked. Either way the boxes start
+  // from zero again, since what they held was relative to the ground that was there.
+  const auto zeroBoxes = [applied, zeroing, rx, ry, rz, height, slideX, slideY] {
+    *zeroing = true;
+    for (QDoubleSpinBox* b : {rx, ry, rz, height, slideX, slideY}) {
+      b->setValue(0.0);
+    }
+    *applied = GroundOffset{};
+    *zeroing = false;
+  };
+  auto* findGround = new QPushButton(tr("Find the ground"), panel);
+  findGround->setToolTip(tr("Finds the largest set of solved points on one flat surface below the cameras, makes it "
+                            "the ground (Z = 0, its middle the origin, Z up) and selects those points"));
+  form->addRow(findGround);
+  connect(findGround, &QPushButton::clicked, this, [this, zeroBoxes] {
+    const auto found = m_session.find_ground();
+    if (!found.ok()) {
+      statusLine(QString::fromStdString(found.error().message));
+      return;
+    }
+    zeroBoxes();
+    const librecam::GroundGuess& g = found.value();
+    statusLine(tr("The ground is the %1 selected points (they lie within %2 %3 of it, rms); Edit > Undo world move")
+                   .arg(g.tracks.size())
+                   .arg(g.rms, 0, 'g', 3)
+                   .arg(QString::fromStdString(m_session.units())));
+    refreshPanels();
+    m_tracks->setSelection(g.tracks, g.tracks.empty() ? -1 : g.tracks.front());
+    showFrame(m_slider->value());
+  });
+  auto* throughPoints = new QPushButton(tr("Ground through the selected points"), panel);
+  throughPoints->setToolTip(tr("Three or more points on the ground: they become Z = 0, their middle the origin, Z up"));
+  form->addRow(throughPoints);
+  connect(throughPoints, &QPushButton::clicked, this, [this, zeroBoxes] {
+    librecam::AlignmentSpec spec;
+    spec.ground_tracks = m_tracks->selectedIds();
+    if (spec.ground_tracks.size() < 3) {
+      statusLine(tr("Select three or more solved points on the ground first"));
+      return;
+    }
+    const auto done = m_session.align_world(spec);
+    if (!done.ok()) {
+      statusLine(QString::fromStdString(done.error().message));
+      return;
+    }
+    zeroBoxes();
+    statusLine(tr("The ground goes through the %1 selected points; Edit > Undo world move").arg(spec.ground_tracks.size()));
+    refreshPanels();
+    showFrame(m_slider->value());
+  });
   auto* atPoint = new QPushButton(tr("Ground at the selected point"), panel);
   atPoint->setToolTip(tr("The world moves so the selected point is the origin, on the ground"));
   form->addRow(atPoint);
@@ -5151,14 +5201,7 @@ void MainWindow::buildQcBar() {
   auto* zero = new QPushButton(tr("Done: zero the boxes"), panel);
   zero->setToolTip(tr("Keep the ground where it is and start the boxes from zero again"));
   form->addRow(zero);
-  connect(zero, &QPushButton::clicked, this, [applied, zeroing, rx, ry, rz, height, slideX, slideY] {
-    *zeroing = true;
-    for (QDoubleSpinBox* b : {rx, ry, rz, height, slideX, slideY}) {
-      b->setValue(0.0);
-    }
-    *applied = GroundOffset{};
-    *zeroing = false;
-  });
+  connect(zero, &QPushButton::clicked, this, zeroBoxes);
   auto* action = new QWidgetAction(groundMenu);
   action->setDefaultWidget(panel);
   groundMenu->addAction(action);

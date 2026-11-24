@@ -43,7 +43,7 @@ WorldPanel::WorldPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
   one->setToolTip(tr("Moves the camera and all points so the selected point sits at 0, 0, 0. The orientation is kept."));
   connect(one, &QPushButton::clicked, this, [this] { originFromPoint(); });
   gl->addWidget(one);
-  auto* three = new QPushButton(tr("3 or more points: they are the ground (y = 0)"), ground);
+  auto* three = new QPushButton(tr("3 or more points: they are the ground (z = 0)"), ground);
   three->setToolTip(tr("Levels the world so the selected points lie on the ground plane."));
   connect(three, &QPushButton::clicked, this, [this] { groundFromPoints(); });
   gl->addWidget(three);

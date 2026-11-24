@@ -293,7 +293,7 @@ Sophus::SE3d View3D::camera_from_world() const {
   r_wc.row(2) = fwd.transpose();
 
   const Vec3 t_wc = -r_wc * eye;
-  return {Sophus::SO3d(r_wc), t_wc};
+  return {rotation_from_matrix(r_wc), t_wc};
 }
 
 Eigen::Matrix4d View3D::view_matrix() const {

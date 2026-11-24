@@ -661,8 +661,11 @@ class Session {
   /// every point still lands where it was seen. Undoable (`undo_world`). Needs a solve.
   [[nodiscard]] Status transform_world(const Similarity& move);
   /// Aligns the world to the ground, origin, axis and scale a spec names (three or more ground points
-  /// make y = 0). Undoable. An error leaves everything as it was.
+  /// make z = 0), and makes +Z, the side the cameras are on, up. Undoable. An error leaves everything as it was.
   [[nodiscard]] Status align_world(const AlignmentSpec& spec);
+  /// Finds the ground in the solved points (the largest flat set with every camera on one side; see
+  /// librecam::find_ground) and aligns the world to it as align_world does. Returns what was found. Undoable.
+  [[nodiscard]] Result<GroundGuess> find_ground();
   /// Puts an edited camera path in place of the solved one, frame by frame (frames not given keep
   /// their pose). Points and lens stay. Undoable with undo_world; solving again replaces it.
   [[nodiscard]] Status set_camera_poses(const std::vector<FramePose>& poses);

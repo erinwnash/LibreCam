@@ -3968,7 +3968,7 @@ Status Session::transform_world(const Similarity& requested) {
     store_up(Vec3(move.rotation * up_before));  // up goes where the world goes, and stays chosen
   }
   for (Dummy& d : moved) {
-    d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(Eigen::Matrix3d(move.rotation * d.world_from_dummy.so3().matrix())),
+    d.world_from_dummy = Sophus::SE3d(rotation_from_matrix(move.rotation * d.world_from_dummy.so3().matrix()),
                                       move.scale * (move.rotation * d.world_from_dummy.translation()) + move.translation);
     d.size *= move.scale;
   }
@@ -4204,7 +4204,26 @@ Status Session::align_world(const AlignmentSpec& spec) {
   if (!alignment.ok()) {
     return alignment.error();
   }
-  return transform_world(alignment.value());
+  if (const Status moved = transform_world(alignment.value()); !moved.ok()) {
+    return moved;
+  }
+  // The ground's normal is +Z now, on the side the cameras are on: that is up, whatever was chosen before (else the
+  // grid, new proxies and the export would follow the old up, tilted against the ground just set).
+  store_up(Vec3::UnitZ());
+  return ok_status();
+}
+
+Result<GroundGuess> Session::find_ground() {
+  auto guess = librecam::find_ground(project_);
+  if (!guess.ok()) {
+    return guess.error();
+  }
+  AlignmentSpec spec;
+  spec.ground_tracks = guess.value().tracks;
+  if (const Status aligned = align_world(spec); !aligned.ok()) {
+    return aligned.error();
+  }
+  return guess;
 }
 
 Status Session::set_origin_at_point(int track_id) {
@@ -4300,7 +4319,7 @@ Result<std::string> Session::add_proxy(const std::string& kind, int track_id, co
   }
   const bool centred = d.kind == "box" || d.kind == "cone" || d.kind == "cylinder" || d.kind == "sphere";
   const Vec3 centre = centred ? Vec3(base + up * (0.5 * size.y())) : base;
-  d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(rotation), centre);
+  d.world_from_dummy = Sophus::SE3d(rotation_from_matrix(rotation), centre);
   all.push_back(std::move(d));
   set_dummies(project_, all);
   edited_ = true;
@@ -4487,7 +4506,7 @@ Status Session::flip_up() {
                                : Vec3(d.world_from_dummy.translation());
     const Eigen::Matrix3d turned = Eigen::AngleAxisd(std::numbers::pi, side).toRotationMatrix() * r;
     const Vec3 new_up = turned * Vec3::UnitY();
-    d.world_from_dummy = Sophus::SE3d(Sophus::SO3d(Eigen::Quaterniond(turned).normalized().toRotationMatrix()),
+    d.world_from_dummy = Sophus::SE3d(rotation_from_matrix(turned),
                                       standing ? Vec3(base + new_up * (0.5 * d.size.y())) : base);
   }
   set_dummies(project_, all);

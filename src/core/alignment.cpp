@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <random>
 
 namespace librecam {
 
@@ -134,9 +135,142 @@ Result<Similarity> compute_alignment(const Project& project, const AlignmentSpec
   return s;
 }
 
+Result<GroundGuess> find_ground(const Project& project, unsigned seed) {
+  std::vector<Vec3> points;
+  std::vector<int> ids;
+  for (const PointEntry& p : project.points) {
+    if (p.position.allFinite()) {
+      points.push_back(p.position);
+      ids.push_back(p.track_id);
+    }
+  }
+  const std::size_t n = points.size();
+  constexpr std::size_t kLeast = 6;
+  if (n < kLeast) {
+    return Error{"find ground: " + std::to_string(n) + " solved point(s); a ground needs at least " +
+                 std::to_string(kLeast)};
+  }
+  std::vector<Vec3> cameras;
+  for (const FramePose& p : project.poses) {
+    cameras.push_back(p.camera_from_world.inverse().translation());
+  }
+  // How close to the plane counts as on it: a small part of how far the points spread (the median distance from
+  // their median), so the test does not depend on the solve's arbitrary scale.
+  Vec3 middle;
+  for (int axis = 0; axis < 3; ++axis) {
+    std::vector<double> v;
+    for (const Vec3& x : points) {
+      v.push_back(x[axis]);
+    }
+    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n / 2), v.end());
+    middle[axis] = v[n / 2];
+  }
+  std::vector<double> spread;
+  for (const Vec3& x : points) {
+    spread.push_back((x - middle).norm());
+  }
+  std::nth_element(spread.begin(), spread.begin() + static_cast<std::ptrdiff_t>(n / 2), spread.end());
+  const double tolerance = std::max(0.02 * spread[n / 2], 1e-9);
+  const std::size_t least = std::max(kLeast, (n + 5) / 6);
+
+  // Inliers of a plane (unit normal u through a), or nothing if the cameras are not all on one side of it.
+  const auto on_plane = [&](const Vec3& u, const Vec3& a, std::vector<int>& out) {
+    out.clear();
+    // Every camera clear of the plane, all on the same side.
+    int above = 0;
+    int below = 0;
+    for (const Vec3& c : cameras) {
+      const double h = u.dot(c - a);
+      if (h > tolerance) {
+        ++above;
+      } else if (h < -tolerance) {
+        ++below;
+      } else {
+        return;  // a camera on the plane: not a ground
+      }
+    }
+    if (above > 0 && below > 0) {
+      return;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      if (std::abs(u.dot(points[i] - a)) <= tolerance) {
+        out.push_back(static_cast<int>(i));
+      }
+    }
+  };
+  // Least-squares plane through some of the points: centroid and unit normal.
+  const auto refit = [&](const std::vector<int>& which, Vec3& centroid, Vec3& normal) {
+    centroid = Vec3::Zero();
+    for (const int i : which) {
+      centroid += points[static_cast<std::size_t>(i)];
+    }
+    centroid /= static_cast<double>(which.size());
+    Eigen::Matrix3d scatter = Eigen::Matrix3d::Zero();
+    for (const int i : which) {
+      const Vec3 d = points[static_cast<std::size_t>(i)] - centroid;
+      scatter += d * d.transpose();
+    }
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(scatter);
+    normal = eig.eigenvectors().col(0).normalized();  // the smallest spread is across the plane
+    return eig.eigenvalues()(1) > 1e-12 * std::max(1.0, eig.eigenvalues()(2));  // not all in a line
+  };
+
+  std::mt19937 rng(seed);  // NOLINT: seeded by the caller, so a run is repeatable
+  std::uniform_int_distribution<std::size_t> pick(0, n - 1);
+  std::vector<int> best;
+  std::vector<int> inliers;
+  const int trials = static_cast<int>(std::min<std::size_t>(4000, 40 * n));
+  for (int trial = 0; trial < trials; ++trial) {
+    const Vec3& a = points[pick(rng)];
+    const Vec3& b = points[pick(rng)];
+    const Vec3& c = points[pick(rng)];
+    const Vec3 normal = (b - a).cross(c - a);
+    if (normal.norm() < 1e-12 * std::max(1.0, (b - a).squaredNorm())) {
+      continue;
+    }
+    on_plane(normal.normalized(), a, inliers);
+    if (inliers.size() > best.size()) {
+      best = inliers;
+    }
+  }
+  if (best.size() < least) {
+    return Error{"find ground: no flat set of points with the cameras on one side of it (the largest has " +
+                 std::to_string(best.size()) + " of " + std::to_string(n) + " points; " + std::to_string(least) +
+                 " needed). Select points on the ground and use them instead"};
+  }
+  GroundGuess guess;
+  // Refit to the winners, then take the points within reach of the refitted plane (once is enough).
+  if (!refit(best, guess.centroid, guess.normal)) {
+    return Error{"find ground: the flattest set of points lies along a line, not on a plane"};
+  }
+  on_plane(guess.normal, guess.centroid, inliers);
+  if (inliers.size() >= least && refit(inliers, guess.centroid, guess.normal)) {
+    best = inliers;
+  }
+  double sum = 0.0;
+  for (const int i : best) {
+    const double h = guess.normal.dot(points[static_cast<std::size_t>(i)] - guess.centroid);
+    sum += h * h;
+  }
+  guess.rms = std::sqrt(sum / static_cast<double>(best.size()));
+  guess.tolerance = tolerance;
+  Vec3 eye = Vec3::Zero();
+  for (const Vec3& c : cameras) {
+    eye += c;
+  }
+  if (!cameras.empty() && guess.normal.dot(eye / static_cast<double>(cameras.size()) - guess.centroid) < 0.0) {
+    guess.normal = -guess.normal;
+  }
+  for (const int i : best) {
+    guess.tracks.push_back(ids[static_cast<std::size_t>(i)]);
+  }
+  std::sort(guess.tracks.begin(), guess.tracks.end());
+  return guess;
+}
+
 void apply_alignment(Project& project, const Similarity& alignment) {
   for (FramePose& p : project.poses) {
-    const Sophus::SO3d rotation(Eigen::Matrix3d(p.camera_from_world.so3().matrix() * alignment.rotation.transpose()));
+    const Sophus::SO3d rotation = rotation_from_matrix(p.camera_from_world.so3().matrix() * alignment.rotation.transpose());
     p.camera_from_world =
         Sophus::SE3d(rotation, alignment.scale * p.camera_from_world.translation() -
                                    rotation.matrix() * alignment.translation);

@@ -1275,13 +1275,21 @@ TEST_CASE("session: one point sets the origin, three points set the ground", "[s
   CHECK(point_of(session, ids[0])->position.norm() < 1e-9);
   CHECK_FALSE(session.set_origin_at_point(987654).ok());
 
-  // Three points spread over the plate: they lie on z = 0 afterwards (Z is up).
+  // Up was chosen some other way first (here: the world turned over, then tilted), as on a shot whose cameras look
+  // straight down.
+  REQUIRE(session.make_up(-session.up_direction()).ok());
+  REQUIRE(session.transform_world(librecam::Session::world_transform({0, 0, 0}, {20.0, -35.0, 10.0}, 1.0)).ok());
+
+  // Three points spread over the plate: they lie on z = 0 afterwards, and +Z (the side the cameras are on) is up,
+  // whatever up was before, so the grid, proxies and the export follow the ground just set.
   librecam::AlignmentSpec spec;
   spec.ground_tracks = {ids[0], ids[ids.size() / 2], ids.back()};
   REQUIRE(session.align_world(spec).ok());
   for (const int id : spec.ground_tracks) {
     CHECK(std::abs(point_of(session, id)->position.z()) < 1e-6);
   }
+  CHECK((session.up_direction() - librecam::Vec3::UnitZ()).norm() < 1e-9);
+  CHECK(session.scene().cameras.front().centre.z() > 0.0);
   librecam::AlignmentSpec few;
   few.ground_tracks = {ids[0]};
   CHECK_FALSE(session.align_world(few).ok());

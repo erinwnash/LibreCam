@@ -645,7 +645,7 @@ that. Select points first, on the plate, in the lists or in the 3D view.</p>
 <table>
 <tr><th>Action</th><th>Needs</th><th>Effect</th></tr>
 <tr><td>Make the selected point the origin</td><td>1 point</td><td>Moves camera and points so it sits at 0, 0, 0; orientation kept.</td></tr>
-<tr><td>They are the ground (z = 0)</td><td>3 or more points</td><td>Levels the world so the points lie on the ground plane. Options: origin at the first selected point (else their middle); +X from the first to the second selected point; scale: the first two selected points are a given distance apart.</td></tr>
+<tr><td>They are the ground (z = 0)</td><td>3 or more points</td><td>Levels the world so the points lie on the ground plane, and makes +Z (the side the cameras are on) up. Options: origin at the first selected point (else their middle); +X from the first to the second selected point; scale: the first two selected points are a given distance apart.</td></tr>
 </table>
 <h3>Measured distances, planes and directions</h3>
 <p>In the World panel, select two points and choose <b>Distance between two points</b>, type the measured
@@ -681,7 +681,7 @@ chosen proxy</b> deletes one.</p>
 <tr><td>Top / Bottom view</td><td>Numpad <kbd>7</kbd> / <kbd>Ctrl</kbd>+numpad <kbd>7</kbd></td></tr>
 <tr><td>Look through the camera at the current frame</td><td>Numpad <kbd>0</kbd></td></tr>
 <tr><td>Show or hide the plate behind the points</td><td>Button <b>Plate</b> (in the Camera view; the plate is drawn through the solved camera's focal length and lens centre, so the points and proxy geometry sit on it)</td></tr>
-<tr><td>Show or hide the ground plane (a grid on y = 0)</td><td>Button <b>Ground</b></td></tr>
+<tr><td>Show or hide the ground plane (a grid on z = 0)</td><td>Button <b>Ground</b></td></tr>
 <tr><td>Show or hide the proxy geometry</td><td>Button <b>Proxies</b></td></tr>
 <tr><td>Perspective / orthographic</td><td>Numpad <kbd>5</kbd></td></tr>
 <tr><td>Frame everything</td><td><kbd>Home</kbd> (button All)</td></tr>
@@ -791,6 +791,8 @@ held, the export would come out upside down: the status line warns, and the expo
 <tr><td><b>Turn Z</b></td><td>Turn the ground about the vertical axis.</td></tr>
 <tr><td><b>Height</b></td><td>Raise or lower the ground under the scene (scene units).</td></tr>
 <tr><td><b>Slide X</b>, <b>Slide Y</b></td><td>Slide the ground's origin.</td></tr>
+<tr><td><b>Find the ground</b></td><td>Finds the largest set of solved points on one flat surface with every camera on the same side of it, makes it the ground (Z = 0, its middle the origin, Z up) and selects those points so you can see which they are. When none is found, the status line says why; pick the points yourself.</td></tr>
+<tr><td><b>Ground through the selected points</b></td><td>Three or more solved points on the ground become Z = 0, their middle the origin, Z up.</td></tr>
 <tr><td><b>Ground at the selected point</b></td><td>The world moves so the selected solved point is the origin, on the ground.</td></tr>
 <tr><td><b>Done: zero the boxes</b></td><td>Keeps the ground where it is and starts the boxes from zero again.</td></tr>
 </table>

@@ -84,7 +84,7 @@ inline Eigen::Vector3d position(const Sophus::SE3d& camera_from_world) {
 inline Sophus::SE3d from_orientation(const Eigen::Matrix3d& r, const Eigen::Vector3d& position,
                                      bool cg) {
   const Eigen::Matrix3d native = cg ? Eigen::Matrix3d(r * flip_yz()) : r;
-  return Sophus::SE3d(Sophus::SO3d(native), position).inverse();
+  return Sophus::SE3d(librecam::rotation_from_matrix(native), position).inverse();
 }
 
 inline std::string num(double v) {

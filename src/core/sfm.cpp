@@ -256,7 +256,7 @@ bool register_by_pnp(const FrameObs& obs, const Model& model, const Intrinsics& 
       r(a, b) = rotation.at<double>(a, b);
     }
   }
-  pose = Sophus::SE3d(Sophus::SO3d(r),
+  pose = Sophus::SE3d(rotation_from_matrix(r),
                       Vec3(tvec.at<double>(0), tvec.at<double>(1), tvec.at<double>(2)));
   return true;
 }
@@ -640,7 +640,7 @@ Result<SfmResult> solve_from_tracks(const Project& project, const SfmOptions& op
       }
     }
     model.cameras[pick] = Sophus::SE3d(
-        Sophus::SO3d(r), Vec3(tvec.at<double>(0), tvec.at<double>(1), tvec.at<double>(2)));
+        rotation_from_matrix(r), Vec3(tvec.at<double>(0), tvec.at<double>(1), tvec.at<double>(2)));
     result.registered.push_back(pick);
     triangulate_new(observations, by_track, model, k, options);
     if (++since_ba >= options.ba_every) {

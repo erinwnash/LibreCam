@@ -1,5 +1,5 @@
 // World alignment and dummy objects (chunk 07O). A solved shot lives in an arbitrary world; this
-// puts it where an artist expects: a ground plane at y = 0 with +Y up, an origin, a +X axis and
+// puts it where an artist expects: a ground plane at z = 0 with +Z up, an origin, a +X axis and
 // real-world scale, from tracked points or survey. The alignment is one similarity transform,
 // recorded in the project, and dummies mark places in the aligned world for preview and export.
 
@@ -16,7 +16,7 @@
 namespace librecam {
 
 struct AlignmentSpec {
-  std::vector<int> ground_tracks;       ///< At least three, not collinear: they define y = 0.
+  std::vector<int> ground_tracks;       ///< At least three, not collinear: they define z = 0.
   std::optional<int> origin_track;      ///< Becomes (0, 0, 0). Default: the ground points' centroid.
   std::optional<std::pair<int, int>> x_axis_tracks;  ///< Direction a -> b becomes +X (on the ground).
   struct Scale {
@@ -29,6 +29,20 @@ struct AlignmentSpec {
 
 /// The similarity that realises the spec on the project's points (x' = s R x + t).
 [[nodiscard]] Result<Similarity> compute_alignment(const Project& project, const AlignmentSpec& spec);
+
+/// The ground found in the solved points: the largest set that lies on one plane with every camera on the same
+/// side of it (a ground is under the camera; a plane the cameras pass through is not one).
+struct GroundGuess {
+  std::vector<int> tracks;  ///< The points on it.
+  Vec3 normal;              ///< Unit, pointing to the side the cameras are on.
+  Vec3 centroid;
+  double rms = 0.0;         ///< How far its points lie off the plane, root mean square, in world units.
+  double tolerance = 0.0;   ///< The distance within which a point counted as on it.
+};
+
+/// Finds the ground in the solved points: RANSAC over point triples (repeatable for a seed), then a least-squares
+/// refit. A plane needs at least six points and a sixth of all of them. An error says why none was found.
+[[nodiscard]] Result<GroundGuess> find_ground(const Project& project, unsigned seed = 1);
 
 /// Move poses and points by the similarity and record it (and the history) in `project.extra`.
 void apply_alignment(Project& project, const Similarity& alignment);

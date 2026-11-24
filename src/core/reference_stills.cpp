@@ -116,7 +116,7 @@ Sophus::SE3d place_still(const SolveProblem& problem, const ReferenceStill& stil
       r(a, b) = rotation.at<double>(a, b);
     }
   }
-  return Sophus::SE3d(Sophus::SO3d(r),
+  return Sophus::SE3d(rotation_from_matrix(r),
                       Vec3(tvec.at<double>(0), tvec.at<double>(1), tvec.at<double>(2)));
 }
 
