@@ -35,8 +35,9 @@ Debug builds are slow for the lens conformance and solver tests; use the Release
 
 ### Slow tests
 Tests tagged `[slow]` (Catch tag, exposed as the CTest label `slow`) take many minutes in Debug and are
+excluded from every default test preset. Run them deliberately:
 `cmake --preset linux-release && cmake --build --preset linux-release && ctest --preset linux-slow`
-(`windows-slow` on Windows). Do this before a sprint gate and in the Windows sweep, not per chunk.
+(`windows-slow` on Windows). Do this before a milestone gate and on Windows, not for every change.
 Tag a test `[slow]` only if it exceeds roughly a minute in Debug; first try to make it cheaper.
 Every deferred test is registered in `docs/finalTests.md`, which says when to run the set.
 

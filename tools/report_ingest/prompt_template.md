@@ -4,7 +4,7 @@ Signature: `$signature`
 Finding classes: $classes
 
 You are working in the LibreCam repository. A user sent this report from their own shot. It holds no pixels and no
-names: the shot is described by numbers only (tracks, solve, score maps of the tracker's match). Follow CLAUDE.md:
+names: the shot is described by numbers only (tracks, solve, score maps of the tracker's match). Follow CONTRIBUTING.md:
 test first, measure accuracy, and keep the fix general: this shot is one example of the problem, not the target.
 
 ## The build it came from

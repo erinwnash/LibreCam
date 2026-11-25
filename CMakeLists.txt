@@ -8,7 +8,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(LIBRECAM_BUILD_TESTS "Build the unit tests" ON)
-option(LIBRECAM_BUILD_SPIKES "Build throwaway spike programs" OFF)
 option(LIBRECAM_TIDY "Run clang-tidy bugprone checks (errors) while compiling our own targets" OFF)
 option(LIBRECAM_BUILD_PYTHON "Build the nanobind Python module (Release; needs pip install nanobind)" OFF)
 option(LIBRECAM_BUILD_FUZZ "Build the libFuzzer harness for the file loaders (clang)" OFF)
@@ -46,9 +45,6 @@ add_subdirectory(src/validate)
 # device is what the build falls back to when no GPU backend can be initialised.
 add_subdirectory(src/gpu)
 
-if(LIBRECAM_BUILD_SPIKES)
-  add_subdirectory(spikes/solver_scale)
-endif()
 
 if(LIBRECAM_BUILD_GUI)
   add_subdirectory(src/app)

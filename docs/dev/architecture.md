@@ -1,7 +1,7 @@
 # Architecture
 
 LibreCam is a C++20 library with a thin set of programs around it. The rules that shape it are in
-`CLAUDE.md`; this page is the map.
+`CONTRIBUTING.md`; this page is the map.
 
 ## Principles
 

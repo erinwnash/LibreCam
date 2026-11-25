@@ -8,7 +8,7 @@ pending spike 02C.
 ### Context
 The proposal asks whether to use Ceres (Apache-2.0, verified) or write a purpose-built sparse
 Levenberg-Marquardt with Schur complement, because lens-in-the-loop, spline paths, parameter masking
-and covariance extraction are central. Spike 02D (`spikes/solver_scale/README.md`) measured the
+and covariance extraction are central. Spike 02D (a throwaway prototype, since removed) measured the
 S01 Ceres-based solver on lateral-dolly scenes up to 1000 frames x 1000 tracks (212k observations).
 
 ### Evidence
@@ -51,5 +51,5 @@ Faster route to correctness now; accepts a heavier solver binary and uses autodi
 
 ## Part 2 - GPU backend
 
-Pending spike 02C (`spikes/gpu_track/`). The proposal's recommendation (Vulkan compute behind a thin
+Pending spike 02C (a throwaway prototype, since removed). The proposal's recommendation (Vulkan compute behind a thin
 abstraction, CPU reference for every kernel) stands until evidence says otherwise.

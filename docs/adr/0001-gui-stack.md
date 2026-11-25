@@ -22,12 +22,12 @@ Two main architectural directions were evaluated:
 
 ## Evidence from Spikes
 
-1. **Spike 02A (`spikes/qt_panes/`):**
+1. **Spike 02A (a throwaway prototype, since removed):**
    * Confirmed that Qt 6 `QMainWindow` and `QDockWidget` handle nested docks, tabbed panels, floating windows,
      and splitters without external C++ dependencies.
    * Full workspace layouts serialize to and deserialize from clean JSON structures (`workspace_layout.json`).
    * The Fusion style styled with a dark palette satisfies the aesthetic guidelines.
-2. **Spike 02B (`spikes/viewer/`):**
+2. **Spike 02B (a throwaway prototype, since removed):**
    * A 4K RGB float texture with pan/zoom and 10,000 composited vector markers (points, search boxes, and
      residual error vectors) rendered in ~4.8 ms per frame (>200 fps) on discrete GPU, easily exceeding the
      60 fps interactive requirement.

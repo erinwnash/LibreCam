@@ -59,4 +59,4 @@ to the assistant reading the prompt. Keep it that way when you change the templa
 2. Solve problems: `project.json` reproduces them; `tools/regress/add_case.py` turns one into a regression case.
 3. Tracking problems: the score maps and patch statistics say what the plate must contain; build it with the synthetic
    harness and write a failing test, then fix. The probe table says which setting would have helped.
-4. Replay the report with the fixed build: no worse, and the gated metrics no worse (CLAUDE.md).
+4. Replay the report with the fixed build: no worse, and the gated metrics no worse (`CONTRIBUTING.md`).

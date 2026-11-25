@@ -2,7 +2,8 @@
 
 Terms used in code, docs, logs and the UI. Use these words and no synonyms.
 
-- **Epic / Sprint / Chunk / Work order / Declared files / Protected path / Gate** - as defined in
+## Process
+- **Gate** - a script under `tools/gate/` that must pass before a milestone is done; S00 to S15 number the milestones.
 
 ## Tracking and solving
 - **Plate** - the source image sequence. Movie files are tabled to a later version (`docs/future/movie-decoding.md`).
