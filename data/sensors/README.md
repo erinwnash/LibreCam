@@ -31,6 +31,9 @@ Film gates have no photosites, so they are not records here: the app lists them 
 Kodak's published capture areas). Still to source from a film or camera maker: Academy 35 mm, 35 mm anamorphic (Scope)
 camera aperture, standard 16 mm and Regular 8 (ARRI or Panavision film camera manuals give the ground-glass formats).
 
+Every camera here and the maker's pages its figures came from are listed in `docs/data/camera-sources.md` (and
+`.csv`), made from these files by `python -I tools/db/list_sources.py`: run it again after adding records.
+
 ## A custom filmback is always allowed
 
 The database is a convenience, never a gate. A body or mode that is missing here does not block a
