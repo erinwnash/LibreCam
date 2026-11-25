@@ -1492,6 +1492,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   // The Distortion page: its setup is the session's (every solve's lens step starts from it); the grid and line
   // tools are the existing lens window.
   connect(m_distortionPanel, &DistortionPanel::setupChanged, this, [this] { pushDistortionSetup(); });
+  connect(m_distortionPanel, &DistortionPanel::lensValueEdited, this, [this](int index, double value) {
+    const auto set = m_session.set_lens_parameter(index, value);
+    statusLine(set.ok() ? tr("lens term %1 set to %2 by hand; solve again (S) or refine (Shift+S) to use it with the tracks")
+                              .arg(index + 1)
+                              .arg(value, 0, 'g', 6)
+                        : QString::fromStdString(set.error().message));
+    showFrame(m_slider->value());
+    refreshPanels();
+  });
   connect(m_distortionPanel, &DistortionPanel::adjustRequested, this, [this] { adjustDistortion(); });
   connect(m_distortionPanel, &DistortionPanel::checkRequested, this, [this] { checkDistortion(); });
   connect(m_distortionPanel, &DistortionPanel::solveRequested, this, [this] { solveOnly(); });
@@ -1512,6 +1521,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     s.setValue("undistortCache/folder", m_distortionPanel->diskCacheFolder());
     s.setValue("undistortCache/compression", m_distortionPanel->diskCacheCompression());
     applyDiskCache();
+  });
+  connect(m_distortionPanel, &DistortionPanel::overscanChanged, this, [this] {
+    m_session.set_overscan_spec(m_distortionPanel->overscanSpec());
+    refreshOverscan();
+    if (m_session.undistort_disk_cache()) {
+      updateDiskCacheStatus();  // the frames on disk were made with the old overscan: says so and offers to recache
+    }
+    showFrame(m_slider->value());
   });
   connect(m_distortionPanel, &DistortionPanel::fillDiskCacheRequested, this, [this] { fillDiskCache(); });
   connect(m_distortionPanel, &DistortionPanel::clearDiskCacheRequested, this, [this] { clearDiskCache(); });
@@ -2889,7 +2906,7 @@ void MainWindow::updateCacheLabel() {
 
 // The picture of a frame as the viewer shows it: from the cache when it is there, otherwise made now and
 // kept for the next visit. Null with `problem` set when it cannot be shown.
-QImage MainWindow::plateImage(int frame, bool undistorted, QString* problem) {
+QImage MainWindow::plateImage(int frame, bool undistorted, QString* problem, bool withOverscan) {
   if (!undistorted) {
     if (const auto cached = m_store.get(frame)) {
       return image_of(cached);  // already decoded and colour managed
@@ -2903,7 +2920,8 @@ QImage MainWindow::plateImage(int frame, bool undistorted, QString* problem) {
     }
   }
   // Undistorted for the eye only: from the display cache (it may be lossy). Tracking and the solve read the plate.
-  const auto image = undistorted ? m_session.undistorted_for_display(frame) : m_session.frame_view(frame, false);
+  const auto image =
+      undistorted ? m_session.undistorted_for_display(frame, withOverscan) : m_session.frame_view(frame, false);
   if (!image.ok()) {
     *problem = QString::fromStdString(image.error().message);
     return {};
@@ -2929,17 +2947,20 @@ QImage MainWindow::undistortedForScene(int frame, const QImage& plate) {
   if (plateW <= 0 || plateH <= 0 || plate.isNull()) {
     return {};
   }
+  // The plate and the project's overscan around it (what the undistorted plate written for comp holds).
+  const librecam::Overscan o = m_session.undistort_overscan();
+  const int fullW = plateW + o.left + o.right;
+  const int fullH = plateH + o.top + o.bottom;
   // Made at what the view can show (twice its size, for zooming in), rounded so a small resize keeps the frames.
   const double dpr = m_scene->devicePixelRatioF();
   const int want = static_cast<int>(std::ceil(2.0 * dpr * std::max(m_scene->width(), m_scene->height()) / 256.0)) * 256;
-  const double shrink = std::min(1.0, static_cast<double>(want) / std::max(plateW, plateH));
-  const int outW = std::max(1, static_cast<int>(std::lround(plateW * shrink)));
-  const int outH = std::max(1, static_cast<int>(std::lround(plateH * shrink)));
+  const double shrink = std::min(1.0, static_cast<double>(want) / std::max(fullW, fullH));
+  const int outW = std::max(1, static_cast<int>(std::lround(fullW * shrink)));
+  const int outH = std::max(1, static_cast<int>(std::lround(fullH * shrink)));
   const std::string key = m_session.undistort_key() + "|" + std::to_string(m_store.generation()) + "|" +
                           std::to_string(m_altActive ? m_altImage : -1);
-  m_undistortCache.prepare(key, plateW, plateH, outW, outH, [this](double x, double y, double& sx, double& sy) {
-    return m_session.distorted_pixel(x, y, sx, sy);
-  });
+  m_undistortCache.prepare(key, plateW, plateH, outW, outH, m_session.pixel_distortion(), o.left, o.top, o.right,
+                           o.bottom);
   if (auto held = m_undistortCache.get(frame)) {
     return image_of(held);
   }
@@ -2948,7 +2969,7 @@ QImage MainWindow::undistortedForScene(int frame, const QImage& plate) {
   if (m_session.undistort_disk_cache()) {
     const bool wasOnDisk = m_session.undistort_cached(frame);
     QString problem;
-    const QImage straight = plateImage(frame, true, &problem);
+    const QImage straight = plateImage(frame, true, &problem, true);
     if (!straight.isNull()) {
       if (!wasOnDisk) {
         updateDiskCacheStatus();
@@ -2991,11 +3012,32 @@ void MainWindow::updateDiskCacheStatus() {
     return;
   }
   const auto [frames, bytes] = m_session.undistort_disk_usage();
-  m_distortionPanel->setDiskCacheStatus(
-      tr("%1 frames on disk, %2 GB, in %3")
-          .arg(frames)
-          .arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2)
-          .arg(QDir::toNativeSeparators(m_distortionPanel->diskCacheFolder())));
+  const auto state = m_session.undistort_disk_state();
+  QString text = tr("%1 frames on disk, %2 GB, in %3")
+                     .arg(frames)
+                     .arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2)
+                     .arg(QDir::toNativeSeparators(m_distortionPanel->diskCacheFolder()));
+  if (frames > 0 && !state.current) {
+    text = tr("OUT OF DATE: made with an earlier distortion solve. Cache every frame now to replace them (frames are "
+              "also replaced one by one as they are shown). ") + text;
+    // Asked once for each lens: a new solve that changes the lens asks again.
+    const QString key = QString::fromStdString(m_session.undistort_key());
+    if (!m_busy && key != m_staleCachePrompted) {
+      m_staleCachePrompted = key;
+      auto* ask = new QMessageBox(QMessageBox::Warning, tr("Undistorted plate cache out of date"),
+                                  tr("The undistorted frames on disk were made with an earlier distortion solve, so they "
+                                     "no longer match the lens.\n\nRecache every frame now?"),
+                                  QMessageBox::Yes | QMessageBox::No, this);
+      ask->setAttribute(Qt::WA_DeleteOnClose);
+      connect(ask, &QMessageBox::finished, this, [this](int answer) {
+        if (answer == QMessageBox::Yes) {
+          fillDiskCache();
+        }
+      });
+      ask->open();
+    }
+  }
+  m_distortionPanel->setDiskCacheStatus(text);
 }
 
 void MainWindow::fillDiskCache() {
@@ -3443,17 +3485,44 @@ void MainWindow::showFrame(int frame) {
     // would slide against the picture wherever the lens bends it.
     const librecam::CameraDef& cam = m_session.project().camera;
     QImage behind = shown;
-    if (!undistorted && m_session.project().lens.has_value() && m_scene->isVisible() &&
-        m_scene->view() == SceneView::View::kCamera) {
+    bool behindUndistorted = undistorted;
+    const bool lens = m_session.project().lens.has_value();
+    if (!undistorted && lens && m_scene->isVisible() && m_scene->view() == SceneView::View::kCamera &&
+        m_qcUndistortAction != nullptr && m_qcUndistortAction->isChecked()) {
       const QImage straight = undistortedForScene(frame, shown);
       if (!straight.isNull()) {
         behind = straight;
+        behindUndistorted = true;
       }
     }
-    const double scale = cam.image_width > 0 ? static_cast<double>(behind.width()) / cam.image_width : 1.0;
+    // On the plate as shot, the overlay is drawn through the lens so it sits on it; on an undistorted plate it is a
+    // pinhole camera.
+    if (lens && !behindUndistorted) {
+      const double s = cam.image_width > 0 ? static_cast<double>(behind.width()) / cam.image_width : 1.0;
+      m_scene->setPlateDistortion([d = m_session.pixel_distortion(), s](double x, double y, double& dx, double& dy) {
+        double px = 0.0;
+        double py = 0.0;
+        if (!d || !d((x + 0.5) / s - 0.5, (y + 0.5) / s - 0.5, px, py)) {
+          return false;
+        }
+        dx = (px + 0.5) * s - 0.5;
+        dy = (py + 0.5) * s - 0.5;
+        return true;
+      });
+    } else {
+      m_scene->setPlateDistortion({});
+    }
+    // The QC undistorted plate carries the project's overscan around the plate's frame; the 2D view's does not.
+    const librecam::Overscan o = behindUndistorted && !undistorted ? m_session.undistort_overscan()
+                                                                   : librecam::Overscan{};
+    const double fullW = static_cast<double>(cam.image_width) + o.left + o.right;
+    const double scale = fullW > 0.0 ? behind.width() / fullW : 1.0;
     // The lens centre in the shown image's pixel-index units (pixel i centred on i), whatever its size.
-    m_scene->setBackground(behind, cam.fx * scale, (cam.cx + 0.5) * scale - 0.5, (cam.cy + 0.5) * scale - 0.5,
-                           cam.fy * scale);
+    m_scene->setBackground(behind, cam.fx * scale, (cam.cx + o.left + 0.5) * scale - 0.5,
+                           (cam.cy + o.top + 0.5) * scale - 0.5, cam.fy * scale);
+    m_scene->setCameraFrame(o.none() ? QRectF()
+                                     : QRectF(o.left * scale, o.top * scale, cam.image_width * scale,
+                                              cam.image_height * scale));
   }
   m_view->setFrameLabel(frame);
   refreshRegions();
@@ -5163,6 +5232,57 @@ void MainWindow::buildQcBar() {
   bar->addAction(tr("Import..."), this, [this] { importProxy(); })
       ->setToolTip(tr("Bring in OBJ, FBX or Alembic geometry; it stands on the selected point. Large or odd files are on you."));
   bar->addSeparator();
+  // The plate behind the Camera view with the lens taken out (on: it lines up with the pinhole camera drawn over it,
+  // from the undistortion cache) or as shot (off: to see the raw plate; lines then sit off it where the lens bends).
+  {
+    QAction* path = bar->addAction(tr("Path"));
+    path->setCheckable(true);
+    path->setChecked(QSettings().value("qc/showPath", true).toBool());
+    path->setToolTip(tr("Show the camera path and the small cameras along it in the 3D view."));
+    m_scene->setShowPath(path->isChecked());
+    connect(path, &QAction::toggled, this, [this](bool on) {
+      QSettings().setValue("qc/showPath", on);
+      m_scene->setShowPath(on);
+    });
+  }
+  m_qcUndistortAction = bar->addAction(tr("Undistort"));
+  m_qcUndistortAction->setCheckable(true);
+  m_qcUndistortAction->setChecked(QSettings().value("qc/undistortPlate", false).toBool());
+  m_qcUndistortAction->setToolTip(tr("Camera view: off, the plate as shot with the 3D overlay drawn through the lens; "
+                                     "on, the plate with the lens taken out and a straight (pinhole) overlay. Undistorting "
+                                     "live is slow: set a disk cache on the Distortion page and it is read instead."));
+  connect(m_qcUndistortAction, &QAction::toggled, this, [this](bool on) {
+    QSettings().setValue("qc/undistortPlate", on);
+    showFrame(m_slider->value());
+    if (!on) {
+      statusLine(tr("Camera view: the plate as shot, the overlay drawn through the lens"));
+      return;
+    }
+    const auto state = m_session.undistort_disk_state();
+    if (m_session.undistort_disk_cache() && state.frames > 0 && state.current) {
+      statusLine(tr("Camera view: the undistorted plate, read from the disk cache (%1 frames)").arg(state.frames));
+      return;
+    }
+    statusLine(tr("Camera view: undistorting live, which is slow. Set a disk cache on the Distortion page and Cache "
+                  "every frame now: it is then read instead"));
+    if (!QSettings().value("qc/liveUndistortWarned", false).toBool()) {
+      QSettings().setValue("qc/liveUndistortWarned", true);
+      auto* ask = new QMessageBox(QMessageBox::Information, tr("Live undistort is slow"),
+                                  tr("Each frame is undistorted as it is shown, which is slow for playback. Writing the "
+                                     "undistorted plate to a disk cache once makes it quick (it is read automatically "
+                                     "from then on).\n\nOpen the Distortion page to set the cache up?"),
+                                  QMessageBox::Yes | QMessageBox::No, this);
+      ask->setAttribute(Qt::WA_DeleteOnClose);
+      connect(ask, &QMessageBox::finished, this, [this](int answer) {
+        if (answer == QMessageBox::Yes) {
+          m_distortionDock->show();
+          m_distortionDock->raise();
+        }
+      });
+      ask->open();
+    }
+  });
+  bar->addSeparator();
   m_proxyCombo = new QComboBox(bar);
   m_proxyCombo->setMinimumContentsLength(10);
   m_proxyCombo->setToolTip(tr("The proxy the size box and Delete work on"));
@@ -5592,6 +5712,8 @@ void MainWindow::buildQcBar() {
 
   // The 3D view's right-click menu does the same.
   connect(m_scene, &SceneView::addProxyRequested, this, [this](QString kind) { addProxy(kind); });
+  connect(m_scene, &SceneView::cameraViewChanged, this, [this](bool) { showFrame(m_slider->value()); },
+          Qt::QueuedConnection);
   connect(m_scene, &SceneView::importProxyRequested, this, [this] { importProxy(); });
   connect(m_scene, &SceneView::flipUpRequested, this, [this] {
     // Turns the world over (cameras, points, proxies), so the export follows; a relabel alone left exports upside down.
@@ -5894,6 +6016,7 @@ void MainWindow::updateWorkflow() {
   m_exportPanel->setTracksReady(open && (!project.trackers.empty() || !project.tracks.empty()));
   m_exportPanel->setPlateSize(project.camera.image_width, project.camera.image_height);
   m_exportPanel->setNeededOverscan(open ? m_session.plate_overscan() : std::nullopt);
+  refreshOverscan();
   {
     // The export is named after the project file (astro_v004.json gives astro_v004); unsaved, after the plate.
     QString name = QFileInfo(m_projectPath).completeBaseName();
@@ -7515,7 +7638,53 @@ void MainWindow::checkDistortion() {
   });
 }
 
+void MainWindow::refreshOverscan() {
+  const librecam::CameraDef& cam = m_session.project().camera;
+  const int w = static_cast<int>(cam.image_width);
+  const int h = static_cast<int>(cam.image_height);
+  const auto spec = m_session.overscan_spec();
+  m_distortionPanel->setPlateSize(w, h);
+  m_distortionPanel->setOverscanSpec(spec);
+  const librecam::Overscan o = m_session.undistort_overscan();
+  // Export shows the same overscan, locked: Automatic as the pixels it comes to.
+  librecam::OverscanSpec shown;
+  if (spec) {
+    shown = *spec;
+  } else {
+    shown.mode = librecam::OverscanMode::kPixels;
+    shown.amount = o.left;
+  }
+  m_exportPanel->setProjectOverscan(shown);
+  if (w <= 0 || h <= 0) {
+    m_distortionPanel->setOverscanReadout(tr("Open a plate to see the sizes."));
+    return;
+  }
+  QString text = tr("Undistorted plate: %1 x %2 (left %3, top %4, right %5, bottom %6) for a %7 x %8 plate.")
+                     .arg(w + o.left + o.right)
+                     .arg(h + o.top + o.bottom)
+                     .arg(o.left)
+                     .arg(o.top)
+                     .arg(o.right)
+                     .arg(o.bottom)
+                     .arg(w)
+                     .arg(h);
+  if (!spec && !m_session.project().lens) {
+    text += tr(" Automatic: none until there is a lens.");
+  }
+  if (const auto need = m_session.plate_overscan()) {
+    if (o.left < need->left || o.top < need->top || o.right < need->right || o.bottom < need->bottom) {
+      text += tr(" Less than the lens needs (left %1, top %2, right %3, bottom %4): the plate's edges are cut off.")
+                  .arg(need->left)
+                  .arg(need->top)
+                  .arg(need->right)
+                  .arg(need->bottom);
+    }
+  }
+  m_distortionPanel->setOverscanReadout(text);
+}
+
 void MainWindow::refreshDistortion() {
+  refreshOverscan();  // automatic overscan follows the lens
   // A squeezed (anamorphic) plate gets the anamorphic lens terms on this page.
   m_distortionPanel->setSqueezed(std::abs(librecam::camera_pixel_aspect(m_session.project().camera) - 1.0) > 1e-9);
   const auto& lens = m_session.project().lens;
@@ -7540,6 +7709,15 @@ void MainWindow::refreshDistortion() {
     detail = QString::fromStdString(lens->model);
   }
   m_distortionPanel->setLensNow(text);
+  if (m_session.undistort_disk_cache()) {
+    updateDiskCacheStatus();  // out of date after a new distortion solve: says so and offers to recache
+  }
+  // The solved values in the term rows, locked (they are worked out, not typed); none yet: the rows are starting values.
+  if (lens) {
+    m_distortionPanel->setSolvedLens(QString::fromStdString(lens->model), lens->params);
+  } else {
+    m_distortionPanel->setSolvedLens({}, {});
+  }
   m_workflow->setStep(WorkflowPanel::kDistortion, lens.has_value(), detail);
 }
 

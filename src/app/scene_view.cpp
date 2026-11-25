@@ -9,6 +9,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QResizeEvent>
 #include <QSettings>
 #include <QToolButton>
@@ -314,6 +315,23 @@ void SceneView::setOrthographic(bool ortho) {
 }
 
 void SceneView::setView(View view) {
+  const bool was_camera = m_viewName == View::kCamera;
+  setViewImpl(view);
+  if (was_camera != (m_viewName == View::kCamera)) {
+    emit cameraViewChanged(m_viewName == View::kCamera);
+  }
+}
+
+void SceneView::setPlateDistortion(PixelDistortion distortion) {
+  m_distort = std::move(distortion);
+  update();
+}
+
+bool SceneView::distorting() const {
+  return static_cast<bool>(m_distort) && m_viewName == View::kCamera && throughPlate() && !m_ortho;
+}
+
+void SceneView::setViewImpl(View view) {
   m_viewName = view;
   Mat3 r = Mat3::Identity();
   // Rows: screen right, screen down, away from the viewer. The world's up is -y, forward is +z.
@@ -386,7 +404,11 @@ void SceneView::orbit(double yaw, double pitch) {
   const Eigen::AngleAxisd turn(-yaw, m_up);
   const Eigen::AngleAxisd tilt(pitch, librecam::Vec3::UnitX());
   m_rot = tilt.toRotationMatrix() * m_rot * turn.toRotationMatrix();
+  const bool was_camera = m_viewName == View::kCamera;
   m_viewName = View::kUser;
+  if (was_camera) {
+    emit cameraViewChanged(false);
+  }
 }
 
 double SceneView::plateScale() const {
@@ -496,6 +518,21 @@ bool SceneView::viewToScreen(const librecam::Vec3& p, QPointF& out) const {
     sx = f / p.z();
     sy = fy / p.z();
   }
+  if (distorting()) {
+    // Through the lens: the pinhole position on the shown plate, moved where the lens puts it, then onto the widget.
+    const double u = m_bgCx + m_bgFocal * p.x() / p.z();
+    const double v = m_bgCy + (m_bgFocalY > 0.0 ? m_bgFocalY : m_bgFocal) * p.y() / p.z();
+    double du = 0.0;
+    double dv = 0.0;
+    if (!m_distort(u, v, du, dv) || !std::isfinite(du) || !std::isfinite(dv)) {
+      return false;
+    }
+    const double k = plateScale();
+    const double left = (width() - m_background.width() * k) / 2.0;
+    const double top = (height() - m_background.height() * k) / 2.0;
+    out = QPointF(left + (du + 0.5) * k, top + (dv + 0.5) * k);
+    return true;
+  }
   QPointF origin(width() / 2.0, height() / 2.0);
   if (throughPlate()) {
     // The lens centre is in pixel-index units (pixel i covers i - 0.5 .. i + 0.5); the drawn plate's edge is at -0.5.
@@ -506,19 +543,61 @@ bool SceneView::viewToScreen(const librecam::Vec3& p, QPointF& out) const {
   return true;
 }
 
+bool SceneView::clipToNear(librecam::Vec3& p, librecam::Vec3& q) const {
+  if (m_ortho) {
+    return true;
+  }
+  const double n = nearDepth();
+  if (p.z() < n && q.z() < n) {
+    return false;
+  }
+  if (p.z() < n) {
+    p = p + (q - p) * ((n - p.z()) / (q.z() - p.z()));
+  } else if (q.z() < n) {
+    q = q + (p - q) * ((n - q.z()) / (p.z() - q.z()));
+  }
+  return true;
+}
+
+void SceneView::drawLine3D(QPainter& painter, const librecam::Vec3& a, const librecam::Vec3& b) const {
+  if (!distorting()) {
+    QPointF s0;
+    QPointF s1;
+    if (lineToScreen(a, b, s0, s1)) {
+      painter.drawLine(s0, s1);
+    }
+    return;
+  }
+  // Through the lens a straight line bends: drawn as a polyline of points along it, each through the lens.
+  librecam::Vec3 p = toView(a);
+  librecam::Vec3 q = toView(b);
+  if (!clipToNear(p, q)) {
+    return;
+  }
+  constexpr int kPieces = 32;
+  QPointF last;
+  bool have = false;
+  const double margin = 4.0 * std::max(width(), height());
+  for (int i = 0; i <= kPieces; ++i) {
+    QPointF here;
+    const bool ok = viewToScreen(p + (q - p) * (static_cast<double>(i) / kPieces), here) &&
+                    std::abs(here.x()) < margin && std::abs(here.y()) < margin;
+    if (ok) {
+      here = zoomed(here);
+      if (have) {
+        painter.drawLine(last, here);
+      }
+    }
+    last = here;
+    have = ok;
+  }
+}
+
 bool SceneView::lineToScreen(const librecam::Vec3& a, const librecam::Vec3& b, QPointF& sa, QPointF& sb) const {
   librecam::Vec3 p = toView(a);
   librecam::Vec3 q = toView(b);
-  if (!m_ortho) {
-    const double n = nearDepth();
-    if (p.z() < n && q.z() < n) {
-      return false;
-    }
-    if (p.z() < n) {
-      p = p + (q - p) * ((n - p.z()) / (q.z() - p.z()));
-    } else if (q.z() < n) {
-      q = q + (p - q) * ((n - q.z()) / (p.z() - q.z()));
-    }
+  if (!clipToNear(p, q)) {
+    return false;
   }
   if (!viewToScreen(p, sa) || !viewToScreen(q, sb)) {
     return false;
@@ -613,6 +692,26 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     painter.setOpacity(0.75);
     painter.drawImage(where, m_background);
     painter.setOpacity(1.0);
+    if (!m_cameraFrame.isEmpty()) {
+      // The overscan is outside the camera's frame: dimmed, and the frame itself drawn.
+      const double s = k * m_camZoom;
+      const QRectF frame(topLeft + m_cameraFrame.topLeft() * s, m_cameraFrame.size() * s);
+      QPainterPath outside;
+      outside.addRect(where);
+      QPainterPath inside;
+      inside.addRect(frame);
+      painter.fillPath(outside.subtracted(inside), QColor(0, 0, 0, 110));
+      painter.save();
+      painter.setRenderHint(QPainter::Antialiasing, false);
+      QPen pen(QColor(255, 196, 64), 1.5);
+      pen.setCosmetic(true);
+      painter.setPen(pen);
+      painter.setBrush(Qt::NoBrush);
+      painter.drawRect(frame);
+      painter.setPen(QColor(255, 196, 64));
+      painter.drawText(frame.topLeft() + QPointF(4.0, -4.0), tr("camera frame"));
+      painter.restore();
+    }
   }
   if (m_showViewGrid && m_ortho && m_viewName != View::kUser && m_viewName != View::kCamera) {
     drawViewGrid(painter);
@@ -627,13 +726,7 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     painter.setPen(QPen(m_groundColour, 1.0));
     // Each line cut exactly where it passes the eye (a straight line stays straight through a pinhole), so the grid
     // holds still under the camera instead of losing pieces as it moves.
-    const auto grid_line = [&](const librecam::Vec3& from, const librecam::Vec3& to) {
-      QPointF s0;
-      QPointF s1;
-      if (lineToScreen(from, to, s0, s1)) {
-        painter.drawLine(s0, s1);
-      }
-    };
+    const auto grid_line = [&](const librecam::Vec3& from, const librecam::Vec3& to) { drawLine3D(painter, from, to); };
     // The ground is the plane through the origin that up stands on (y = 0 when up is +Y).
     librecam::Vec3 e1 = librecam::Vec3::UnitX();
     librecam::Vec3 e2 = librecam::Vec3::UnitZ();
@@ -695,20 +788,14 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
   if (!m_extraLines.empty()) {
     painter.setPen(QPen(QColor(90, 160, 255, 140), 1.0));
     for (const auto& [p0, p1] : m_extraLines) {
-      QPointF s0;
-      QPointF s1;
-      if (lineToScreen(p0, p1, s0, s1)) {
-        painter.drawLine(s0, s1);
-      }
+      drawLine3D(painter, p0, p1);
     }
   }
   drawProxies(painter);
 
   painter.setPen(QPen(QColor(110, 150, 230), 1.5));
-  for (std::size_t i = 1; i < m_scene.cameras.size(); ++i) {
-    if (lineToScreen(m_scene.cameras[i - 1].centre, m_scene.cameras[i].centre, a, b)) {
-      painter.drawLine(a, b);
-    }
+  for (std::size_t i = 1; m_showPath && i < m_scene.cameras.size(); ++i) {
+    drawLine3D(painter, m_scene.cameras[i - 1].centre, m_scene.cameras[i].centre);
   }
   const double arm = 0.08 * m_radius;
   const auto frustum = [&](const librecam::SceneData::Camera& cam, double size, const QPen& pen) {
@@ -732,7 +819,7 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
   };
   // A few cameras along the path, small, so its direction and orientation read; the current one bright.
   const std::size_t stride = std::max<std::size_t>(1, m_scene.cameras.size() / 12);
-  for (std::size_t i = 0; i < m_scene.cameras.size(); i += stride) {
+  for (std::size_t i = 0; m_showPath && i < m_scene.cameras.size(); i += stride) {
     if (m_scene.cameras[i].frame != m_frame) {
       frustum(m_scene.cameras[i], 0.35 * arm, QPen(QColor(110, 150, 230, 160), 1.0));
     }
@@ -1059,13 +1146,7 @@ void SceneView::drawProxies(QPainter& painter) {
     QPointF label;
     painter.setPen(QPen(m_wireColour, 1.6));
     if (d.kind == "locator") {
-      const auto line = [&](const librecam::Vec3& a, const librecam::Vec3& b) {
-        QPointF s0;
-        QPointF s1;
-        if (lineToScreen(at(a), at(b), s0, s1)) {
-          painter.drawLine(s0, s1);
-        }
-      };
+      const auto line = [&](const librecam::Vec3& a, const librecam::Vec3& b) { drawLine3D(painter, at(a), at(b)); };
       line({-0.5, 0, 0}, {0.5, 0, 0});
       line({0, -0.5, 0}, {0, 0.5, 0});
       line({0, 0, -0.5}, {0, 0, 0.5});
@@ -1103,14 +1184,10 @@ void SceneView::drawProxies(QPainter& painter) {
     const auto draw_edge = [&](int a, int b) {
       const std::size_t ia = static_cast<std::size_t>(a);
       const std::size_t ib = static_cast<std::size_t>(b);
-      if (visible[ia] && visible[ib]) {
+      if (visible[ia] && visible[ib] && !distorting()) {
         painter.drawLine(screen[ia], screen[ib]);
       } else {
-        QPointF s0;  // an edge that passes the eye: cut where it does, not dropped
-        QPointF s1;
-        if (lineToScreen(world[ia], world[ib], s0, s1)) {
-          painter.drawLine(s0, s1);
-        }
+        drawLine3D(painter, world[ia], world[ib]);  // passes the eye, or bent by the lens
       }
     };
     if (!mesh->e.empty()) {

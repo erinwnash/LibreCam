@@ -199,7 +199,10 @@ class MainWindow : public QMainWindow {
   void updateUncertainty3D();
   void syncShortLabels();  ///< Tracking-bar button labels follow changed keys.
   void stepTrack(bool forward);  ///< Follows the selected points one frame and goes there.
-  QImage plateImage(int frame, bool undistorted, QString* problem);
+  /// `withOverscan`: an undistorted frame with the project's overscan around it (else the plate's own frame).
+  QImage plateImage(int frame, bool undistorted, QString* problem, bool withOverscan = false);
+  /// The project's overscan shown on the Distortion page (with the sizes it gives) and, locked, in Export.
+  void refreshOverscan();
   /// (Re)starts the background cache for the current colour settings; off while the undistorted
   /// picture is shown, which is not cached.
   void startPrefetch();
@@ -615,6 +618,8 @@ class MainWindow : public QMainWindow {
   QAction* m_deleteAction = nullptr;
   QAction* m_deselectAction = nullptr;
   QAction* m_followAction = nullptr;
+  QAction* m_qcUndistortAction = nullptr;  ///< QC bar: the Camera view's plate undistorted (on) or as shot
+  QString m_staleCachePrompted;  ///< The lens key the out-of-date cache prompt was shown for
   librecam::app::ShortcutSettings m_shortcuts;
   librecam::app::WorldPanel* m_worldPanel = nullptr;
   librecam::app::ErrorPanel* m_errorPanel = nullptr;

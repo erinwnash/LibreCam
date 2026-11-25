@@ -11,12 +11,18 @@ namespace LibreCam {
 UndistortCache::UndistortCache(std::uint64_t budget_bytes) : budget_(budget_bytes) {}
 
 bool UndistortCache::prepare(const std::string& key, int plate_width, int plate_height, int out_width,
-                             int out_height, const DistortFn& distort) {
+                             int out_height, const DistortFn& distort, int left, int top, int right, int bottom) {
   std::lock_guard lock(mutex_);
+  const bool same_margins =
+      margins_[0] == left && margins_[1] == top && margins_[2] == right && margins_[3] == bottom;
   if (!grid_.empty() && key == key_ && plate_width == plate_w_ && plate_height == plate_h_ && out_width == out_w_ &&
-      out_height == out_h_) {
+      out_height == out_h_ && same_margins) {
     return false;
   }
+  margins_[0] = left;
+  margins_[1] = top;
+  margins_[2] = right;
+  margins_[3] = bottom;
   frames_.clear();
   bytes_ = 0;
   grid_.clear();
@@ -31,13 +37,14 @@ bool UndistortCache::prepare(const std::string& key, int plate_width, int plate_
   grid_w_ = (out_width - 1) / kGridStep + 2;  // a node at or past the last pixel on each side
   grid_h_ = (out_height - 1) / kGridStep + 2;
   grid_.assign(static_cast<std::size_t>(grid_w_) * grid_h_ * 2, std::numeric_limits<float>::quiet_NaN());
-  const double sx = static_cast<double>(plate_width) / out_width;
-  const double sy = static_cast<double>(plate_height) / out_height;
+  // The output covers the plate and its margins: plate pixel-index units per output pixel.
+  const double sx = static_cast<double>(plate_width + left + right) / out_width;
+  const double sy = static_cast<double>(plate_height + top + bottom) / out_height;
   for (int gy = 0; gy < grid_h_; ++gy) {
     for (int gx = 0; gx < grid_w_; ++gx) {
-      // The output pixel's centre on the plate (pixel-index units).
-      const double u = (gx * kGridStep + 0.5) * sx - 0.5;
-      const double v = (gy * kGridStep + 0.5) * sy - 0.5;
+      // The output pixel's centre on the (undistorted) plate, pixel-index units; negative in the left margin.
+      const double u = (gx * kGridStep + 0.5) * sx - 0.5 - left;
+      const double v = (gy * kGridStep + 0.5) * sy - 0.5 - top;
       double px = 0.0;
       double py = 0.0;
       if (distort(u, v, px, py) && std::isfinite(px) && std::isfinite(py)) {

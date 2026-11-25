@@ -43,6 +43,13 @@ wide and as tall) or a **Final size**. It applies to the undistort side only: th
 plate are the overscanned size, while the **redistort map and redistorted renders are always the plate's size**, so
 they lay straight over the footage.
 
+The overscan is the project's, set on the Distortion page (Automatic, pixels, percent or final size); Export shows
+it locked, and **Override** uses other values for one export (shown in red). How the maps fit together: the undistort
+map makes the **overscanned** image (the plate plus the overscan); the redistort map is the plate's size and reads that
+overscanned image (its red and green run 0 to 1 over the overscanned format). So CG for the redistort map is rendered at
+the overscanned format, with the camera's filmback grown to match (horizontal and vertical aperture times the
+overscanned size over the plate's); the exported camera has the plate's filmback.
+
 * **Write STMaps...**: undistort and redistort maps as 32-bit float EXR (red and green hold the lookup position, 0 to
   1; green counts up from the bottom, as compositors read it), with the lens profile and the OFX parameter file (`lens.ofx.json`) beside them.
 * **Write the undistorted plate...**: every frame with the lens taken off, at the overscanned size, to render against.

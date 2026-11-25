@@ -13,8 +13,11 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStringList>
 #include <QTableWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <algorithm>
@@ -169,6 +172,64 @@ DistortionPanel::DistortionPanel(QWidget* parent) : QWidget(parent) {
   m_solve->setToolTip(tr("Runs the solve; its lens step starts from the setup above."));
   layout->addWidget(m_solve);
 
+  // ---- Overscan: how much bigger the undistorted plate is than the plate ----
+  layout->addWidget(heading(tr("Overscan"), page));
+  layout->addWidget(note(tr("The undistorted plate is bigger than the plate where the lens bends the edges out. Set "
+                            "here once for the project: the disk cache below, the undistorted plates and the STMaps in "
+                            "Export all use it, so a plate written for QC is the one comp renders on."),
+                         page));
+  {
+    auto* row = new QHBoxLayout();
+    m_overscanMode = new QComboBox(page);
+    m_overscanMode->addItem(tr("Automatic (the least that keeps every plate pixel)"));
+    m_overscanMode->addItem(tr("Pixels on every side"));
+    m_overscanMode->addItem(tr("Percent of the plate"));
+    m_overscanMode->addItem(tr("Final size"));
+    m_overscanMode->setToolTip(tr("Automatic follows the lens: the smallest overscan, the same on every side, that "
+                                  "keeps every pixel of the plate. Percent is a share of the plate's own size (10 % "
+                                  "makes it 1.1 times as wide and as tall). Final size is the undistorted image's."));
+    row->addWidget(m_overscanMode, 1);
+    m_overscanPixels = new QDoubleSpinBox(page);
+    m_overscanPixels->setRange(0.0, 20000.0);
+    m_overscanPixels->setDecimals(0);
+    m_overscanPixels->setSuffix(tr(" px"));
+    m_overscanPercent = new QDoubleSpinBox(page);
+    m_overscanPercent->setRange(0.0, 400.0);
+    m_overscanPercent->setDecimals(2);
+    m_overscanPercent->setSuffix(tr(" %"));
+    m_overscanPercent->setValue(10.0);
+    m_overscanSize = new QWidget(page);
+    auto* size = new QHBoxLayout(m_overscanSize);
+    size->setContentsMargins(0, 0, 0, 0);
+    m_overscanWidth = new QSpinBox(m_overscanSize);
+    m_overscanHeight = new QSpinBox(m_overscanSize);
+    for (QSpinBox* box : {m_overscanWidth, m_overscanHeight}) {
+      box->setRange(1, 65535);
+    }
+    size->addWidget(m_overscanWidth, 1);
+    size->addWidget(new QLabel(QStringLiteral("x"), m_overscanSize));
+    size->addWidget(m_overscanHeight, 1);
+    row->addWidget(m_overscanPixels);
+    row->addWidget(m_overscanPercent);
+    row->addWidget(m_overscanSize);
+    layout->addLayout(row);
+    m_overscanReadout = new QLabel(page);
+    m_overscanReadout->setWordWrap(true);
+    layout->addWidget(m_overscanReadout);
+    const auto changed = [this] {
+      showOverscanMode();
+      if (!m_loading) {
+        emit overscanChanged();
+      }
+    };
+    connect(m_overscanMode, &QComboBox::activated, this, changed);
+    connect(m_overscanPixels, &QDoubleSpinBox::editingFinished, this, changed);
+    connect(m_overscanPercent, &QDoubleSpinBox::editingFinished, this, changed);
+    connect(m_overscanWidth, &QSpinBox::editingFinished, this, changed);
+    connect(m_overscanHeight, &QSpinBox::editingFinished, this, changed);
+    showOverscanMode();
+  }
+
   // ---- Undistorted plate on disk ----
   layout->addWidget(heading(tr("Undistorted plate cache"), page));
   layout->addWidget(note(tr("QC looks through a pinhole camera, so it shows the plate with the lens taken out. Kept "
@@ -236,7 +297,7 @@ DistortionPanel::DistortionPanel(QWidget* parent) : QWidget(parent) {
   });
   connect(m_typical, &QComboBox::activated, this, [this](int row) {
     const QVariant v = m_typical->itemData(row);
-    if (v.isValid() && !m_terms.empty()) {
+    if (v.isValid() && !m_terms.empty() && !m_terms.front().value->isReadOnly()) {  // not over a solved value
       m_terms.front().value->setValue(v.toDouble());  // setValue emits the change
     }
     m_typical->setCurrentIndex(0);
@@ -300,12 +361,35 @@ void DistortionPanel::rebuildTerms(const QString& model) {
       const bool distortion_term = term_name == "kx1" || term_name == "kx2" || term_name == "ky1" || term_name == "ky2" ||
                                    term_name == "cyl_x" || term_name == "cyl_y";
       row->setVisible(!anamorphic || distortion_term);
+      auto* unlock = new QToolButton(row);
+      unlock->setText(tr("Edit"));
+      unlock->setAutoRaise(true);
+      unlock->setToolTip(tr("This value was worked out by the solve. Edit unlocks it for typing; it locks again when "
+                            "you click away, and the lens takes the value you typed."));
+      unlock->hide();
       h->addWidget(name);
       h->addWidget(value, 1);
+      h->addWidget(unlock);
       h->addWidget(state);
       m_termLayout->addWidget(row);
-      m_terms.push_back(Term{value, state});
-      connect(value, &QDoubleSpinBox::editingFinished, this, [this] {
+      const std::size_t index = m_terms.size();
+      m_terms.push_back(Term{value, state, unlock, 0.0});
+      connect(unlock, &QToolButton::clicked, this, [this, index] {
+        Term& t = m_terms[index];
+        t.before = t.value->value();
+        lockTerm(index, false);
+        t.value->setFocus(Qt::MouseFocusReason);
+        t.value->selectAll();
+      });
+      connect(value, &QDoubleSpinBox::editingFinished, this, [this, index] {
+        Term& t = m_terms[index];
+        if (m_haveSolved && !t.value->isReadOnly()) {
+          // Clicked off (or Enter): locked again, and a changed value goes to the lens.
+          lockTerm(index, true);
+          if (std::abs(t.value->value() - t.before) > 1e-12) {
+            emit lensValueEdited(static_cast<int>(index), t.value->value());
+          }
+        }
         if (!m_loading) {
           emit setupChanged();
         }
@@ -363,6 +447,51 @@ void DistortionPanel::setLensNow(const QString& text) {
   m_lensNow->setText(text);
 }
 
+void DistortionPanel::lockTerm(std::size_t index, bool locked) {
+  if (index >= m_terms.size()) {
+    return;
+  }
+  Term& t = m_terms[index];
+  t.value->setReadOnly(locked);
+  t.value->setButtonSymbols(locked ? QAbstractSpinBox::NoButtons : QAbstractSpinBox::UpDownArrows);
+  t.value->setToolTip(locked ? tr("Worked out by the solve (locked). Edit unlocks it.") : QString());
+  t.edit->setVisible(locked && m_haveSolved);
+}
+
+void DistortionPanel::setSolvedLens(const QString& model, const std::vector<double>& params) {
+  const bool was_loading = m_loading;
+  m_loading = true;
+  if (model.isEmpty()) {
+    // No lens yet: the rows are the starting values, typed freely.
+    m_haveSolved = false;
+    for (std::size_t i = 0; i < m_terms.size(); ++i) {
+      lockTerm(i, false);
+    }
+    m_loading = was_loading;
+    return;
+  }
+  if (model != m_shownModel) {
+    const int at = m_model->findData(model);
+    if (at >= 0) {
+      m_model->setCurrentIndex(at);
+    }
+    rebuildTerms(model);
+    m_loading = true;
+  }
+  m_haveSolved = true;
+  for (std::size_t i = 0; i < m_terms.size(); ++i) {
+    Term& t = m_terms[i];
+    if (!t.value->isReadOnly() && t.value->hasFocus()) {
+      continue;  // being typed in: left alone until it is locked again
+    }
+    if (i < params.size()) {
+      t.value->setValue(params[i]);
+    }
+    lockTerm(i, true);
+  }
+  m_loading = was_loading;
+}
+
 bool DistortionPanel::diskCacheOn() const {
   return m_diskOn->isChecked() && !m_diskFolder->text().trimmed().isEmpty();
 }
@@ -386,6 +515,78 @@ void DistortionPanel::setDiskCache(bool on, const QString& folder, const QString
 
 void DistortionPanel::setDiskCacheStatus(const QString& text) {
   m_diskStatus->setText(text);
+}
+
+void DistortionPanel::showOverscanMode() {
+  const int mode = m_overscanMode->currentIndex();
+  m_overscanPixels->setVisible(mode == 1);
+  m_overscanPercent->setVisible(mode == 2);
+  m_overscanSize->setVisible(mode == 3);
+}
+
+std::optional<librecam::OverscanSpec> DistortionPanel::overscanSpec() const {
+  librecam::OverscanSpec spec;
+  switch (m_overscanMode->currentIndex()) {
+    case 1:
+      spec.mode = librecam::OverscanMode::kPixels;
+      spec.amount = m_overscanPixels->value();
+      return spec;
+    case 2:
+      spec.mode = librecam::OverscanMode::kPercent;
+      spec.amount = m_overscanPercent->value();
+      return spec;
+    case 3:
+      spec.mode = librecam::OverscanMode::kSize;
+      spec.width = m_overscanWidth->value();
+      spec.height = m_overscanHeight->value();
+      return spec;
+    default:
+      return std::nullopt;
+  }
+}
+
+void DistortionPanel::setOverscanSpec(const std::optional<librecam::OverscanSpec>& spec) {
+  const bool was = m_loading;
+  m_loading = true;
+  const QSignalBlocker b0(m_overscanMode);
+  if (!spec) {
+    m_overscanMode->setCurrentIndex(0);
+  } else {
+    switch (spec->mode) {
+      case librecam::OverscanMode::kPixels:
+        m_overscanMode->setCurrentIndex(1);
+        m_overscanPixels->setValue(spec->amount);
+        break;
+      case librecam::OverscanMode::kPercent:
+        m_overscanMode->setCurrentIndex(2);
+        m_overscanPercent->setValue(spec->amount);
+        break;
+      case librecam::OverscanMode::kSize:
+        m_overscanMode->setCurrentIndex(3);
+        m_overscanWidth->setValue(spec->width);
+        m_overscanHeight->setValue(spec->height);
+        break;
+    }
+  }
+  showOverscanMode();
+  m_loading = was;
+}
+
+void DistortionPanel::setPlateSize(int width, int height) {
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+  const bool first = m_overscanWidth->minimum() <= 1;
+  m_overscanWidth->setMinimum(width);
+  m_overscanHeight->setMinimum(height);
+  if (first && m_overscanMode->currentIndex() != 3) {
+    m_overscanWidth->setValue(width + width / 10);  // a first final size: ten percent over the plate
+    m_overscanHeight->setValue(height + height / 10);
+  }
+}
+
+void DistortionPanel::setOverscanReadout(const QString& text) {
+  m_overscanReadout->setText(text);
 }
 
 void DistortionPanel::clearAttempts() {

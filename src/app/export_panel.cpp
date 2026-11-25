@@ -1,6 +1,7 @@
 #include "export_panel.hpp"
 
 #include <algorithm>
+#include <initializer_list>
 #include <cmath>
 
 #include <QCheckBox>
@@ -172,6 +173,11 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
                                   "maps and redistorted renders are always the plate's size."));
     m_overscanMode->setCurrentIndex(saved.value("export/overscanMode", 0).toInt());
     form->addRow(tr("Overscan"), m_overscanMode);
+    m_overscanOverride = new QCheckBox(tr("Override the project's overscan for this export"), m_lens);
+    m_overscanOverride->setToolTip(tr("The overscan is the project's, set on the Distortion page, so the undistorted "
+                                      "plate cache, the plates and the maps all match. Tick to use other values here "
+                                      "(shown in red); untick to go back to the project's."));
+    form->addRow(m_overscanOverride);
     m_overscanPixels = new QDoubleSpinBox(m_lens);
     m_overscanPixels->setRange(0.0, 20000.0);
     m_overscanPixels->setDecimals(0);
@@ -218,6 +224,11 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
       connect(box, &QSpinBox::valueChanged, this, [this] { updateOverscanReadout(); });
     }
     modeFollows(m_overscanMode->currentIndex());
+    connect(m_overscanOverride, &QCheckBox::toggled, this, [this] {
+      applyOverscanLock();
+      updateOverscanReadout();
+    });
+    applyOverscanLock();
 
     m_undistort = new QCheckBox(tr("Undistort map (distorted plate to straight, with the overscan)"), m_lens);
     m_undistort->setChecked(saved.value("export/stmapUndistort", true).toBool());
@@ -345,7 +356,9 @@ void ExportPanel::updateOverscanReadout() {
     return;
   }
   const librecam::Overscan& o = margins.value();
-  m_overscanReadout->setText(tr("Undistorted: %1 x %2 (left %3, top %4, right %5, bottom %6). Redistort maps and "
+  m_overscanReadout->setText((overscanOverridden() ? tr("OVERRIDDEN: not the project's overscan. ")
+                                                   : tr("The project's overscan (Distortion page). ")) +
+                             tr("Undistorted: %1 x %2 (left %3, top %4, right %5, bottom %6). Redistort maps and "
                                 "redistorted renders: %7 x %8, the plate's size.")
                                  .arg(m_plateWidth + o.left + o.right)
                                  .arg(m_plateHeight + o.top + o.bottom)
@@ -385,7 +398,64 @@ void ExportPanel::setNeededOverscan(std::optional<librecam::Overscan> needed) {
   updateOverscanReadout();
 }
 
+void ExportPanel::setProjectOverscan(const librecam::OverscanSpec& spec) {
+  m_projectOverscan = spec;
+  applyOverscanLock();
+  updateOverscanReadout();
+}
+
+bool ExportPanel::overscanOverridden() const {
+  return m_overscanOverride != nullptr && m_overscanOverride->isChecked();
+}
+
+void ExportPanel::showSpec(const librecam::OverscanSpec& spec) {
+  const QSignalBlocker b0(m_overscanMode);
+  const QSignalBlocker b1(m_overscanPixels);
+  const QSignalBlocker b2(m_overscanPercent);
+  const QSignalBlocker b3(m_overscanWidth);
+  const QSignalBlocker b4(m_overscanHeight);
+  switch (spec.mode) {
+    case librecam::OverscanMode::kPercent:
+      m_overscanMode->setCurrentIndex(1);
+      m_overscanPercent->setValue(spec.amount);
+      break;
+    case librecam::OverscanMode::kSize:
+      m_overscanMode->setCurrentIndex(2);
+      m_overscanWidth->setValue(spec.width);
+      m_overscanHeight->setValue(spec.height);
+      break;
+    case librecam::OverscanMode::kPixels:
+      m_overscanMode->setCurrentIndex(0);
+      m_overscanPixels->setValue(spec.amount);
+      break;
+  }
+  // The rows that show follow the mode (the signal was blocked).
+  if (auto* form = qobject_cast<QFormLayout*>(m_lens->layout())) {
+    const int mode = m_overscanMode->currentIndex();
+    form->setRowVisible(m_overscanPixels, mode == 0);
+    form->setRowVisible(m_overscanPercent, mode == 1);
+    form->setRowVisible(m_overscanSize, mode == 2);
+  }
+}
+
+void ExportPanel::applyOverscanLock() {
+  const bool over = overscanOverridden();
+  if (!over) {
+    showSpec(m_projectOverscan);
+  }
+  const QString red = over ? QStringLiteral("color: #e04848;") : QString();
+  for (QWidget* w : std::initializer_list<QWidget*>{m_overscanMode, m_overscanPixels, m_overscanPercent,
+                                                    m_overscanWidth, m_overscanHeight}) {
+    w->setEnabled(over);
+    w->setStyleSheet(red);
+  }
+  m_overscanOverride->setStyleSheet(over ? QStringLiteral("color: #e04848; font-weight: bold;") : QString());
+}
+
 librecam::OverscanSpec ExportPanel::overscan() const {
+  if (!overscanOverridden()) {
+    return m_projectOverscan;
+  }
   librecam::OverscanSpec spec;
   switch (m_overscanMode->currentIndex()) {
     case 1:

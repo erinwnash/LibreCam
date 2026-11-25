@@ -4008,8 +4008,85 @@ void Session::set_lens_profile(std::optional<ProjectLens> profile, std::vector<d
 }
 
 namespace {
-constexpr const char* kUndistortKeyAttr = "librecam:undistort_key";
+// Cache frame attributes, readable in any EXR viewer as LibreCam/<parameter>.
+constexpr const char* kUndistortKeyAttr = "LibreCam/undistortKey";
+
+// The part of an image from (x, y), width x height (inside it).
+ImageFrame crop_frame(const ImageFrame& image, int x, int y, int width, int height) {
+  ImageFrame out;
+  out.width = width;
+  out.height = height;
+  out.metadata = image.metadata;
+  out.rgba.resize(static_cast<std::size_t>(width) * height * 4);
+  for (int row = 0; row < height; ++row) {
+    const float* from = image.rgba.data() + (static_cast<std::size_t>(row + y) * image.width + x) * 4;
+    std::copy(from, from + static_cast<std::size_t>(width) * 4,
+              out.rgba.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(row) * width * 4));
+  }
+  return out;
+}
+
+std::string overscan_mode_name(OverscanMode mode) {
+  switch (mode) {
+    case OverscanMode::kPercent: return "percent";
+    case OverscanMode::kSize: return "size";
+    case OverscanMode::kPixels: break;
+  }
+  return "pixels";
+}
+
+bool same_spec(const std::optional<OverscanSpec>& a, const std::optional<OverscanSpec>& b) {
+  if (a.has_value() != b.has_value()) {
+    return false;
+  }
+  return !a || (a->mode == b->mode && a->amount == b->amount && a->width == b->width && a->height == b->height);
+}
 }  // namespace
+
+std::optional<OverscanSpec> Session::overscan_spec() const {
+  const auto it = project_.extra.find("overscan");
+  if (it == project_.extra.end() || !it->is_object()) {
+    return std::nullopt;
+  }
+  OverscanSpec spec;
+  const std::string mode = it->value("mode", std::string("pixels"));
+  spec.mode = mode == "percent" ? OverscanMode::kPercent : mode == "size" ? OverscanMode::kSize : OverscanMode::kPixels;
+  spec.amount = it->value("amount", 0.0);
+  spec.width = it->value("width", 0);
+  spec.height = it->value("height", 0);
+  return spec;
+}
+
+void Session::set_overscan_spec(std::optional<OverscanSpec> spec) {
+  if (same_spec(overscan_spec(), spec)) {
+    return;
+  }
+  if (spec) {
+    project_.extra["overscan"] = {{"mode", overscan_mode_name(spec->mode)},
+                                  {"amount", spec->amount},
+                                  {"width", spec->width},
+                                  {"height", spec->height}};
+  } else {
+    project_.extra.erase("overscan");
+  }
+  edited_ = true;
+}
+
+Overscan Session::undistort_overscan() const {
+  const int w = static_cast<int>(project_.camera.image_width);
+  const int h = static_cast<int>(project_.camera.image_height);
+  if (w <= 0 || h <= 0) {
+    return {};
+  }
+  if (const auto spec = overscan_spec()) {
+    const auto margins = resolve_overscan(*spec, w, h);
+    return margins.ok() ? margins.value() : Overscan{};
+  }
+  // Automatic: the least that keeps every plate pixel, the same on every side (so it reads as one number of pixels,
+  // as exporters and other tools take it).
+  const Overscan need = plate_overscan().value_or(Overscan{});
+  return Overscan(std::max({need.left, need.top, need.right, need.bottom}));
+}
 
 Result<std::shared_ptr<const ImageFrame>> Session::frame_view(int frame_number,
                                                               bool undistorted) const {
@@ -4017,10 +4094,24 @@ Result<std::shared_ptr<const ImageFrame>> Session::frame_view(int frame_number,
   return undistorted ? undistort_frame(frame_number) : frame(frame_number);
 }
 
-Result<std::shared_ptr<const ImageFrame>> Session::undistorted_for_display(int frame_number) const {
-  if (!active_lens(project_)) {
+Result<std::shared_ptr<const ImageFrame>> Session::undistorted_for_display(int frame_number,
+                                                                         bool with_overscan) const {
+  const auto lens = active_lens(project_);
+  if (!lens) {
     return frame(frame_number);
   }
+  const int plate_w = static_cast<int>(project_.camera.image_width);
+  const int plate_h = static_cast<int>(project_.camera.image_height);
+  const Overscan margins = undistort_overscan();
+  const int full_w = plate_w + margins.left + margins.right;
+  const int full_h = plate_h + margins.top + margins.bottom;
+  // The plate's own frame of an overscanned image, or the image itself.
+  const auto shown = [&](std::shared_ptr<const ImageFrame> full) -> std::shared_ptr<const ImageFrame> {
+    if (with_overscan || margins.none() || full->width != full_w || full->height != full_h) {
+      return full;
+    }
+    return std::make_shared<const ImageFrame>(crop_frame(*full, margins.left, margins.top, plate_w, plate_h));
+  };
   // The disk cache first: one read of a small file instead of a read of the plate and a warp.
   const std::filesystem::path file = undistort_cache_file(frame_number);
   const std::string key = file.empty() ? std::string() : undistort_key();
@@ -4029,25 +4120,51 @@ Result<std::shared_ptr<const ImageFrame>> Session::undistorted_for_display(int f
     if (std::filesystem::exists(file, ec)) {
       auto read = read_image_file(file);
       if (read.ok() && read.value().metadata.value(kUndistortKeyAttr, std::string()) == key &&
-          read.value().width == project_.camera.image_width && read.value().height == project_.camera.image_height) {
-        return std::shared_ptr<const ImageFrame>(std::make_shared<const ImageFrame>(std::move(read.value())));
+          read.value().width == full_w && read.value().height == full_h) {
+        return shown(std::make_shared<const ImageFrame>(std::move(read.value())));
       }
     }
   }
-  auto made = undistort_frame(frame_number);
+  // Made at the full overscanned size only when it is wanted or kept; else the plate's size is enough.
+  const bool full = !file.empty() || with_overscan;
+  auto made = undistort_frame(frame_number, full ? margins : Overscan{});
   if (made.ok() && !file.empty()) {
     ImageWriteOptions options;
     options.compression = disk_cache_->compression;
     options.float32 = false;
+    // Readable too, as LibreCam/<parameter>: the lens (model, terms), camera, overscan and plate this frame was
+    // undistorted with, so a reader (or a person with an EXR viewer) can tell which distortion solve made it.
     options.attributes[kUndistortKeyAttr] = key;
+    options.attributes["LibreCam/lens"] = undistort_lens_text();
+    options.attributes["LibreCam/lensModel"] = project_.lens->model;
+    const auto metas = lens->model->parameters();
+    for (std::size_t i = 0; i < lens->params.size(); ++i) {
+      const std::string name = i < metas.size() ? metas[i].name : "p" + std::to_string(i);
+      options.attributes["LibreCam/" + name] = nlohmann::json(lens->params[i]).dump();
+    }
+    const Intrinsics k = camera_intrinsics(project_);
+    options.attributes["LibreCam/fx"] = nlohmann::json(k.fx).dump();
+    options.attributes["LibreCam/fy"] = nlohmann::json(k.fy).dump();
+    options.attributes["LibreCam/cx"] = nlohmann::json(k.cx + margins.left).dump();  // in this image
+    options.attributes["LibreCam/cy"] = nlohmann::json(k.cy + margins.top).dump();
+    options.attributes["LibreCam/plateWidth"] = std::to_string(plate_w);
+    options.attributes["LibreCam/plateHeight"] = std::to_string(plate_h);
+    options.attributes["LibreCam/overscanLeft"] = std::to_string(margins.left);
+    options.attributes["LibreCam/overscanTop"] = std::to_string(margins.top);
+    options.attributes["LibreCam/overscanRight"] = std::to_string(margins.right);
+    options.attributes["LibreCam/overscanBottom"] = std::to_string(margins.bottom);
+    options.attributes["LibreCam/plate"] = spec_.filename().generic_string();
     // A cache: a frame that cannot be kept is made again next time; why is kept for the fill job to say.
     const Status kept = write_tagged_image(file, *made.value(), options);
     disk_cache_error_ = kept.ok() ? std::string() : kept.error().message;
   }
-  return made;
+  if (!made.ok()) {
+    return made;
+  }
+  return shown(made.value());
 }
 
-Result<std::shared_ptr<const ImageFrame>> Session::undistort_frame(int frame_number) const {
+Result<std::shared_ptr<const ImageFrame>> Session::undistort_frame(int frame_number, const Overscan& overscan) const {
   auto original = frame(frame_number);
   const auto lens = active_lens(project_);
   if (!original.ok() || !lens) {
@@ -4059,6 +4176,7 @@ Result<std::shared_ptr<const ImageFrame>> Session::undistort_frame(int frame_num
   warp.kind = StmapKind::kUndistort;
   warp.source = camera_intrinsics(project_);
   warp.output = warp.source;
+  warp.overscan = overscan;
   auto warped = warp_with_lens(*original.value(), warp);
   if (!warped.ok()) {
     return warped.error();
@@ -4078,6 +4196,18 @@ std::optional<Overscan> Session::plate_overscan() const {
     return std::nullopt;
   }
   return need.value();
+}
+
+Status Session::set_lens_parameter(int index, double value) {
+  if (!project_.lens) {
+    return Error{"there is no lens yet: solve or adjust the distortion first"};
+  }
+  if (index < 0 || index >= static_cast<int>(project_.lens->params.size()) || !std::isfinite(value)) {
+    return Error{"no such lens term"};
+  }
+  project_.lens->params[static_cast<std::size_t>(index)] = value;
+  edited_ = true;  // the solve was made with the old value
+  return ok_status();
 }
 
 bool Session::distorted_pixel(double x, double y, double& source_x, double& source_y) const {
@@ -4102,17 +4232,57 @@ void Session::set_undistort_disk_cache(std::optional<UndistortDiskCache> cache) 
   disk_cache_ = std::move(cache);
 }
 
-std::string Session::undistort_key() const {
+std::string Session::undistort_lens_text() const {
   if (!project_.lens || !active_lens(project_)) {
     return {};
   }
   const Intrinsics k = camera_intrinsics(project_);
+  const Overscan o = undistort_overscan();
   const nlohmann::json j = {{"model", project_.lens->model},
                             {"params", project_.lens->params},
                             {"k", {k.fx, k.fy, k.cx, k.cy}},
                             {"size", {project_.camera.image_width, project_.camera.image_height}},
+                            {"overscan", {o.left, o.top, o.right, o.bottom}},
                             {"plate", spec_.filename().generic_string()}};
-  return content_sha256(j.dump()).substr(0, 16);
+  return j.dump();
+}
+
+std::string Session::undistort_key() const {
+  const std::string text = undistort_lens_text();
+  return text.empty() ? std::string() : content_sha256(text).substr(0, 16);
+}
+
+Session::UndistortDiskState Session::undistort_disk_state() const {
+  UndistortDiskState state;
+  state.frames = undistort_disk_usage().first;
+  if (state.frames == 0 || !source_) {
+    return state;
+  }
+  for (int f = source_->first_frame(); f <= source_->last_frame(); ++f) {
+    std::error_code ec;
+    if (std::filesystem::exists(undistort_cache_file(f), ec)) {
+      state.current = undistort_cached(f);
+      break;
+    }
+  }
+  return state;
+}
+
+std::function<bool(double, double, double&, double&)> Session::pixel_distortion() const {
+  const auto lens = active_lens(project_);
+  if (!lens) {
+    return {};
+  }
+  const Intrinsics k = camera_intrinsics(project_);
+  return [model = lens->model, params = lens->params, k](double x, double y, double& sx, double& sy) {
+    Vec2 d;
+    if (!model->distort(params.data(), Vec2((x - k.cx) / k.fx, (y - k.cy) / k.fy), d)) {
+      return false;
+    }
+    sx = k.fx * d.x() + k.cx;
+    sy = k.fy * d.y() + k.cy;
+    return true;
+  };
 }
 
 std::filesystem::path Session::undistort_cache_file(int frame) const {

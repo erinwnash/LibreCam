@@ -8,6 +8,11 @@ Track and Solve fits a lens only when it clearly explains the tracks better than
 `ESTIMATED from the tracks` and exports carry that flag. A lens fitted from tracks alone is a guess
 from the shot, not a measurement.
 
+Once a lens has been solved (or adjusted), the Distortion page shows its values in the term rows, locked: they are
+worked out from the tracks, not typed. **Edit** on a row unlocks one value; it locks again when you click away, and
+the lens takes what you typed (solve or refine again to use it with the tracks). Before there is a lens, the rows are
+the starting values for the adjustment and can be typed freely.
+
 ## With a measured lens
 Shoot a flat checkerboard through the lens at several angles, reaching the corners of the frame, then:
 

@@ -32,8 +32,10 @@ class UndistortCache {
   /// Makes the map for output frames of `out_width` x `out_height` that cover a plate of `plate_width` x
   /// `plate_height`. `key` names the lens, camera and look: the same key keeps the map and every frame held,
   /// another one drops them. Returns true when the map was rebuilt.
+  /// With margins, the output covers the undistorted plate plus that many plate pixels outside it on each side
+  /// (the overscan): what lies there comes from the plate's edges pulled in by the lens, or is transparent.
   bool prepare(const std::string& key, int plate_width, int plate_height, int out_width, int out_height,
-               const DistortFn& distort);
+               const DistortFn& distort, int left = 0, int top = 0, int right = 0, int bottom = 0);
   [[nodiscard]] bool ready() const;
 
   /// The undistorted frame when it is held, else null.
@@ -63,6 +65,7 @@ class UndistortCache {
   int plate_h_ = 0;
   int out_w_ = 0;
   int out_h_ = 0;
+  int margins_[4] = {0, 0, 0, 0};  ///< left, top, right, bottom
   int grid_w_ = 0;  ///< Grid nodes across (the last one at or past the right edge).
   int grid_h_ = 0;
   std::vector<float> grid_;  ///< Per node: source x, y in plate pixel-index units (NaN: none).

@@ -1,6 +1,11 @@
 #include "spin_nudge.hpp"
 
 #include <QApplication>
+#include <QCursor>
+#include <QGuiApplication>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QWheelEvent>
 #include <QContextMenuEvent>
 #include <QDoubleSpinBox>
 #include <QKeyEvent>
@@ -159,6 +164,7 @@ double SpinNudge::placeAtCursor(QAbstractSpinBox* spin, int cursor) {
   const QString text = edit->text();
   const int begin = static_cast<int>(prefixOf(spin).size());
   const int end = static_cast<int>(text.size() - suffixOf(spin).size());
+  cursor = std::clamp(cursor, begin, end);  // in the suffix or the prefix: the nearest end of the number
   const double place = digitPlaceAt(text, cursor, begin, end, spin->locale().decimalPoint().at(0));
   const double finest = std::pow(10.0, -decimals(spin));
   return place >= finest * 0.999 ? place : 0.0;
@@ -176,7 +182,8 @@ bool SpinNudge::stepDigit(QAbstractSpinBox* spin, int direction) {
     return false;  // not on a digit (the "unknown" text, the suffix): the box steps as it always has
   }
   // The cursor keeps its distance from the end of the number, so the same digit stays under it as digits are added.
-  const int from_end = static_cast<int>(edit->text().size() - suffixOf(spin).size()) - cursor;
+  const int number_end = static_cast<int>(edit->text().size() - suffixOf(spin).size());
+  const int from_end = std::max(0, number_end - cursor);
   setValue(spin, value(spin) + direction * place);
   const int end = static_cast<int>(edit->text().size() - suffixOf(spin).size());
   edit->setCursorPosition(std::clamp(end - from_end, static_cast<int>(prefixOf(spin).size()), end));
@@ -202,6 +209,7 @@ void SpinNudge::showLadder(QAbstractSpinBox* spin, const QPoint& global) {
   m_dragging = false;
   m_ladderUsed = false;
   spin->interpretText();
+  updateHoverCursor();
 }
 
 void SpinNudge::moveLadder(const QPoint& global) {
@@ -231,6 +239,46 @@ void SpinNudge::moveLadder(const QPoint& global) {
   ladder->setState(m_row, m_ladderSpin->text());
 }
 
+const QCursor& SpinNudge::nudgeCursor() {
+  // "<.>": a value that can be dragged left and right. White with a black edge so it reads on any background.
+  static const QCursor cursor = [] {
+    QPixmap pixmap(32, 32);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath shape;
+    shape.moveTo(3, 16);
+    shape.lineTo(10, 9);
+    shape.lineTo(10, 23);
+    shape.closeSubpath();
+    shape.moveTo(29, 16);
+    shape.lineTo(22, 9);
+    shape.lineTo(22, 23);
+    shape.closeSubpath();
+    shape.addEllipse(QPointF(16, 16), 3.0, 3.0);
+    p.setPen(QPen(Qt::black, 2.0));
+    p.setBrush(Qt::white);
+    p.drawPath(shape);
+    p.end();
+    return QCursor(pixmap, 16, 16);
+  }();
+  return cursor;
+}
+
+void SpinNudge::updateHoverCursor() {
+  const bool alt = (QGuiApplication::queryKeyboardModifiers() & Qt::AltModifier) != 0;
+  const bool want = m_scrub != nullptr || m_ladder != nullptr ||
+                    (alt && m_hover != nullptr && m_hover->isEnabled() && !m_hover->isReadOnly() &&
+                     m_hover->underMouse());
+  if (want && !m_cursorShown) {
+    QApplication::setOverrideCursor(nudgeCursor());
+    m_cursorShown = true;
+  } else if (!want && m_cursorShown) {
+    QApplication::restoreOverrideCursor();
+    m_cursorShown = false;
+  }
+}
+
 void SpinNudge::endLadder() {
   if (m_ladder != nullptr) {
     m_ladder->close();
@@ -239,12 +287,19 @@ void SpinNudge::endLadder() {
     emit m_ladderSpin->editingFinished();
   }
   m_ladder = nullptr;
+  updateHoverCursor();
 }
 
 bool SpinNudge::eventFilter(QObject* watched, QEvent* event) {
   const QEvent::Type type = event->type();
-  if (type != QEvent::KeyPress && type != QEvent::MouseButtonPress && type != QEvent::MouseMove &&
-      type != QEvent::MouseButtonRelease && type != QEvent::ContextMenu) {
+  // Alt pressed or let go anywhere: the cursor over a number box says whether a drag would change it.
+  if ((type == QEvent::KeyPress || type == QEvent::KeyRelease) &&
+      static_cast<QKeyEvent*>(event)->key() == Qt::Key_Alt) {
+    QTimer::singleShot(0, this, [this] { updateHoverCursor(); });  // once the modifiers have changed
+  }
+  if (type != QEvent::KeyPress && type != QEvent::ShortcutOverride && type != QEvent::MouseButtonPress &&
+      type != QEvent::MouseMove && type != QEvent::MouseButtonRelease && type != QEvent::ContextMenu &&
+      type != QEvent::Wheel && type != QEvent::Enter && type != QEvent::Leave) {
     return QObject::eventFilter(watched, event);
   }
   QAbstractSpinBox* spin = spinOf(watched);
@@ -252,14 +307,42 @@ bool SpinNudge::eventFilter(QObject* watched, QEvent* event) {
     return QObject::eventFilter(watched, event);
   }
   switch (type) {
-    case QEvent::KeyPress: {
-      if (watched != spin) {
-        break;  // the box gets the key first; its line edit only after
+    case QEvent::Enter:
+      m_hover = spin;
+      updateHoverCursor();
+      break;
+    case QEvent::Leave:
+      if (m_hover == spin && watched == spin) {
+        m_hover = nullptr;
+        updateHoverCursor();
       }
+      break;
+    case QEvent::Wheel: {
+      // The wheel is too coarse to set a value: it scrolls the panel behind the box instead.
+      if (QWidget* behind = spin->parentWidget()) {
+        auto* wheel = static_cast<QWheelEvent*>(event);
+        QWheelEvent passed(behind->mapFromGlobal(wheel->globalPosition().toPoint()), wheel->globalPosition(),
+                           wheel->pixelDelta(), wheel->angleDelta(), wheel->buttons(), wheel->modifiers(),
+                           wheel->phase(), wheel->inverted());
+        QApplication::sendEvent(behind, &passed);
+      }
+      return true;
+    }
+    case QEvent::ShortcutOverride:
+    case QEvent::KeyPress: {
       const auto* key = static_cast<QKeyEvent*>(event);
       const bool plain = (key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier;
-      if (plain && (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down)) {
-        return stepDigit(spin, key->key() == Qt::Key_Up ? 1 : -1);
+      if (!plain || (key->key() != Qt::Key_Up && key->key() != Qt::Key_Down) || spin->isReadOnly()) {
+        break;
+      }
+      if (type == QEvent::ShortcutOverride) {
+        // The window's Up / Down shortcuts (next / previous point) would take the key first: the box keeps it.
+        event->accept();
+        return true;
+      }
+      // The key reaches the box's line edit or the box itself, by Qt version: handled once, wherever it comes.
+      if (stepDigit(spin, key->key() == Qt::Key_Up ? 1 : -1)) {
+        return true;
       }
       break;
     }
@@ -275,6 +358,7 @@ bool SpinNudge::eventFilter(QObject* watched, QEvent* event) {
             m_scrubPlace = place;
             m_scrubStart = value(spin);
             m_scrubX = mouse->globalPosition().toPoint().x();
+            updateHoverCursor();
             return true;
           }
         }
@@ -303,6 +387,7 @@ bool SpinNudge::eventFilter(QObject* watched, QEvent* event) {
       if (m_scrub == spin && mouse->button() == Qt::LeftButton) {
         m_scrub = nullptr;
         emit spin->editingFinished();
+        updateHoverCursor();
         return true;
       }
       if (m_ladder != nullptr && m_ladderSpin == spin && mouse->button() == Qt::RightButton) {

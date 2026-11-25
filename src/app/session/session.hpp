@@ -510,6 +510,9 @@ class Session {
   /// `sigma` is how well the calibration pinned each parameter (see ProfileRefineOptions); empty
   /// when unknown.
   void set_lens_profile(std::optional<ProjectLens> profile, std::vector<double> sigma = {});
+  /// Sets one term of the project's lens by hand (a solved value unlocked on the Distortion page). The lens keeps its
+  /// model and the rest of its values; the solve is marked as edited. An error without a lens or out of range.
+  [[nodiscard]] Status set_lens_parameter(int index, double value);
   [[nodiscard]] const std::optional<ProjectLens>& lens_profile() const noexcept {
     return profile_;
   }
@@ -523,10 +526,32 @@ class Session {
   /// Where a pixel of the undistorted plate lies on the plate as shot (pixel-index units). False with no lens or
   /// where the lens cannot say.
   [[nodiscard]] bool distorted_pixel(double x, double y, double& source_x, double& source_y) const;
+  /// The same as distorted_pixel, made once for many calls (the lens model is built once): empty with no lens.
+  [[nodiscard]] std::function<bool(double, double, double&, double&)> pixel_distortion() const;
+  /// What the disk cache holds against the lens as it is now: frames on disk, and whether they were made with this
+  /// lens (judged from the first frame on disk; frames are always made with one lens at a time).
+  struct UndistortDiskState {
+    int frames = 0;
+    bool current = true;  ///< False: made with an earlier distortion solve (or another camera or plate)
+  };
+  [[nodiscard]] UndistortDiskState undistort_disk_state() const;
   /// The undistorted frame for showing only: read back from the disk cache when it holds the frame (half float,
   /// often lossy DWAA), else made and written there. Never for tracking, solving, measuring or exporting: those
-  /// read the plate (frame, frame_view), which never touch the cache.
-  [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> undistorted_for_display(int frame) const;
+  /// read the plate (frame, frame_view), which never touch the cache. The cache holds the plate plus the project's
+  /// overscan (undistort_overscan); `with_overscan` false gives the plate's own frame of it (the plate's size).
+  [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> undistorted_for_display(int frame,
+                                                                                  bool with_overscan = false) const;
+
+  // ----- Overscan of the undistorted plate -----
+  /// The project's overscan for the undistorted plate, set on the Distortion page: pixels on every side, a share of
+  /// the plate or the final size. Unset is automatic: the least that keeps every plate pixel (plate_overscan). Kept
+  /// in the project file ("overscan"). The disk cache, the undistorted plate and the STMaps all use it (Export can
+  /// override it for one export).
+  [[nodiscard]] std::optional<OverscanSpec> overscan_spec() const;
+  void set_overscan_spec(std::optional<OverscanSpec> spec);
+  /// The project's overscan resolved against the plate: margins on each side (none without a plate, or automatic
+  /// without a lens).
+  [[nodiscard]] Overscan undistort_overscan() const;
 
   // ----- Undistorted plate cache on disk -----
   /// Undistorted frames written once and read back (EXR, half float; DWAA by default, small and quick to read),
@@ -542,6 +567,9 @@ class Session {
   }
   /// Names the lens, the camera and the plate the undistorted frames are made from (empty with no lens).
   [[nodiscard]] std::string undistort_key() const;
+  /// The lens, camera, overscan and plate the key is made from, readable (written into each cached frame as
+  /// LibreCam/lens).
+  [[nodiscard]] std::string undistort_lens_text() const;
   /// The disk cache's file for a frame (empty when the cache is off).
   [[nodiscard]] std::filesystem::path undistort_cache_file(int frame) const;
   /// Whether the disk cache holds this frame for the lens as it is now.
@@ -1106,7 +1134,8 @@ class Session {
   std::optional<UndistortDiskCache> disk_cache_;
   mutable std::string disk_cache_error_;  ///< Why the last cache frame could not be written (empty: it was)
   /// The undistorted frame made fresh (no cache), as frame_view did before there was one.
-  [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> undistort_frame(int frame_number) const;
+  [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> undistort_frame(int frame_number,
+                                                                          const Overscan& overscan = {}) const;
   TrackingOptions tracking_options_;
   void watch(track::DriverOptions& driver);  ///< Make a run report its positions as live marks.
   mutable std::mutex live_mutex_;

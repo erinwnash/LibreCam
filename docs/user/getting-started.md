@@ -27,10 +27,14 @@ from a folder of frames to an exported camera. The full manual is
      **Mouse controls** switches to Nuke or Blender. In the **Camera** view the eye stays on the solved camera:
      wheel and pan zoom and move the picture, plate included, and F or Home fits it again. **Follow selected
      track** (Shift+F, also on the QC/Refine bar) keeps the selected points at the centre while the shot plays.
-     Through the camera the plate is shown with the lens taken out (the camera is a pinhole), cached in memory.
+     Through the camera the plate is shown as shot, with the points, grid and proxies drawn through the solved lens
+     (lines bend as the lens bends them) so they sit on it. **Path** on the QC/Refine bar shows or hides the camera
+     path. **Undistort** shows the plate with the lens taken out and a straight overlay instead: live this is slow, so
+     set up the disk cache on the Distortion page; once cached it is read automatically. Cached frames carry the lens
+     they were made with (`librecam:lens`); after a new distortion solve the Distortion page says the cache is out of
+     date and offers to recache.
      For smooth playback of a long shot, turn on **Cache the undistorted plate to disk** on the Distortion page
-     (EXR, DWAA by default; folder of your choosing; a new lens writes over the old frames). View > Undistorted
-     plate disk cache fills or clears it. In the straight-on views (Front, Side, Top...) a faint grid shows scale;
+     (EXR, DWAA by default; folder of your choosing). View > Undistorted plate disk cache fills or clears it. In the straight-on views (Front, Side, Top...) a faint grid shows scale;
      right-click to turn it off.
 4. Fix the worst tracks or trim noisy frames ([tracking.md](tracking.md)), then **Shift+S** refines from the solve
    you have.
@@ -53,7 +57,9 @@ the box you are typing in.
 
 ## Number fields
 Every number box works the same way. **Up / Down** change the digit at the text cursor (put the cursor after the tens,
-the units or a decimal place). **Alt + drag** left or right on a digit scrubs that digit. **Right button + drag** opens a
+the units or a decimal place; just after focusing a box they step its last digit). **Alt + drag** left or right on a
+digit scrubs that digit: holding Alt over a box shows a `<.>` cursor. The mouse wheel never changes a value (it
+scrolls the panel instead). **Right button + drag** opens a
 ladder of steps (10, 1, 0.1, 0.01, 0.001): move up or down to choose one, then left or right to change the value by it.
 A plain right click still gives the box's menu.
 

@@ -285,3 +285,40 @@ TEST_CASE("nuke: a named export names the script and the maps, OBJ and stage it 
   CHECK(fifteen.value().files.at(0).bytes.find("file_path astro_v004.usda") != std::string::npos);
   CHECK(std::ranges::any_of(fifteen.value().files, [](const ExportFile& f) { return f.name == "astro_v004.usda"; }));
 }
+
+TEST_CASE("nuke: STMaps are read raw, files are quoted, Nuke 15 imports the stage through its file knob, and node "
+          "names are ones Nuke accepts", "[nuke]") {
+  const Project p = make_project();
+  ExportInput in = input_for(p);
+  auto lens = make_lens_model("brown_conrady");
+  REQUIRE(lens.ok());
+  in.lens = std::shared_ptr<const LensModel>(std::move(lens.value()));
+  in.lens_params = {-0.1, 0.0, 0.0, 0.0};
+  ExportGeometry proxy;
+  proxy.name = "astro-acesCG_001";  // not what the session hands over, but the exporter must not pass it on
+  proxy.kind = "box";
+  proxy.vertices = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+  proxy.triangles = {{0, 1, 2}};
+  in.geometry.push_back(proxy);
+  const std::string classic = text_of(run_nuke(in));
+  CHECK(classic.find("colorspace linear") == std::string::npos);  // a config may have no such space
+  CHECK(classic.find("raw true") != std::string::npos);           // STMaps are data, never colour-converted
+  CHECK(classic.find("name astro_acesCG_001") != std::string::npos);
+  CHECK(classic.find("name astro-acesCG_001") == std::string::npos);
+  CHECK(classic.find(" file \"") != std::string::npos);
+
+  ExporterRegistry reg;
+  REQUIRE(register_nuke_exporter(reg).ok());
+  const auto modern = reg.find("nuke15")->run(in, json::object());
+  REQUIRE(modern.ok());
+  std::string script;
+  for (const ExportFile& f : modern.value().files) {
+    if (f.name.size() > 3 && f.name.substr(f.name.size() - 3) == ".nk") {
+      script = f.bytes;
+    }
+  }
+  REQUIRE_FALSE(script.empty());
+  CHECK(script.find("file_path") == std::string::npos);  // GeoImport has no such knob
+  CHECK(script.find("GeoImport {\n inputs 0\n file \"") != std::string::npos);
+  CHECK(script.find("raw true") != std::string::npos);
+}

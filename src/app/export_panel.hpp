@@ -46,6 +46,10 @@ class ExportPanel : public QWidget {
   /// The least overscan that keeps every plate pixel through the lens (nothing without a lens): shown beside the
   /// sizes, and a setting under it is flagged.
   void setNeededOverscan(std::optional<librecam::Overscan> needed);
+  /// The project's overscan (set on the Distortion page). The overscan here shows it, locked, unless Override is
+  /// ticked: then the boxes are free and red, and the exports use them instead.
+  void setProjectOverscan(const librecam::OverscanSpec& spec);
+  [[nodiscard]] bool overscanOverridden() const;
 
   // ----- Camera -----
   /// The exporters' own options as chosen: frame rate, scale, rotation order (for chan) and whether
@@ -100,6 +104,9 @@ class ExportPanel : public QWidget {
   [[nodiscard]] QString folder();
   void saveChoices();
   void updateOverscanReadout();
+  /// Shows the project's overscan in the boxes (when not overridden), and the locked or overridden look.
+  void applyOverscanLock();
+  void showSpec(const librecam::OverscanSpec& spec);
 
   QLineEdit* m_folder = nullptr;
   QLineEdit* m_name = nullptr;
@@ -136,6 +143,8 @@ class ExportPanel : public QWidget {
   QSpinBox* m_overscanWidth = nullptr;
   QSpinBox* m_overscanHeight = nullptr;
   QLabel* m_overscanReadout = nullptr;
+  QCheckBox* m_overscanOverride = nullptr;
+  librecam::OverscanSpec m_projectOverscan;
   QPushButton* m_writeMaps = nullptr;
   QPushButton* m_writePlate = nullptr;
   QPushButton* m_redistortRender = nullptr;

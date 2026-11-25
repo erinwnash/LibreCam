@@ -1,6 +1,7 @@
 #include "librecam/export/nuke.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <numbers>
 
@@ -12,6 +13,32 @@
 namespace librecam {
 
 namespace {
+
+// A Nuke node name: letters, digits and underscores only, not starting with a digit (Nuke warns about and renames
+// anything else, which breaks expressions that name the node).
+std::string nuke_node_name(const std::string& name) {
+  std::string out;
+  for (const char c : name) {
+    const auto u = static_cast<unsigned char>(c);
+    out += (std::isalnum(u) != 0 || c == '_') ? c : '_';
+  }
+  if (out.empty() || std::isdigit(static_cast<unsigned char>(out.front())) != 0) {
+    out.insert(out.begin(), '_');
+  }
+  return out;
+}
+
+// A file knob value, quoted so a path with spaces reads as one value.
+std::string nuke_file(const std::string& path) {
+  std::string out = "\"";
+  for (const char c : path) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+    }
+    out += c;
+  }
+  return out + "\"";
+}
 
 constexpr double kDefaultFps = 24.0;
 constexpr double kFullTurn = 360.0;
@@ -200,14 +227,14 @@ class NukeExporter final : public Exporter {
       }
       const std::string file = export_file_name(input, "geo_" + g.name + ".obj", "_geo_" + g.name + ".obj");
       objects.push_back(ExportFile{.name = file, .bytes = std::move(obj)});
-      t += "ReadGeo2 {\n inputs 0\n file " + file + "\n name " + g.name + "\n}\n";
+      t += "ReadGeo2 {\n inputs 0\n file " + nuke_file(file) + "\n name " + nuke_node_name(g.name) + "\n}\n";
       ++meshes;
     }
     for (const ExportGeometry& g : input.geometry) {
       if (g.vertices.empty() || g.triangles.empty()) {
         const Eigen::Matrix4d m = dcc_object_matrix(c, g.world_from_local);
         t += "Axis2 {\n inputs 0\n translate {" + num(m(0, 3)) + " " + num(m(1, 3)) + " " + num(m(2, 3)) +
-             "}\n name " + g.name + "\n}\n";
+             "}\n name " + nuke_node_name(g.name) + "\n}\n";
         ++meshes;
       }
     }
@@ -221,7 +248,7 @@ class NukeExporter final : public Exporter {
     if (input.lens) {
       for (const char* kind : {"undistort", "redistort"}) {
         const std::string map = export_file_name(input, "stmap_" + std::string(kind), "_" + std::string(kind)) + ".exr";
-        t += "Read {\n inputs 0\n file " + map + "\n colorspace linear\n name stmap_" + kind + "\n}\n";
+        t += "Read {\n inputs 0\n file " + nuke_file(map) + "\n raw true\n name stmap_" + kind + "\n}\n";
       }
       t += "STMap {\n inputs 2\n uv rgb\n name undistort\n}\n";
     }
@@ -299,11 +326,12 @@ class Nuke15Exporter final : public Exporter {
     t += " fps " + num(fps) + "\n";
     t += " format \"" + std::to_string(c.width) + " " + std::to_string(c.height) + " 0 0 " +
          std::to_string(c.width) + " " + std::to_string(c.height) + " 1 LibreCam\"\n}\n";
-    t += "GeoImport {\n inputs 0\n file_path " + export_file_name(input, "camera.usda", ".usda") + "\n name LibreCam_stage\n}\n";
+    t += "GeoImport {\n inputs 0\n file " + nuke_file(export_file_name(input, "camera.usda", ".usda")) +
+         "\n name LibreCam_stage\n}\n";
     if (input.lens) {
       for (const char* kind : {"undistort", "redistort"}) {
         const std::string map = export_file_name(input, "stmap_" + std::string(kind), "_" + std::string(kind)) + ".exr";
-        t += "Read {\n inputs 0\n file " + map + "\n colorspace linear\n name stmap_" + kind + "\n}\n";
+        t += "Read {\n inputs 0\n file " + nuke_file(map) + "\n raw true\n name stmap_" + kind + "\n}\n";
       }
       t += "STMap {\n inputs 2\n uv rgb\n name undistort\n}\n";
     }

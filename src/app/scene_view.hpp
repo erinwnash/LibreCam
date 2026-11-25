@@ -68,6 +68,24 @@ class SceneView : public QWidget {
   /// image clears it. Shown only while the "Plate" button is on.
   /// `focalPxY` is the vertical focal length when the pixels are not square (0: the same as `focalPx`).
   void setBackground(const QImage& plate, double focalPx, double centreX, double centreY, double focalPxY = 0.0);
+  /// For a plate shown as shot (with its lens distortion): where a pinhole position of the shown plate lands on it
+  /// (shown-plate pixel-index units in and out). Set, the Camera view draws points, lines and proxies through it,
+  /// bending straight lines as the lens does, so the overlay sits on the untouched plate. Empty: a pinhole overlay
+  /// (no lens, or the plate behind is undistorted).
+  using PixelDistortion = std::function<bool(double x, double y, double& distorted_x, double& distorted_y)>;
+  void setPlateDistortion(PixelDistortion distortion);
+  /// Where the camera's own frame (the plate) lies in the background, in its pixels (edges, not centres): set when
+  /// the background is an undistorted plate with overscan, so the frame is drawn and what lies outside it (picture
+  /// that is not in the plate's frame) is dimmed. Empty: the background is the frame.
+  void setCameraFrame(const QRectF& frame) {
+    m_cameraFrame = frame;
+    update();
+  }
+  /// The camera path (its line and the small cameras along it): shown or not.
+  void setShowPath(bool show) {
+    m_showPath = show;
+    update();
+  }
   /// Extra 3D line segments drawn in the scene (uncertainty ellipsoids); empty draws none.
   void setExtraLines(std::vector<std::pair<librecam::Vec3, librecam::Vec3>> lines) {
     m_extraLines = std::move(lines);
@@ -125,6 +143,8 @@ class SceneView : public QWidget {
   void importProxyRequested();
   void flipUpRequested();
   void upFromCamerasRequested();
+  /// The view went into or out of the Camera view: what is drawn behind it may need to change.
+  void cameraViewChanged(bool camera);
 
  protected:
   void paintEvent(QPaintEvent* event) override;
@@ -157,6 +177,15 @@ class SceneView : public QWidget {
   /// A world segment on the widget, cut exactly at the near plane and at a margin around the widget, so a line
   /// that runs past the eye or far off the edge is drawn steadily instead of dropped or wrapped.
   [[nodiscard]] bool lineToScreen(const librecam::Vec3& a, const librecam::Vec3& b, QPointF& sa, QPointF& sb) const;
+  /// A world segment drawn on the widget: straight, or through the lens (bent) when the overlay is redistorted.
+  void drawLine3D(QPainter& painter, const librecam::Vec3& a, const librecam::Vec3& b) const;
+  /// Both ends cut to the near plane (view frame); false when the whole segment is behind it.
+  [[nodiscard]] bool clipToNear(librecam::Vec3& p, librecam::Vec3& q) const;
+  [[nodiscard]] bool distorting() const;
+  void setViewImpl(View view);
+  PixelDistortion m_distort;
+  QRectF m_cameraFrame;  ///< The plate's frame in the background's pixels; empty when they are the same
+  bool m_showPath = true;
   /// Widget position of a picture position under the Camera view's zoom and pan (unchanged in other views).
   [[nodiscard]] QPointF zoomed(const QPointF& unzoomed) const;
   void updateFollow();
