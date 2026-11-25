@@ -5,8 +5,10 @@ Problems known in the current release (0.0.1), with what to do about them. Repor
 
 ## Platforms
 
-- **Windows and macOS are not built or tested yet.** The code is written to build on both, but only Linux has been
-  compiled and run. The only download is the Linux AppImage.
+- **Windows is a portable zip, lightly tested.** It is not code-signed, so SmartScreen may warn on first run. There
+  is no installer yet. The unit tests have not been run on the Windows build; only a smoke run and a synthetic
+  track and solve were done. If it will not start, install the Microsoft Visual C++ Redistributable (x64).
+- **macOS is not built yet.**
 - **Plates must be image sequences.** Movie files (MOV, MP4) are not read yet; convert them to an EXR, DPX, TIFF or
   PNG sequence first.
 
