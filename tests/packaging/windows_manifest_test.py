@@ -54,6 +54,10 @@ def test_a_staged_tree_has_no_unlisted_dll_and_has_qt():
     names = {p.name for p in stage.rglob("*.dll")}
     for need in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "qwindows.dll"):
         assert need in names or f"{need[:-4]}d.dll" in names, f"{need} is not in the stage"
-    assert (stage / "bin" / "librecam_gui.exe").is_file()
+    for exe in ("librecam_gui.exe", "librecam.exe", "librecam-report.exe", "librecam-grid-check.exe"):
+        assert (stage / "bin" / exe).is_file(), exe
+    # Hosts look for the module directly in Contents/Win64, not in a per-configuration folder.
+    assert (stage / "OFX" / "LibreCamLens.ofx.bundle" / "Contents" / "Win64" / "LibreCamLens.ofx").is_file()
+    assert not (names & {"dxcompiler.dll", "dxil.dll"}), "the DirectX shader compiler is not shipped"
     for f in mc.MANIFEST["data_files"]:
         assert (stage / "share" / "doc" / "librecam" / f).is_file(), f

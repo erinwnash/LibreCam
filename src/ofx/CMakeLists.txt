@@ -37,8 +37,9 @@ set_target_properties(librecam_ofx PROPERTIES
   C_VISIBILITY_PRESET hidden
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON
-  LIBRARY_OUTPUT_DIRECTORY "${LIBRECAM_OFX_BUNDLE}/Contents/${LIBRECAM_OFX_ARCH}"
-  RUNTIME_OUTPUT_DIRECTORY "${LIBRECAM_OFX_BUNDLE}/Contents/${LIBRECAM_OFX_ARCH}")
+  # The empty generator expression stops multi-config generators (Visual Studio) adding a Release  # folder: hosts look for the module directly in Contents/<platform>.
+  LIBRARY_OUTPUT_DIRECTORY "${LIBRECAM_OFX_BUNDLE}/Contents/${LIBRECAM_OFX_ARCH}$<0:>"
+  RUNTIME_OUTPUT_DIRECTORY "${LIBRECAM_OFX_BUNDLE}/Contents/${LIBRECAM_OFX_ARCH}$<0:>")
 if(NOT MSVC)
   # Self-contained: no libstdc++ or libgcc beside the plugin that the host may have another copy of.
   target_link_options(librecam_ofx PRIVATE -static-libstdc++ -static-libgcc)

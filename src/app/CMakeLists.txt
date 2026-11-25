@@ -233,8 +233,11 @@ if(NOT WIN32)
   set_target_properties(librecam_gui PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
 endif()
 if(WIN32)
-  # The DLLs vcpkg and windeployqt put beside the executable, plugin folders included.
-  install(DIRECTORY "$<TARGET_FILE_DIR:librecam_gui>/" DESTINATION bin FILES_MATCHING PATTERN "*.dll")
+  # The DLLs vcpkg and windeployqt put beside the executable, plugin folders included. Not the DirectX
+  # shader compiler windeployqt adds for Qt's Direct3D 12 path: the GUI is Qt Widgets and never loads it,
+  # and dxil.dll is under Microsoft's own licence.
+  install(DIRECTORY "$<TARGET_FILE_DIR:librecam_gui>/" DESTINATION bin FILES_MATCHING PATTERN "*.dll"
+          PATTERN "dxcompiler.dll" EXCLUDE PATTERN "dxil.dll" EXCLUDE)
 endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
         DESTINATION share/doc/librecam)

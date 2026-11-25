@@ -27,4 +27,4 @@ first) before shipping it.
 ## Not done
 Code signing, an auto-updater and the Visual C++ runtime redistributable (install it from Microsoft's
 installer; vcpkg's app-local copy puts the needed runtime DLLs in `bin\`).
-Nothing here has been run on Windows yet.
+First run on Windows for 0.0.1 (Visual Studio 2026, `windows-release` preset).

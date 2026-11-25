@@ -34,7 +34,7 @@ UNKNOWN = "unknown"
 _PERMISSIVE = re.compile(
     r"\b(mit|bsd(?:-[0-9a-z]+)*|apache(?:-2\.0)?|isc|zlib|bsl-1\.0|boost|cc0(?:-1\.0)?|"
     r"public domain|unlicense|0bsd|ofl(?:-1\.1)?|libpng|ijg|python-2\.0|psf|hpnd|curl|blessing|"
-    r"khronos|cc-by(?:-4\.0)?|odc-by)\b",
+    r"khronos|ftl|cc-by(?:-4\.0)?|odc-by)\b",
     re.IGNORECASE,
 )
 _WEAK = re.compile(r"\b(lgpl(?:-[0-9.]+)?(?:-or-later)?|mpl(?:-[0-9.]+)?|epl(?:-[0-9.]+)?|"
