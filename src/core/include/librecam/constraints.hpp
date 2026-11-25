@@ -37,6 +37,15 @@ struct PlaneConstraint {
   double sigma = 0.01;
 };
 
+/// Tracks lie on one plane whose place is not known: the solve finds the plane along with everything else and
+/// pulls the points towards it. A guide, not a measurement: it needs no survey and leaves the world where it is.
+/// `sigma_relative` is how far off the plane a point may sit, as a share of the group's spread (RMS distance from
+/// its centre within the plane), so it means the same at any scene scale.
+struct CoplanarConstraint {
+  std::vector<int> tracks;
+  double sigma_relative = 0.01;
+};
+
 /// The line through two tracks is parallel to a world axis direction.
 struct AxisConstraint {
   int track_a = 0;
@@ -76,8 +85,12 @@ struct ConstraintSet {
   std::vector<CameraPositionConstraint> camera_positions;
   std::vector<CameraOrientationConstraint> camera_orientations;
   std::vector<LockOffConstraint> lock_offs;
+  std::vector<CoplanarConstraint> coplanar;
 
   [[nodiscard]] bool empty() const;
+  /// Only coplanar groups: they say nothing about where the world is or how big it is, so the solve keeps its own
+  /// gauge (first camera and scale held).
+  [[nodiscard]] bool only_coplanar() const;
   /// Whether these constraints alone fix scale, orientation and position of the world, so the
   /// solver may run with GaugeKind::kNone. Conservative: false when unsure.
   [[nodiscard]] bool pins_world() const;

@@ -21,6 +21,7 @@ add_executable(librecam_tests
   core/covariance_test.cpp
   core/solver_perf_test.cpp
   core/filmback_test.cpp
+  core/clip_metadata_test.cpp
   core/degenerate_test.cpp
   core/focal_init_test.cpp
   core/global_sfm_test.cpp
@@ -163,6 +164,8 @@ if(LIBRECAM_BUILD_GUI)
     app/pattern_viewer_test.cpp
     app/playback_test.cpp
     app/frame_store_test.cpp
+    app/undistort_cache_test.cpp
+    app/display_cache_audit_test.cpp
     app/project_actions_test.cpp
     app/properties_test.cpp
     app/proxy_panel_test.cpp

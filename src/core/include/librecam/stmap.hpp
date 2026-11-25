@@ -2,10 +2,14 @@
 
 // STMap export: per-pixel sample-position tables written as 32-bit float EXR (via OpenImageIO).
 //
-// Layout of a written file: RGBA float32, R = U, G = V, B = 0, A = 1 where the entry is valid and
-// 0 where it is not (U and V are NaN there). U, V are normalised coordinates of the *sampled*
+// Layout of the grid in memory (StmapGrid): RGBA float32, R = U, G = V, B = 0, A = 1 where the entry is
+// valid and 0 where it is not (U and V are NaN there). U, V are normalised coordinates of the *sampled*
 // image in the continuous pixel-centre convention with the origin at the top-left: the centre of
 // sampled pixel (i, j) is ((i + 0.5) / W, (j + 0.5) / H).
+//
+// A written file follows the compositors' STMap convention instead: G = 1 - V, so t counts up from the
+// bottom of the sampled image (the centre of pixel (i, j) is ((i + 0.5) / W, 1 - (j + 0.5) / H)). Rows
+// are in the usual file order, top row first.
 //
 //   Undistort map: grid = rectified image. For each rectified pixel p, u = K_out^-1 p,
 //     d = lens.distort(u), the entry addresses K_src d in the distorted source frame.

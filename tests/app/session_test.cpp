@@ -2188,6 +2188,44 @@ TEST_CASE("session: refine starts from the solution and keeps the world", "[sess
   CHECK((session.project().points.front().position - first).norm() < 0.5 * std::max(1.0, first.norm()));
 }
 
+TEST_CASE("session: refine holds the lens centre unless it is left to the solver", "[session][solve][refine]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  const double cx = session.project().camera.cx;
+  const double cy = session.project().camera.cy;
+  for (int i = 0; i < 3; ++i) {  // repeated refines once walked the centre off by a hundred pixels
+    REQUIRE(session.refine().ok());
+  }
+  CHECK(session.project().camera.cx == cx);
+  CHECK(session.project().camera.cy == cy);
+  // A centre walked off by an older Refine (saved that way) is put back in the middle.
+  const std::filesystem::path file = scratch.path / "walked.json";
+  REQUIRE(session.save(file).ok());
+  nlohmann::json doc;
+  {
+    std::ifstream in(file);
+    in >> doc;
+  }
+  nlohmann::json& camera = doc.contains("camera") ? doc["camera"] : doc["project"]["camera"];
+  camera["cx"] = camera["cx"].get<double>() + 100.0;
+  {
+    std::ofstream out(file);
+    out << doc.dump();
+  }
+  librecam::Session again;
+  REQUIRE(again.load(file).ok());
+  REQUIRE(again.project().camera.cx == cx + 100.0);
+  CHECK(again.reset_lens_centre());
+  CHECK(again.project().camera.cx == 0.5 * (again.project().camera.image_width - 1.0));
+  CHECK(again.project().camera.cy == 0.5 * (again.project().camera.image_height - 1.0));
+  CHECK(again.edited_since_solve());
+  CHECK_FALSE(again.reset_lens_centre());
+}
+
 TEST_CASE("session: after a trim with a cusped limit, refine is guided by the first solve", "[session][solve][refine]") {
   Scratch scratch;
   write_plate(scratch.path);
@@ -2857,4 +2895,33 @@ TEST_CASE("session: USD and Alembic exports carry the ground and the proxies, wh
     REQUIRE(scene.ok());
     CHECK(scene.value().geometry.empty());
   }
+}
+
+TEST_CASE("session: coplanar groups are kept with the project and used by refine", "[session][coplanar]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  std::vector<int> ids;
+  for (const auto& p : session.project().points) {
+    ids.push_back(p.track_id);
+  }
+  REQUIRE(ids.size() >= 6);
+  CHECK_FALSE(session.add_coplanar_group({ids[0], ids[1], ids[2]}).ok());  // three always lie on a plane
+  CHECK_FALSE(session.add_coplanar_group({ids[0], ids[0], ids[1], ids[2]}).ok());  // the same point twice
+  REQUIRE(session.add_coplanar_group({ids[0], ids[1], ids[2], ids[3], ids[4]}).ok());
+  REQUIRE(session.coplanar_groups().size() == 1);
+  CHECK(session.coplanar_groups().front().size() == 5);
+  REQUIRE(session.refine().ok());
+
+  const std::filesystem::path file = scratch.path / "coplanar.json";
+  REQUIRE(session.save(file).ok());
+  librecam::Session again;
+  REQUIRE(again.load(file).ok());
+  REQUIRE(again.coplanar_groups().size() == 1);
+  CHECK(again.remove_coplanar_group(0));
+  CHECK(again.coplanar_groups().empty());
+  CHECK_FALSE(again.remove_coplanar_group(0));
 }

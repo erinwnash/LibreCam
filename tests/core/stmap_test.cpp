@@ -108,6 +108,7 @@ TEST_CASE("stmap: redistort(undistort(img)) reproduces a grid image within 0.05 
   REQUIRE(um.w == W);
   REQUIRE(rm.h == H);
 
+  // The files count green up from the bottom (the compositors' STMap convention), so V = 1 - G.
   // Test image whose value is a linear function of position: bilinear sampling reproduces it
   // exactly, so any error left is the map's own position error (value difference = pixels).
   std::vector<float> src(static_cast<std::size_t>(W) * H);
@@ -119,7 +120,7 @@ TEST_CASE("stmap: redistort(undistort(img)) reproduces a grid image within 0.05 
     for (int i = 0; i < W; ++i) {
       const float* e = &um.rgba[(static_cast<std::size_t>(j) * W + i) * 4];
       double v = 0.0;
-      if (e[3] > 0.0F && sample(src, W, H, e[0] * W, e[1] * H, v)) {
+      if (e[3] > 0.0F && sample(src, W, H, e[0] * W, (1.0 - e[1]) * H, v)) {
         rectified[static_cast<std::size_t>(j) * W + i] = static_cast<float>(v);
       }
     }
@@ -130,7 +131,7 @@ TEST_CASE("stmap: redistort(undistort(img)) reproduces a grid image within 0.05 
     for (int i = 0; i < W; ++i) {
       const float* e = &rm.rgba[(static_cast<std::size_t>(j) * W + i) * 4];
       double v = 0.0;
-      if (e[3] > 0.0F && sample(rectified, W, H, e[0] * W, e[1] * H, v) && std::isfinite(v)) {
+      if (e[3] > 0.0F && sample(rectified, W, H, e[0] * W, (1.0 - e[1]) * H, v) && std::isfinite(v)) {
         worst = std::max(worst, std::abs(v - (i + 0.5)));
         ++compared;
       }
@@ -247,6 +248,14 @@ TEST_CASE("stmap: uneven overscan grows each side by its own amount and is kept 
   const auto meta = read_stmap_metadata(path);
   REQUIRE(meta);
   CHECK(meta.value().margins == Overscan(2, 0, 3, 1));
+  // In the file green counts up from the bottom: the same plate pixel (20, 15) reads 1 - 15.5 / 30.
+  const Map file = read_map(path);
+  const float* in_file = &file.rgba[(static_cast<std::size_t>(15) * 45 + 22) * 4];
+  CHECK(std::abs(in_file[0] * 40.0F - 20.5F) < 1e-3F);
+  CHECK(std::abs((1.0F - in_file[1]) * 30.0F - 15.5F) < 1e-3F);
+  // The top row of the file samples near the top of the plate, so its green is near 1; the bottom row's near 0.
+  CHECK(file.rgba[(static_cast<std::size_t>(0) * 45 + 22) * 4 + 1] > 0.95F);
+  CHECK(file.rgba[(static_cast<std::size_t>(30) * 45 + 22) * 4 + 1] < 0.05F);
   rq.overscan = Overscan(1, -1, 0, 0);
   CHECK_FALSE(build_stmap(rq).ok());
 }

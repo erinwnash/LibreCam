@@ -204,6 +204,13 @@ std::string field(const std::string& tag, const std::string& key) {
   return tag.substr(from, to == std::string::npos ? std::string::npos : to - from);
 }
 
+// EXR compressions that do not give back exactly the values written (DWAA, DWAB, B44, PXR24; "dwaa:45" too).
+bool is_lossy_exr_compression(const std::string& compression) {
+  std::string name = compression.substr(0, compression.find(':'));
+  std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return name == "dwaa" || name == "dwab" || name == "b44" || name == "b44a" || name == "pxr24";
+}
+
 bool is_lossy(const std::string& ext) {
   return ext == ".jpg" || ext == ".jpeg" || ext == ".jpe" || ext == ".jfif" || ext == ".webp" || ext == ".gif";
 }
@@ -412,12 +419,48 @@ Status write_tagged_pixels(const fs::path& path, int width, int height, const st
     stored = converted.data();
     stored_size = converted.size();
   }
-  const std::string hash = hash_pixels(width, height, stored, stored_size);
+  std::string hash = hash_pixels(width, height, stored, stored_size);
   const std::string version_text(version());
+  const fs::path directory = path.parent_path().empty() ? fs::path(".") : path.parent_path();
+  // A lossy EXR compression gives back other values than were written, so the hash is of what the file will hold:
+  // the same pixels are encoded once into a probe (the encoder is deterministic: the same input and settings give
+  // the same file data whatever the header says), read back, and hashed. The real file is then checked below as
+  // any other, so a lossy file is held to the same "unchanged since LibreCam wrote it" rule.
+  if (ext == ".exr" && is_lossy_exr_compression(options.compression)) {
+    const fs::path probe = directory / (".librecam-probe-" + random_hex() + ext);
+    const std::unique_ptr<OIIO::ImageOutput> trial = OIIO::ImageOutput::create(probe.string());
+    if (!trial) {
+      return Error{"cannot write '" + path.string() + "': " + OIIO::geterror()};
+    }
+    OIIO::ImageSpec probe_spec(width, height, 4, type->type);
+    probe_spec.channelnames = {"R", "G", "B", "A"};
+    probe_spec.alpha_channel = 3;
+    probe_spec.attribute("compression", options.compression);
+    const bool wrote = trial->open(probe.string(), probe_spec) && trial->write_image(type->type, stored);
+    const std::string trial_error = trial->geterror();
+    trial->close();
+    if (!wrote) {
+      discard(probe);
+      return Error{"writing '" + path.string() + "' failed: " + trial_error};
+    }
+    OIIO::ImageSpec config;
+    config.attribute("oiio:UnassociatedAlpha", 1);
+    std::vector<unsigned char> decoded(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U *
+                                       type->bytes);
+    bool read = false;
+    if (const std::unique_ptr<OIIO::ImageInput> in = OIIO::ImageInput::open(probe.string(), &config)) {
+      read = in->read_image(0, 0, 0, 4, type->type, decoded.data());
+      in->close();
+    }
+    discard(probe);
+    if (!read) {
+      return Error{"writing '" + path.string() + "' failed: the compressed pixels could not be read back"};
+    }
+    hash = hash_pixels(width, height, decoded.data(), decoded.size());
+  }
   const std::string tag = "LibreCam/" + version_text + " type=" + type->name + " size=" + std::to_string(width) + "x" +
                           std::to_string(height) + " sha256=" + hash;
 
-  const fs::path directory = path.parent_path().empty() ? fs::path(".") : path.parent_path();
   const fs::path temp = directory / (".librecam-" + random_hex() + ext);
   const std::unique_ptr<OIIO::ImageOutput> out = OIIO::ImageOutput::create(temp.string());
   if (!out) {

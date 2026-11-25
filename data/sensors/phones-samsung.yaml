@@ -1,0 +1,139 @@
+# Samsung image sensors and Galaxy cameras. From Samsung Semiconductor.
+# Manufacturer-published figures only; see README.md.
+schema_version: "0.1"
+records:
+  - id: samsung-isocell-gn1
+    maker: "Samsung"
+    model: "ISOCELL GN1 sensor (1/1.31\")"
+    kind: phone
+    sensor:
+      active_area_mm: {width: 9.792, height: 7.373}
+      photosite_pitch_um: 1.2
+      resolution: {width: 8160, height: 6144}
+      shutter: rolling
+    modes:
+      - name: "Photo 4:3 (whole sensor)"
+        resolution: {width: 8160, height: 6144}
+        filmback_mm: {width: 9.792, height: 7.373}
+      - name: "Video 16:9 (full width, before stabilisation)"
+        resolution: {width: 8160, height: 4590}
+        filmback_mm: {width: 9.792, height: 5.508}
+    sources:
+      - https://semiconductor.samsung.com/image-sensor/mobile-image-sensor/isocell-gn1/
+    estimated_fields:
+      - "sensor.active_area_mm"
+      - "modes.Video 16:9 (full width, before stabilisation).filmback_mm"
+    notes: "Samsung Semiconductor's printed resolution and pixel size; the area is the two multiplied. Samsung does not say on this page which phones use it."
+  - id: samsung-isocell-gn2
+    maker: "Samsung"
+    model: "ISOCELL GN2 sensor (1/1.12\")"
+    kind: phone
+    sensor:
+      active_area_mm: {width: 11.424, height: 8.602}
+      photosite_pitch_um: 1.4
+      resolution: {width: 8160, height: 6144}
+      shutter: rolling
+    modes:
+      - name: "Photo 4:3 (whole sensor)"
+        resolution: {width: 8160, height: 6144}
+        filmback_mm: {width: 11.424, height: 8.602}
+      - name: "Video 16:9 (full width, before stabilisation)"
+        resolution: {width: 8160, height: 4590}
+        filmback_mm: {width: 11.424, height: 6.426}
+    sources:
+      - https://semiconductor.samsung.com/image-sensor/mobile-image-sensor/isocell-gn2/
+    estimated_fields:
+      - "sensor.active_area_mm"
+      - "modes.Video 16:9 (full width, before stabilisation).filmback_mm"
+    notes: "Samsung Semiconductor's printed resolution and pixel size; the area is the two multiplied. Samsung does not say on this page which phones use it."
+  - id: samsung-isocell-gn5
+    maker: "Samsung"
+    model: "ISOCELL GN5 sensor (1/1.57\")"
+    kind: phone
+    sensor:
+      active_area_mm: {width: 8.16, height: 6.144}
+      photosite_pitch_um: 1.0
+      resolution: {width: 8160, height: 6144}
+      shutter: rolling
+    modes:
+      - name: "Photo 4:3 (whole sensor)"
+        resolution: {width: 8160, height: 6144}
+        filmback_mm: {width: 8.16, height: 6.144}
+      - name: "Video 16:9 (full width, before stabilisation)"
+        resolution: {width: 8160, height: 4590}
+        filmback_mm: {width: 8.16, height: 4.59}
+    sources:
+      - https://semiconductor.samsung.com/image-sensor/mobile-image-sensor/isocell-gn5/
+    estimated_fields:
+      - "sensor.active_area_mm"
+      - "modes.Video 16:9 (full width, before stabilisation).filmback_mm"
+    notes: "Samsung Semiconductor's printed resolution and pixel size; the area is the two multiplied. Samsung does not say on this page which phones use it."
+  - id: samsung-isocell-hp1
+    maker: "Samsung"
+    model: "ISOCELL HP1 sensor (1/1.22\")"
+    kind: phone
+    sensor:
+      active_area_mm: {width: 10.486, height: 7.864}
+      photosite_pitch_um: 0.64
+      resolution: {width: 16384, height: 12288}
+      shutter: rolling
+    modes:
+      - name: "Photo 4:3 (whole sensor)"
+        resolution: {width: 16384, height: 12288}
+        filmback_mm: {width: 10.486, height: 7.864}
+      - name: "Video 16:9 (full width, before stabilisation)"
+        resolution: {width: 16384, height: 9216}
+        filmback_mm: {width: 10.486, height: 5.898}
+    sources:
+      - https://semiconductor.samsung.com/image-sensor/mobile-image-sensor/isocell-hp1/
+    estimated_fields:
+      - "sensor.active_area_mm"
+      - "modes.Video 16:9 (full width, before stabilisation).filmback_mm"
+    notes: "Samsung Semiconductor's printed resolution and pixel size; the area is the two multiplied. Samsung does not say on this page which phones use it."
+  - id: samsung-isocell-gw3
+    maker: "Samsung"
+    model: "ISOCELL GW3 sensor (1/1.97\")"
+    kind: phone
+    sensor:
+      active_area_mm: {width: 6.496, height: 4.861}
+      photosite_pitch_um: 0.7
+      resolution: {width: 9280, height: 6944}
+      shutter: rolling
+    modes:
+      - name: "Photo 4:3 (whole sensor)"
+        resolution: {width: 9280, height: 6944}
+        filmback_mm: {width: 6.496, height: 4.861}
+      - name: "Video 16:9 (full width, before stabilisation)"
+        resolution: {width: 9280, height: 5220}
+        filmback_mm: {width: 6.496, height: 3.654}
+    sources:
+      - https://semiconductor.samsung.com/image-sensor/mobile-image-sensor/isocell-gw3/
+    estimated_fields:
+      - "sensor.active_area_mm"
+      - "modes.Video 16:9 (full width, before stabilisation).filmback_mm"
+    notes: "Samsung Semiconductor's printed resolution and pixel size; the area is the two multiplied. Samsung does not say on this page which phones use it."
+  - id: samsung-galaxy-s23-ultra-wide
+    maker: "Samsung"
+    model: "Galaxy S23 Ultra (Wide camera, ISOCELL HP2)"
+    kind: phone
+    sensor:
+      active_area_mm: {width: 9.792, height: 7.344}
+      photosite_pitch_um: 0.6
+      resolution: {width: 16320, height: 12240}
+      shutter: rolling
+    modes:
+      - name: "Photo 4:3 (whole sensor)"
+        resolution: {width: 16320, height: 12240}
+        filmback_mm: {width: 9.792, height: 7.344}
+      - name: "Video 16:9 (full width, before stabilisation)"
+        resolution: {width: 16320, height: 9180}
+        filmback_mm: {width: 9.792, height: 5.508}
+    sources:
+      - https://semiconductor.samsung.com/image-sensor/mobile-image-sensor/isocell-hp2/
+      - https://semiconductor.samsung.com/image-sensor/mobile-image-sensor/isocell-hp2/product-with-isocell-hp2/
+      - https://news.samsung.com/global/introducing-isocell-hp2-experience-more-pictures-and-epic-details-on-the-galaxy-s23-ultra
+    estimated_fields:
+      - "sensor.active_area_mm"
+      - "sensor.resolution"
+      - "modes.Video 16:9 (full width, before stabilisation).filmback_mm"
+    notes: "Samsung Semiconductor names the S23 Ultra as the HP2's phone: 200 million 0.6 um pixels, 1/1.3\". The 16320 x 12240 grid is 200MP at 4:3 (not printed); the area is the grid times the pitch."

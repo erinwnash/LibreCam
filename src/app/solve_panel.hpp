@@ -3,10 +3,16 @@
 #include <QString>
 #include <QStringList>
 #include <QWidget>
+#include <functional>
 
 #include "sensor_catalog.hpp"
 
 class QCheckBox;
+class QFrame;
+class QLineEdit;
+class QToolButton;
+class QTreeWidget;
+class QTreeWidgetItem;
 class QComboBox;
 class QDoubleSpinBox;
 class QSpinBox;
@@ -56,8 +62,8 @@ class SolvePanel : public QWidget {
   void setFocalPx(double px);
   /// The plate's width in pixels, to turn a lens in millimetres and a sensor width into pixels.
   void setImageWidth(int width);
-  /// The sensors to choose from, grouped by maker (see loadSensorPresets). A custom size can
-  /// always be typed instead.
+  /// The sensors to choose from (see loadSensorPresets), as a tree that twirls open: Digital cameras, Phones and Film,
+  /// then each maker, each camera, and the camera's shooting formats. A custom size can always be typed instead.
   void setSensorPresets(const QList<SensorPreset>& presets);
   /// Puts a sensor size (mm) in the boxes, as a custom size (from the database browser).
   void setSensorMm(double width, double height);
@@ -104,7 +110,15 @@ class SolvePanel : public QWidget {
   QCheckBox* m_approx = nullptr;  ///< "Approximate": the focal length is a starting value, not held
   QComboBox* m_squeezePreset = nullptr;
   QDoubleSpinBox* m_squeeze = nullptr;  ///< Anamorphic squeeze; 0 = detect from the shot.
-  QComboBox* m_sensorPreset = nullptr;
+  QToolButton* m_sensorPreset = nullptr;  ///< Shows the chosen camera and format; opens the tree of presets
+  QFrame* m_sensorPopup = nullptr;
+  QTreeWidget* m_sensorTree = nullptr;
+  QLineEdit* m_sensorFilter = nullptr;
+  std::function<void()> m_fromMillimetres;  ///< The focal length in pixels from the lens and the sensor width
+  void choosePreset(int index);
+  void showCustomSize();
+  void showSensorTree();
+  void filterSensorTree(const QString& text);
   QDoubleSpinBox* m_sensorMm = nullptr;      ///< Sensor width (x), mm.
   QDoubleSpinBox* m_sensorHeightMm = nullptr;  ///< Sensor height (y), mm.
   QList<SensorPreset> m_presets;

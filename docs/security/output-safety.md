@@ -20,6 +20,9 @@ All file output goes through one module: `src/core/include/librecam/output_guard
      pixels are hashed again. A file with no tag, a different tag, or pixels that no longer match (a comp that
      re-rendered the picture and kept our metadata) is left alone. Formats that cannot be verified (JPEG and other
      lossy formats; TIFF and DPX drop custom metadata) are written when new and never replaced.
+     An EXR with a lossy compression (DWAA, DWAB, B44, PXR24) is hashed as it decodes: the pixels are encoded once
+     into a probe file, read back and hashed, and the real file (the same encoder, the same input) holds those
+     values, so it is checked and replaced like any other EXR. The undistorted plate's disk cache uses DWAA.
    - **Exports** (scripts, CSV, JSON, STMaps) sit in a folder with `.librecam_manifest.json`: what LibreCam wrote
      there and the SHA-256 of each file. A file is replaced only if it is listed and still unchanged. Every file is
      checked before any is written, so an export is all or nothing.

@@ -10,6 +10,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QSettings>
 #include <QToolButton>
 #include <QWheelEvent>
 #include <algorithm>
@@ -37,10 +38,18 @@ SceneView::SceneView(QWidget* parent) : QWidget(parent) {
   addButton(tr("Right"), tr("Right view (numpad 3)"), [this] { setView(View::kRight); });
   addButton(tr("Top"), tr("Top view (numpad 7)"), [this] { setView(View::kTop); });
   addButton(tr("Bottom"), tr("Bottom view (Ctrl numpad 7)"), [this] { setView(View::kBottom); });
-  addButton(tr("Camera"), tr("Look through the camera at the current frame (numpad 0)"),
-            [this] { setView(View::kCamera); });
+  addButton(tr("Camera"), tr("Look through the camera at the current frame, the plate fitted (0)"), [this] {
+    resetCameraZoom();
+    setView(View::kCamera);
+  });
   addButton(tr("Path"), tr("Frame the whole camera path"), [this] { framePath(); });
-  addButton(tr("All"), tr("Frame everything (Home)"), [this] { frameAll(); });
+  addButton(tr("All"), tr("Frame everything (Home; in the Camera view, fit the plate)"), [this] {
+    if (m_viewName == View::kCamera) {
+      resetCameraZoom();
+    } else {
+      frameAll();
+    }
+  });
   addButton(tr("Ortho"), tr("Switch between perspective and orthographic (numpad 5)"),
             [this] { setOrthographic(!m_ortho); });
   m_orthoButton = m_buttons.back();
@@ -59,6 +68,99 @@ SceneView::SceneView(QWidget* parent) : QWidget(parent) {
   // A pleasant start: three-quarter view from above and the side.
   orbit(0.6, 0.4);
   m_viewName = View::kUser;
+  const int nav = QSettings().value("view3d/navigation", 0).toInt();
+  m_navigation = nav == 1 ? Navigation::kNuke : nav == 2 ? Navigation::kBlender : Navigation::kMaya;
+}
+
+void SceneView::setNavigation(Navigation navigation) {
+  m_navigation = navigation;
+  QSettings().setValue("view3d/navigation", static_cast<int>(navigation));
+}
+
+void SceneView::setFollowSelected(bool follow) {
+  m_follow = follow;
+  update();
+}
+
+void SceneView::resetCameraZoom() {
+  m_camZoom = 1.0;
+  m_camPan = QPointF();
+  update();
+}
+
+void SceneView::zoomCameraAbout(double factor, const QPointF& about) {
+  const double next = std::clamp(m_camZoom * factor, 0.1, 64.0);
+  const double f = next / m_camZoom;
+  const QPointF centre(width() / 2.0, height() / 2.0);
+  // The picture position under `about` stays there.
+  m_camPan = about - centre - f * (about - centre - m_camPan);
+  m_camZoom = next;
+  update();
+}
+
+QPointF SceneView::zoomed(const QPointF& unzoomed) const {
+  if (m_viewName != View::kCamera) {
+    return unzoomed;
+  }
+  const QPointF centre(width() / 2.0, height() / 2.0);
+  return centre + m_camZoom * (unzoomed - centre) + m_camPan;
+}
+
+void SceneView::updateFollow() {
+  if (!m_follow || m_viewName != View::kCamera || m_selected.empty()) {
+    return;
+  }
+  QPointF sum;
+  int n = 0;
+  QPointF s;
+  for (const int i : m_selected) {
+    if (static_cast<std::size_t>(i) < m_scene.points.size() &&
+        toScreenUnzoomed(m_scene.points[static_cast<std::size_t>(i)], s)) {
+      sum += s;
+      ++n;
+    }
+  }
+  if (n == 0) {
+    return;
+  }
+  const QPointF centre(width() / 2.0, height() / 2.0);
+  m_camPan = -m_camZoom * (sum / n - centre);  // the selection's middle at the centre of the view
+}
+
+SceneView::Drag SceneView::dragFor(Qt::MouseButton button, Qt::KeyboardModifiers modifiers) const {
+  const bool alt = (modifiers & Qt::AltModifier) != 0;
+  const bool shift = (modifiers & Qt::ShiftModifier) != 0;
+  const bool ctrl = (modifiers & Qt::ControlModifier) != 0;
+  switch (m_navigation) {
+    case Navigation::kMaya:
+      if (alt) {
+        return button == Qt::LeftButton     ? Drag::kOrbit
+               : button == Qt::MiddleButton ? Drag::kPan
+               : button == Qt::RightButton  ? Drag::kDolly
+                                            : Drag::kNone;
+      }
+      return button == Qt::LeftButton ? Drag::kSelect : button == Qt::MiddleButton ? Drag::kPan : Drag::kNone;
+    case Navigation::kNuke:
+      if (alt) {
+        return button == Qt::LeftButton     ? Drag::kPan
+               : button == Qt::MiddleButton ? Drag::kDolly
+               : button == Qt::RightButton  ? Drag::kOrbit
+                                            : Drag::kNone;
+      }
+      if (button == Qt::LeftButton) {
+        return ctrl && !shift ? Drag::kMaybeOrbit : Drag::kSelect;  // a Ctrl click still takes points out
+      }
+      return button == Qt::MiddleButton ? Drag::kPan : Drag::kNone;
+    case Navigation::kBlender:
+      if (button == Qt::MiddleButton) {
+        return shift ? Drag::kPan : ctrl ? Drag::kDolly : Drag::kOrbit;
+      }
+      if (button == Qt::LeftButton) {
+        return alt ? Drag::kOrbit : Drag::kSelect;  // Alt+left: the three-button emulation
+      }
+      return Drag::kNone;
+  }
+  return Drag::kNone;
 }
 
 void SceneView::addButton(const QString& text, const QString& tip, std::function<void()> action) {
@@ -326,9 +428,10 @@ double SceneView::viewDepth(const librecam::Vec3& world) const {
   return (m_rot * (world - eye)).z();
 }
 
-void SceneView::setBackground(const QImage& plate, double focalPx, double centreX, double centreY) {
+void SceneView::setBackground(const QImage& plate, double focalPx, double centreX, double centreY, double focalPxY) {
   m_background = plate;
   m_bgFocal = focalPx;
+  m_bgFocalY = focalPxY > 0.0 ? focalPxY : focalPx;
   m_bgCx = centreX;
   m_bgCy = centreY;
   update();
@@ -342,11 +445,12 @@ double SceneView::focalPx() const {
 }
 
 void SceneView::pan(double dx, double dy) {
+  if (m_viewName == View::kCamera) {
+    m_camPan += QPointF(dx, dy);  // the eye stays on the camera: the picture moves
+    return;
+  }
   const double per_pixel = m_dist / focalPx();
   m_target -= m_rot.transpose() * librecam::Vec3(dx * per_pixel, dy * per_pixel, 0.0);
-  if (m_viewName == View::kCamera) {
-    m_viewName = View::kUser;
-  }
 }
 
 void SceneView::zoom(double factor) {
@@ -354,24 +458,102 @@ void SceneView::zoom(double factor) {
 }
 
 bool SceneView::toScreen(const librecam::Vec3& world, QPointF& out) const {
+  if (!toScreenUnzoomed(world, out)) {
+    return false;
+  }
+  out = zoomed(out);
+  return true;
+}
+
+bool SceneView::toScreenUnzoomed(const librecam::Vec3& world, QPointF& out) const {
+  return viewToScreen(toView(world), out);
+}
+
+librecam::Vec3 SceneView::toView(const librecam::Vec3& world) const {
   const librecam::Vec3 eye = m_target - m_rot.transpose() * librecam::Vec3(0.0, 0.0, m_dist);
-  const librecam::Vec3 p = m_rot * (world - eye);
+  return m_rot * (world - eye);
+}
+
+double SceneView::nearDepth() const {
+  // Through the camera everything in front of the lens is drawn (a fixed share of the orbit distance cut the
+  // ground near the camera, and the cut moved as the camera did).
+  return m_viewName == View::kCamera ? 1e-4 * m_radius : 0.02 * m_dist;
+}
+
+bool SceneView::viewToScreen(const librecam::Vec3& p, QPointF& out) const {
   const double f = focalPx();
-  double s = 0.0;
+  // Squeezed pixels: the plate's own vertical focal length, so what is drawn lies on it top to bottom too.
+  const double fy = throughPlate() && m_bgFocalY > 0.0 ? m_bgFocalY * plateScale() : f;
+  double sx = 0.0;
+  double sy = 0.0;
   if (m_ortho) {
-    s = f / m_dist;
+    sx = f / m_dist;
+    sy = fy / m_dist;
   } else {
-    if (p.z() < 0.02 * m_dist) {
+    if (p.z() < nearDepth() * (1.0 - 1e-9)) {
       return false;  // behind the eye
     }
-    s = f / p.z();
+    sx = f / p.z();
+    sy = fy / p.z();
   }
   QPointF origin(width() / 2.0, height() / 2.0);
   if (throughPlate()) {
+    // The lens centre is in pixel-index units (pixel i covers i - 0.5 .. i + 0.5); the drawn plate's edge is at -0.5.
     const double k = plateScale();
-    origin += QPointF((m_bgCx - 0.5 * m_background.width()) * k, (m_bgCy - 0.5 * m_background.height()) * k);
+    origin += QPointF((m_bgCx + 0.5 - 0.5 * m_background.width()) * k, (m_bgCy + 0.5 - 0.5 * m_background.height()) * k);
   }
-  out = QPointF(origin.x() + s * p.x(), origin.y() + s * p.y());
+  out = QPointF(origin.x() + sx * p.x(), origin.y() + sy * p.y());
+  return true;
+}
+
+bool SceneView::lineToScreen(const librecam::Vec3& a, const librecam::Vec3& b, QPointF& sa, QPointF& sb) const {
+  librecam::Vec3 p = toView(a);
+  librecam::Vec3 q = toView(b);
+  if (!m_ortho) {
+    const double n = nearDepth();
+    if (p.z() < n && q.z() < n) {
+      return false;
+    }
+    if (p.z() < n) {
+      p = p + (q - p) * ((n - p.z()) / (q.z() - p.z()));
+    } else if (q.z() < n) {
+      q = q + (p - q) * ((n - q.z()) / (p.z() - q.z()));
+    }
+  }
+  if (!viewToScreen(p, sa) || !viewToScreen(q, sb)) {
+    return false;
+  }
+  sa = zoomed(sa);
+  sb = zoomed(sb);
+  // Liang-Barsky against the widget and a wide margin: very long screen lines (near the lens) lose precision
+  // in the painter, so they are cut to what can be seen first.
+  const double margin = 2.0 * std::max(width(), height());
+  const double lo_x = -margin;
+  const double hi_x = width() + margin;
+  const double lo_y = -margin;
+  const double hi_y = height() + margin;
+  const double dx = sb.x() - sa.x();
+  const double dy = sb.y() - sa.y();
+  double t0 = 0.0;
+  double t1 = 1.0;
+  const auto clip = [&](double denom, double num) {
+    if (denom == 0.0) {
+      return num >= 0.0;
+    }
+    const double t = num / denom;
+    if (denom > 0.0) {
+      t1 = std::min(t1, t);
+    } else {
+      t0 = std::max(t0, t);
+    }
+    return t0 <= t1;
+  };
+  if (!clip(-dx, sa.x() - lo_x) || !clip(dx, hi_x - sa.x()) || !clip(-dy, sa.y() - lo_y) || !clip(dy, hi_y - sa.y())) {
+    return false;
+  }
+  const QPointF start = sa;
+  sa = start + QPointF(dx * t0, dy * t0);
+  sb = start + QPointF(dx * t1, dy * t1);
   return true;
 }
 
@@ -392,7 +574,15 @@ QString SceneView::viewLabel() const {
     case View::kRight: name = tr("Right"); break;
     case View::kTop: name = tr("Top"); break;
     case View::kBottom: name = tr("Bottom"); break;
-    case View::kCamera: name = tr("Camera, frame %1").arg(m_frame); break;
+    case View::kCamera:
+      name = tr("Camera, frame %1").arg(m_frame);
+      if (std::abs(m_camZoom - 1.0) > 1e-6) {
+        name += tr("  %1%").arg(m_camZoom * 100.0, 0, 'f', 0);
+      }
+      if (m_follow && !m_selected.empty()) {
+        name += tr("  following");
+      }
+      break;
     case View::kUser: name = tr("User"); break;
   }
   return name + (m_ortho ? tr("  Orthographic") : tr("  Perspective"));
@@ -407,17 +597,25 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     return;
   }
   painter.setRenderHint(QPainter::Antialiasing);
+  updateFollow();
   QPointF a;
   QPointF b;
 
   // The plate, behind everything, when looking through the camera and asked to.
   if (m_showBackground && throughPlate()) {
     const double k = plateScale();
-    const QRectF where((width() - m_background.width() * k) / 2.0, (height() - m_background.height() * k) / 2.0,
-                       m_background.width() * k, m_background.height() * k);
+    // Zoomed and panned with everything else drawn through the camera; filtered, so a fractional position or scale
+    // does not make it crawl under lines drawn at sub-pixel positions.
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QPointF topLeft =
+        zoomed(QPointF((width() - m_background.width() * k) / 2.0, (height() - m_background.height() * k) / 2.0));
+    const QRectF where(topLeft, QSizeF(m_background.width() * k * m_camZoom, m_background.height() * k * m_camZoom));
     painter.setOpacity(0.75);
     painter.drawImage(where, m_background);
     painter.setOpacity(1.0);
+  }
+  if (m_showViewGrid && m_ortho && m_viewName != View::kUser && m_viewName != View::kCamera) {
+    drawViewGrid(painter);
   }
   // The ground plane: a grid on y = 0, over a few units of the scene.
   if (m_showGround) {
@@ -427,18 +625,13 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
                                        : std::clamp(static_cast<int>(std::ceil(extent / automatic)), 2, 20);
     const double step = m_groundLines > 0 ? extent / half : extent / half;
     painter.setPen(QPen(m_groundColour, 1.0));
-    constexpr int kPieces = 16;  // in pieces, so a line that runs behind the eye loses only that part
+    // Each line cut exactly where it passes the eye (a straight line stays straight through a pinhole), so the grid
+    // holds still under the camera instead of losing pieces as it moves.
     const auto grid_line = [&](const librecam::Vec3& from, const librecam::Vec3& to) {
-      QPointF last;
-      bool have = false;
-      for (int i = 0; i <= kPieces; ++i) {
-        QPointF here;
-        const bool ok = toScreen(from + (to - from) * (static_cast<double>(i) / kPieces), here);
-        if (ok && have) {
-          painter.drawLine(last, here);
-        }
-        last = here;
-        have = ok;
+      QPointF s0;
+      QPointF s1;
+      if (lineToScreen(from, to, s0, s1)) {
+        painter.drawLine(s0, s1);
       }
     };
     // The ground is the plane through the origin that up stands on (y = 0 when up is +Y).
@@ -504,7 +697,7 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     for (const auto& [p0, p1] : m_extraLines) {
       QPointF s0;
       QPointF s1;
-      if (toScreen(p0, s0) && toScreen(p1, s1)) {
+      if (lineToScreen(p0, p1, s0, s1)) {
         painter.drawLine(s0, s1);
       }
     }
@@ -513,7 +706,7 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
 
   painter.setPen(QPen(QColor(110, 150, 230), 1.5));
   for (std::size_t i = 1; i < m_scene.cameras.size(); ++i) {
-    if (toScreen(m_scene.cameras[i - 1].centre, a) && toScreen(m_scene.cameras[i].centre, b)) {
+    if (lineToScreen(m_scene.cameras[i - 1].centre, m_scene.cameras[i].centre, a, b)) {
       painter.drawLine(a, b);
     }
   }
@@ -637,30 +830,38 @@ void SceneView::mousePressEvent(QMouseEvent* event) {
   m_last = m_press = event->pos();
   m_dragging = false;
   m_boxing = false;
-  m_dragButton = Qt::NoButton;
-  if (event->button() == Qt::MiddleButton ||
-      (event->button() == Qt::LeftButton && (event->modifiers() & Qt::AltModifier) != 0)) {
-    m_dragButton = Qt::MiddleButton;  // navigation
-  } else if (event->button() == Qt::LeftButton) {
-    m_dragButton = Qt::LeftButton;  // a click or a box
-  }
+  m_drag = dragFor(event->button(), event->modifiers());
+  // A right button that navigates gives no menu when it is let go.
+  m_noMenu = event->button() == Qt::RightButton && m_drag != Drag::kNone;
 }
 
 void SceneView::mouseMoveEvent(QMouseEvent* event) {
-  if (m_dragButton == Qt::NoButton) {
+  if (m_drag == Drag::kNone) {
     return;
   }
   const QPoint delta = event->pos() - m_last;
-  if (m_dragButton == Qt::MiddleButton) {
-    if ((event->modifiers() & Qt::ShiftModifier) != 0) {
+  if (m_drag == Drag::kMaybeOrbit && (event->pos() - m_press).manhattanLength() > 5) {
+    m_drag = Drag::kOrbit;
+  }
+  if (m_drag == Drag::kOrbit || m_drag == Drag::kPan || m_drag == Drag::kDolly) {
+    if (m_drag == Drag::kOrbit) {
+      orbit(0.01 * delta.x(), 0.01 * delta.y());  // leaves the Camera view
+    } else if (m_drag == Drag::kPan) {
       pan(delta.x(), delta.y());
-    } else if ((event->modifiers() & Qt::ControlModifier) != 0) {
-      zoom(std::pow(1.01, delta.y()));
     } else {
-      orbit(0.01 * delta.x(), 0.01 * delta.y());
+      // Right or up brings it closer, as in the 3D packages.
+      const double in = std::pow(1.01, delta.x() - delta.y());
+      if (m_viewName == View::kCamera) {
+        zoomCameraAbout(in, m_follow ? QPointF(width() / 2.0, height() / 2.0) : QPointF(m_press));
+      } else {
+        zoom(1.0 / in);
+      }
     }
     m_last = event->pos();
     update();
+    return;
+  }
+  if (m_drag != Drag::kSelect && m_drag != Drag::kMaybeOrbit) {
     return;
   }
   if (!m_boxing && (event->pos() - m_press).manhattanLength() > 5) {
@@ -673,7 +874,7 @@ void SceneView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void SceneView::mouseReleaseEvent(QMouseEvent* event) {
-  if (m_dragButton == Qt::LeftButton && event->button() == Qt::LeftButton) {
+  if ((m_drag == Drag::kSelect || m_drag == Drag::kMaybeOrbit) && event->button() == Qt::LeftButton) {
     if (m_boxing) {
       m_boxing = false;
       selectInBox(m_box.normalized(), event->modifiers());
@@ -681,13 +882,19 @@ void SceneView::mouseReleaseEvent(QMouseEvent* event) {
       selectAt(event->pos(), event->modifiers());
     }
   }
-  m_dragButton = Qt::NoButton;
+  m_drag = Drag::kNone;
   m_boxing = false;
   update();
 }
 
 void SceneView::wheelEvent(QWheelEvent* event) {
-  zoom(std::pow(1.0015, -event->angleDelta().y()));
+  const double in = std::pow(1.0015, event->angleDelta().y());
+  if (m_viewName == View::kCamera) {
+    // Through the camera the picture zooms, the plate with it, about the cursor (the centre when following).
+    zoomCameraAbout(in, m_follow ? QPointF(width() / 2.0, height() / 2.0) : event->position());
+  } else {
+    zoom(1.0 / in);
+  }
   update();
 }
 
@@ -709,6 +916,12 @@ bool SceneView::event(QEvent* e) {
       case Qt::Key_Delete:
         e->accept();
         return true;
+      case Qt::Key_F:  // Shift+F (follow) is the window's
+        if (key->modifiers() == Qt::NoModifier) {
+          e->accept();
+          return true;
+        }
+        break;
       default:
         break;
     }
@@ -729,18 +942,36 @@ void SceneView::keyPressEvent(QKeyEvent* event) {
       setView(ctrl ? View::kBottom : View::kTop);
       break;
     case Qt::Key_0:
+      resetCameraZoom();
       setView(View::kCamera);
       break;
     case Qt::Key_5:
       setOrthographic(!m_ortho);
       break;
     case Qt::Key_Home:
-      frameAll();
+      if (m_viewName == View::kCamera) {
+        resetCameraZoom();
+      } else {
+        frameAll();
+      }
       break;
+    case Qt::Key_F:
     case Qt::Key_Period:
-      frameSelection();
+      if (m_viewName == View::kCamera) {
+        resetCameraZoom();  // the eye stays on the camera: fit the picture
+      } else {
+        frameSelection();
+      }
       break;
     case Qt::Key_A:
+      if (m_navigation == Navigation::kMaya && (event->modifiers() & Qt::AltModifier) == 0) {
+        if (m_viewName == View::kCamera) {
+          resetCameraZoom();
+        } else {
+          frameAll();  // Maya's A frames everything
+        }
+        break;
+      }
       m_selected.clear();
       if ((event->modifiers() & Qt::AltModifier) == 0) {
         for (std::size_t i = 0; i < m_scene.points.size(); ++i) {
@@ -764,6 +995,47 @@ void SceneView::keyPressEvent(QKeyEvent* event) {
       return;
   }
   update();
+}
+
+void SceneView::drawViewGrid(QPainter& painter) {
+  const double per_unit = focalPx() / m_dist;  // widget pixels per scene unit (orthographic)
+  if (!(per_unit > 0.0) || !std::isfinite(per_unit)) {
+    return;
+  }
+  // Minor lines at least 12 px apart, a power of ten in scene units; every tenth one stronger.
+  const double step = std::pow(10.0, std::ceil(std::log10(12.0 / per_unit)));
+  QPointF origin;
+  if (!toScreen(librecam::Vec3::Zero(), origin)) {
+    return;
+  }
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, false);  // crisp single-pixel lines that do not shimmer
+  const auto lines = [&](double world_step, const QColor& colour) {
+    const double px = world_step * per_unit;
+    if (px < 6.0) {
+      return;
+    }
+    painter.setPen(QPen(colour, 0.0));  // cosmetic: one pixel whatever the transform
+    for (double x = origin.x() - std::ceil(origin.x() / px) * px; x <= width(); x += px) {
+      const double at = std::floor(x) + 0.5;
+      painter.drawLine(QPointF(at, 0.0), QPointF(at, height()));
+    }
+    for (double y = origin.y() - std::ceil(origin.y() / px) * px; y <= height(); y += px) {
+      const double at = std::floor(y) + 0.5;
+      painter.drawLine(QPointF(0.0, at), QPointF(width(), at));
+    }
+  };
+  lines(step, QColor(255, 255, 255, 12));
+  lines(step * 10.0, QColor(255, 255, 255, 26));
+  // The two world axes that lie in this view, a little stronger.
+  painter.setPen(QPen(QColor(255, 255, 255, 48), 0.0));
+  const double ox = std::floor(origin.x()) + 0.5;
+  const double oy = std::floor(origin.y()) + 0.5;
+  painter.drawLine(QPointF(ox, 0.0), QPointF(ox, height()));
+  painter.drawLine(QPointF(0.0, oy), QPointF(width(), oy));
+  painter.setPen(QColor(150, 150, 160, 160));
+  painter.drawText(QPointF(8.0, height() - 66.0), tr("grid %1").arg(step, 0, 'g', 3));
+  painter.restore();
 }
 
 void SceneView::drawProxies(QPainter& painter) {
@@ -790,7 +1062,7 @@ void SceneView::drawProxies(QPainter& painter) {
       const auto line = [&](const librecam::Vec3& a, const librecam::Vec3& b) {
         QPointF s0;
         QPointF s1;
-        if (toScreen(at(a), s0) && toScreen(at(b), s1)) {
+        if (lineToScreen(at(a), at(b), s0, s1)) {
           painter.drawLine(s0, s1);
         }
       };
@@ -829,8 +1101,16 @@ void SceneView::drawProxies(QPainter& painter) {
     }
     painter.setPen(QPen(line_colour, solid ? 1.0 : 1.6));
     const auto draw_edge = [&](int a, int b) {
-      if (visible[static_cast<std::size_t>(a)] && visible[static_cast<std::size_t>(b)]) {
-        painter.drawLine(screen[static_cast<std::size_t>(a)], screen[static_cast<std::size_t>(b)]);
+      const std::size_t ia = static_cast<std::size_t>(a);
+      const std::size_t ib = static_cast<std::size_t>(b);
+      if (visible[ia] && visible[ib]) {
+        painter.drawLine(screen[ia], screen[ib]);
+      } else {
+        QPointF s0;  // an edge that passes the eye: cut where it does, not dropped
+        QPointF s1;
+        if (lineToScreen(world[ia], world[ib], s0, s1)) {
+          painter.drawLine(s0, s1);
+        }
       }
     };
     if (!mesh->e.empty()) {
@@ -888,6 +1168,10 @@ void SceneView::drawProxies(QPainter& painter) {
 }
 
 void SceneView::contextMenuEvent(QContextMenuEvent* event) {
+  if (m_noMenu || (event->reason() == QContextMenuEvent::Mouse && (event->modifiers() & Qt::AltModifier) != 0)) {
+    m_noMenu = false;  // the right button navigated
+    return;
+  }
   QMenu menu(this);
   const bool any = !m_selected.empty();
   const QList<int> ids = selectedTracks();
@@ -906,7 +1190,7 @@ void SceneView::contextMenuEvent(QContextMenuEvent* event) {
     m_selected.clear();
     emitSelection();
   });
-  menu.addAction(tr("Frame the selection  (.)"), this, [this] { frameSelection(); });
+  menu.addAction(tr("Frame the selection  (F)"), this, [this] { frameSelection(); });
   menu.addSeparator();
   // Proxy geometry, standing on the selected point (or on the origin when none is selected).
   QMenu* add = menu.addMenu(tr("Add proxy on the selected point"));
@@ -928,6 +1212,26 @@ void SceneView::contextMenuEvent(QContextMenuEvent* event) {
     a->setCheckable(true);
     a->setChecked(m_proxyStyle == style);
     styles->addAction(a);
+  }
+  QAction* viewGrid = menu.addAction(tr("Background grid in front / side / top views"), this, [this](bool on) {
+    m_showViewGrid = on;
+    update();
+  });
+  viewGrid->setCheckable(true);
+  viewGrid->setChecked(m_showViewGrid);
+  menu.addSeparator();
+  QMenu* controls = menu.addMenu(tr("Mouse controls"));
+  QActionGroup* schemes = new QActionGroup(controls);
+  for (const auto& [text, scheme] :
+       {std::pair<QString, Navigation>{tr("Maya  (Alt+left orbit, Alt+middle pan, Alt+right dolly)"), Navigation::kMaya},
+        std::pair<QString, Navigation>{tr("Nuke  (Alt+right or Ctrl+left orbit, middle pan, Alt+middle zoom)"),
+                                       Navigation::kNuke},
+        std::pair<QString, Navigation>{tr("Blender  (middle orbit, Shift+middle pan, Ctrl+middle zoom)"),
+                                       Navigation::kBlender}}) {
+    QAction* a = controls->addAction(text, this, [this, scheme = scheme] { setNavigation(scheme); });
+    a->setCheckable(true);
+    a->setChecked(m_navigation == scheme);
+    schemes->addAction(a);
   }
   menu.addAction(tr("Flip up (turn the world upside down)"), this, [this] { emit flipUpRequested(); });
   menu.addAction(tr("Up from the cameras"), this, [this] { emit upFromCamerasRequested(); });

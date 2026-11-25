@@ -88,6 +88,10 @@ void ErrorGraph::keyPressEvent(QKeyEvent* event) {
     deleteSelectedHandles();
     return;
   }
+  if (event->key() == Qt::Key_F && event->modifiers() == Qt::NoModifier) {
+    fitToView();
+    return;
+  }
   if (event->key() == Qt::Key_Escape && !m_selectedHandles.empty()) {
     m_selectedHandles.clear();
     update();
@@ -101,16 +105,29 @@ void ErrorGraph::setData(std::vector<librecam::Session::TrackError> errors, int 
   m_errors = std::move(errors);
   m_first = firstFrame;
   m_last = std::max(lastFrame, firstFrame + 1);
-  double top = 1.0;
+  m_top = topFor(!m_fitted);
+  update();
+}
+
+double ErrorGraph::topFor(bool withLimit) const {
+  double top = 0.0;
   for (const auto& t : m_errors) {
     for (const auto& [f, px] : t.by_frame) {
       top = std::max(top, px);
     }
   }
-  for (const auto& [f, px] : m_limit) {
-    top = std::max(top, px);
+  if (withLimit || top <= 0.0) {
+    for (const auto& [f, px] : m_limit) {
+      top = std::max(top, px);
+    }
   }
-  m_top = top * 1.1;
+  // No floor at a whole pixel: a solve at a tenth of a pixel fills the graph instead of hugging the bottom.
+  return std::max(top * 1.1, 0.01);
+}
+
+void ErrorGraph::fitToView() {
+  m_fitted = true;
+  m_top = topFor(false);
   update();
 }
 
@@ -124,9 +141,8 @@ void ErrorGraph::setLimit(librecam::Session::ErrorCurve limit) {
   m_selectedHandles.clear();
   emit handleSelectionChanged();
   sortLimit();
-  for (const auto& [f, px] : m_limit) {
-    m_top = std::max(m_top, px * 1.1);
-  }
+  m_fitted = false;  // a new limit is shown with the errors again
+  m_top = topFor(true);
   update();
   emit limitChanged();
 }
@@ -155,6 +171,11 @@ QPointF ErrorGraph::toScreen(double frame, double px) const {
   return {r.left() + (frame - m_first) / (m_last - m_first) * r.width(), r.bottom() - px / m_top * r.height()};
 }
 
+QPointF ErrorGraph::handleOnScreen(std::size_t index) const {
+  const QPointF at = toScreen(m_limit[index].first, m_limit[index].second);
+  return {at.x(), std::max(at.y(), plot().top())};
+}
+
 QPointF ErrorGraph::toData(const QPointF& screen) const {
   const QRectF r = plot();
   return {m_first + (screen.x() - r.left()) / r.width() * (m_last - m_first), (r.bottom() - screen.y()) / r.height() * m_top};
@@ -162,7 +183,7 @@ QPointF ErrorGraph::toData(const QPointF& screen) const {
 
 int ErrorGraph::handleAt(const QPointF& screen) const {
   for (std::size_t i = 0; i < m_limit.size(); ++i) {
-    const QPointF h = toScreen(m_limit[i].first, m_limit[i].second);
+    const QPointF h = handleOnScreen(i);
     if (std::hypot(h.x() - screen.x(), h.y() - screen.y()) <= 8.0) {
       return static_cast<int>(i);
     }
@@ -208,7 +229,7 @@ void ErrorGraph::paintEvent(QPaintEvent* /*event*/) {
     const QPointF left = toScreen(m_first, px);
     painter.drawLine(QPointF(r.left(), left.y()), QPointF(r.right(), left.y()));
     painter.setPen(QColor(170, 170, 180));
-    painter.drawText(QRectF(0, left.y() - 8, r.left() - 4, 16), Qt::AlignRight | Qt::AlignVCenter, QString::number(px, 'f', 2));
+    painter.drawText(QRectF(0, left.y() - 8, r.left() - 4, 16), Qt::AlignRight | Qt::AlignVCenter, QString::number(px, 'f', m_top < 0.2 ? 3 : 2));
     painter.setPen(QPen(QColor(60, 60, 68), 1.0));
   }
   painter.setPen(QColor(170, 170, 180));
@@ -240,16 +261,19 @@ void ErrorGraph::paintEvent(QPaintEvent* /*event*/) {
   }
   painter.restore();
 
+  painter.save();
+  painter.setClipRect(r.adjusted(-1, -1, 1, 1));
   painter.setPen(QPen(QColor(235, 70, 70), 2.5));
   for (std::size_t i = 0; i + 1 < m_limit.size(); ++i) {
     painter.drawLine(toScreen(m_limit[i].first, m_limit[i].second), toScreen(m_limit[i + 1].first, m_limit[i + 1].second));
   }
+  painter.restore();
   for (std::size_t i = 0; i < m_limit.size(); ++i) {
     const bool chosen = m_selectedHandles.contains(static_cast<int>(i));
     painter.setBrush(chosen ? QColor(255, 220, 90) : QColor(235, 70, 70));
     painter.setPen(QPen(chosen ? QColor(20, 20, 20) : QColor(255, 255, 255), chosen ? 1.5 : 1.0));
     const double radius = chosen ? 6.5 : 5.0;
-    painter.drawEllipse(toScreen(m_limit[i].first, m_limit[i].second), radius, radius);
+    painter.drawEllipse(handleOnScreen(i), radius, radius);
   }
   if (m_drag == Drag::kBox) {
     painter.setBrush(QColor(255, 220, 90, 40));
@@ -332,7 +356,7 @@ void ErrorGraph::mouseMoveEvent(QMouseEvent* event) {
     const QRectF box = QRectF(m_boxFrom, m_dragLast).normalized();
     m_selectedHandles = m_boxBase;
     for (std::size_t i = 0; i < m_limit.size(); ++i) {
-      if (box.contains(toScreen(m_limit[i].first, m_limit[i].second))) {
+      if (box.contains(handleOnScreen(i))) {
         m_selectedHandles.insert(static_cast<int>(i));
       }
     }
@@ -451,6 +475,11 @@ ErrorPanel::ErrorPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
     connect(m_deleteHandles, &QPushButton::clicked, this, [this] { m_graph->deleteSelectedHandles(); });
     tools->addWidget(m_deleteHandles);
     tools->addStretch(1);
+    auto* fit = new QPushButton(tr("Fit to view"), this);
+    fit->setToolTip(tr("Scale the graph to the errors (F), so small errors fill it. A limit above them sits on the top "
+                       "edge; setting the flat limit shows it in full again."));
+    connect(fit, &QPushButton::clicked, this, [this] { m_graph->fitToView(); });
+    tools->addWidget(fit);
     root->addLayout(tools);
   }
   root->addWidget(m_graph, 1);

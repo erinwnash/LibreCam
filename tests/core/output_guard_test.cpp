@@ -141,6 +141,21 @@ TEST_CASE("guard: images are tagged, and one of ours can be replaced", "[core][g
   CHECK(write_tagged_pixels(png, 16, 8, ramp(16, 8, 0.25F)).ok());
 }
 
+TEST_CASE("guard: a lossy (DWAA) EXR is written, recognised as ours, and can be replaced", "[core][guard]") {
+  Dir d;
+  const fs::path exr = d.path / "cache" / "undistort.000001.exr";
+  ImageWriteOptions options;
+  options.compression = "dwaa";
+  options.float32 = false;
+  const auto written = write_tagged_pixels(exr, 64, 48, ramp(64, 48), options);
+  REQUIRE(written.ok());
+  std::string why;
+  CHECK(is_librecam_image(exr, &why));
+  INFO(why);
+  CHECK(write_tagged_pixels(exr, 64, 48, ramp(64, 48, 0.5F), options).ok());  // a new lens writes over it
+  CHECK(is_librecam_image(exr));
+}
+
 TEST_CASE("guard: an image that is not ours is never replaced", "[core][guard]") {
   Dir d;
   const fs::path exr = d.path / "production.exr";

@@ -11,7 +11,13 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QFrame>
+#include <QHeaderView>
+#include <QLineEdit>
 #include <QStandardItemModel>
+#include <QToolButton>
+#include <QTreeWidget>
+#include <map>
 #include <QVBoxLayout>
 #include <cmath>
 
@@ -97,10 +103,52 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
   m_focalMm->setDecimals(2);
   m_focalMm->setSuffix(tr(" mm"));
   m_focalMm->setSpecialValueText(tr("unknown"));
-  m_sensorPreset = new QComboBox(this);
-  m_sensorPreset->addItem(tr("Custom size"));
-  m_sensorPreset->setToolTip(tr("Pick the camera and mode from the database, or choose Custom size and type the "
-                                "sensor's width and height."));
+  m_sensorPreset = new QToolButton(this);
+  m_sensorPreset->setToolButtonStyle(Qt::ToolButtonTextOnly);
+  m_sensorPreset->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  m_sensorPreset->setArrowType(Qt::NoArrow);
+  m_sensorPreset->setText(tr("Custom size"));
+  m_sensorPreset->setToolTip(tr("Pick the camera and its shooting format: Digital cameras, Phones or Film, then the maker "
+                                "and the camera (twirl the groups open, or type to filter). Or type the sensor's width "
+                                "and height below for a custom size."));
+  // The tree pops up under the button and closes when a format is picked or the user clicks elsewhere.
+  m_sensorPopup = new QFrame(this, Qt::Popup);
+  m_sensorPopup->setFrameShape(QFrame::StyledPanel);
+  auto* popupLayout = new QVBoxLayout(m_sensorPopup);
+  popupLayout->setContentsMargins(4, 4, 4, 4);
+  m_sensorFilter = new QLineEdit(m_sensorPopup);
+  m_sensorFilter->setPlaceholderText(tr("Filter: maker, camera or format"));
+  m_sensorFilter->setClearButtonEnabled(true);
+  m_sensorTree = new QTreeWidget(m_sensorPopup);
+  m_sensorTree->setHeaderHidden(true);
+  m_sensorTree->setColumnCount(2);
+  m_sensorTree->header()->setStretchLastSection(false);
+  m_sensorTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+  m_sensorTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+  m_sensorTree->setUniformRowHeights(true);
+  popupLayout->addWidget(m_sensorFilter);
+  popupLayout->addWidget(m_sensorTree, 1);
+  m_sensorPopup->resize(460, 520);
+  connect(m_sensorPreset, &QToolButton::clicked, this, [this] { showSensorTree(); });
+  connect(m_sensorFilter, &QLineEdit::textChanged, this, [this](const QString& text) { filterSensorTree(text); });
+  const auto pick = [this](QTreeWidgetItem* item) {
+    if (item == nullptr) {
+      return;
+    }
+    const QVariant index = item->data(0, Qt::UserRole);
+    if (!index.isValid()) {
+      item->setExpanded(!item->isExpanded());  // a group: twirl it
+      return;
+    }
+    m_sensorPopup->hide();
+    if (index.toInt() < 0) {
+      showCustomSize();
+    } else {
+      choosePreset(index.toInt());
+    }
+  };
+  connect(m_sensorTree, &QTreeWidget::itemClicked, this, [pick](QTreeWidgetItem* item, int) { pick(item); });
+  connect(m_sensorTree, &QTreeWidget::itemActivated, this, [pick](QTreeWidgetItem* item, int) { pick(item); });
   m_sensorMm = new QDoubleSpinBox(this);
   m_sensorMm->setRange(0.0, 200.0);
   m_sensorMm->setDecimals(2);
@@ -124,21 +172,14 @@ SolvePanel::SolvePanel(QWidget* parent) : QWidget(parent) {
       m_focalMode->setCurrentIndex(m_approx->isChecked() ? 0 : 1);  // exact: held; approximate: solved from here
     }
   };
+  m_fromMillimetres = from_millimetres;
   connect(m_approx, &QCheckBox::toggled, this, [from_millimetres](bool) { from_millimetres(); });
   connect(m_focalMm, &QDoubleSpinBox::editingFinished, this, from_millimetres);
   connect(m_sensorMm, &QDoubleSpinBox::editingFinished, this, [this, from_millimetres] {
-    m_sensorPreset->setCurrentIndex(0);  // typed by hand: a custom size
+    showCustomSize();  // typed by hand: a custom size
     from_millimetres();
   });
-  connect(m_sensorHeightMm, &QDoubleSpinBox::editingFinished, this, [this] { m_sensorPreset->setCurrentIndex(0); });
-  connect(m_sensorPreset, &QComboBox::activated, this, [this, from_millimetres](int row) {
-    const int index = m_sensorPreset->itemData(row, Qt::UserRole).toInt() - 1;  // 0 is not a preset
-    if (index >= 0 && index < m_presets.size()) {
-      m_sensorMm->setValue(m_presets[index].width_mm);
-      m_sensorHeightMm->setValue(m_presets[index].height_mm);
-      from_millimetres();
-    }
-  });
+  connect(m_sensorHeightMm, &QDoubleSpinBox::editingFinished, this, [this] { showCustomSize(); });
   // The squeeze of the plate: an anamorphic lens records the scene squeezed horizontally, so the camera's horizontal
   // focal length is the vertical one divided by it. The plate's own metadata sets it when it can; otherwise the solve
   // looks for it in the tracks. 1.0 is a spherical lens.
@@ -345,29 +386,91 @@ void SolvePanel::setImageWidth(int width) {
 
 void SolvePanel::setSensorPresets(const QList<SensorPreset>& presets) {
   m_presets = presets;
-  m_sensorPreset->clear();
-  m_sensorPreset->addItem(tr("Custom size"));
-  m_sensorPreset->setItemData(0, 0, Qt::UserRole);
-  auto* model = qobject_cast<QStandardItemModel*>(m_sensorPreset->model());
-  QString group;
-  for (int i = 0; i < m_presets.size(); ++i) {
-    if (m_presets[i].maker != group) {
-      group = m_presets[i].maker;
-      m_sensorPreset->addItem(group);  // a heading: shown, not selectable
-      if (model != nullptr) {
-        QStandardItem* heading = model->item(m_sensorPreset->count() - 1);
-        heading->setFlags(heading->flags() & ~(Qt::ItemIsSelectable | Qt::ItemIsEnabled));
-        QFont font = heading->font();
-        font.setBold(true);
-        heading->setFont(font);
+  m_sensorTree->clear();
+  auto* custom = new QTreeWidgetItem(m_sensorTree, {tr("Custom size (type it below)")});
+  custom->setData(0, Qt::UserRole, -1);
+  // Digital cameras, phones and film apart; within each, a maker, its cameras, and each camera's shooting formats.
+  const std::pair<QString, QString> kinds[] = {{QStringLiteral("digital"), tr("Digital cameras")},
+                                               {QStringLiteral("phone"), tr("Phones")},
+                                               {QStringLiteral("film"), tr("Film")}};
+  for (const auto& [kind, title] : kinds) {
+    QTreeWidgetItem* top = nullptr;
+    std::map<QString, QTreeWidgetItem*> makers;
+    std::map<QString, QTreeWidgetItem*> cameras;
+    for (int i = 0; i < m_presets.size(); ++i) {
+      const SensorPreset& p = m_presets[i];
+      if (p.kind != kind) {
+        continue;
       }
+      if (top == nullptr) {
+        top = new QTreeWidgetItem(m_sensorTree, {title});
+        QFont bold = top->font(0);
+        bold.setBold(true);
+        top->setFont(0, bold);
+        top->setExpanded(true);  // the three kinds open; makers and cameras closed until twirled
+      }
+      QTreeWidgetItem*& maker = makers[p.maker];
+      if (maker == nullptr) {
+        maker = new QTreeWidgetItem(top, {p.maker});
+      }
+      const QString camera_name = p.camera.isEmpty() ? p.maker : p.camera;
+      QTreeWidgetItem*& camera = cameras[p.maker + QLatin1Char('|') + camera_name];
+      if (camera == nullptr) {
+        camera = new QTreeWidgetItem(maker, {camera_name});
+      }
+      auto* format = new QTreeWidgetItem(camera, {p.name, QStringLiteral("%1 x %2 mm")
+                                                              .arg(p.width_mm, 0, 'f', 2)
+                                                              .arg(p.height_mm, 0, 'f', 2)});
+      format->setData(0, Qt::UserRole, i);
+      format->setToolTip(0, QStringLiteral("%1 %2: %3").arg(p.maker, camera_name, p.name));
     }
-    m_sensorPreset->addItem(QStringLiteral("    %1  (%2 x %3 mm)")
-                                .arg(m_presets[i].name)
-                                .arg(m_presets[i].width_mm, 0, 'f', 2)
-                                .arg(m_presets[i].height_mm, 0, 'f', 2));
-    m_sensorPreset->setItemData(m_sensorPreset->count() - 1, i + 1, Qt::UserRole);
   }
+}
+
+void SolvePanel::showSensorTree() {
+  m_sensorFilter->clear();
+  const QPoint below = m_sensorPreset->mapToGlobal(QPoint(0, m_sensorPreset->height()));
+  m_sensorPopup->move(below);
+  m_sensorPopup->show();
+  m_sensorFilter->setFocus();
+}
+
+void SolvePanel::filterSensorTree(const QString& text) {
+  const QString needle = text.trimmed();
+  // An item shows when it, an item above it or an item below it matches; matches are opened up to.
+  std::function<bool(QTreeWidgetItem*, bool)> visit = [&](QTreeWidgetItem* item, bool parentMatches) {
+    const bool self = needle.isEmpty() || item->text(0).contains(needle, Qt::CaseInsensitive);
+    bool child = false;
+    for (int c = 0; c < item->childCount(); ++c) {
+      child = visit(item->child(c), parentMatches || (self && !needle.isEmpty())) || child;
+    }
+    const bool shown = needle.isEmpty() || self || child || parentMatches;
+    item->setHidden(!shown);
+    if (!needle.isEmpty() && child) {
+      item->setExpanded(true);
+    }
+    return self || child;
+  };
+  for (int i = 0; i < m_sensorTree->topLevelItemCount(); ++i) {
+    visit(m_sensorTree->topLevelItem(i), false);
+  }
+}
+
+void SolvePanel::choosePreset(int index) {
+  if (index < 0 || index >= m_presets.size()) {
+    return;
+  }
+  const SensorPreset& p = m_presets[index];
+  m_sensorMm->setValue(p.width_mm);
+  m_sensorHeightMm->setValue(p.height_mm);
+  m_sensorPreset->setText(QStringLiteral("%1 %2: %3").arg(p.maker, p.camera, p.name).simplified());
+  if (m_fromMillimetres) {
+    m_fromMillimetres();
+  }
+}
+
+void SolvePanel::showCustomSize() {
+  m_sensorPreset->setText(tr("Custom size"));
 }
 
 double SolvePanel::sensorWidthMm() const {
@@ -375,10 +478,7 @@ double SolvePanel::sensorWidthMm() const {
 }
 
 void SolvePanel::setSensorMm(double width, double height) {
-  const int custom = m_sensorPreset->findText(tr("Custom size"), Qt::MatchContains);
-  if (custom >= 0) {
-    m_sensorPreset->setCurrentIndex(custom);
-  }
+  showCustomSize();
   m_sensorMm->setValue(width);
   m_sensorHeightMm->setValue(height);
 }

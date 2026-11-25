@@ -424,6 +424,9 @@ class Session {
   };
   void set_camera_entry(const CameraEntry& entry);
   [[nodiscard]] CameraEntry camera_entry() const;
+  /// Put the lens centre back in the middle of the image (Refine in 0.0.1 could walk it off). False when it was
+  /// already there or there is no image. The solve is out of date afterwards.
+  bool reset_lens_centre();
 
   /// The squeeze of the plate (anamorphic, or the pixel aspect of non-square video): fy / fx of the camera, 1 for square
   /// pixels. It is part of the camera from the moment the plate is opened, because the solve, the lens fit and the
@@ -517,6 +520,38 @@ class Session {
                                                                      bool undistorted) const;
   /// Pixel position of a point of the plate in the undistorted image; the input when no lens.
   [[nodiscard]] Vec2 undistort_point(const Vec2& uv) const;
+  /// Where a pixel of the undistorted plate lies on the plate as shot (pixel-index units). False with no lens or
+  /// where the lens cannot say.
+  [[nodiscard]] bool distorted_pixel(double x, double y, double& source_x, double& source_y) const;
+  /// The undistorted frame for showing only: read back from the disk cache when it holds the frame (half float,
+  /// often lossy DWAA), else made and written there. Never for tracking, solving, measuring or exporting: those
+  /// read the plate (frame, frame_view), which never touch the cache.
+  [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> undistorted_for_display(int frame) const;
+
+  // ----- Undistorted plate cache on disk -----
+  /// Undistorted frames written once and read back (EXR, half float; DWAA by default, small and quick to read),
+  /// so playback through the camera does not undistort every frame again. A frame made with another lens, camera
+  /// or plate is written over. Off when unset.
+  struct UndistortDiskCache {
+    std::filesystem::path folder;
+    std::string compression = "dwaa";  ///< EXR compression: dwaa, dwab, zip, piz...
+  };
+  void set_undistort_disk_cache(std::optional<UndistortDiskCache> cache);
+  [[nodiscard]] const std::optional<UndistortDiskCache>& undistort_disk_cache() const noexcept {
+    return disk_cache_;
+  }
+  /// Names the lens, the camera and the plate the undistorted frames are made from (empty with no lens).
+  [[nodiscard]] std::string undistort_key() const;
+  /// The disk cache's file for a frame (empty when the cache is off).
+  [[nodiscard]] std::filesystem::path undistort_cache_file(int frame) const;
+  /// Whether the disk cache holds this frame for the lens as it is now.
+  [[nodiscard]] bool undistort_cached(int frame) const;
+  /// Writes every frame of the sequence that the disk cache does not hold for this lens. Returns how many it wrote.
+  [[nodiscard]] Result<int> fill_undistort_disk_cache(const Progress& progress, const std::atomic<bool>* cancel);
+  /// Removes the disk cache's frames (only files LibreCam wrote there). Returns how many; the bytes they took.
+  int clear_undistort_disk_cache(std::uint64_t* bytes = nullptr);
+  /// Frames and bytes in the disk cache folder now.
+  [[nodiscard]] std::pair<int, std::uint64_t> undistort_disk_usage() const;
   /// The least overscan that keeps every plate pixel in the undistorted image, for the project's lens (see
   /// overscan_for_plate). Nothing without a lens, or when the plate's edge cannot all be undistorted.
   [[nodiscard]] std::optional<Overscan> plate_overscan() const;
@@ -673,7 +708,9 @@ class Session {
   /// Returns how many points moved by more than a thousandth of a pixel's worth of the scene. The solve
   /// is still marked out of date; Solve or Refine makes it real.
   [[nodiscard]] Result<int> reestimate();
-  [[nodiscard]] Result<SolveReport> refine(const std::atomic<bool>* cancel = nullptr);
+  /// `camera` says what Refine may change about the camera, as the Solve panel does for a solve: by default the
+  /// pixel aspect and the lens centre are held as entered (a focal length the user gave is always held).
+  [[nodiscard]] Result<SolveReport> refine(const std::atomic<bool>* cancel = nullptr, const CameraStates& camera = {});
   // ----- The world: where the solved camera and points sit, and proxy geometry in it -----
 
   /// x' = scale * R * x + t, with R from rotations about X, Y, then Z (degrees, applied in that order).
@@ -710,9 +747,19 @@ class Session {
   [[nodiscard]] nlohmann::json survey_points() const;
   /// Measured facts about the scene besides survey points, kept with the project and used by every solve:
   /// {"distances": [{a, b, distance, sigma}], "planes": [{tracks, normal, offset, sigma}],
-  ///  "axes": [{a, b, direction, sigma_degrees}]}. An empty object clears them.
+  ///  "axes": [{a, b, direction, sigma_degrees}], "coplanar": [{tracks, sigma_relative}]}. An empty object clears them.
   void set_constraints(nlohmann::json constraints);
   [[nodiscard]] nlohmann::json constraints() const;
+  /// Marks these points as lying on one plane whose place is not known (a wall, the floor, a table top). Solve and
+  /// Refine find that plane and pull the points towards it; it needs no survey and moves nothing else. Four or more
+  /// different points; an error otherwise.
+  [[nodiscard]] Status add_coplanar_group(const std::vector<int>& tracks);
+  /// The coplanar groups, each a list of track ids, in the order they were added.
+  [[nodiscard]] std::vector<std::vector<int>> coplanar_groups() const;
+  /// Removes group `index` (as listed by coplanar_groups); false when there is none.
+  bool remove_coplanar_group(int index);
+  /// The coplanar groups as constraints for a solve (points not in it are left out when it runs).
+  [[nodiscard]] std::vector<CoplanarConstraint> coplanar_constraints() const;
 
   /// Proxy geometry ("locator", "plane" or "box") in the world, kept with the project.
   [[nodiscard]] std::vector<Dummy> dummies() const;
@@ -816,7 +863,7 @@ class Session {
     int frames = 0;  ///< Frames switched off in all.
   };
   /// Switches off, in the solve, every frame of `ids` (all points when empty) whose error is over the
-  /// limit; solve again to use it. Undoable like any frame switch.
+  /// limit; solve again to use it. One undoable step, however many points and frames it takes out.
   [[nodiscard]] TrimReport trim_by_error(const ErrorCurve& curve, const std::vector<int>& ids = {});
 
   /// Drops every key and result of the tracker after (`forward`) or before `frame`; the frame becomes
@@ -1021,12 +1068,26 @@ class Session {
   ProxySpec proxy_spec_;                ///< What the tracker sees; the default is plain luma.
   std::optional<ProxyMaker> proxy_maker_;  ///< Set only when proxy_spec_ is not the default.
   /// One point as it was before an edit. Entries with the same step undo and redo together.
+  /// The solve as it stood: what Refine replaces, so one undo puts it back.
+  struct SolveState {
+    decltype(Project::poses) poses;
+    decltype(Project::points) points;
+    decltype(Project::lens) lens;
+    decltype(Project::camera) camera;
+    nlohmann::json world_up;  ///< The chosen up as it was stored (null: none)
+    std::optional<HealthReport> health;
+    bool edited = false;
+  };
   struct Undo {
     int step = 0;
     int id = 0;
     std::optional<Tracker> tracker;  ///< Unset: there was no tracker.
     std::optional<Track> track;      ///< Unset: there was no track.
+    std::shared_ptr<const SolveState> solve;  ///< Set: this record is the whole solve, not a point.
   };
+  [[nodiscard]] Undo snapshot_solve() const;
+  /// A snapshot of what `like` records, as it is now (the solve, or its point).
+  [[nodiscard]] Undo snapshot_like(const Undo& like) const;
   [[nodiscard]] Undo snapshot(int id) const;
   /// Puts a point back as a snapshot holds it.
   void restore(const Undo& state);
@@ -1042,6 +1103,10 @@ class Session {
   std::shared_ptr<DepthPass> depth_;  ///< Open depth pass, if any; its files are registered as inputs.
   std::string depth_problem_;
   std::vector<SolveVersion> versions_;
+  std::optional<UndistortDiskCache> disk_cache_;
+  mutable std::string disk_cache_error_;  ///< Why the last cache frame could not be written (empty: it was)
+  /// The undistorted frame made fresh (no cache), as frame_view did before there was one.
+  [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> undistort_frame(int frame_number) const;
   TrackingOptions tracking_options_;
   void watch(track::DriverOptions& driver);  ///< Make a run report its positions as live marks.
   mutable std::mutex live_mutex_;

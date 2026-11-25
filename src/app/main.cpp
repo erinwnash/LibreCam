@@ -28,6 +28,8 @@
 #include <QStyleFactory>
 #include <QTimer>
 #include <functional>
+
+#include "spin_nudge.hpp"
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -157,6 +159,8 @@ int main(int argc, char* argv[]) {
   parser.addOption(renderOutOpt);
   parser.process(app);
 
+  // Every number box: Up/Down on the digit at the cursor, Alt+drag a digit, right-button ladder of steps.
+  app.installEventFilter(new LibreCam::SpinNudge(&app));
   LibreCam::MainWindow window;
   window.setWindowTitle(
       QStringLiteral("LibreCam %1").arg(QString::fromUtf8(librecam::version().data())));

@@ -1,0 +1,367 @@
+# ARRI cameras. From ARRI's Formats and Resolutions Overview v6.3 and product pages.
+# Manufacturer-published figures only; see README.md.
+schema_version: "0.1"
+records:
+  - id: arri-alexa-35
+    maker: "ARRI"
+    model: "ALEXA 35"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 27.99, height: 19.22}
+      photosite_pitch_um: 6.075
+      resolution: {width: 4608, height: 3164}
+      shutter: rolling
+    modes:
+      - name: "4.6K 3:2 Open Gate"
+        resolution: {width: 4608, height: 3164}
+        filmback_mm: {width: 27.99, height: 19.22}
+      - name: "4.6K 16:9"
+        resolution: {width: 4608, height: 2592}
+        filmback_mm: {width: 27.99, height: 15.75}
+      - name: "4K 16:9"
+        resolution: {width: 4096, height: 2304}
+        filmback_mm: {width: 24.88, height: 14.0}
+      - name: "4K 2:1"
+        resolution: {width: 4096, height: 2048}
+        filmback_mm: {width: 24.88, height: 12.44}
+      - name: "3.8K 16:9"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 23.325, height: 13.12}
+      - name: "3.3K 6:5"
+        resolution: {width: 3328, height: 2790}
+        filmback_mm: {width: 20.22, height: 16.95}
+      - name: "3K 1:1"
+        resolution: {width: 3072, height: 3072}
+        filmback_mm: {width: 18.66, height: 18.66}
+      - name: "2.7K 8:9"
+        resolution: {width: 2743, height: 3086}
+        filmback_mm: {width: 16.66, height: 18.75}
+      - name: "2K 16:9 S16"
+        resolution: {width: 2048, height: 1152}
+        filmback_mm: {width: 12.44, height: 7.0}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+      - https://www.arri.com/en/camera-systems/live-cameras/alexa-35-live/alexa-35-live
+      - https://www.arri.com/resource/blob/274722/c1f2dc31034e821eb74e5bb8154c6fa9/alexa-35-brochure-data.pdf
+    notes: "The Base model and ALEXA 35 Live record 4K 16:9, 4K 2:1, 3.8K 16:9 and 2K 16:9 S16 only; the Premium model all modes. ARRI's overview prints 10.42 mm for 4K 2:1 in the Base tables against 12.44 mm in the Premium table; 2048 photosites at 6.075 um is 12.44 mm, used here."
+  - id: arri-alexa-35-xtreme
+    maker: "ARRI"
+    model: "ALEXA 35 Xtreme"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 27.99, height: 19.22}
+      photosite_pitch_um: 6.075
+      resolution: {width: 4608, height: 3164}
+      shutter: rolling
+    modes:
+      - name: "4.6K 3:2 Open Gate"
+        resolution: {width: 4608, height: 3164}
+        filmback_mm: {width: 27.99, height: 19.22}
+      - name: "4.6K 16:9"
+        resolution: {width: 4608, height: 2592}
+        filmback_mm: {width: 27.99, height: 15.75}
+      - name: "4K 16:9"
+        resolution: {width: 4096, height: 2304}
+        filmback_mm: {width: 24.88, height: 14.0}
+      - name: "3.8K 16:9"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 23.325, height: 13.12}
+      - name: "3.8K 2.39:1"
+        resolution: {width: 3840, height: 1608}
+        filmback_mm: {width: 23.325, height: 9.77}
+      - name: "3.3K 6:5"
+        resolution: {width: 3328, height: 2790}
+        filmback_mm: {width: 20.22, height: 16.95}
+      - name: "2K 16:9 S16"
+        resolution: {width: 2048, height: 1152}
+        filmback_mm: {width: 12.44, height: 7.0}
+      - name: "HD 16:9 S16"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 11.66, height: 6.56}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+    notes: "The Base model records 4K 16:9, 3.8K 16:9, 3.8K 2.39:1 and the S16 modes only."
+  - id: arri-alexa-265
+    maker: "ARRI"
+    model: "ALEXA 265"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 54.12, height: 25.58}
+      photosite_pitch_um: 8.25
+      resolution: {width: 6560, height: 3100}
+      shutter: rolling
+    modes:
+      - name: "Open Gate"
+        resolution: {width: 6560, height: 3100}
+        filmback_mm: {width: 54.12, height: 25.58}
+      - name: "5.1K"
+        resolution: {width: 5120, height: 3100}
+        filmback_mm: {width: 42.24, height: 25.58}
+      - name: "4.5K"
+        resolution: {width: 4448, height: 3096}
+        filmback_mm: {width: 36.7, height: 25.54}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+  - id: arri-alexa-mini-lf
+    maker: "ARRI"
+    model: "ALEXA Mini LF"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 36.7, height: 25.54}
+      photosite_pitch_um: 8.2509
+      resolution: {width: 4448, height: 3096}
+      shutter: rolling
+    modes:
+      - name: "4.5K LF 3:2 Open Gate"
+        resolution: {width: 4448, height: 3096}
+        filmback_mm: {width: 36.7, height: 25.54}
+      - name: "4.5K LF 2.39:1"
+        resolution: {width: 4448, height: 1856}
+        filmback_mm: {width: 36.7, height: 15.31}
+      - name: "4.3K LF 16:9"
+        resolution: {width: 4320, height: 2430}
+        filmback_mm: {width: 35.64, height: 20.05}
+      - name: "3.8K LF 16:9"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 31.68, height: 17.82}
+      - name: "2.8K LF 1:1"
+        resolution: {width: 2880, height: 2880}
+        filmback_mm: {width: 23.76, height: 23.76}
+      - name: "3.4K S35 3:2"
+        resolution: {width: 3424, height: 2202}
+        filmback_mm: {width: 28.25, height: 18.17}
+      - name: "3.2K S35 16:9"
+        resolution: {width: 3200, height: 1800}
+        filmback_mm: {width: 26.4, height: 14.85}
+      - name: "2.8K S35 4:3"
+        resolution: {width: 2880, height: 2160}
+        filmback_mm: {width: 23.76, height: 17.82}
+      - name: "2.8K S35 16:9"
+        resolution: {width: 2880, height: 1620}
+        filmback_mm: {width: 23.76, height: 13.37}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+      - https://www.arri.com/en/cine-systems/cine-cameras/alexa-mini-lf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+  - id: arri-alexa-lf
+    maker: "ARRI"
+    model: "ALEXA LF"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 36.7, height: 25.54}
+      photosite_pitch_um: 8.2509
+      resolution: {width: 4448, height: 3096}
+      shutter: rolling
+    modes:
+      - name: "LF Open Gate 4.5K"
+        resolution: {width: 4448, height: 3096}
+        filmback_mm: {width: 36.7, height: 25.54}
+      - name: "LF 2.39:1 Scope 4.5K"
+        resolution: {width: 4448, height: 1856}
+        filmback_mm: {width: 36.7, height: 15.31}
+      - name: "LF 16:9 4K UHD"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 31.68, height: 17.82}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+  - id: arri-alexa-65
+    maker: "ARRI"
+    model: "ALEXA 65"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 54.12, height: 25.58}
+      photosite_pitch_um: 8.25
+      resolution: {width: 6560, height: 3100}
+      shutter: rolling
+    modes:
+      - name: "Open Gate"
+        resolution: {width: 6560, height: 3100}
+        filmback_mm: {width: 54.12, height: 25.58}
+      - name: "5.1K"
+        resolution: {width: 5120, height: 2880}
+        filmback_mm: {width: 42.24, height: 23.76}
+      - name: "LF Open Gate"
+        resolution: {width: 4448, height: 3096}
+        filmback_mm: {width: 36.7, height: 25.54}
+      - name: "4.3K"
+        resolution: {width: 4320, height: 2880}
+        filmback_mm: {width: 35.64, height: 23.76}
+      - name: "4K UHD"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 31.68, height: 17.82}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+  - id: arri-alexa-mini
+    maker: "ARRI"
+    model: "ALEXA Mini"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 28.25, height: 18.17}
+      photosite_pitch_um: 8.2506
+      resolution: {width: 3424, height: 2202}
+      shutter: rolling
+    modes:
+      - name: "Open Gate 3.4K"
+        resolution: {width: 3424, height: 2202}
+        filmback_mm: {width: 28.25, height: 18.17}
+      - name: "4:3 2.8K (OG 3.4K)"
+        resolution: {width: 2880, height: 2160}
+        filmback_mm: {width: 23.76, height: 17.82}
+      - name: "2.39:1 2K Ana. (6:5)"
+        resolution: {width: 2560, height: 2145}
+        filmback_mm: {width: 21.12, height: 17.7}
+      - name: "16:9 HD Ana."
+        resolution: {width: 1920, height: 2160}
+        filmback_mm: {width: 15.84, height: 17.82}
+      - name: "16:9 3.2K / 4K UHD"
+        resolution: {width: 3200, height: 1800}
+        filmback_mm: {width: 26.4, height: 14.85}
+      - name: "16:9 2.8K / HD"
+        resolution: {width: 2880, height: 1620}
+        filmback_mm: {width: 23.76, height: 13.37}
+      - name: "16:9 2K"
+        resolution: {width: 2868, height: 1612}
+        filmback_mm: {width: 23.66, height: 13.3}
+      - name: "S16 HD"
+        resolution: {width: 1600, height: 900}
+        filmback_mm: {width: 13.2, height: 7.425}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+      - https://www.arri.com/en/camera-systems/cameras/alexa-mini
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+  - id: arri-amira
+    maker: "ARRI"
+    model: "AMIRA (Advanced, Premium)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 28.25, height: 18.17}
+      photosite_pitch_um: 8.2506
+      resolution: {width: 3424, height: 2202}
+      shutter: rolling
+    modes:
+      - name: "16:9 3.2K / 4K UHD"
+        resolution: {width: 3200, height: 1800}
+        filmback_mm: {width: 26.4, height: 14.85}
+      - name: "16:9 2.8K / HD"
+        resolution: {width: 2880, height: 1620}
+        filmback_mm: {width: 23.76, height: 13.37}
+      - name: "16:9 2K"
+        resolution: {width: 2868, height: 1612}
+        filmback_mm: {width: 23.66, height: 13.3}
+      - name: "S16 HD"
+        resolution: {width: 1600, height: 900}
+        filmback_mm: {width: 13.2, height: 7.425}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+    notes: "The same ALEV III sensor as ALEXA Mini; AMIRA records the 16:9 and S16 modes (Open Gate, 4:3 and the anamorphic modes are ALEXA Mini only). Which modes each licence (Advanced, Premium) unlocks is not listed here."
+  - id: arri-alexa-sxt
+    maker: "ARRI"
+    model: "ALEXA SXT (Plus, Studio, W)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 28.25, height: 18.17}
+      photosite_pitch_um: 8.2506
+      resolution: {width: 3424, height: 2202}
+      shutter: rolling
+    modes:
+      - name: "Open Gate 3.4K"
+        resolution: {width: 3424, height: 2202}
+        filmback_mm: {width: 28.25, height: 18.17}
+      - name: "Open Gate 4K Cine"
+        resolution: {width: 3414, height: 2198}
+        filmback_mm: {width: 28.17, height: 18.13}
+      - name: "4:3 2.8K"
+        resolution: {width: 2880, height: 2160}
+        filmback_mm: {width: 23.76, height: 17.82}
+      - name: "6:5 2.6K"
+        resolution: {width: 2592, height: 2160}
+        filmback_mm: {width: 21.38, height: 17.82}
+      - name: "6:5 4K Cine Anamorphic / 2K Anamorphic"
+        resolution: {width: 2560, height: 2146}
+        filmback_mm: {width: 21.12, height: 17.7}
+      - name: "16:9 3.2K / 4K UHD"
+        resolution: {width: 3200, height: 1800}
+        filmback_mm: {width: 26.4, height: 14.85}
+      - name: "16:9 3.2K (3168)"
+        resolution: {width: 3168, height: 1782}
+        filmback_mm: {width: 26.14, height: 14.7}
+      - name: "16:9 2.8K / 2K / HD"
+        resolution: {width: 2880, height: 1620}
+        filmback_mm: {width: 23.76, height: 13.37}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+  - id: arri-alexa-xt
+    maker: "ARRI"
+    model: "ALEXA XT (Plus, M, Studio, B+W; XR Plus, XR Studio)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 28.25, height: 18.17}
+      photosite_pitch_um: 8.2506
+      resolution: {width: 3424, height: 2202}
+      shutter: rolling
+    modes:
+      - name: "Open Gate"
+        resolution: {width: 3424, height: 2202}
+        filmback_mm: {width: 28.25, height: 18.17}
+      - name: "4:3 Full"
+        resolution: {width: 2880, height: 2160}
+        filmback_mm: {width: 23.76, height: 17.82}
+      - name: "4:3 Cropped"
+        resolution: {width: 2592, height: 2160}
+        filmback_mm: {width: 21.27, height: 17.82}
+      - name: "4:3 ProRes 2K"
+        resolution: {width: 2868, height: 2152}
+        filmback_mm: {width: 23.66, height: 17.75}
+      - name: "16:9 3.2K"
+        resolution: {width: 3168, height: 1782}
+        filmback_mm: {width: 26.14, height: 14.7}
+      - name: "16:9 2.8K / HD"
+        resolution: {width: 2880, height: 1620}
+        filmback_mm: {width: 23.76, height: 13.37}
+      - name: "16:9 ProRes 2K"
+        resolution: {width: 2868, height: 1614}
+        filmback_mm: {width: 23.66, height: 13.32}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+    notes: "XR cameras upgraded with the XR Module record as XT. The 4:3 modes need a 4:3 sensor body (XT Plus, M, Studio). ARRI prints 21.27 mm for 4:3 Cropped here and 21.38 mm for the same 2592 photosites on SXT."
+  - id: arri-alexa-classic
+    maker: "ARRI"
+    model: "ALEXA (Plus, Plus 4:3, M, Studio)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 23.76, height: 17.82}
+      photosite_pitch_um: 8.25
+      resolution: {width: 2880, height: 2160}
+      shutter: rolling
+    modes:
+      - name: "4:3 2.8K"
+        resolution: {width: 2880, height: 2160}
+        filmback_mm: {width: 23.76, height: 17.82}
+      - name: "4:3 ProRes 2K"
+        resolution: {width: 2868, height: 2152}
+        filmback_mm: {width: 23.66, height: 17.75}
+      - name: "16:9 2.8K / HD"
+        resolution: {width: 2880, height: 1620}
+        filmback_mm: {width: 23.76, height: 13.37}
+      - name: "16:9 ProRes 2K"
+        resolution: {width: 2868, height: 1614}
+        filmback_mm: {width: 23.66, height: 13.32}
+    sources:
+      - https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+    notes: "The original ALEXA and ALEXA Plus have a 16:9 sensor (the 16:9 modes only); Plus 4:3, M and Studio add 4:3."

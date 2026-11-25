@@ -1,6 +1,9 @@
 #include "distortion_panel.hpp"
 
+#include <QCheckBox>
 #include <QComboBox>
+#include <QFileDialog>
+#include <QLineEdit>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -165,7 +168,65 @@ DistortionPanel::DistortionPanel(QWidget* parent) : QWidget(parent) {
   m_solve = new QPushButton(tr("Solve again with this lens setup"), page);
   m_solve->setToolTip(tr("Runs the solve; its lens step starts from the setup above."));
   layout->addWidget(m_solve);
+
+  // ---- Undistorted plate on disk ----
+  layout->addWidget(heading(tr("Undistorted plate cache"), page));
+  layout->addWidget(note(tr("QC looks through a pinhole camera, so it shows the plate with the lens taken out. Kept "
+                            "on disk, each frame is undistorted once and read back after that, for smooth playback. "
+                            "A new lens writes over the frames made with the old one."),
+                         page));
+  m_diskOn = new QCheckBox(tr("Cache the undistorted plate to disk"), page);
+  layout->addWidget(m_diskOn);
+  auto* where = new QHBoxLayout();
+  m_diskFolder = new QLineEdit(page);
+  m_diskFolder->setPlaceholderText(tr("folder for the cached frames"));
+  m_diskFolder->setToolTip(tr("Where the undistorted frames are written (undistort.000123.exr). Not the plate's own "
+                              "folder: nothing is ever written there."));
+  auto* browse = new QPushButton(tr("Browse..."), page);
+  where->addWidget(m_diskFolder, 1);
+  where->addWidget(browse);
+  layout->addLayout(where);
+  auto* how = new QHBoxLayout();
+  how->addWidget(new QLabel(tr("Format"), page));
+  m_diskCompression = new QComboBox(page);
+  m_diskCompression->addItem(tr("EXR half, DWAA (small, fast; very slightly lossy)"), QStringLiteral("dwaa"));
+  m_diskCompression->addItem(tr("EXR half, DWAB (as DWAA, bigger blocks)"), QStringLiteral("dwab"));
+  m_diskCompression->addItem(tr("EXR half, ZIP (lossless)"), QStringLiteral("zip"));
+  m_diskCompression->addItem(tr("EXR half, PIZ (lossless, grainy plates)"), QStringLiteral("piz"));
+  how->addWidget(m_diskCompression, 1);
+  layout->addLayout(how);
+  auto* actions = new QHBoxLayout();
+  m_diskFill = new QPushButton(tr("Cache every frame now"), page);
+  m_diskFill->setToolTip(tr("Undistorts and writes every frame the cache does not hold for this lens (a job: Esc "
+                            "stops it). Otherwise frames are written as they are first shown."));
+  auto* clear = new QPushButton(tr("Clear"), page);
+  clear->setToolTip(tr("Removes the cached frames (only files LibreCam wrote there)."));
+  actions->addWidget(m_diskFill, 1);
+  actions->addWidget(clear);
+  layout->addLayout(actions);
+  m_diskStatus = new QLabel(page);
+  m_diskStatus->setWordWrap(true);
+  layout->addWidget(m_diskStatus);
   layout->addStretch(1);
+  const auto changed = [this] {
+    if (!m_loading) {
+      emit diskCacheChanged();
+    }
+  };
+  connect(m_diskOn, &QCheckBox::toggled, this, changed);
+  connect(m_diskFolder, &QLineEdit::editingFinished, this, changed);
+  connect(m_diskCompression, &QComboBox::activated, this, changed);
+  connect(browse, &QPushButton::clicked, this, [this, changed] {
+    const QString chosen = QFileDialog::getExistingDirectory(this, tr("Folder for the undistorted plate cache"),
+                                                             m_diskFolder->text());
+    if (!chosen.isEmpty()) {
+      m_diskFolder->setText(chosen);
+      m_diskOn->setChecked(true);  // choosing a folder means using it
+      changed();
+    }
+  });
+  connect(m_diskFill, &QPushButton::clicked, this, [this] { emit fillDiskCacheRequested(); });
+  connect(clear, &QPushButton::clicked, this, [this] { emit clearDiskCacheRequested(); });
 
   rebuildTerms(effectiveModel());
 
@@ -300,6 +361,31 @@ void DistortionPanel::setBusy(bool busy) {
 
 void DistortionPanel::setLensNow(const QString& text) {
   m_lensNow->setText(text);
+}
+
+bool DistortionPanel::diskCacheOn() const {
+  return m_diskOn->isChecked() && !m_diskFolder->text().trimmed().isEmpty();
+}
+
+QString DistortionPanel::diskCacheFolder() const {
+  return m_diskFolder->text().trimmed();
+}
+
+QString DistortionPanel::diskCacheCompression() const {
+  return m_diskCompression->currentData().toString();
+}
+
+void DistortionPanel::setDiskCache(bool on, const QString& folder, const QString& compression) {
+  m_loading = true;
+  m_diskOn->setChecked(on);
+  m_diskFolder->setText(folder);
+  const int at = m_diskCompression->findData(compression);
+  m_diskCompression->setCurrentIndex(at >= 0 ? at : 0);
+  m_loading = false;
+}
+
+void DistortionPanel::setDiskCacheStatus(const QString& text) {
+  m_diskStatus->setText(text);
 }
 
 void DistortionPanel::clearAttempts() {

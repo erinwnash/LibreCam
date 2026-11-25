@@ -82,6 +82,9 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
+#include <cstring>
+
+#include "librecam/clip_metadata.hpp"
 #include <cctype>
 #include <utility>
 
@@ -130,18 +133,35 @@ QIcon transport_icon(const QLatin1String& kind) {
     }
     p.drawPolygon(t);
   };
+  // Play is a bare triangle; a frame step is a small triangle against a bar; first and last are two triangles
+  // against a bar, so none of the others can be taken for play.
+  const auto small = [&](double x, bool right) {
+    QPolygonF t;
+    if (right) {
+      t << QPointF(x, 6) << QPointF(x + 7, 10) << QPointF(x, 14);
+    } else {
+      t << QPointF(x + 7, 6) << QPointF(x, 10) << QPointF(x + 7, 14);
+    }
+    p.drawPolygon(t);
+  };
   if (kind == QLatin1String("play")) {
     triangle(5.0, true);
-  } else if (kind == QLatin1String("next")) {
-    triangle(5.0, true);
-  } else if (kind == QLatin1String("prev")) {
-    triangle(5.0, false);
-  } else if (kind == QLatin1String("last")) {
-    triangle(3.0, true);
-    p.drawRect(QRectF(15.0, 4.0, 2.4, 12.0));
-  } else {  // first
-    p.drawRect(QRectF(2.6, 4.0, 2.4, 12.0));
-    triangle(6.0, false);
+  } else if (kind == QLatin1String("playback")) {
+    triangle(4.0, false);
+  } else if (kind == QLatin1String("next")) {  // bar, then a small triangle
+    p.drawRect(QRectF(5.0, 5.0, 2.0, 10.0));
+    small(8.5, true);
+  } else if (kind == QLatin1String("prev")) {  // a small triangle, then a bar
+    small(4.5, false);
+    p.drawRect(QRectF(13.0, 5.0, 2.0, 10.0));
+  } else if (kind == QLatin1String("last")) {  // two small triangles, then a bar
+    small(1.5, true);
+    small(7.5, true);
+    p.drawRect(QRectF(15.5, 5.0, 2.0, 10.0));
+  } else {  // first: a bar, then two small triangles
+    p.drawRect(QRectF(2.5, 5.0, 2.0, 10.0));
+    small(5.5, false);
+    small(11.5, false);
   }
   return QIcon(pm);
 }
@@ -224,6 +244,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_rangeAction = file->addAction(tr("Sequence &Frame Range..."), this, [this] { frameRangeDialog(); });
   m_rangeAction->setEnabled(false);
   file->addAction(tr("Open &Project..."), this, [this] { openProjectDialog(); });
+  file->addAction(tr("Read Camera from &Original Clip..."), this, [this] { readClipCamera(); })
+      ->setToolTip(tr("Frames converted from a phone video lose its metadata: point at the original .mov (or a photo "
+                      "from the same lens) to read its focal length and work out the sensor size of the picture."));
+  file->addAction(tr("Re&link Footage..."), this, [this] { relinkFootage(); })
+      ->setToolTip(tr("The plate moved or was renamed: point the project at it again. Tracks, solve and everything "
+                      "else are kept; the frames must be the same size."));
   m_recentMenu = file->addMenu(tr("Open &Recent"));
   rebuildRecentMenu();
   file->addAction(tr("&Save Project"), QKeySequence::Save, this, [this] { saveProject(); });
@@ -332,6 +358,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   calc->addAction(tr("Camera &path curves (edit, smooth, filter)..."), this, [this] { openCurveWindow(); });
   calc->addAction(tr("Le&ns: grid, straight lines and handles..."), this, [this] { openLensWindow(); });
   calc->addAction(tr("Camera &details..."), this, [this] { cameraDetailsDialog(); });
+  calc->addAction(tr("Reset lens &centre to the middle"), this, [this] {
+    if (m_busy || !m_session.has_sequence()) {
+      return;
+    }
+    statusLine(m_session.reset_lens_centre() ? tr("Lens centre back in the middle; solve or refine again")
+                                             : tr("The lens centre is already in the middle"));
+  });
   calc->addAction(tr("Where the &scale could come from..."), this, [this] { scaleSourcesDialog(); });
   calc->addAction(tr("Rough scene from the &depth pass..."), this, [this] { roughSceneFromDepth(); });
   m_depthCueAction = calc->addAction(tr("Use the depth pass as a weak cue in the solve"));
@@ -532,6 +565,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_acceptAction = pointAction(tr("&Accept: switch back on for good"), QKeySequence(),
                                tr("Undo a rejection: weight back, every frame on, and the checks do not judge it again."),
                                [this] { acceptSelected(); });
+  point->addSeparator();
+  point->addAction(tr("Mark as &coplanar (on one plane)"), this, [this] { markCoplanar(); })
+      ->setToolTip(tr("The selected points lie on one plane (a wall, the floor, a table top). Solve and Refine find "
+                      "that plane and pull the points onto it. Four or more points."));
+  point->addAction(tr("Clear coplanar groups"), this, [this] { clearCoplanar(); });
   auto* frames = point->addMenu(tr("Frames in the solve"));
   const QString frameTexts[4] = {tr("Switch this frame off"), tr("Switch off from this frame on"),
                                  tr("Switch off up to this frame"), tr("Switch every frame back on")};
@@ -604,6 +642,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     startPrefetch();
     showFrame(m_slider->value());
   });
+  {
+    QMenu* disk = view->addMenu(tr("Undistorted plate &disk cache"));
+    disk->addAction(tr("Settings (Distortion page)..."), this, [this] {
+      m_distortionDock->show();
+      m_distortionDock->raise();
+      updateDiskCacheStatus();
+    });
+    disk->addAction(tr("Cache every frame now"), this, [this] { fillDiskCache(); });
+    disk->addAction(tr("Clear the disk cache"), this, [this] { clearDiskCache(); });
+  }
   QAction* cacheSize = view->addAction(tr("&Cache size..."));
   cacheSize->setToolTip(tr("How much memory the frame cache may use"));
   connect(cacheSize, &QAction::triggered, this, [this] {
@@ -644,13 +692,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(view->addAction(tr("&100%  (Ctrl 1)")), &QAction::triggered, this, [this] { m_view->zoomActual(); });
   // The view holds still by default: the picture does not move when a track is selected or played.
   // Follow centres the selected track while zoomed in (a stabilised view of it).
-  m_followAction = view->addAction(tr("&Follow selected track when zoomed  (Shift+F)"));
+  m_followAction = view->addAction(tr("&Follow selected track  (Shift+F)"));
   m_followAction->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F));
   m_followAction->setCheckable(true);
   m_followAction->setChecked(false);
-  m_followAction->setToolTip(tr("Keep the selected track at the centre of the view while zoomed in."));
+  m_followAction->setToolTip(tr("Keep the selected track at the centre of the view as the frame changes (on the "
+                                 "plate while zoomed in; in QC/Refine, through the camera at any zoom)."));
   connect(m_followAction, &QAction::toggled, this, [this](bool on) {
     m_view->setFollowSelected(on);
+    if (m_scene != nullptr) {
+      m_scene->setFollowSelected(on);
+    }
     statusLine(on ? tr("following the selected track (Shift+F to stop)")
                               : tr("view held still while playing and stepping"));
   });
@@ -751,7 +803,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_workspaceBar = new QTabBar(bar);
     m_workspaceBar->setDrawBase(false);
     m_workspaceBar->setExpanding(false);
-    for (const QString& name : {tr("Track"), tr("Solve"), tr("Distortion"), tr("QC"), tr("Export")}) {
+    for (const QString& name : {tr("Track"), tr("Solve"), tr("Distortion"), tr("QC/Refine"), tr("Export")}) {
       m_workspaceBar->addTab(name);
     }
     bar->addWidget(m_workspaceBar);
@@ -1046,15 +1098,27 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     const auto icon = [](const char* kind) { return transport_icon(QLatin1String(kind)); };
     transport->setIconSize(QSize(20, 20));
     transport->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    connect(transport->addAction(icon("first"), QString()), &QAction::triggered, this, [this, step] { step(m_session.first_frame()); });
-    connect(transport->addAction(icon("prev"), QString()), &QAction::triggered, this, [this, step] { step(m_slider->value() - 1); });
+    QAction* first = transport->addAction(icon("first"), QString());
+    first->setToolTip(tr("First frame"));
+    connect(first, &QAction::triggered, this, [this, step] { step(m_session.first_frame()); });
+    QAction* prev = transport->addAction(icon("prev"), QString());
+    prev->setToolTip(tr("Back one frame"));
+    connect(prev, &QAction::triggered, this, [this, step] { step(m_slider->value() - 1); });
+    // Space plays forward from the viewer, the slider or the timeline (see eventFilter); Enter does not play.
+    m_playBackAction = transport->addAction(icon("playback"), QString());
+    m_playBackAction->setToolTip(tr("Play backwards / pause"));
+    m_playBackAction->setCheckable(true);
+    connect(m_playBackAction, &QAction::triggered, this, [this] { togglePlay(-1); });
     m_playAction = transport->addAction(icon("play"), QString());
-    m_playAction->setToolTip(tr("Play / pause  (Space)"));
+    m_playAction->setToolTip(tr("Play / pause  (Space, in the viewer or the timeline)"));
     m_playAction->setCheckable(true);
-    m_playAction->setShortcuts({QKeySequence(Qt::Key_Space), QKeySequence(Qt::Key_Return), QKeySequence(Qt::Key_Enter)});
-    connect(m_playAction, &QAction::triggered, this, [this] { togglePlay(); });
-    connect(transport->addAction(icon("next"), QString()), &QAction::triggered, this, [this, step] { step(m_slider->value() + 1); });
-    connect(transport->addAction(icon("last"), QString()), &QAction::triggered, this, [this, step] { step(m_session.last_frame()); });
+    connect(m_playAction, &QAction::triggered, this, [this] { togglePlay(1); });
+    QAction* next = transport->addAction(icon("next"), QString());
+    next->setToolTip(tr("Forward one frame"));
+    connect(next, &QAction::triggered, this, [this, step] { step(m_slider->value() + 1); });
+    QAction* last = transport->addAction(icon("last"), QString());
+    last->setToolTip(tr("Last frame"));
+    connect(last, &QAction::triggered, this, [this, step] { step(m_session.last_frame()); });
     transport->addSeparator();
     QAction* in = transport->addAction(tr("In ["));
     in->setShortcut(QKeySequence(Qt::Key_BracketLeft));
@@ -1434,6 +1498,23 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_distortionPanel, &DistortionPanel::cancelRequested, this, [this] { cancelStep(); });
   connect(m_distortionPanel, &DistortionPanel::gridRequested, this, [this] { openLensWindow(); });
   connect(m_distortionPanel, &DistortionPanel::linesRequested, this, [this] { openLensWindow(); });
+  {
+    // The undistorted plate's disk cache: kept in the settings, shown and changed on the Distortion page.
+    QSettings s;
+    m_distortionPanel->setDiskCache(s.value("undistortCache/on", false).toBool(),
+                                    s.value("undistortCache/folder", QString()).toString(),
+                                    s.value("undistortCache/compression", QStringLiteral("dwaa")).toString());
+    applyDiskCache();
+  }
+  connect(m_distortionPanel, &DistortionPanel::diskCacheChanged, this, [this] {
+    QSettings s;
+    s.setValue("undistortCache/on", m_distortionPanel->diskCacheOn());
+    s.setValue("undistortCache/folder", m_distortionPanel->diskCacheFolder());
+    s.setValue("undistortCache/compression", m_distortionPanel->diskCacheCompression());
+    applyDiskCache();
+  });
+  connect(m_distortionPanel, &DistortionPanel::fillDiskCacheRequested, this, [this] { fillDiskCache(); });
+  connect(m_distortionPanel, &DistortionPanel::clearDiskCacheRequested, this, [this] { clearDiskCache(); });
   connect(m_exportPanel, &ExportPanel::exportRequested, this,
           [this](const QString& id, const QString& dir) { exportTo(id, dir); });
   connect(m_exportPanel, &ExportPanel::fpsEdited, this, [this](double fps) {
@@ -1455,7 +1536,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   fillScriptsMenu();
 
   auto* windowMenu = menuBar()->addMenu(tr("&Window"));
-  const QString workspaceNames[5] = {tr("Track"), tr("Solve"), tr("Distortion"), tr("QC"), tr("Export")};
+  const QString workspaceNames[5] = {tr("Track"), tr("Solve"), tr("Distortion"), tr("QC/Refine"), tr("Export")};
   for (int i = 0; i < 5; ++i) {
     QAction* a = windowMenu->addAction(tr("%1 workspace").arg(workspaceNames[i]));
     a->setShortcut(QKeySequence(Qt::ALT | static_cast<Qt::Key>(Qt::Key_1 + i)));
@@ -2159,6 +2240,20 @@ void MainWindow::syncShortLabels() {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
   if (event->type() == QEvent::KeyPress) {
+    // Space plays forward, but only from the viewer, the slider or the timeline: elsewhere it stays the key's own.
+    const auto* space = static_cast<QKeyEvent*>(event);
+    if (space->key() == Qt::Key_Space && space->modifiers() == Qt::NoModifier) {
+      auto* widget = qobject_cast<QWidget*>(watched);
+      const bool player =
+          widget != nullptr && (widget == m_view || m_view->isAncestorOf(widget) || widget == m_slider ||
+                                (m_timeline != nullptr && (widget == m_timeline || m_timeline->isAncestorOf(widget))));
+      if (player) {
+        if (!space->isAutoRepeat()) {
+          togglePlay(1);
+        }
+        return true;
+      }
+    }
     // Delivered only when no shortcut took the key, so the one-frame track steps still work when they can.
     const auto* key = static_cast<QKeyEvent*>(event);
     // Shift+Up/Down are grow/shrink selection (shortcuts); if one is not taken here it must not reach a list.
@@ -2470,7 +2565,7 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
   m_solveAction->setEnabled(false);
   applyAutotrackSettings();  // sizes follow the image: a 4K plate is not tracked with HD windows
   if (m_playTimer->isActive()) {
-    togglePlay();
+    stopPlay();
   }
   m_in = m_out = -1;  // the range, region and selection belonged to the sequence that was open
   m_timeline->setWorkRange(std::nullopt);
@@ -2541,11 +2636,58 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
       opened_message += tr("  |  if this plate is anamorphic, set its squeeze in the Solve panel (or the solve will look for it)");
     }
   }
+  if (!keepProject && m_session.camera_entry().sensor_width_mm <= 0.0) {
+    // A phone or stills camera writes its focal length and the 35 mm equivalent: the sensor size follows.
+    const auto clip = librecam::read_clip_camera_metadata(m_session.frame_path(m_session.first_frame()));
+    if (clip.ok() && clip.value().has_focal_pair()) {
+      opened_message += QStringLiteral("  |  ") + applyClipCamera(clip.value());
+    }
+  }
   statusLine(opened_message);
   if (!keepProject) {
     markSaved();  // a shot just opened has nothing to save yet
   }
   return true;
+}
+
+QString MainWindow::applyClipCamera(const librecam::ClipCameraMetadata& clip) {
+  const int width = m_session.project().camera.image_width;
+  const int height = m_session.project().camera.image_height;
+  const auto fb = clip.filmback(width, height);
+  if (!fb) {
+    return tr("the clip gives no focal length with its 35 mm equivalent, so no sensor size follows from it");
+  }
+  m_solvePanel->setSensorMm(fb->width_mm(), fb->height_mm());
+  m_solvePanel->setFocalMm(*clip.focal_length_mm, true);  // a starting value the solve may refine
+  pushCameraEntry();
+  const QString camera = QString::fromStdString(clip.model.value_or(clip.make.value_or(std::string())));
+  return tr("%1sensor %2 x %3 mm from the clip's %4 (focal %5 mm, %6 mm equivalent): an estimate, in the Solve panel")
+      .arg(camera.isEmpty() ? QString() : camera + QStringLiteral(": "))
+      .arg(fb->width_mm(), 0, 'f', 2)
+      .arg(fb->height_mm(), 0, 'f', 2)
+      .arg(QString::fromStdString(clip.read_from))
+      .arg(*clip.focal_length_mm, 0, 'g', 4)
+      .arg(*clip.focal_length_35mm_equivalent, 0, 'g', 4);
+}
+
+void MainWindow::readClipCamera() {
+  if (!m_session.has_sequence()) {
+    statusLine(tr("Open the frames first: the sensor size is for the picture they hold"));
+    return;
+  }
+  const QString path = QFileDialog::getOpenFileName(
+      this, tr("Read the camera from the original clip or a still from the same camera and lens"),
+      QFileInfo(QString::fromStdWString(m_session.sequence_spec().wstring())).absolutePath(),
+      tr("Clips and photos (*.mov *.mp4 *.m4v *.jpg *.jpeg *.heic *.dng *.tif *.tiff *.cr2 *.cr3 *.nef *.arw);;All files (*)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  const auto clip = librecam::read_clip_camera_metadata(std::filesystem::path(path.toStdWString()));
+  if (!clip.ok()) {
+    statusLine(QString::fromStdString(clip.error().message));
+    return;
+  }
+  statusLine(applyClipCamera(clip.value()));
 }
 
 namespace {
@@ -2760,7 +2902,8 @@ QImage MainWindow::plateImage(int frame, bool undistorted, QString* problem) {
       }
     }
   }
-  const auto image = m_session.frame_view(frame, undistorted);
+  // Undistorted for the eye only: from the display cache (it may be lossy). Tracking and the solve read the plate.
+  const auto image = undistorted ? m_session.undistorted_for_display(frame) : m_session.frame_view(frame, false);
   if (!image.ok()) {
     *problem = QString::fromStdString(image.error().message);
     return {};
@@ -2777,6 +2920,113 @@ QImage MainWindow::plateImage(int frame, bool undistorted, QString* problem) {
     m_store.put(frame, m_store.generation(), made, frame);  // the next visit to this frame is free
   }
   return image_of(made);
+}
+
+QImage MainWindow::undistortedForScene(int frame, const QImage& plate) {
+  const librecam::CameraDef& cam = m_session.project().camera;
+  const int plateW = static_cast<int>(cam.image_width);
+  const int plateH = static_cast<int>(cam.image_height);
+  if (plateW <= 0 || plateH <= 0 || plate.isNull()) {
+    return {};
+  }
+  // Made at what the view can show (twice its size, for zooming in), rounded so a small resize keeps the frames.
+  const double dpr = m_scene->devicePixelRatioF();
+  const int want = static_cast<int>(std::ceil(2.0 * dpr * std::max(m_scene->width(), m_scene->height()) / 256.0)) * 256;
+  const double shrink = std::min(1.0, static_cast<double>(want) / std::max(plateW, plateH));
+  const int outW = std::max(1, static_cast<int>(std::lround(plateW * shrink)));
+  const int outH = std::max(1, static_cast<int>(std::lround(plateH * shrink)));
+  const std::string key = m_session.undistort_key() + "|" + std::to_string(m_store.generation()) + "|" +
+                          std::to_string(m_altActive ? m_altImage : -1);
+  m_undistortCache.prepare(key, plateW, plateH, outW, outH, [this](double x, double y, double& sx, double& sy) {
+    return m_session.distorted_pixel(x, y, sx, sy);
+  });
+  if (auto held = m_undistortCache.get(frame)) {
+    return image_of(held);
+  }
+  // With the disk cache on, the session reads the frame back (or undistorts and writes it the first time); the
+  // view-sized copy is then kept in memory like a warp made here.
+  if (m_session.undistort_disk_cache()) {
+    const bool wasOnDisk = m_session.undistort_cached(frame);
+    QString problem;
+    const QImage straight = plateImage(frame, true, &problem);
+    if (!straight.isNull()) {
+      if (!wasOnDisk) {
+        updateDiskCacheStatus();
+      }
+      const QImage sized = straight.scaled(outW, outH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                               .convertToFormat(QImage::Format_RGBA8888);
+      auto kept = std::make_shared<DisplayFrame>();
+      kept->width = sized.width();
+      kept->height = sized.height();
+      kept->rgba.resize(static_cast<std::size_t>(kept->width) * kept->height * 4);
+      for (int y = 0; y < kept->height; ++y) {
+        std::memcpy(kept->rgba.data() + static_cast<std::size_t>(y) * kept->width * 4, sized.constScanLine(y),
+                    static_cast<std::size_t>(kept->width) * 4);
+      }
+      m_undistortCache.keep(frame, kept, frame);
+      return image_of(kept);
+    }
+  }
+  const QImage rgba = plate.format() == QImage::Format_RGBA8888 ? plate : plate.convertToFormat(QImage::Format_RGBA8888);
+  const auto made = m_undistortCache.make(frame, rgba.constBits(), rgba.width(), rgba.height(),
+                                          static_cast<int>(rgba.bytesPerLine()), frame);
+  return made ? image_of(made) : QImage();
+}
+
+void MainWindow::applyDiskCache() {
+  if (m_distortionPanel->diskCacheOn()) {
+    librecam::Session::UndistortDiskCache cache;
+    cache.folder = std::filesystem::path(m_distortionPanel->diskCacheFolder().toStdWString());
+    cache.compression = m_distortionPanel->diskCacheCompression().toStdString();
+    m_session.set_undistort_disk_cache(cache);
+  } else {
+    m_session.set_undistort_disk_cache(std::nullopt);
+  }
+  updateDiskCacheStatus();
+}
+
+void MainWindow::updateDiskCacheStatus() {
+  if (!m_session.undistort_disk_cache()) {
+    m_distortionPanel->setDiskCacheStatus(tr("Off: QC undistorts each frame in memory (kept while there is room)."));
+    return;
+  }
+  const auto [frames, bytes] = m_session.undistort_disk_usage();
+  m_distortionPanel->setDiskCacheStatus(
+      tr("%1 frames on disk, %2 GB, in %3")
+          .arg(frames)
+          .arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2)
+          .arg(QDir::toNativeSeparators(m_distortionPanel->diskCacheFolder())));
+}
+
+void MainWindow::fillDiskCache() {
+  if (m_busy || !m_session.has_sequence()) {
+    return;
+  }
+  if (!m_session.undistort_disk_cache()) {
+    statusLine(tr("Choose a folder for the undistorted plate cache on the Distortion page first"));
+    m_distortionDock->show();
+    m_distortionDock->raise();
+    return;
+  }
+  startJob([this](const librecam::Session::Progress& progress) -> JobResult {
+    const auto written = m_session.fill_undistort_disk_cache(progress, &m_cancel);
+    if (!written.ok()) {
+      return {false, librecam::is_cancelled(written.error()) ? cancelledText()
+                                                             : QString::fromStdString(written.error().message)};
+    }
+    return {true, tr("%1 undistorted frames written to the disk cache").arg(written.value())};
+  });
+}
+
+void MainWindow::clearDiskCache() {
+  if (m_busy) {
+    return;
+  }
+  std::uint64_t bytes = 0;
+  const int removed = m_session.clear_undistort_disk_cache(&bytes);
+  m_undistortCache.clear();
+  statusLine(tr("%1 cached frames removed (%2 GB)").arg(removed).arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2));
+  updateDiskCacheStatus();
 }
 
 QImage MainWindow::depthOverlaid(const QImage& plate, int frame) {
@@ -3188,10 +3438,22 @@ void MainWindow::showFrame(int frame) {
   }
   m_view->setImage(depthOverlaid(shown, frame));
   {
-    // The 3D view's Camera view can show this frame behind the points, through the solved camera.
+    // The 3D view's Camera view can show this frame behind the points, through the solved camera. It draws a
+    // pinhole camera, so the plate behind it is the undistorted one: on the distorted plate the ground and proxies
+    // would slide against the picture wherever the lens bends it.
     const librecam::CameraDef& cam = m_session.project().camera;
-    const double scale = cam.image_width > 0 ? static_cast<double>(shown.width()) / cam.image_width : 1.0;
-    m_scene->setBackground(shown, cam.fx * scale, cam.cx * scale, cam.cy * scale);
+    QImage behind = shown;
+    if (!undistorted && m_session.project().lens.has_value() && m_scene->isVisible() &&
+        m_scene->view() == SceneView::View::kCamera) {
+      const QImage straight = undistortedForScene(frame, shown);
+      if (!straight.isNull()) {
+        behind = straight;
+      }
+    }
+    const double scale = cam.image_width > 0 ? static_cast<double>(behind.width()) / cam.image_width : 1.0;
+    // The lens centre in the shown image's pixel-index units (pixel i centred on i), whatever its size.
+    m_scene->setBackground(behind, cam.fx * scale, (cam.cx + 0.5) * scale - 0.5, (cam.cy + 0.5) * scale - 0.5,
+                           cam.fy * scale);
   }
   m_view->setFrameLabel(frame);
   refreshRegions();
@@ -3384,26 +3646,44 @@ void MainWindow::autotrackDialog() {
   }
 }
 
-void MainWindow::togglePlay() {
+void MainWindow::showPlaying(int direction) {
+  m_playAction->setChecked(direction > 0);
+  if (m_playBackAction != nullptr) {
+    m_playBackAction->setChecked(direction < 0);
+  }
+}
+
+void MainWindow::stopPlay() {
+  m_playTimer->stop();
+  m_playStarted = 0;
+  showPlaying(0);
+}
+
+void MainWindow::togglePlay(int direction) {
   if (!m_session.has_sequence()) {
-    m_playAction->setChecked(false);
+    showPlaying(0);
     return;
   }
   if (m_playTimer->isActive()) {
-    m_playTimer->stop();
-    m_playAction->setChecked(false);
+    if (m_playStarted == direction) {
+      stopPlay();  // the same button again pauses
+      return;
+    }
+    m_playDirection = direction;  // the other button turns round without stopping
+    m_playStarted = direction;
+    showPlaying(direction);
     return;
   }
   m_playWait = 0;
-  m_playDirection = 1;
+  m_playDirection = direction;
+  m_playStarted = direction;
   m_playTimer->start();
-  m_playAction->setChecked(true);
+  showPlaying(direction);
 }
 
 void MainWindow::playTick() {
   if (!m_session.has_sequence()) {
-    m_playTimer->stop();
-    m_playAction->setChecked(false);
+    stopPlay();
     return;
   }
   const int lo = m_in >= 0 ? m_in : m_session.first_frame();
@@ -3413,8 +3693,7 @@ void MainWindow::playTick() {
   int next = now + m_playDirection;
   if (next > hi || next < lo) {
     if (mode == 1) {
-      m_playTimer->stop();  // once: stop at the end
-      m_playAction->setChecked(false);
+      stopPlay();  // once: stop at the end
       return;
     }
     if (mode == 2 && hi > lo) {
@@ -4206,6 +4485,29 @@ void MainWindow::fillDeadFrames() {
   });
 }
 
+void MainWindow::markCoplanar() {
+  const std::vector<int> ids = m_tracks->selectedIds();
+  const auto added = m_session.add_coplanar_group(ids);
+  if (!added.ok()) {
+    statusLine(QString::fromStdString(added.error().message));
+    return;
+  }
+  const auto groups = m_session.coplanar_groups();
+  statusLine(tr("%1 points marked as coplanar (group %2 of %3); Solve or Refine to use it")
+                 .arg(groups.empty() ? 0 : static_cast<int>(groups.back().size()))
+                 .arg(groups.size())
+                 .arg(groups.size()));
+}
+
+void MainWindow::clearCoplanar() {
+  int removed = 0;
+  while (m_session.remove_coplanar_group(0)) {
+    ++removed;
+  }
+  statusLine(removed > 0 ? tr("%1 coplanar groups cleared; Solve or Refine again").arg(removed)
+                         : tr("There are no coplanar groups"));
+}
+
 std::vector<int> MainWindow::selection() const {
   return m_tracks->selectedIds();
 }
@@ -4448,9 +4750,11 @@ void MainWindow::setSelectedFrames(int which) {
                                      : which == 1 ? librecam::FrameRange{frame, hi}
                                      : which == 2 ? librecam::FrameRange{lo, frame}
                                                   : librecam::FrameRange{lo, hi};
+  m_session.begin_edit_group();  // every point at once: one undo
   for (const int id : ids) {
     (void)m_session.set_frames_enabled(id, range, which == 3);
   }
+  m_session.end_edit_group();
   statusLine(which == 3 ? tr("every frame of %1 point(s) is back in the solve; solve again (S)").arg(ids.size())
                                     : tr("frames %1 to %2 of %3 point(s) are out of the solve; solve again (S)")
                                           .arg(range.first)
@@ -4834,12 +5138,18 @@ void MainWindow::importProxy() {
 
 void MainWindow::buildQcBar() {
   addToolBarBreak();
-  auto* bar = addToolBar(tr("QC"));
+  auto* bar = addToolBar(tr("QC/Refine"));
   bar->setObjectName(QStringLiteral("qcbar"));
   bar->setMovable(false);
   bar->setFloatable(false);
   bar->setToolButtonStyle(Qt::ToolButtonTextOnly);
   m_qcBar = bar;
+  bar->addAction(tr("Coplanar"), this, [this] { markCoplanar(); })
+      ->setToolTip(tr("Mark the selected points as lying on one plane; Refine then pulls them onto it (Point menu)."));
+  if (m_followAction != nullptr) {
+    bar->addAction(m_followAction);  // through the camera: the selection held at the centre while playing
+  }
+  bar->addSeparator();
   bar->addWidget(new QLabel(tr(" Proxies "), bar));
   const auto adder = [this, bar](const QString& text, const QString& tip, const QString& kind) {
     QAction* a = bar->addAction(text, this, [this, kind] { addProxy(kind); });
@@ -6498,9 +6808,11 @@ void MainWindow::refineSolve() {
   if (m_busy || !m_session.has_sequence()) {
     return;
   }
-  startJob([this](const librecam::Session::Progress& progress) -> JobResult {
+  // Refine follows the Solve panel's camera settings (lens centre, pixel aspect), as a solve does.
+  const librecam::CameraStates camera = pipelineOptionsFor(m_solvePanel->choices()).camera;
+  startJob([this, camera](const librecam::Session::Progress& progress) -> JobResult {
     progress("refining", -1.0);
-    const auto done = m_session.refine(&m_cancel);
+    const auto done = m_session.refine(&m_cancel, camera);
     if (!done.ok()) {
       return {false, librecam::is_cancelled(done.error()) ? cancelledText() : QString::fromStdString(done.error().message)};
     }
@@ -6818,7 +7130,7 @@ void MainWindow::rangeChanged() {
   const int lo = m_session.first_frame();
   const int hi = m_session.last_frame();
   if (m_playTimer->isActive()) {
-    togglePlay();
+    stopPlay();
   }
   m_in = m_out = -1;  // the work range belonged to the old frames
   m_timeline->setWorkRange(std::nullopt);
@@ -6979,8 +7291,20 @@ bool MainWindow::openProject(const QString& path) {
       return true;
     }
     // openSequence said why in the status bar; the project itself is loaded.
-    statusLine(tr("project loaded, but its footage could not be opened (%1): %2")
+    statusLine(tr("project loaded, but its footage could not be opened (%1): %2. File > Relink Footage... finds it")
                                .arg(QDir::toNativeSeparators(spec), m_statusLabel->text()));
+    // Offer to find it now. Not modal: nothing waits on the answer (an automated run carries on).
+    auto* ask = new QMessageBox(QMessageBox::Question, tr("Footage not found"),
+                                tr("The footage this project was saved with is not at\n%1\n\nFind it now?")
+                                    .arg(QDir::toNativeSeparators(spec)),
+                                QMessageBox::Yes | QMessageBox::No, this);
+    ask->setAttribute(Qt::WA_DeleteOnClose);
+    connect(ask, &QMessageBox::finished, this, [this](int answer) {
+      if (answer == QMessageBox::Yes) {
+        relinkFootage();
+      }
+    });
+    ask->open();
   } else {
     statusLine(tr("project loaded; it was saved without a footage note, so open its sequence (File > Open Sequence) "
                               "to see the tracks"));
@@ -6988,6 +7312,58 @@ bool MainWindow::openProject(const QString& path) {
   refreshPanels();
   markSaved();
   return true;
+}
+
+void MainWindow::relinkFootage() {
+  if (m_busy) {
+    return;
+  }
+  // Where the footage was, its range and colour space, from the project's note (or the plate open now).
+  QString was = m_session.has_sequence() ? QString::fromStdWString(m_session.sequence_spec().wstring()) : QString();
+  std::optional<std::pair<int, int>> range;
+  QString inputSpace;
+  const auto& note = m_session.project().provenance;
+  if (note.contains("sequence") && note["sequence"].is_object()) {
+    const auto& seq = note["sequence"];
+    if (was.isEmpty()) {
+      was = QString::fromStdString(seq.value("spec", std::string()));
+    }
+    if (seq.contains("first") && seq.contains("last")) {
+      range = std::make_pair(seq.value("first", 0), seq.value("last", 0));
+    }
+    inputSpace = QString::fromStdString(seq.value("input_space", std::string()));
+  }
+  if (m_session.has_sequence()) {
+    range = std::make_pair(m_session.first_frame(), m_session.last_frame());
+  }
+  if (was.isEmpty() && m_session.project().trackers.empty()) {
+    statusLine(tr("Open a project first: relinking points its footage somewhere new"));
+    return;
+  }
+  // Start where the footage was, or the nearest folder above it that still exists, or beside the project.
+  QString start = m_projectPath.isEmpty() ? QString() : QFileInfo(m_projectPath).absolutePath();
+  for (QDir dir = QFileInfo(was).dir(); !was.isEmpty(); ) {
+    if (dir.exists()) {
+      start = dir.absolutePath();
+      break;
+    }
+    if (!dir.cdUp()) {
+      break;
+    }
+  }
+  const QString name = QFileInfo(was).fileName();
+  const QString path = QFileDialog::getOpenFileName(
+      this, name.isEmpty() ? tr("Relink footage: pick any frame of the sequence")
+                           : tr("Relink footage: pick any frame of the sequence (was %1)").arg(name),
+      start);
+  if (path.isEmpty()) {
+    return;
+  }
+  if (openSequence(path, range, inputSpace, true)) {
+    statusLine(tr("footage relinked to %1; save the project to keep it").arg(QDir::toNativeSeparators(path)));
+    updateTitle();
+  }
+  // Otherwise openSequence said why (another size, no frames in the range): the project is as it was.
 }
 
 void MainWindow::markSaved() {

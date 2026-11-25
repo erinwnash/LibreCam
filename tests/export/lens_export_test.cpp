@@ -198,9 +198,9 @@ TEST_CASE("lens_export: overscan widens the undistort map only; the redistort ma
   for (const auto& [qx, qy] : {std::pair{10, 8}, std::pair{32, 24}, std::pair{54, 40}, std::pair{5, 44}}) {
     const std::size_t i = (static_cast<std::size_t>(qy) * kW + qx) * 4;
     const double sx = redistort.value().rgba[i] * W;  // where plate pixel q is in the straight image
-    const double sy = redistort.value().rgba[i + 1] * H;
+    const double sy = (1.0 - redistort.value().rgba[i + 1]) * H;  // files count green from the bottom
     const double bx = at(undistort.value(), sx, sy, 0) * kW;
-    const double by = at(undistort.value(), sx, sy, 1) * kH;
+    const double by = (1.0 - at(undistort.value(), sx, sy, 1)) * kH;
     worst = std::max({worst, std::abs(bx - (qx + 0.5)), std::abs(by - (qy + 0.5))});
   }
   CHECK(worst < 0.05);

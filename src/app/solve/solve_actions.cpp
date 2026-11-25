@@ -513,6 +513,8 @@ SolveResult SolveActions::solve_internal(const SolveOptions& options,
         auto prob_lens = build_problem(current_proj, librecam::ProblemOptions{.ignore_unplaced_frames = true});
         if (prob_lens.ok()) {
           SolveProblem sp_lens = prob_lens.value();
+          sp_lens.intrinsics.fix(2);  // the lens centre stays where it was; step 2c frees it when asked
+          sp_lens.intrinsics.fix(3);
           for (int i = 0; i < sp_lens.lens.parameter_count(); ++i) {
             sp_lens.lens.parameters.states[static_cast<std::size_t>(i)].state = ParamState::kFree;
           }
@@ -572,6 +574,8 @@ SolveResult SolveActions::solve_internal(const SolveOptions& options,
     }
 
     SolveProblem sp = prob.value();
+    sp.intrinsics.fix(2);  // refining never walks the lens centre
+    sp.intrinsics.fix(3);
     SolverOptions ref_opt;
     ref_opt.loss = options.loss;
     // Progressively tighten robust scale in fine-tuning cycles

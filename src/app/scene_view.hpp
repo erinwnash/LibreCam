@@ -18,14 +18,19 @@ class QToolButton;
 
 namespace LibreCam {
 
-// The solved scene in 3D, navigated like a 3D editor's viewport. A plain painter view: it needs no GPU.
+// The solved scene in 3D, navigated like a 3D package's viewport. A plain painter view: it needs no GPU.
+// The mouse follows one of three common schemes (right-click > Mouse controls; Maya-style by default):
 //
-//   Middle drag / Alt+left drag  orbit          Shift+middle drag  pan          Ctrl+middle drag, wheel  zoom
-//   Numpad 1 / 3 / 7             front / right / top (Ctrl: back / left / bottom), also the digit row
-//   Numpad 0                     look through the camera at the current frame
-//   Numpad 5                     perspective / orthographic          Home  frame everything     .  frame the selection
-//   Left click / drag a box      select points (Shift adds, Ctrl removes)        A  all   Alt+A  none
-//   Delete / X                   ask to delete the selected points' tracks
+//   Maya     Alt+left orbit   Alt+middle (or middle) pan   Alt+right dolly   wheel dolly   F frame   A frame all
+//   Nuke     Alt+right or Ctrl+left orbit   middle or Alt+left pan   Alt+middle dolly   wheel zoom   F frame
+//   Blender  middle (or Alt+left) orbit   Shift+middle pan   Ctrl+middle dolly   wheel zoom   A select all
+//
+//   Every scheme: 1 / 3 / 7 front / right / top (Ctrl: back / left / bottom), 0 camera, 5 perspective / ortho,
+//   Home frame everything, . or F frame the selection, left click / drag a box selects (Shift adds, Ctrl removes),
+//   Delete / X asks to delete the selected points' tracks.
+//
+// In the Camera view the eye stays on the solved camera: pan and zoom move the picture (the plate and everything
+// drawn on it together), like a viewer's 2D pan and zoom; orbiting leaves the camera. F or Home fits it again.
 //
 // The buttons along the top do the same. Points are solved 3D points; each belongs to a track, and the
 // selection is reported as track ids so the 2D views follow it.
@@ -61,7 +66,8 @@ class SceneView : public QWidget {
   /// The plate behind the scene, for the Camera view: drawn through the solved camera's own focal length
   /// and lens centre (in plate pixels of `plate`), so the points and proxy geometry sit on it. A null
   /// image clears it. Shown only while the "Plate" button is on.
-  void setBackground(const QImage& plate, double focalPx, double centreX, double centreY);
+  /// `focalPxY` is the vertical focal length when the pixels are not square (0: the same as `focalPx`).
+  void setBackground(const QImage& plate, double focalPx, double centreX, double centreY, double focalPxY = 0.0);
   /// Extra 3D line segments drawn in the scene (uncertainty ellipsoids); empty draws none.
   void setExtraLines(std::vector<std::pair<librecam::Vec3, librecam::Vec3>> lines) {
     m_extraLines = std::move(lines);
@@ -89,6 +95,22 @@ class SceneView : public QWidget {
   void frameAll();
   void framePath();
   void frameSelection();
+
+  /// Which 3D package's mouse controls the view copies. Kept in the settings.
+  enum class Navigation { kMaya, kNuke, kBlender };
+  void setNavigation(Navigation navigation);
+  [[nodiscard]] Navigation navigation() const noexcept {
+    return m_navigation;
+  }
+  /// In the Camera view, keep the selected points at the centre as the frame changes (any zoom).
+  void setFollowSelected(bool follow);
+  /// The Camera view's picture zoom (1: the plate fits) and its pan in widget pixels.
+  [[nodiscard]] double cameraZoom() const noexcept {
+    return m_camZoom;
+  }
+  void resetCameraZoom();
+  /// Zooms the Camera view's picture by `factor` about a widget position (the plate and the scene together).
+  void zoomCameraAbout(double factor, const QPointF& about);
 
  signals:
   /// The user changed the selection here (track ids of the selected points).
@@ -124,6 +146,22 @@ class SceneView : public QWidget {
   void zoom(double factor);
   [[nodiscard]] double focalPx() const;
   [[nodiscard]] bool toScreen(const librecam::Vec3& world, QPointF& out) const;
+  /// As toScreen, before the Camera view's picture zoom and pan.
+  [[nodiscard]] bool toScreenUnzoomed(const librecam::Vec3& world, QPointF& out) const;
+  /// A world position in the view's own frame (x right, y down, z away from the eye).
+  [[nodiscard]] librecam::Vec3 toView(const librecam::Vec3& world) const;
+  /// A view-frame position on the widget, before the picture zoom; false behind the near plane.
+  [[nodiscard]] bool viewToScreen(const librecam::Vec3& p, QPointF& out) const;
+  /// Nearest depth drawn: in the Camera view, just in front of the lens.
+  [[nodiscard]] double nearDepth() const;
+  /// A world segment on the widget, cut exactly at the near plane and at a margin around the widget, so a line
+  /// that runs past the eye or far off the edge is drawn steadily instead of dropped or wrapped.
+  [[nodiscard]] bool lineToScreen(const librecam::Vec3& a, const librecam::Vec3& b, QPointF& sa, QPointF& sb) const;
+  /// Widget position of a picture position under the Camera view's zoom and pan (unchanged in other views).
+  [[nodiscard]] QPointF zoomed(const QPointF& unzoomed) const;
+  void updateFollow();
+  enum class Drag { kNone, kSelect, kMaybeOrbit, kOrbit, kPan, kDolly };
+  [[nodiscard]] Drag dragFor(Qt::MouseButton button, Qt::KeyboardModifiers modifiers) const;
   [[nodiscard]] QString viewLabel() const;
   void selectInBox(const QRect& box, Qt::KeyboardModifiers modifiers);
   void selectAt(const QPoint& at, Qt::KeyboardModifiers modifiers);
@@ -147,11 +185,17 @@ class SceneView : public QWidget {
   bool m_dragging = false;
   bool m_boxing = false;
   QRect m_box;
-  Qt::MouseButton m_dragButton = Qt::NoButton;
+  Drag m_drag = Drag::kNone;
+  bool m_noMenu = false;  ///< A right-button drag navigated: no menu on its release
+  Navigation m_navigation = Navigation::kMaya;
+  double m_camZoom = 1.0;
+  QPointF m_camPan;
+  bool m_follow = false;
   std::vector<QToolButton*> m_buttons;
   QToolButton* m_orthoButton = nullptr;
   QImage m_background;
   double m_bgFocal = 0.0;
+  double m_bgFocalY = 0.0;
   double m_bgCx = 0.0;
   double m_bgCy = 0.0;
   bool m_showBackground = true;
@@ -165,6 +209,10 @@ class SceneView : public QWidget {
   double m_groundExtent = 1.0;
   librecam::Vec3 m_up = librecam::Vec3::UnitZ();  ///< Which way is up in the picture (from the scene)
   void drawProxies(QPainter& painter);
+  /// A faint grid across the whole view in the straight-on views (front, side, top...), so the world reads
+  /// when the ground is seen edge-on. Drawn on whole pixels, so it holds still.
+  void drawViewGrid(QPainter& painter);
+  bool m_showViewGrid = true;
   [[nodiscard]] double viewDepth(const librecam::Vec3& world) const;
   /// True while the plate is the backdrop and the view matches the plate's camera.
   [[nodiscard]] bool throughPlate() const;

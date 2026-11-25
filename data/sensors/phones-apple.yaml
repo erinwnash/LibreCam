@@ -1,0 +1,76 @@
+# Apple iPhone cameras. From Apple's Newsroom and tech specs.
+# Manufacturer-published figures only; see README.md.
+schema_version: "0.1"
+records:
+  - id: apple-iphone-12-pro-max-wide
+    maker: "Apple"
+    model: "iPhone 12 Pro Max (Wide camera)"
+    kind: phone
+    sensor:
+      active_area_mm: {width: 6.854, height: 5.141}
+      photosite_pitch_um: 1.7
+      resolution: {width: 4032, height: 3024}
+      shutter: rolling
+    modes:
+      - name: "Photo 4:3 (whole sensor)"
+        resolution: {width: 4032, height: 3024}
+        filmback_mm: {width: 6.854, height: 5.141}
+      - name: "Video 16:9 (full width, before stabilisation)"
+        resolution: {width: 4032, height: 2268}
+        filmback_mm: {width: 6.854, height: 3.855}
+    sources:
+      - https://www.apple.com/newsroom/2020/10/apple-introduces-iphone-12-pro-and-iphone-12-pro-max-with-5g/
+      - https://support.apple.com/en-us/111874
+    estimated_fields:
+      - "sensor.active_area_mm"
+      - "sensor.resolution"
+      - "modes.Video 16:9 (full width, before stabilisation).filmback_mm"
+    notes: "Apple: 12MP Wide, 1.7 um pixels. Apple publishes the main camera's pixel size and megapixels, not the sensor's size: the area is the photo's pixels times that pitch. Video is a crop with a stabilisation margin that Apple does not publish; for a real clip use File > Read Camera from Original Clip, which reads the camera's own focal length and 35 mm equivalent."
+  - id: apple-iphone-13-pro-wide
+    maker: "Apple"
+    model: "iPhone 13 Pro and 13 Pro Max (Wide camera)"
+    kind: phone
+    sensor:
+      active_area_mm: {width: 7.661, height: 5.746}
+      photosite_pitch_um: 1.9
+      resolution: {width: 4032, height: 3024}
+      shutter: rolling
+    modes:
+      - name: "Photo 4:3 (whole sensor)"
+        resolution: {width: 4032, height: 3024}
+        filmback_mm: {width: 7.661, height: 5.746}
+      - name: "Video 16:9 (full width, before stabilisation)"
+        resolution: {width: 4032, height: 2268}
+        filmback_mm: {width: 7.661, height: 4.309}
+    sources:
+      - https://www.apple.com/newsroom/2021/09/apple-unveils-iphone-13-pro-and-iphone-13-pro-max-more-pro-than-ever-before/
+      - https://support.apple.com/en-us/111871
+    estimated_fields:
+      - "sensor.active_area_mm"
+      - "sensor.resolution"
+      - "modes.Video 16:9 (full width, before stabilisation).filmback_mm"
+    notes: "Apple: 12MP Wide, 1.9 um pixels. Apple publishes the main camera's pixel size and megapixels, not the sensor's size: the area is the photo's pixels times that pitch. Video is a crop with a stabilisation margin that Apple does not publish; for a real clip use File > Read Camera from Original Clip, which reads the camera's own focal length and 35 mm equivalent."
+  - id: apple-iphone-14-pro-main
+    maker: "Apple"
+    model: "iPhone 14 Pro and 14 Pro Max (48MP Main camera)"
+    kind: phone
+    sensor:
+      active_area_mm: {width: 9.838, height: 7.379}
+      photosite_pitch_um: 1.22
+      resolution: {width: 8064, height: 6048}
+      shutter: rolling
+    modes:
+      - name: "Photo 4:3 (whole sensor)"
+        resolution: {width: 8064, height: 6048}
+        filmback_mm: {width: 9.838, height: 7.379}
+      - name: "Video 16:9 (full width, before stabilisation)"
+        resolution: {width: 8064, height: 4536}
+        filmback_mm: {width: 9.838, height: 5.534}
+    sources:
+      - https://www.apple.com/newsroom/2022/09/apple-debuts-iphone-14-pro-and-iphone-14-pro-max/
+      - https://support.apple.com/en-us/111849
+    estimated_fields:
+      - "sensor.active_area_mm"
+      - "sensor.resolution"
+      - "modes.Video 16:9 (full width, before stabilisation).filmback_mm"
+    notes: "Apple: 48MP Main, quad pixels equivalent to 2.44 um (so 1.22 um photosites). Apple publishes the main camera's pixel size and megapixels, not the sensor's size: the area is the photo's pixels times that pitch. Video is a crop with a stabilisation margin that Apple does not publish; for a real clip use File > Read Camera from Original Clip, which reads the camera's own focal length and 35 mm equivalent."

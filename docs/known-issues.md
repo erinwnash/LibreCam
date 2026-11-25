@@ -45,8 +45,12 @@ Problems known in the current release (0.0.1), with what to do about them. Repor
   the plate.
 - **Camera keys in the package scripts use the package's spline interpolation**, which can overshoot a tiny amount
   between frames; motion blur follows that curve. USD and Alembic are not affected.
-- **Exports made before 2026-11-24 are upside down** (USD, Alembic, Nuke, Maya, Houdini, Blender): the camera is
-  below the ground. Export again.
+- **The 0.0.1 builds export upside down** (USD, Alembic, Nuke, Maya, Houdini, Blender): the camera is below the
+  ground. The fix missed the 0.0.1 tag; it is in the next release. Export again with that.
+- **STMaps from 0.0.1 and earlier are flipped top to bottom in compositors**: their green counted from the top, and
+  compositors read it from the bottom. Write them again with the next release. The OFX plugin was never affected.
+- **Refine in 0.0.1 and earlier could move the lens centre** even with *Lens centre: Fixed*, so repeated refines
+  walked it off the middle. Check **Calc > Camera details**; after upgrading use **Calc > Reset lens centre to the middle**, then solve again.
 - **STMaps written beside a Nuke script before 2026-11-24 have no overscan**, whatever the Export tab said, so the
   undistorted plate is cropped and a redistort cannot restore its edges. Export them again: the maps now use the
   Export tab's overscan, and the tab shows how much the lens needs to keep every plate pixel.

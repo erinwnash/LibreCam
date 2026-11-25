@@ -2,7 +2,9 @@
 
 #include "librecam/constraints.hpp"
 
+#include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 
@@ -214,4 +216,61 @@ TEST_CASE("constraints: pins_world is conservative", "[constraints]") {
   CHECK_FALSE(set.pins_world());  // Collinear.
   set.survey_points.push_back({4, Vec3(0, 1, 0), 0.01});
   CHECK(set.pins_world());
+}
+
+namespace {
+// RMS distance of the points from their own best-fit plane.
+double off_plane_rms(const SolveProblem& p, const std::vector<int>& tracks) {
+  std::vector<Vec3> xs;
+  for (const int id : tracks) {
+    for (std::size_t i = 0; i < p.track_ids.size(); ++i) {
+      if (p.track_ids[i] == id) {
+        xs.push_back(p.points[i]);
+      }
+    }
+  }
+  Vec3 centre = Vec3::Zero();
+  for (const Vec3& x : xs) {
+    centre += x;
+  }
+  centre /= static_cast<double>(xs.size());
+  Eigen::Matrix3d scatter = Eigen::Matrix3d::Zero();
+  for (const Vec3& x : xs) {
+    scatter += (x - centre) * (x - centre).transpose();
+  }
+  const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(scatter);
+  return std::sqrt(std::max(0.0, eig.eigenvalues()(0)) / static_cast<double>(xs.size()));
+}
+}  // namespace
+
+TEST_CASE("constraints: a coplanar group pulls its points onto one plane the solve finds", "[constraints][coplanar]") {
+  const Scene scene = make_scene(small_spec());
+  SolveProblem problem = problem_in_other_world(scene, 1.0, Sophus::SO3d(), Vec3::Zero());
+  const std::vector<int> group = {3, 5, 7, 9, 13, 17};  // scattered in depth: not on one plane to begin with
+  const double before = off_plane_rms(problem, group);
+  REQUIRE(before > 1e-3);
+  ConstraintSet set;
+  set.coplanar.push_back(CoplanarConstraint{.tracks = group, .sigma_relative = 1e-4});
+  CHECK(set.only_coplanar());
+  CHECK_FALSE(set.pins_world());
+  add_constraints(problem, set);
+  REQUIRE(problem.terms.size() == 1);
+  SolverOptions options;
+  options.max_iterations = 200;
+  const auto solved = solve(problem, options);
+  REQUIRE(solved.ok());
+  const double after = off_plane_rms(solved.value().problem, group);
+  INFO("off-plane RMS before " << before << ", after " << after);
+  CHECK(after < 0.1 * before);
+}
+
+TEST_CASE("constraints: a coplanar group of three or fewer points adds nothing", "[constraints][coplanar]") {
+  const Scene scene = make_scene(small_spec());
+  SolveProblem problem = problem_in_other_world(scene, 1.0, Sophus::SO3d(), Vec3::Zero());
+  ConstraintSet set;
+  set.coplanar.push_back(CoplanarConstraint{.tracks = {3, 5, 7}, .sigma_relative = 0.01});
+  add_constraints(problem, set);
+  SolverOptions options;
+  const auto solved = solve(problem, options);
+  REQUIRE(solved.ok());  // three points always lie on a plane: the term adds no blocks and the solve is the plain one
 }

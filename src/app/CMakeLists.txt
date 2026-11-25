@@ -54,7 +54,7 @@ set_source_files_properties(tracking/proxy_panel.cpp PROPERTIES COMPILE_OPTIONS 
 target_link_libraries(librecam_tracking PUBLIC librecam::track librecam::jobs librecam::model librecam::overlays librecam::panes librecam::viewer)
 
 # 09I: real-time playback and frame cache UI.
-librecam_app_library(librecam_playback playback playback/playback.cpp playback/frame_store.cpp)
+librecam_app_library(librecam_playback playback playback/playback.cpp playback/frame_store.cpp playback/undistort_cache.cpp)
 target_link_libraries(librecam_playback PUBLIC librecam::model librecam::theme)
 
 # 09J: command registry, shortcut bindings, and palette.
@@ -150,6 +150,8 @@ add_executable(librecam_gui
   solve_panel.cpp
   distortion_panel.cpp
   sensor_catalog.cpp
+  spin_nudge.cpp
+  spin_nudge.hpp
   solve_panel.hpp
   distortion_panel.hpp
   workflow_panel.cpp

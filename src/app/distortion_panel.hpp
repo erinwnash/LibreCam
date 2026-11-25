@@ -11,7 +11,9 @@
 
 #include "librecam/distortion_adjust.hpp"
 
+class QCheckBox;
 class QComboBox;
+class QLineEdit;
 class QDoubleSpinBox;
 class QLabel;
 class QListWidget;
@@ -58,6 +60,15 @@ class DistortionPanel : public QWidget {
   void showCheck(const librecam::DistortionCheck& check);
   void showCheckMessage(const QString& text);
 
+  /// The undistorted plate's disk cache: on or off, where, and the EXR compression ("dwaa", "zip"...).
+  [[nodiscard]] bool diskCacheOn() const;
+  [[nodiscard]] QString diskCacheFolder() const;
+  [[nodiscard]] QString diskCacheCompression() const;
+  /// Shows these settings (no diskCacheChanged is emitted).
+  void setDiskCache(bool on, const QString& folder, const QString& compression);
+  /// What the cache holds now ("120 frames, 1.4 GB").
+  void setDiskCacheStatus(const QString& text);
+
  signals:
   void setupChanged();     ///< A start value or a state was changed.
   void adjustRequested();  ///< Adjust from the tracks.
@@ -66,6 +77,9 @@ class DistortionPanel : public QWidget {
   void cancelRequested();
   void gridRequested();    ///< Open the grid tools (a grid image, virtual grid, handles).
   void linesRequested();   ///< Open the straight-line tools.
+  void diskCacheChanged();       ///< On or off, the folder or the compression was changed.
+  void fillDiskCacheRequested();  ///< Write every frame's undistorted plate now.
+  void clearDiskCacheRequested();
 
  private:
   void rebuildTerms(const QString& model);
@@ -93,6 +107,11 @@ class DistortionPanel : public QWidget {
   QLabel* m_figures = nullptr;
   QTableWidget* m_rings = nullptr;
   QPlainTextEdit* m_notes = nullptr;
+  QCheckBox* m_diskOn = nullptr;
+  QLineEdit* m_diskFolder = nullptr;
+  QComboBox* m_diskCompression = nullptr;
+  QLabel* m_diskStatus = nullptr;
+  QPushButton* m_diskFill = nullptr;
   bool m_loading = false;  ///< Rows are being filled: their change signals are not the user's.
   bool m_squeezed = false;  ///< The plate is anamorphic.
   QString m_shownModel;     ///< The model the term rows were built for.

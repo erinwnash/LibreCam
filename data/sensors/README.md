@@ -15,6 +15,22 @@ of recording modes, each with the filmback it uses and its de-squeeze factor.
   imported so far.
 - `schema_version` is `MAJOR.MINOR`. A reader accepts any minor of the major it knows.
 
+## Files and what is still missing
+
+One file per maker (`arri.yaml`, `red.yaml`, `sony.yaml`, `blackmagic.yaml`, `vision-research.yaml`,
+`panasonic.yaml`, `phones.yaml`, `phones-apple.yaml`, `phones-samsung.yaml`). Cameras searched for but not yet found in a maker's own publications, with
+where to look, are listed in `docs/data/sensor-todo.csv`; a record is added here only from the maker's own
+figures, never from a third-party compilation.
+
+Phones: makers publish megapixels, pixel size and 35 mm equivalents, almost never the sensor's size, so phone areas
+are pixels times pitch and marked estimated. Apple states a pixel size only for some main cameras (12 Pro Max, 13 Pro,
+14 Pro); other iPhones and lenses are not listed. For a real phone clip, File > Read Camera from Original Clip reads the
+camera's own focal length and 35 mm equivalent, which gives the size of the recorded picture, crop included.
+
+Film gates have no photosites, so they are not records here: the app lists them itself (`src/app/sensor_catalog.cpp`,
+Kodak's published capture areas). Still to source from a film or camera maker: Academy 35 mm, 35 mm anamorphic (Scope)
+camera aperture, standard 16 mm and Regular 8 (ARRI or Panavision film camera manuals give the ground-glass formats).
+
 ## A custom filmback is always allowed
 
 The database is a convenience, never a gate. A body or mode that is missing here does not block a

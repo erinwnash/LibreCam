@@ -66,4 +66,13 @@ you when tracks changed since the last solve.
 **Calc > Error graph and trim** shows every point's error over the shot under a red limit. With **Add points** put
 handles on the limit and drag them, so it is strict where the shot is good and looser where it struggles;
 **Select points** picks and moves handles (Shift adds, drag a box), Delete removes them. **Trim** switches off the
-frames over the limit and **Refine from this solve** solves again from the solve you have.
+frames over the limit and **Refine from this solve** solves again from the solve you have. A trim is one undo
+(Ctrl+Z), however many points and frames it took out, and so is a Refine: Ctrl+Z puts back the solve it started from.
+When the errors get small and hug the bottom, **Fit to view** (F) scales the graph to them; setting the flat limit
+shows the limit in full again.
+
+**Coplanar points.** If some points lie on one flat surface (a wall, the floor, a table top), select four or more and
+use **Point > Mark as coplanar** (also **Coplanar** on the QC/Refine bar). Solve and Refine then find that plane and
+pull the points onto it, which steadies a weak solve. It needs no measurement and does not move the world. The groups
+are listed (and removed) with the other constraints in **Calc > World**; **Point > Clear coplanar groups** removes
+them all.

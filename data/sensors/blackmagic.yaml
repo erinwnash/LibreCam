@@ -1,0 +1,235 @@
+# Blackmagic Design cameras. From Blackmagic's tech specs pages.
+# Manufacturer-published figures only; see README.md.
+schema_version: "0.1"
+records:
+  - id: bmd-ursa-mini-pro-12k
+    maker: "Blackmagic Design"
+    model: "URSA Mini Pro 12K (and 12K OLPF)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 27.03, height: 14.25}
+      photosite_pitch_um: 2.1997
+      resolution: {width: 12288, height: 6480}
+      shutter: rolling
+    modes:
+      - name: "12K DCI"
+        resolution: {width: 12288, height: 6480}
+        filmback_mm: {width: 27.03, height: 14.25}
+      - name: "12K 2.4:1"
+        resolution: {width: 12288, height: 5112}
+        filmback_mm: {width: 27.03, height: 11.24}
+      - name: "12K 16:9"
+        resolution: {width: 11520, height: 6480}
+        filmback_mm: {width: 25.34, height: 14.25}
+      - name: "6K Super16"
+        resolution: {width: 6144, height: 3240}
+        filmback_mm: {width: 13.52, height: 7.13}
+    sources:
+      - https://www.blackmagicdesign.com/products/blackmagicursaminipro/techspecs
+    estimated_fields:
+      - "modes.12K 2.4:1.filmback_mm"
+      - "modes.12K 16:9.filmback_mm"
+      - "modes.6K Super16.filmback_mm"
+      - "sensor.photosite_pitch_um"
+    notes: "Blackmagic publishes the sensor's size and each format's photosites, not each format's size: the filmbacks are photosites times the pitch, for the full sensor and the windowed crops. Formats scaled from a larger area are left out."
+  - id: bmd-ursa-mini-pro-4-6k-g2
+    maker: "Blackmagic Design"
+    model: "URSA Mini Pro 4.6K G2"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 25.34, height: 14.25}
+      photosite_pitch_um: 5.4991
+      resolution: {width: 4608, height: 2592}
+      shutter: rolling
+    modes:
+      - name: "4.6K"
+        resolution: {width: 4608, height: 2592}
+        filmback_mm: {width: 25.34, height: 14.25}
+      - name: "4.6K 2.40:1"
+        resolution: {width: 4608, height: 1920}
+        filmback_mm: {width: 25.34, height: 10.56}
+    sources:
+      - https://www.blackmagicdesign.com/products/blackmagicursaminipro/techspecs
+    estimated_fields:
+      - "sensor.resolution"
+      - "modes.4.6K 2.40:1.filmback_mm"
+      - "sensor.photosite_pitch_um"
+    notes: "Blackmagic publishes the sensor's size and each format's photosites, not each format's size: the filmbacks are photosites times the pitch, for the full sensor and the windowed crops. Formats scaled from a larger area are left out. The photosite count is the largest recording format (Blackmagic prints no sensor pixel count)."
+  - id: bmd-cinema-camera-6k
+    maker: "Blackmagic Design"
+    model: "Cinema Camera 6K"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 36.0, height: 24.0}
+      photosite_pitch_um: 5.9524
+      resolution: {width: 6048, height: 4032}
+      shutter: rolling
+    modes:
+      - name: "Open Gate 3:2"
+        resolution: {width: 6048, height: 4032}
+        filmback_mm: {width: 36.0, height: 24.0}
+      - name: "Anamorphic 6:5"
+        resolution: {width: 4832, height: 4032}
+        filmback_mm: {width: 28.76, height: 24.0}
+      - name: "6K DCI 17:9"
+        resolution: {width: 6048, height: 3200}
+        filmback_mm: {width: 36.0, height: 19.05}
+      - name: "6K 2.4:1"
+        resolution: {width: 6048, height: 2520}
+        filmback_mm: {width: 36.0, height: 15.0}
+      - name: "Super 35 4:3"
+        resolution: {width: 4096, height: 3072}
+        filmback_mm: {width: 24.38, height: 18.29}
+      - name: "4K DCI 17:9"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 24.38, height: 12.86}
+      - name: "Super 16 16:9"
+        resolution: {width: 2112, height: 1184}
+        filmback_mm: {width: 12.57, height: 7.05}
+    sources:
+      - https://www.blackmagicdesign.com/products/blackmagiccinemacamera/techspecs
+    estimated_fields:
+      - "modes.Anamorphic 6:5.filmback_mm"
+      - "modes.6K DCI 17:9.filmback_mm"
+      - "modes.6K 2.4:1.filmback_mm"
+      - "modes.Super 35 4:3.filmback_mm"
+      - "modes.4K DCI 17:9.filmback_mm"
+      - "modes.Super 16 16:9.filmback_mm"
+      - "sensor.photosite_pitch_um"
+    notes: "Blackmagic publishes the sensor's size and each format's photosites, not each format's size: the filmbacks are photosites times the pitch, for the full sensor and the windowed crops. Formats scaled from a larger area are left out."
+  - id: bmd-pocket-6k
+    maker: "Blackmagic Design"
+    model: "Pocket Cinema Camera 6K (Pro, G2)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 23.1, height: 12.99}
+      photosite_pitch_um: 3.7598
+      resolution: {width: 6144, height: 3456}
+      shutter: rolling
+    modes:
+      - name: "6K"
+        resolution: {width: 6144, height: 3456}
+        filmback_mm: {width: 23.1, height: 12.99}
+      - name: "6K 2.4:1"
+        resolution: {width: 6144, height: 2560}
+        filmback_mm: {width: 23.1, height: 9.62}
+      - name: "5.7K 17:9"
+        resolution: {width: 5744, height: 3024}
+        filmback_mm: {width: 21.6, height: 11.37}
+      - name: "3.7K 6:5 anamorphic"
+        resolution: {width: 3728, height: 3104}
+        filmback_mm: {width: 14.02, height: 11.67}
+      - name: "2.8K 17:9"
+        resolution: {width: 2880, height: 1512}
+        filmback_mm: {width: 10.83, height: 5.68}
+    sources:
+      - https://www.blackmagicdesign.com/products/blackmagicpocketcinemacamera/techspecs
+    estimated_fields:
+      - "modes.6K 2.4:1.filmback_mm"
+      - "modes.5.7K 17:9.filmback_mm"
+      - "modes.3.7K 6:5 anamorphic.filmback_mm"
+      - "modes.2.8K 17:9.filmback_mm"
+      - "sensor.photosite_pitch_um"
+    notes: "Blackmagic publishes the sensor's size and each format's photosites, not each format's size: the filmbacks are photosites times the pitch, for the full sensor and the windowed crops. Formats scaled from a larger area are left out."
+  - id: bmd-studio-camera-6k-pro
+    maker: "Blackmagic Design"
+    model: "Studio Camera 6K Pro"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 23.1, height: 12.99}
+      photosite_pitch_um: 3.7598
+      resolution: {width: 6144, height: 3456}
+      shutter: rolling
+    modes:
+      - name: "6K"
+        resolution: {width: 6144, height: 3456}
+        filmback_mm: {width: 23.1, height: 12.99}
+      - name: "6K 2.4:1"
+        resolution: {width: 6144, height: 2560}
+        filmback_mm: {width: 23.1, height: 9.62}
+    sources:
+      - https://www.blackmagicdesign.com/products/blackmagicstudiocamera/techspecs
+    estimated_fields:
+      - "modes.6K 2.4:1.filmback_mm"
+      - "sensor.photosite_pitch_um"
+    notes: "Blackmagic publishes the sensor's size and each format's photosites, not each format's size: the filmbacks are photosites times the pitch, for the full sensor and the windowed crops. Formats scaled from a larger area are left out."
+  - id: bmd-ursa-broadcast-g2
+    maker: "Blackmagic Design"
+    model: "URSA Broadcast G2"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 23.1, height: 12.99}
+      photosite_pitch_um: 3.7598
+      resolution: {width: 6144, height: 3456}
+      shutter: rolling
+    modes:
+      - name: "6K"
+        resolution: {width: 6144, height: 3456}
+        filmback_mm: {width: 23.1, height: 12.99}
+      - name: "6K 2.4:1"
+        resolution: {width: 6144, height: 2560}
+        filmback_mm: {width: 23.1, height: 9.62}
+      - name: "3.7K 6:5 anamorphic"
+        resolution: {width: 3728, height: 3104}
+        filmback_mm: {width: 14.02, height: 11.67}
+    sources:
+      - https://www.blackmagicdesign.com/products/blackmagicursabroadcast/techspecs
+    estimated_fields:
+      - "modes.6K 2.4:1.filmback_mm"
+      - "modes.3.7K 6:5 anamorphic.filmback_mm"
+      - "sensor.photosite_pitch_um"
+    notes: "Blackmagic publishes the sensor's size and each format's photosites, not each format's size: the filmbacks are photosites times the pitch, for the full sensor and the windowed crops. Formats scaled from a larger area are left out. With the B4 mount the camera uses a 2/3 inch window of the sensor; that size is not printed."
+  - id: bmd-pocket-4k
+    maker: "Blackmagic Design"
+    model: "Pocket Cinema Camera 4K"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 18.96, height: 10.0}
+      photosite_pitch_um: 4.6289
+      resolution: {width: 4096, height: 2160}
+      shutter: rolling
+    modes:
+      - name: "4K DCI"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 18.96, height: 10.0}
+      - name: "4K 2.4:1"
+        resolution: {width: 4096, height: 1720}
+        filmback_mm: {width: 18.96, height: 7.96}
+      - name: "Ultra HD"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 17.77, height: 10.0}
+      - name: "2.8K anamorphic"
+        resolution: {width: 2880, height: 2160}
+        filmback_mm: {width: 13.33, height: 10.0}
+      - name: "2.6K 16:9"
+        resolution: {width: 2688, height: 1512}
+        filmback_mm: {width: 12.44, height: 7.0}
+    sources:
+      - https://www.blackmagicdesign.com/products/blackmagicpocketcinemacamera/techspecs
+    estimated_fields:
+      - "sensor.resolution"
+      - "modes.4K 2.4:1.filmback_mm"
+      - "modes.Ultra HD.filmback_mm"
+      - "modes.2.8K anamorphic.filmback_mm"
+      - "modes.2.6K 16:9.filmback_mm"
+      - "sensor.photosite_pitch_um"
+    notes: "Blackmagic publishes the sensor's size and each format's photosites, not each format's size: the filmbacks are photosites times the pitch, for the full sensor and the windowed crops. Formats scaled from a larger area are left out. The photosite count is the largest recording format (Blackmagic prints no sensor pixel count)."
+  - id: bmd-studio-camera-4k-g2
+    maker: "Blackmagic Design"
+    model: "Studio Camera 4K (Plus G2, Pro G2)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 17.78, height: 10.0}
+      photosite_pitch_um: 4.6302
+      resolution: {width: 3840, height: 2160}
+      shutter: rolling
+    modes:
+      - name: "Ultra HD"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 17.78, height: 10.0}
+    sources:
+      - https://www.blackmagicdesign.com/products/blackmagicstudiocamera/techspecs
+    estimated_fields:
+      - "sensor.resolution"
+      - "sensor.photosite_pitch_um"
+    notes: "Blackmagic publishes the sensor's size and each format's photosites, not each format's size: the filmbacks are photosites times the pitch, for the full sensor and the windowed crops. Formats scaled from a larger area are left out. The photosite count is the recording format (Blackmagic prints no sensor pixel count)."

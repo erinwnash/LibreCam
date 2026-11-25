@@ -95,7 +95,12 @@ Status write_stmap(const StmapRequest& rq, const std::string& path) {
   const StmapMetadata& meta = grid.metadata;
   const int w = grid.width;
   const int h = grid.height;
-  const std::vector<float>& pixels = grid.rgba;
+  // Compositors read an STMap's green from the bottom (t = 0 on the bottom row, 1 on the top). The grid in memory
+  // counts down from the top, as the app's own warps do, so the file gets 1 - v. Rows stay in file order.
+  std::vector<float> pixels = grid.rgba;
+  for (std::size_t i = 1; i < pixels.size(); i += 4) {
+    pixels[i] = 1.0F - pixels[i];  // NaN (no entry) stays NaN
+  }
   // Through the output guard: tagged as ours, never over an input or a file LibreCam did not make. The STMap's own
   // metadata rides along as attributes.
   ImageWriteOptions options;

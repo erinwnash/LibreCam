@@ -42,6 +42,9 @@ class ErrorGraph : public QWidget {
   [[nodiscard]] std::size_t selectedHandleCount() const noexcept {
     return m_selectedHandles.size();
   }
+  /// Scales the error axis to the errors alone (the limit may then run off the top), so errors that have
+  /// become small fill the graph again. It stays fitted through reloads until the limit is set again.
+  void fitToView();
   [[nodiscard]] QSize sizeHint() const override {
     return {720, 340};
   }
@@ -63,6 +66,8 @@ class ErrorGraph : public QWidget {
   [[nodiscard]] QRectF plot() const;
   [[nodiscard]] QPointF toScreen(double frame, double px) const;
   [[nodiscard]] QPointF toData(const QPointF& screen) const;
+  /// Where handle `index` is drawn: on the top edge when it is above the top of the axis.
+  [[nodiscard]] QPointF handleOnScreen(std::size_t index) const;
   [[nodiscard]] int handleAt(const QPointF& screen) const;
   [[nodiscard]] int segmentAt(const QPointF& screen) const;
   [[nodiscard]] int trackAt(const QPointF& screen) const;
@@ -77,6 +82,9 @@ class ErrorGraph : public QWidget {
   int m_first = 0;
   int m_last = 1;
   double m_top = 1.0;  ///< The pixel value at the top of the plot.
+  bool m_fitted = false;  ///< The error axis fits the errors alone (Fit to view).
+  /// The top of the error axis: the largest error, and the limit unless fitted, with a little headroom.
+  [[nodiscard]] double topFor(bool withLimit) const;
   Tool m_tool = Tool::kSelect;
   std::set<int> m_selectedHandles;  ///< indices into m_limit
   enum class Drag { kNone, kHandle, kSegment, kBox } m_drag = Drag::kNone;

@@ -187,6 +187,7 @@ WorldPanel::WorldPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
   m_constraintKind = new QComboBox(constraints);
   m_constraintKind->addItem(tr("Distance between two points"), QStringLiteral("distance"));
   m_constraintKind->addItem(tr("Points on the ground (Z = value)"), QStringLiteral("plane"));
+  m_constraintKind->addItem(tr("Points on one plane (anywhere; guides the solve)"), QStringLiteral("coplanar"));
   m_constraintKind->addItem(tr("Two points in line with X"), QStringLiteral("x"));
   m_constraintKind->addItem(tr("Two points in line with Y"), QStringLiteral("y"));
   m_constraintKind->addItem(tr("Two points in line with Z"), QStringLiteral("z"));
@@ -232,6 +233,9 @@ void WorldPanel::loadConstraints() {
                                .arg(a.at("direction").at(1).get<double>())
                                .arg(a.at("direction").at(2).get<double>()));
   }
+  for (const nlohmann::json& g : c.value("coplanar", nlohmann::json::array())) {
+    m_constraints->addItem(tr("coplanar: %1 points on one plane").arg(g.value("tracks", std::vector<int>{}).size()));
+  }
 }
 
 void WorldPanel::addConstraint() {
@@ -240,6 +244,12 @@ void WorldPanel::addConstraint() {
   nlohmann::json c = m_session.constraints();
   if (!c.is_object()) {
     c = nlohmann::json::object();
+  }
+  if (kind == QLatin1String("coplanar")) {
+    const auto added = m_session.add_coplanar_group(ids);
+    say(added.ok() ? tr("added; solve or refine again to use it") : QString::fromStdString(added.error().message));
+    loadConstraints();
+    return;
   }
   if (kind == QLatin1String("plane")) {
     if (ids.size() < 3) {
@@ -276,7 +286,7 @@ void WorldPanel::removeConstraint() {
     return;
   }
   nlohmann::json c = m_session.constraints();
-  for (const char* key : {"distances", "planes", "axes"}) {
+  for (const char* key : {"distances", "planes", "axes", "coplanar"}) {
     if (!c.contains(key)) {
       continue;
     }

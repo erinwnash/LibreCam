@@ -1,0 +1,142 @@
+# Sony cameras. From Sony's operating manuals and specification pages.
+# Manufacturer-published figures only; see README.md.
+schema_version: "0.1"
+records:
+  - id: sony-venice
+    maker: "Sony"
+    model: "VENICE (MPC-3610)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 36.0, height: 24.0}
+      photosite_pitch_um: 5.9465
+      resolution: {width: 6054, height: 4032}
+      shutter: rolling
+    modes:
+      - name: "6K 3:2"
+        resolution: {width: 6048, height: 4032}
+        filmback_mm: {width: 35.9, height: 24.0}
+      - name: "6K 1.85:1"
+        resolution: {width: 6054, height: 3272}
+        filmback_mm: {width: 36.0, height: 19.4}
+      - name: "6K 17:9"
+        resolution: {width: 6054, height: 3192}
+        filmback_mm: {width: 36.0, height: 19.0}
+      - name: "6K 2.39:1"
+        resolution: {width: 6048, height: 2534}
+        filmback_mm: {width: 35.9, height: 15.0}
+      - name: "5.7K 16:9"
+        resolution: {width: 5674, height: 3192}
+        filmback_mm: {width: 33.7, height: 18.9}
+      - name: "4K 6:5"
+        resolution: {width: 4096, height: 3432}
+        filmback_mm: {width: 24.3, height: 20.4}
+      - name: "4K 4:3"
+        resolution: {width: 4096, height: 3024}
+        filmback_mm: {width: 24.3, height: 18.0}
+      - name: "4K 17:9"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 24.3, height: 12.8}
+      - name: "4K 2.39:1"
+        resolution: {width: 4096, height: 1716}
+        filmback_mm: {width: 24.3, height: 10.3}
+      - name: "3.8K 16:9"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 22.8, height: 12.8}
+    sources:
+      - https://www.sony.jp/professional/support/manual_pdf/c_c/MPC-3610_OM_4735109081.pdf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+    notes: "Imager modes as listed in Sony's VENICE operating manual (MPC-3610). Full-frame and anamorphic modes need their licences. The whole sensor is given as the widest mode (6054 photosites, 36.0 mm) by the tallest (4032, 24.0 mm)."
+  - id: sony-venice-2-6k
+    maker: "Sony"
+    model: "VENICE 2 6K (MPC-3626)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 36.0, height: 24.0}
+      photosite_pitch_um: 5.9465
+      resolution: {width: 6054, height: 4032}
+      shutter: rolling
+    modes:
+      - name: "6K 3:2"
+        resolution: {width: 6048, height: 4032}
+        filmback_mm: {width: 35.9, height: 24.0}
+      - name: "6K 1.85:1"
+        resolution: {width: 6054, height: 3272}
+        filmback_mm: {width: 36.0, height: 19.4}
+      - name: "6K 17:9"
+        resolution: {width: 6054, height: 3192}
+        filmback_mm: {width: 36.0, height: 19.0}
+      - name: "6K 2.39:1"
+        resolution: {width: 6048, height: 2536}
+        filmback_mm: {width: 35.9, height: 15.1}
+      - name: "5.7K 16:9"
+        resolution: {width: 5674, height: 3192}
+        filmback_mm: {width: 33.7, height: 18.9}
+      - name: "4K 6:5"
+        resolution: {width: 4096, height: 3432}
+        filmback_mm: {width: 24.3, height: 20.4}
+      - name: "4K 4:3"
+        resolution: {width: 4096, height: 3024}
+        filmback_mm: {width: 24.3, height: 18.0}
+      - name: "4K 17:9"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 24.3, height: 12.8}
+      - name: "4K 2.39:1"
+        resolution: {width: 4096, height: 1716}
+        filmback_mm: {width: 24.3, height: 10.3}
+      - name: "3.8K 16:9"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 22.8, height: 12.8}
+    sources:
+      - https://www.sony.jp/professional/support/manual_pdf/c_c/MPC-3628_OM_5037217041.pdf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+    notes: "Imager modes as listed in Sony's VENICE 2 operating manual (MPC-3628/3626)."
+  - id: sony-venice-2-8k
+    maker: "Sony"
+    model: "VENICE 2 8K (MPC-3628)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 35.9, height: 24.0}
+      photosite_pitch_um: 4.1551
+      resolution: {width: 8640, height: 5760}
+      shutter: rolling
+    modes:
+      - name: "8.6K 3:2"
+        resolution: {width: 8640, height: 5760}
+        filmback_mm: {width: 35.9, height: 24.0}
+      - name: "8.6K 17:9"
+        resolution: {width: 8640, height: 4556}
+        filmback_mm: {width: 35.9, height: 19.0}
+      - name: "8.2K 2.39:1"
+        resolution: {width: 8192, height: 3432}
+        filmback_mm: {width: 34.1, height: 14.3}
+      - name: "8.2K 17:9"
+        resolution: {width: 8192, height: 4320}
+        filmback_mm: {width: 34.1, height: 18.0}
+      - name: "8.1K 16:9"
+        resolution: {width: 8100, height: 4556}
+        filmback_mm: {width: 33.7, height: 19.0}
+      - name: "7.6K 16:9"
+        resolution: {width: 7680, height: 4320}
+        filmback_mm: {width: 31.9, height: 18.0}
+      - name: "5.8K 6:5"
+        resolution: {width: 5792, height: 4854}
+        filmback_mm: {width: 24.1, height: 20.2}
+      - name: "5.8K 4:3"
+        resolution: {width: 5792, height: 4276}
+        filmback_mm: {width: 24.1, height: 17.8}
+      - name: "5.8K 17:9"
+        resolution: {width: 5792, height: 3056}
+        filmback_mm: {width: 24.1, height: 12.7}
+      - name: "5.5K 2.39:1"
+        resolution: {width: 5480, height: 2296}
+        filmback_mm: {width: 22.8, height: 9.6}
+      - name: "5.4K 16:9"
+        resolution: {width: 5434, height: 3056}
+        filmback_mm: {width: 22.6, height: 12.7}
+    sources:
+      - https://www.sony.jp/professional/support/manual_pdf/c_c/MPC-3628_OM_5037217041.pdf
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+    notes: "Imager modes as listed in Sony's VENICE 2 operating manual (MPC-3628/3626)."

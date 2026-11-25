@@ -1,0 +1,743 @@
+# RED cameras. From RED's operation guides (docs.red.com).
+# Manufacturer-published figures only; see README.md.
+schema_version: "0.1"
+records:
+  - id: red-v-raptor-8k-vv
+    maker: "RED"
+    model: "V-RAPTOR 8K VV (and V-RAPTOR [X], XL)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 40.96, height: 21.6}
+      photosite_pitch_um: 5.0
+      resolution: {width: 8192, height: 4320}
+      shutter: rolling
+    modes:
+      - name: "8K 17:9"
+        resolution: {width: 8192, height: 4320}
+        filmback_mm: {width: 40.96, height: 21.6}
+      - name: "8K 2.4:1"
+        resolution: {width: 8192, height: 3456}
+        filmback_mm: {width: 40.96, height: 17.28}
+      - name: "7K 17:9"
+        resolution: {width: 7168, height: 3780}
+        filmback_mm: {width: 35.84, height: 18.9}
+      - name: "7K 2.4:1"
+        resolution: {width: 7168, height: 3024}
+        filmback_mm: {width: 35.84, height: 15.12}
+      - name: "6K 17:9"
+        resolution: {width: 6144, height: 3240}
+        filmback_mm: {width: 30.72, height: 16.2}
+      - name: "6K 2.4:1"
+        resolution: {width: 6144, height: 2592}
+        filmback_mm: {width: 30.72, height: 12.96}
+      - name: "5K 17:9"
+        resolution: {width: 5120, height: 2700}
+        filmback_mm: {width: 25.6, height: 13.5}
+      - name: "5K 2.4:1"
+        resolution: {width: 5120, height: 2160}
+        filmback_mm: {width: 25.6, height: 10.8}
+      - name: "4K 17:9"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 20.48, height: 10.8}
+      - name: "4K 2.4:1"
+        resolution: {width: 4096, height: 1728}
+        filmback_mm: {width: 20.48, height: 8.64}
+      - name: "3K 17:9"
+        resolution: {width: 3072, height: 1620}
+        filmback_mm: {width: 15.36, height: 8.1}
+      - name: "3K 2.4:1"
+        resolution: {width: 3072, height: 1296}
+        filmback_mm: {width: 15.36, height: 6.48}
+      - name: "2K 17:9"
+        resolution: {width: 2048, height: 1080}
+        filmback_mm: {width: 10.24, height: 5.4}
+      - name: "2K 2.4:1"
+        resolution: {width: 2048, height: 864}
+        filmback_mm: {width: 10.24, height: 4.32}
+    sources:
+      - https://docs.red.com/955-0199/955-0199_V1.2_Rev_A_RED_PS_V-RAPTOR_Operation_Guide/Content/C_TechSpecs/Specs_V-RAPTOR.htm
+      - https://docs.red.com/955-0225/955-0225_V1.7+Rev-B+RED+PS,+V-RAPTOR+[X]+8K+VV+Operation+Guide+HTML/Content/B_TechSpecs/Specs_V-RAPTOR%20[X].htm
+    estimated_fields:
+      - "modes.8K 17:9.filmback_mm"
+      - "modes.8K 2.4:1.filmback_mm"
+      - "modes.7K 17:9.filmback_mm"
+      - "modes.7K 2.4:1.filmback_mm"
+      - "modes.6K 17:9.filmback_mm"
+      - "modes.6K 2.4:1.filmback_mm"
+      - "modes.5K 17:9.filmback_mm"
+      - "modes.5K 2.4:1.filmback_mm"
+      - "modes.4K 17:9.filmback_mm"
+      - "modes.4K 2.4:1.filmback_mm"
+      - "modes.3K 17:9.filmback_mm"
+      - "modes.3K 2.4:1.filmback_mm"
+      - "modes.2K 17:9.filmback_mm"
+      - "modes.2K 2.4:1.filmback_mm"
+    notes: "RED's spec page lists each format's photosites but not its size: the filmbacks are photosites times the pitch. The [X] has a global shutter. The 6K formats are the dual-format camera's 6K S35 crop."
+  - id: red-komodo-6k
+    maker: "RED"
+    model: "KOMODO 6K"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 27.03, height: 14.26}
+      photosite_pitch_um: 4.3994
+      resolution: {width: 6144, height: 3240}
+      shutter: global
+    modes:
+      - name: "6K 17:9"
+        resolution: {width: 6144, height: 3240}
+        filmback_mm: {width: 27.03, height: 14.26}
+      - name: "6K 2.4:1"
+        resolution: {width: 6144, height: 2592}
+        filmback_mm: {width: 27.03, height: 11.4}
+      - name: "5K 17:9"
+        resolution: {width: 5120, height: 2700}
+        filmback_mm: {width: 22.53, height: 11.88}
+      - name: "4K 17:9"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 18.02, height: 9.5}
+      - name: "2K 17:9"
+        resolution: {width: 2048, height: 1080}
+        filmback_mm: {width: 9.01, height: 4.75}
+    sources:
+      - https://docs.red.com/955-0196_v1.6/Content/A_TechSpecs/Specs_KOMODO_6K.htm
+    estimated_fields:
+      - "modes.6K 17:9.filmback_mm"
+      - "modes.6K 2.4:1.filmback_mm"
+      - "modes.5K 17:9.filmback_mm"
+      - "modes.4K 17:9.filmback_mm"
+      - "modes.2K 17:9.filmback_mm"
+      - "sensor.photosite_pitch_um"
+    notes: "RED's spec page lists each format's photosites but not its size: the filmbacks are photosites times the pitch."
+  - id: red-monstro-8k-vv
+    maker: "RED"
+    model: "MONSTRO 8K VV (WEAPON, DSMC2, RANGER)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 40.96, height: 21.6}
+      photosite_pitch_um: 5.0
+      resolution: {width: 8192, height: 4320}
+      shutter: rolling
+    modes:
+      - name: "8K FF"
+        resolution: {width: 8192, height: 4320}
+        filmback_mm: {width: 41.0, height: 21.6}
+      - name: "8K 2:1"
+        resolution: {width: 8192, height: 4096}
+        filmback_mm: {width: 41.0, height: 20.5}
+      - name: "8K 2.4:1 (WS)"
+        resolution: {width: 8192, height: 3456}
+        filmback_mm: {width: 41.0, height: 17.3}
+      - name: "8K 16:9 (HD)"
+        resolution: {width: 7680, height: 4320}
+        filmback_mm: {width: 38.4, height: 21.6}
+      - name: "8K 3:2"
+        resolution: {width: 6480, height: 4320}
+        filmback_mm: {width: 32.4, height: 21.6}
+      - name: "8K 6:5"
+        resolution: {width: 5184, height: 4320}
+        filmback_mm: {width: 25.9, height: 21.6}
+      - name: "7.5K FF"
+        resolution: {width: 7680, height: 4080}
+        filmback_mm: {width: 38.4, height: 20.4}
+      - name: "7.5K 2:1"
+        resolution: {width: 7680, height: 3840}
+        filmback_mm: {width: 38.4, height: 19.2}
+      - name: "7.5K 2.4:1 (WS)"
+        resolution: {width: 7680, height: 3240}
+        filmback_mm: {width: 38.4, height: 16.2}
+      - name: "7.5K 16:9 (HD)"
+        resolution: {width: 7296, height: 4104}
+        filmback_mm: {width: 36.5, height: 20.5}
+      - name: "7K FF"
+        resolution: {width: 7168, height: 3780}
+        filmback_mm: {width: 35.8, height: 18.9}
+      - name: "7K 2:1"
+        resolution: {width: 7168, height: 3584}
+        filmback_mm: {width: 35.8, height: 17.9}
+      - name: "7K 2.4:1 (WS)"
+        resolution: {width: 7168, height: 3024}
+        filmback_mm: {width: 35.8, height: 15.1}
+      - name: "7K 16:9 (HD)"
+        resolution: {width: 6720, height: 3780}
+        filmback_mm: {width: 33.6, height: 18.9}
+      - name: "7K 6:5"
+        resolution: {width: 4536, height: 3780}
+        filmback_mm: {width: 22.7, height: 18.9}
+      - name: "6.5K FF"
+        resolution: {width: 6656, height: 3536}
+        filmback_mm: {width: 33.3, height: 17.7}
+      - name: "6.5K 2:1"
+        resolution: {width: 6656, height: 3328}
+        filmback_mm: {width: 33.3, height: 16.6}
+      - name: "6.5K 2.4:1 (WS)"
+        resolution: {width: 6656, height: 2808}
+        filmback_mm: {width: 33.3, height: 14.0}
+      - name: "6.5K 16:9 (HD)"
+        resolution: {width: 6144, height: 3456}
+        filmback_mm: {width: 30.7, height: 17.3}
+      - name: "6K FF"
+        resolution: {width: 6144, height: 3240}
+        filmback_mm: {width: 30.7, height: 16.2}
+      - name: "6K 2:1"
+        resolution: {width: 6144, height: 3072}
+        filmback_mm: {width: 30.7, height: 15.4}
+      - name: "6K 2.4:1 (WS)"
+        resolution: {width: 6144, height: 2592}
+        filmback_mm: {width: 30.7, height: 13.0}
+      - name: "6K 16:9 (HD)"
+        resolution: {width: 5760, height: 3240}
+        filmback_mm: {width: 28.8, height: 16.2}
+      - name: "6K 3:2"
+        resolution: {width: 5760, height: 3840}
+        filmback_mm: {width: 28.8, height: 19.2}
+      - name: "6K 4:3"
+        resolution: {width: 5760, height: 4320}
+        filmback_mm: {width: 28.8, height: 21.6}
+      - name: "6K 6:5"
+        resolution: {width: 3888, height: 3240}
+        filmback_mm: {width: 19.4, height: 16.2}
+      - name: "5.5K FF"
+        resolution: {width: 5632, height: 2948}
+        filmback_mm: {width: 28.2, height: 14.7}
+      - name: "5.5K 2:1"
+        resolution: {width: 5632, height: 2816}
+        filmback_mm: {width: 28.2, height: 14.1}
+      - name: "5.5K 2.4:1 (WS)"
+        resolution: {width: 5632, height: 2376}
+        filmback_mm: {width: 28.2, height: 11.9}
+      - name: "5.5K 16:9 (HD)"
+        resolution: {width: 5376, height: 3024}
+        filmback_mm: {width: 26.9, height: 15.1}
+      - name: "5K FF"
+        resolution: {width: 5120, height: 2700}
+        filmback_mm: {width: 25.6, height: 13.5}
+      - name: "5K 2:1"
+        resolution: {width: 5120, height: 2560}
+        filmback_mm: {width: 25.6, height: 12.8}
+      - name: "5K 2.4:1 (WS)"
+        resolution: {width: 5120, height: 2160}
+        filmback_mm: {width: 25.6, height: 10.8}
+      - name: "5K 16:9 (HD)"
+        resolution: {width: 4800, height: 2700}
+        filmback_mm: {width: 24.0, height: 13.5}
+      - name: "5K 6:5"
+        resolution: {width: 3240, height: 2700}
+        filmback_mm: {width: 16.2, height: 13.5}
+      - name: "4.5K FF"
+        resolution: {width: 4608, height: 2412}
+        filmback_mm: {width: 23.0, height: 12.1}
+      - name: "4.5K 2:1"
+        resolution: {width: 4608, height: 2304}
+        filmback_mm: {width: 23.0, height: 11.5}
+      - name: "4.5K 2.4:1 (WS)"
+        resolution: {width: 4608, height: 1944}
+        filmback_mm: {width: 23.0, height: 9.7}
+      - name: "4.5K 16:9 (HD)"
+        resolution: {width: 4224, height: 2376}
+        filmback_mm: {width: 21.1, height: 11.9}
+      - name: "4.5K 3:2"
+        resolution: {width: 4320, height: 2880}
+        filmback_mm: {width: 21.6, height: 14.4}
+      - name: "4.5K 4:3"
+        resolution: {width: 4320, height: 3240}
+        filmback_mm: {width: 21.6, height: 16.2}
+      - name: "4K FF"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 20.5, height: 10.8}
+      - name: "4K 2:1"
+        resolution: {width: 4096, height: 2048}
+        filmback_mm: {width: 20.5, height: 10.2}
+      - name: "4K 2.4:1 (WS)"
+        resolution: {width: 4096, height: 1728}
+        filmback_mm: {width: 20.5, height: 8.6}
+      - name: "4K 16:9 (HD)"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 19.2, height: 10.8}
+      - name: "4K 3:2"
+        resolution: {width: 3840, height: 2560}
+        filmback_mm: {width: 19.2, height: 12.8}
+      - name: "4K 4:3"
+        resolution: {width: 3840, height: 2880}
+        filmback_mm: {width: 19.2, height: 14.4}
+      - name: "4K 6:5"
+        resolution: {width: 2592, height: 2160}
+        filmback_mm: {width: 13.0, height: 10.8}
+      - name: "4K 1:1"
+        resolution: {width: 4320, height: 4320}
+        filmback_mm: {width: 21.6, height: 21.6}
+      - name: "3.5K FF"
+        resolution: {width: 3584, height: 1876}
+        filmback_mm: {width: 17.9, height: 9.4}
+      - name: "3.5K 2:1"
+        resolution: {width: 3584, height: 1792}
+        filmback_mm: {width: 17.9, height: 9.0}
+      - name: "3.5K 2.4:1 (WS)"
+        resolution: {width: 3584, height: 1512}
+        filmback_mm: {width: 17.9, height: 7.6}
+      - name: "3.5K 16:9 (HD)"
+        resolution: {width: 3456, height: 1944}
+        filmback_mm: {width: 17.3, height: 9.7}
+      - name: "3.5K 3:2"
+        resolution: {width: 3360, height: 2240}
+        filmback_mm: {width: 16.8, height: 11.2}
+      - name: "3.5K 4:3"
+        resolution: {width: 3360, height: 2520}
+        filmback_mm: {width: 16.8, height: 12.6}
+      - name: "3K FF"
+        resolution: {width: 3072, height: 1620}
+        filmback_mm: {width: 15.4, height: 8.1}
+      - name: "3K 2:1"
+        resolution: {width: 3072, height: 1536}
+        filmback_mm: {width: 15.4, height: 7.7}
+      - name: "3K 2.4:1 (WS)"
+        resolution: {width: 3072, height: 1296}
+        filmback_mm: {width: 15.4, height: 6.5}
+      - name: "3K 16:9 (HD)"
+        resolution: {width: 2880, height: 1620}
+        filmback_mm: {width: 14.4, height: 8.1}
+      - name: "3K 3:2"
+        resolution: {width: 2880, height: 1920}
+        filmback_mm: {width: 14.4, height: 9.6}
+      - name: "3K 4:3"
+        resolution: {width: 2880, height: 2160}
+        filmback_mm: {width: 14.4, height: 10.8}
+      - name: "3K 6:5"
+        resolution: {width: 1944, height: 1620}
+        filmback_mm: {width: 9.7, height: 8.1}
+      - name: "2.5K FF"
+        resolution: {width: 2560, height: 1340}
+        filmback_mm: {width: 12.8, height: 6.7}
+      - name: "2.5K 2:1"
+        resolution: {width: 2560, height: 1280}
+        filmback_mm: {width: 12.8, height: 6.4}
+      - name: "2.5K 2.4:1 (WS)"
+        resolution: {width: 2560, height: 1080}
+        filmback_mm: {width: 12.8, height: 5.4}
+      - name: "2.5K 16:9 (HD)"
+        resolution: {width: 2304, height: 1296}
+        filmback_mm: {width: 11.5, height: 6.5}
+      - name: "2K FF"
+        resolution: {width: 2048, height: 1080}
+        filmback_mm: {width: 10.2, height: 5.4}
+      - name: "2K 2:1"
+        resolution: {width: 2048, height: 1024}
+        filmback_mm: {width: 10.2, height: 5.1}
+      - name: "2K 2.4:1 (WS)"
+        resolution: {width: 2048, height: 864}
+        filmback_mm: {width: 10.2, height: 4.3}
+      - name: "2K 16:9 (HD)"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 9.6, height: 5.4}
+      - name: "2K 3:2"
+        resolution: {width: 1920, height: 1280}
+        filmback_mm: {width: 9.6, height: 6.4}
+      - name: "2K 4:3"
+        resolution: {width: 1920, height: 1440}
+        filmback_mm: {width: 9.6, height: 7.2}
+    sources:
+      - https://docs.red.com/955-0167_v7.4/DSMC2_MONSTRO_7_4/en-us/Content/5_Advanced_Menus/1_Settings/Project/FormatMONSTRO.htm
+      - https://docs.red.com/955-0167_v7.4/DSMC2_MONSTRO_7_4/en-us/Content/A_TechSpecs/Specs_DSMC2_MONSTRO.htm
+    notes: "Each format's filmback is its photosites times the pitch, as RED's Formats page prints it (same rounding)."
+  - id: red-helium-8k-s35
+    maker: "RED"
+    model: "HELIUM 8K S35 (WEAPON, EPIC-W 8K, DSMC2, RANGER)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 29.9, height: 15.77}
+      photosite_pitch_um: 3.65
+      resolution: {width: 8192, height: 4320}
+      shutter: rolling
+    modes:
+      - name: "8K FF"
+        resolution: {width: 8192, height: 4320}
+        filmback_mm: {width: 29.9, height: 15.77}
+      - name: "8K 2:1"
+        resolution: {width: 8192, height: 4096}
+        filmback_mm: {width: 29.9, height: 14.95}
+      - name: "8K 2.4:1 (WS)"
+        resolution: {width: 8192, height: 3456}
+        filmback_mm: {width: 29.9, height: 12.61}
+      - name: "8K 16:9 (HD)"
+        resolution: {width: 7680, height: 4320}
+        filmback_mm: {width: 28.03, height: 15.77}
+      - name: "8K 3:2"
+        resolution: {width: 6480, height: 4320}
+        filmback_mm: {width: 23.65, height: 15.77}
+      - name: "8K 6:5"
+        resolution: {width: 5184, height: 4320}
+        filmback_mm: {width: 18.92, height: 15.77}
+      - name: "7.5K FF"
+        resolution: {width: 7680, height: 4080}
+        filmback_mm: {width: 28.03, height: 14.89}
+      - name: "7.5K 2:1"
+        resolution: {width: 7680, height: 3840}
+        filmback_mm: {width: 28.03, height: 14.02}
+      - name: "7.5K 2.4:1 (WS)"
+        resolution: {width: 7680, height: 3240}
+        filmback_mm: {width: 28.03, height: 11.83}
+      - name: "7.5K 16:9 (HD)"
+        resolution: {width: 7296, height: 4104}
+        filmback_mm: {width: 26.63, height: 14.98}
+      - name: "7K FF"
+        resolution: {width: 7168, height: 3780}
+        filmback_mm: {width: 26.16, height: 13.8}
+      - name: "7K 2:1"
+        resolution: {width: 7168, height: 3584}
+        filmback_mm: {width: 26.16, height: 13.08}
+      - name: "7K 2.4:1 (WS)"
+        resolution: {width: 7168, height: 3024}
+        filmback_mm: {width: 26.16, height: 11.04}
+      - name: "7K 16:9 (HD)"
+        resolution: {width: 6720, height: 3780}
+        filmback_mm: {width: 24.53, height: 13.8}
+      - name: "7K 6:5"
+        resolution: {width: 4536, height: 3780}
+        filmback_mm: {width: 16.56, height: 13.8}
+      - name: "6.5K FF"
+        resolution: {width: 6656, height: 3536}
+        filmback_mm: {width: 24.29, height: 12.91}
+      - name: "6.5K 2:1"
+        resolution: {width: 6656, height: 3328}
+        filmback_mm: {width: 24.29, height: 12.15}
+      - name: "6.5K 2.4:1 (WS)"
+        resolution: {width: 6656, height: 2808}
+        filmback_mm: {width: 24.29, height: 10.25}
+      - name: "6.5K 16:9 (HD)"
+        resolution: {width: 6144, height: 3456}
+        filmback_mm: {width: 22.43, height: 12.61}
+      - name: "6K FF"
+        resolution: {width: 6144, height: 3240}
+        filmback_mm: {width: 22.43, height: 11.83}
+      - name: "6K 2:1"
+        resolution: {width: 6144, height: 3072}
+        filmback_mm: {width: 22.43, height: 11.21}
+      - name: "6K 2.4:1 (WS)"
+        resolution: {width: 6144, height: 2592}
+        filmback_mm: {width: 22.43, height: 9.46}
+      - name: "6K 16:9 (HD)"
+        resolution: {width: 5760, height: 3240}
+        filmback_mm: {width: 21.02, height: 11.83}
+      - name: "6K 3:2"
+        resolution: {width: 5760, height: 3840}
+        filmback_mm: {width: 21.02, height: 14.02}
+      - name: "6K 4:3"
+        resolution: {width: 5760, height: 4320}
+        filmback_mm: {width: 21.02, height: 15.77}
+      - name: "6K 6:5"
+        resolution: {width: 3888, height: 3240}
+        filmback_mm: {width: 14.19, height: 11.83}
+      - name: "5.5K FF"
+        resolution: {width: 5632, height: 2948}
+        filmback_mm: {width: 20.56, height: 10.76}
+      - name: "5.5K 2:1"
+        resolution: {width: 5632, height: 2816}
+        filmback_mm: {width: 20.56, height: 10.28}
+      - name: "5.5K 2.4:1 (WS)"
+        resolution: {width: 5632, height: 2376}
+        filmback_mm: {width: 20.56, height: 8.67}
+      - name: "5.5K 16:9 (HD)"
+        resolution: {width: 5376, height: 3024}
+        filmback_mm: {width: 19.62, height: 11.04}
+      - name: "5K FF"
+        resolution: {width: 5120, height: 2700}
+        filmback_mm: {width: 18.69, height: 9.86}
+      - name: "5K 2:1"
+        resolution: {width: 5120, height: 2560}
+        filmback_mm: {width: 18.69, height: 9.34}
+      - name: "5K 2.4:1 (WS)"
+        resolution: {width: 5120, height: 2160}
+        filmback_mm: {width: 18.69, height: 7.88}
+      - name: "5K 16:9 (HD)"
+        resolution: {width: 4800, height: 2700}
+        filmback_mm: {width: 17.52, height: 9.86}
+      - name: "5K 6:5"
+        resolution: {width: 3240, height: 2700}
+        filmback_mm: {width: 11.83, height: 9.86}
+      - name: "4.5K FF"
+        resolution: {width: 4608, height: 2412}
+        filmback_mm: {width: 16.82, height: 8.8}
+      - name: "4.5K 2:1"
+        resolution: {width: 4608, height: 2304}
+        filmback_mm: {width: 16.82, height: 8.41}
+      - name: "4.5K 2.4:1 (WS)"
+        resolution: {width: 4608, height: 1944}
+        filmback_mm: {width: 16.82, height: 7.1}
+      - name: "4.5K 16:9 (HD)"
+        resolution: {width: 4224, height: 2376}
+        filmback_mm: {width: 15.42, height: 8.67}
+      - name: "4.5K 3:2"
+        resolution: {width: 4320, height: 2880}
+        filmback_mm: {width: 15.77, height: 10.51}
+      - name: "4.5K 4:3"
+        resolution: {width: 4320, height: 3240}
+        filmback_mm: {width: 15.77, height: 11.83}
+      - name: "4K FF"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 14.95, height: 7.88}
+      - name: "4K 2:1"
+        resolution: {width: 4096, height: 2048}
+        filmback_mm: {width: 14.95, height: 7.48}
+      - name: "4K 2.4:1 (WS)"
+        resolution: {width: 4096, height: 1728}
+        filmback_mm: {width: 14.95, height: 6.31}
+      - name: "4K 16:9 (HD)"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 14.02, height: 7.88}
+      - name: "4K 3:2"
+        resolution: {width: 3840, height: 2560}
+        filmback_mm: {width: 14.02, height: 9.34}
+      - name: "4K 4:3"
+        resolution: {width: 3840, height: 2880}
+        filmback_mm: {width: 14.02, height: 10.51}
+      - name: "4K 6:5"
+        resolution: {width: 2592, height: 2160}
+        filmback_mm: {width: 9.46, height: 7.88}
+      - name: "4K 1:1"
+        resolution: {width: 4320, height: 4320}
+        filmback_mm: {width: 15.77, height: 15.77}
+      - name: "3.5K FF"
+        resolution: {width: 3584, height: 1876}
+        filmback_mm: {width: 13.08, height: 6.85}
+      - name: "3.5K 2:1"
+        resolution: {width: 3584, height: 1792}
+        filmback_mm: {width: 13.08, height: 6.54}
+      - name: "3.5K 2.4:1 (WS)"
+        resolution: {width: 3584, height: 1512}
+        filmback_mm: {width: 13.08, height: 5.52}
+      - name: "3.5K 16:9 (HD)"
+        resolution: {width: 3456, height: 1944}
+        filmback_mm: {width: 12.61, height: 7.1}
+      - name: "3.5K 3:2"
+        resolution: {width: 3360, height: 2240}
+        filmback_mm: {width: 12.26, height: 8.18}
+      - name: "3.5K 4:3"
+        resolution: {width: 3360, height: 2520}
+        filmback_mm: {width: 12.26, height: 9.2}
+      - name: "3K FF"
+        resolution: {width: 3072, height: 1620}
+        filmback_mm: {width: 11.21, height: 5.91}
+      - name: "3K 2:1"
+        resolution: {width: 3072, height: 1536}
+        filmback_mm: {width: 11.21, height: 5.61}
+      - name: "3K 2.4:1 (WS)"
+        resolution: {width: 3072, height: 1296}
+        filmback_mm: {width: 11.21, height: 4.73}
+      - name: "3K 16:9 (HD)"
+        resolution: {width: 2880, height: 1620}
+        filmback_mm: {width: 10.51, height: 5.91}
+      - name: "3K 3:2"
+        resolution: {width: 2880, height: 1920}
+        filmback_mm: {width: 10.51, height: 7.01}
+      - name: "3K 4:3"
+        resolution: {width: 2880, height: 2160}
+        filmback_mm: {width: 10.51, height: 7.88}
+      - name: "3K 6:5"
+        resolution: {width: 1944, height: 1620}
+        filmback_mm: {width: 7.1, height: 5.91}
+      - name: "2.5K FF"
+        resolution: {width: 2560, height: 1340}
+        filmback_mm: {width: 9.34, height: 4.89}
+      - name: "2.5K 2:1"
+        resolution: {width: 2560, height: 1280}
+        filmback_mm: {width: 9.34, height: 4.67}
+      - name: "2.5K 2.4:1 (WS)"
+        resolution: {width: 2560, height: 1080}
+        filmback_mm: {width: 9.34, height: 3.94}
+      - name: "2.5K 16:9 (HD)"
+        resolution: {width: 2304, height: 1296}
+        filmback_mm: {width: 8.41, height: 4.73}
+      - name: "2K FF"
+        resolution: {width: 2048, height: 1080}
+        filmback_mm: {width: 7.48, height: 3.94}
+      - name: "2K 2:1"
+        resolution: {width: 2048, height: 1024}
+        filmback_mm: {width: 7.48, height: 3.74}
+      - name: "2K 2.4:1 (WS)"
+        resolution: {width: 2048, height: 864}
+        filmback_mm: {width: 7.48, height: 3.15}
+      - name: "2K 16:9 (HD)"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 7.01, height: 3.94}
+      - name: "2K 3:2"
+        resolution: {width: 1920, height: 1280}
+        filmback_mm: {width: 7.01, height: 4.67}
+      - name: "2K 4:3"
+        resolution: {width: 1920, height: 1440}
+        filmback_mm: {width: 7.01, height: 5.26}
+    sources:
+      - https://docs.red.com/955-0171_v7.0/DSMC2HELIUMOperationGuide/Content/5_Advanced_Menus/1_Settings/Project/FormatHELIUM.htm
+      - https://docs.red.com/955-0155_v7.0/WEAPONEPICWOperationGuide/en-us/Content/A_TechSpecs/Specs_DSMC2_HELIUM.htm
+    notes: "Each format's filmback is its photosites times the pitch, as RED's Formats page prints it (same rounding)."
+  - id: red-gemini-5k-s35
+    maker: "RED"
+    model: "GEMINI 5K S35 (EPIC-W 5K, DSMC2, RANGER)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 30.72, height: 18.0}
+      photosite_pitch_um: 6.0
+      resolution: {width: 5120, height: 3000}
+      shutter: rolling
+    modes:
+      - name: "5K Full Height 1.7:1"
+        resolution: {width: 5120, height: 3000}
+        filmback_mm: {width: 30.72, height: 18.0}
+      - name: "5K Full Height 6:5"
+        resolution: {width: 3600, height: 3000}
+        filmback_mm: {width: 21.6, height: 18.0}
+      - name: "5K FF"
+        resolution: {width: 5120, height: 2700}
+        filmback_mm: {width: 30.72, height: 16.2}
+      - name: "5K 2:1"
+        resolution: {width: 5120, height: 2560}
+        filmback_mm: {width: 30.72, height: 15.36}
+      - name: "5K 2.4:1 (WS)"
+        resolution: {width: 5120, height: 2160}
+        filmback_mm: {width: 30.72, height: 12.96}
+      - name: "5K 16:9 (HD)"
+        resolution: {width: 4800, height: 2700}
+        filmback_mm: {width: 28.8, height: 16.2}
+      - name: "4.5K FF"
+        resolution: {width: 4608, height: 2412}
+        filmback_mm: {width: 27.65, height: 14.47}
+      - name: "4.5K 2:1"
+        resolution: {width: 4608, height: 2304}
+        filmback_mm: {width: 27.65, height: 13.82}
+      - name: "4.5K 2.4:1 (WS)"
+        resolution: {width: 4608, height: 1944}
+        filmback_mm: {width: 27.65, height: 11.66}
+      - name: "4.5K 16:9 (HD)"
+        resolution: {width: 4224, height: 2376}
+        filmback_mm: {width: 25.34, height: 14.26}
+      - name: "4.5K 3:2"
+        resolution: {width: 4320, height: 2880}
+        filmback_mm: {width: 25.92, height: 17.28}
+      - name: "4K FF"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 24.58, height: 12.96}
+      - name: "4K 2:1"
+        resolution: {width: 4096, height: 2048}
+        filmback_mm: {width: 24.58, height: 12.29}
+      - name: "4K 2.4:1 (WS)"
+        resolution: {width: 4096, height: 1728}
+        filmback_mm: {width: 24.58, height: 10.37}
+      - name: "4K 16:9 (HD)"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 23.04, height: 12.96}
+      - name: "4K 3:2"
+        resolution: {width: 3840, height: 2560}
+        filmback_mm: {width: 23.04, height: 15.36}
+      - name: "4K 4:3"
+        resolution: {width: 3840, height: 2880}
+        filmback_mm: {width: 23.04, height: 17.28}
+      - name: "4K 6:5"
+        resolution: {width: 2592, height: 2160}
+        filmback_mm: {width: 15.55, height: 12.96}
+      - name: "3.5K FF"
+        resolution: {width: 3584, height: 1876}
+        filmback_mm: {width: 21.5, height: 11.26}
+      - name: "3.5K 2:1"
+        resolution: {width: 3584, height: 1792}
+        filmback_mm: {width: 21.5, height: 10.75}
+      - name: "3.5K 2.4:1 (WS)"
+        resolution: {width: 3584, height: 1512}
+        filmback_mm: {width: 21.5, height: 9.07}
+      - name: "3.5K 16:9 (HD)"
+        resolution: {width: 3456, height: 1944}
+        filmback_mm: {width: 20.74, height: 11.66}
+      - name: "3.5K 3:2"
+        resolution: {width: 3360, height: 2240}
+        filmback_mm: {width: 20.16, height: 13.44}
+      - name: "3.5K 4:3"
+        resolution: {width: 3360, height: 2520}
+        filmback_mm: {width: 20.16, height: 15.12}
+      - name: "3K FF"
+        resolution: {width: 3072, height: 1620}
+        filmback_mm: {width: 18.43, height: 9.72}
+      - name: "3K 2:1"
+        resolution: {width: 3072, height: 1536}
+        filmback_mm: {width: 18.43, height: 9.22}
+      - name: "3K 2.4:1 (WS)"
+        resolution: {width: 3072, height: 1296}
+        filmback_mm: {width: 18.43, height: 7.78}
+      - name: "3K 16:9 (HD)"
+        resolution: {width: 2880, height: 1620}
+        filmback_mm: {width: 17.28, height: 9.72}
+      - name: "3K 3:2"
+        resolution: {width: 2880, height: 1920}
+        filmback_mm: {width: 17.28, height: 11.52}
+      - name: "3K 4:3"
+        resolution: {width: 2880, height: 2160}
+        filmback_mm: {width: 17.28, height: 12.96}
+      - name: "3K 6:5"
+        resolution: {width: 1944, height: 1620}
+        filmback_mm: {width: 11.66, height: 9.72}
+      - name: "2.5K FF"
+        resolution: {width: 2560, height: 1340}
+        filmback_mm: {width: 15.36, height: 8.04}
+      - name: "2.5K 2:1"
+        resolution: {width: 2560, height: 1280}
+        filmback_mm: {width: 15.36, height: 7.68}
+      - name: "2.5K 2.4:1 (WS)"
+        resolution: {width: 2560, height: 1080}
+        filmback_mm: {width: 15.36, height: 6.48}
+      - name: "2.5K 16:9 (HD)"
+        resolution: {width: 2304, height: 1296}
+        filmback_mm: {width: 13.82, height: 7.78}
+      - name: "2K FF"
+        resolution: {width: 2048, height: 1080}
+        filmback_mm: {width: 12.29, height: 6.48}
+      - name: "2K 2:1"
+        resolution: {width: 2048, height: 1024}
+        filmback_mm: {width: 12.29, height: 6.14}
+      - name: "2K 2.4:1 (WS)"
+        resolution: {width: 2048, height: 864}
+        filmback_mm: {width: 12.29, height: 5.18}
+      - name: "2K 16:9 (HD)"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 11.52, height: 6.48}
+      - name: "2K 3:2"
+        resolution: {width: 1920, height: 1280}
+        filmback_mm: {width: 11.52, height: 7.68}
+      - name: "2K 4:3"
+        resolution: {width: 1920, height: 1440}
+        filmback_mm: {width: 11.52, height: 8.64}
+    sources:
+      - https://docs.red.com/955-0172_v7.0/DSMC2GEMINIOperationGuide/Content/5_Advanced_Menus/1_Settings/Project/FormatGEMINI.htm
+      - https://docs.red.com/955-0172_v7.0/DSMC2GEMINIOperationGuide/Content/A_TechSpecs/Specs_DSMC2_GEMINI.htm
+    notes: "Each format's filmback is its photosites times the pitch, as RED's Formats page prints it (same rounding)."
+  - id: red-dragon-6k
+    maker: "RED"
+    model: "DRAGON 6K (EPIC DRAGON, WEAPON DRAGON 6K, SCARLET-W)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 30.7, height: 15.8}
+      photosite_pitch_um: 4.9967
+      resolution: {width: 6144, height: 3160}
+      shutter: rolling
+    modes:
+      - name: "6K FF"
+        resolution: {width: 6144, height: 3160}
+        filmback_mm: {width: 30.7, height: 15.8}
+    sources:
+      - https://docs.red.com/955-0156/EPICSCARLETOperationGuide/en-us/Content/A_TechSpecs/Specs_EPIC_DRAGON.htm
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+    notes: "Only the whole sensor is listed: RED's DRAGON formats page could not be read. SCARLET-W records up to 5K of it."
+  - id: red-raven-4-5k
+    maker: "RED"
+    model: "RAVEN 4.5K"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 23.0, height: 10.8}
+      photosite_pitch_um: 4.9913
+      resolution: {width: 4608, height: 2160}
+      shutter: rolling
+    modes:
+      - name: "4.5K FF"
+        resolution: {width: 4608, height: 2160}
+        filmback_mm: {width: 23.0, height: 10.8}
+    sources:
+      - https://docs.red.com/955-0154/REDRAVENOperationGuide/en-us/Content/A_TechSpecs/Specs_RAVEN.htm
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+    notes: "Only the whole sensor is listed: RED's RAVEN formats page could not be read."

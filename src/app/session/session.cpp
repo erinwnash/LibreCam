@@ -3,6 +3,8 @@
 #include "librecam/proxy_shapes.hpp"
 
 #include "librecam/output_guard.hpp"
+#include <OpenImageIO/imageio.h>
+#include <cstdio>
 
 #include <algorithm>
 #include <cctype>
@@ -1232,6 +1234,14 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
     } catch (const nlohmann::json::exception&) {
       return Error{"the saved constraints could not be read"};
     }
+    // Coplanar groups say only that the points share a plane, wherever it is: they need no survey.
+    try {
+      for (CoplanarConstraint& group : coplanar_constraints()) {
+        pipeline_options.constraints.coplanar.push_back(std::move(group));
+      }
+    } catch (const nlohmann::json::exception&) {
+      return Error{"the saved constraints could not be read"};
+    }
   }
   if (depth_cue_in_solve()) {
     // Opt-in, and only where it was measured to help (docs/future/depth-passes.md): say why when it is not used.
@@ -1504,7 +1514,7 @@ Result<int> Session::reestimate() {
   return moved;
 }
 
-Result<SolveReport> Session::refine(const std::atomic<bool>* cancel) {
+Result<SolveReport> Session::refine(const std::atomic<bool>* cancel, const CameraStates& camera) {
   if (!source_) {
     return no_sequence();
   }
@@ -1527,6 +1537,28 @@ Result<SolveReport> Session::refine(const std::atomic<bool>* cancel) {
   auto problem = build_problem(input, problem_options);
   if (!problem.ok()) {
     return problem.error();
+  }
+  // The lens centre and the pixel aspect are held unless the Solve panel leaves them to the solver: a free centre
+  // drifts (it trades against the cameras and the lens), and Refine used to let it.
+  {
+    librecam::ParamBlock& k = problem.value().intrinsics;
+    const double width = static_cast<double>(input.camera.image_width);
+    const double height = static_cast<double>(input.camera.image_height);
+    apply_preset(k, 2, camera.lens_centre, k.values[2], width);
+    apply_preset(k, 3, camera.lens_centre, k.values[3], height);
+    if (camera.pixel_aspect != ParamPreset::kFixed) {
+      apply_preset(k, 1, camera.pixel_aspect, k.values[1], k.values[1]);
+    }
+  }
+  // Points marked coplanar are pulled onto their plane here too.
+  try {
+    ConstraintSet coplanar;
+    coplanar.coplanar = coplanar_constraints();
+    if (!coplanar.empty()) {
+      add_constraints(problem.value(), coplanar);
+    }
+  } catch (const nlohmann::json::exception&) {
+    return Error{"the saved coplanar groups could not be read"};
   }
   // A lens that is only the identity placeholder (nothing was measured) is held, so it cannot trade against the
   // focal length and points; a measured or fitted lens stays free.
@@ -1556,6 +1588,7 @@ Result<SolveReport> Session::refine(const std::atomic<bool>* cancel) {
     }
   }
   const Vec3 up = up_direction();
+  push_undo(snapshot_solve());  // Ctrl+Z goes back to the solve Refine started from
   project_ = std::move(working);
   store_up(up);
   edited_ = false;
@@ -1787,7 +1820,40 @@ Session::Undo Session::snapshot(int id) const {
   return u;
 }
 
+Session::Undo Session::snapshot_solve() const {
+  auto s = std::make_shared<SolveState>();
+  s->poses = project_.poses;
+  s->points = project_.points;
+  s->lens = project_.lens;
+  s->camera = project_.camera;
+  s->world_up = project_.extra.value("world_up", nlohmann::json());
+  s->health = health_;
+  s->edited = edited_;
+  Undo u;
+  u.id = 0;
+  u.solve = std::move(s);
+  return u;
+}
+
+Session::Undo Session::snapshot_like(const Undo& like) const {
+  return like.solve ? snapshot_solve() : snapshot(like.id);
+}
+
 void Session::restore(const Undo& state) {
+  if (state.solve) {
+    project_.poses = state.solve->poses;
+    project_.points = state.solve->points;
+    project_.lens = state.solve->lens;
+    project_.camera = state.solve->camera;
+    if (state.solve->world_up.is_null()) {
+      project_.extra.erase("world_up");
+    } else {
+      project_.extra["world_up"] = state.solve->world_up;
+    }
+    health_ = state.solve->health;
+    edited_ = state.solve->edited;
+    return;
+  }
   const auto same = [&](const auto& item) { return item.id == state.id; };
   if (state.tracker) {
     const auto it = std::find_if(project_.trackers.begin(), project_.trackers.end(), same);
@@ -1954,7 +2020,7 @@ bool Session::undo_edit() {
   while (!undo_.empty() && undo_.back().step == step) {
     Undo u = std::move(undo_.back());
     undo_.pop_back();
-    Undo now = snapshot(u.id);
+    Undo now = snapshot_like(u);
     now.step = step;
     redo_.push_back(std::move(now));
     restore(u);
@@ -1970,7 +2036,7 @@ bool Session::redo_edit() {
   while (!redo_.empty() && redo_.back().step == step) {
     Undo u = std::move(redo_.back());
     redo_.pop_back();
-    Undo now = snapshot(u.id);
+    Undo now = snapshot_like(u);
     now.step = step;
     undo_.push_back(std::move(now));  // not push_undo: that would forget the rest of the redo list
     restore(u);
@@ -2671,6 +2737,23 @@ Session::SqueezeEntry Session::squeeze() const {
     entry.confidence = it->value("confidence", 0.0);
   }
   return entry;
+}
+
+bool Session::reset_lens_centre() {
+  const double w = project_.camera.image_width;
+  const double h = project_.camera.image_height;
+  if (w <= 0.0 || h <= 0.0) {
+    return false;
+  }
+  const double cx = 0.5 * (w - 1.0);  // the middle, as a fresh plate starts
+  const double cy = 0.5 * (h - 1.0);
+  if (project_.camera.cx == cx && project_.camera.cy == cy) {
+    return false;
+  }
+  project_.camera.cx = cx;
+  project_.camera.cy = cy;
+  edited_ = true;  // a solve made with the old centre no longer fits the camera
+  return true;
 }
 
 void Session::set_squeeze(double value, const std::string& source, double confidence) {
@@ -3924,11 +4007,50 @@ void Session::set_lens_profile(std::optional<ProjectLens> profile, std::vector<d
   profile_sigma_ = profile_ ? std::move(sigma) : std::vector<double>{};
 }
 
+namespace {
+constexpr const char* kUndistortKeyAttr = "librecam:undistort_key";
+}  // namespace
+
 Result<std::shared_ptr<const ImageFrame>> Session::frame_view(int frame_number,
                                                               bool undistorted) const {
+  // Always from the plate itself: this is what exports and measurements use, never the (lossy) display cache.
+  return undistorted ? undistort_frame(frame_number) : frame(frame_number);
+}
+
+Result<std::shared_ptr<const ImageFrame>> Session::undistorted_for_display(int frame_number) const {
+  if (!active_lens(project_)) {
+    return frame(frame_number);
+  }
+  // The disk cache first: one read of a small file instead of a read of the plate and a warp.
+  const std::filesystem::path file = undistort_cache_file(frame_number);
+  const std::string key = file.empty() ? std::string() : undistort_key();
+  if (!file.empty()) {
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec)) {
+      auto read = read_image_file(file);
+      if (read.ok() && read.value().metadata.value(kUndistortKeyAttr, std::string()) == key &&
+          read.value().width == project_.camera.image_width && read.value().height == project_.camera.image_height) {
+        return std::shared_ptr<const ImageFrame>(std::make_shared<const ImageFrame>(std::move(read.value())));
+      }
+    }
+  }
+  auto made = undistort_frame(frame_number);
+  if (made.ok() && !file.empty()) {
+    ImageWriteOptions options;
+    options.compression = disk_cache_->compression;
+    options.float32 = false;
+    options.attributes[kUndistortKeyAttr] = key;
+    // A cache: a frame that cannot be kept is made again next time; why is kept for the fill job to say.
+    const Status kept = write_tagged_image(file, *made.value(), options);
+    disk_cache_error_ = kept.ok() ? std::string() : kept.error().message;
+  }
+  return made;
+}
+
+Result<std::shared_ptr<const ImageFrame>> Session::undistort_frame(int frame_number) const {
   auto original = frame(frame_number);
   const auto lens = active_lens(project_);
-  if (!original.ok() || !undistorted || !lens) {
+  if (!original.ok() || !lens) {
     return original;
   }
   LensWarp warp;
@@ -3956,6 +4078,145 @@ std::optional<Overscan> Session::plate_overscan() const {
     return std::nullopt;
   }
   return need.value();
+}
+
+bool Session::distorted_pixel(double x, double y, double& source_x, double& source_y) const {
+  const auto lens = active_lens(project_);
+  if (!lens) {
+    return false;
+  }
+  const Intrinsics k = camera_intrinsics(project_);
+  Vec2 distorted;
+  if (!lens->model->distort(lens->params.data(), Vec2((x - k.cx) / k.fx, (y - k.cy) / k.fy), distorted)) {
+    return false;
+  }
+  source_x = k.fx * distorted.x() + k.cx;
+  source_y = k.fy * distorted.y() + k.cy;
+  return true;
+}
+
+void Session::set_undistort_disk_cache(std::optional<UndistortDiskCache> cache) {
+  if (cache && cache->folder.empty()) {
+    cache.reset();
+  }
+  disk_cache_ = std::move(cache);
+}
+
+std::string Session::undistort_key() const {
+  if (!project_.lens || !active_lens(project_)) {
+    return {};
+  }
+  const Intrinsics k = camera_intrinsics(project_);
+  const nlohmann::json j = {{"model", project_.lens->model},
+                            {"params", project_.lens->params},
+                            {"k", {k.fx, k.fy, k.cx, k.cy}},
+                            {"size", {project_.camera.image_width, project_.camera.image_height}},
+                            {"plate", spec_.filename().generic_string()}};
+  return content_sha256(j.dump()).substr(0, 16);
+}
+
+std::filesystem::path Session::undistort_cache_file(int frame) const {
+  if (!disk_cache_ || disk_cache_->folder.empty()) {
+    return {};
+  }
+  char name[32];
+  std::snprintf(name, sizeof(name), "undistort.%06d.exr", frame);
+  return disk_cache_->folder / name;
+}
+
+bool Session::undistort_cached(int frame) const {
+  const std::filesystem::path file = undistort_cache_file(frame);
+  std::error_code ec;
+  if (file.empty() || !std::filesystem::exists(file, ec)) {
+    return false;
+  }
+  std::unique_ptr<OIIO::ImageInput> in = OIIO::ImageInput::open(file.string());
+  if (!in) {
+    return false;
+  }
+  const bool same = in->spec().get_string_attribute(kUndistortKeyAttr, "") == undistort_key();
+  in->close();
+  return same;
+}
+
+Result<int> Session::fill_undistort_disk_cache(const Progress& progress, const std::atomic<bool>* cancel) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (!disk_cache_) {
+    return Error{"choose a folder for the disk cache first"};
+  }
+  if (!active_lens(project_)) {
+    return Error{"there is no lens to undistort with: adjust or solve one first"};
+  }
+  const int first = source_->first_frame();
+  const int last = source_->last_frame();
+  int written = 0;
+  for (int f = first; f <= last; ++f) {
+    if (cancel != nullptr && cancel->load()) {
+      return cancelled_error();
+    }
+    if (progress) {
+      progress("undistort cache", static_cast<double>(f - first) / std::max(1, last - first + 1));
+    }
+    if (!source_->has_frame(f) || undistort_cached(f)) {
+      continue;
+    }
+    const auto made = undistorted_for_display(f);  // writes the frame as it goes
+    if (!made.ok()) {
+      return made.error();
+    }
+    if (!undistort_cached(f)) {
+      return Error{"could not write the cache file " + undistort_cache_file(f).string() + ": " +
+                   (disk_cache_error_.empty() ? std::string("it was not there afterwards") : disk_cache_error_)};
+    }
+    ++written;
+  }
+  return written;
+}
+
+std::pair<int, std::uint64_t> Session::undistort_disk_usage() const {
+  std::pair<int, std::uint64_t> usage{0, 0};
+  if (!disk_cache_) {
+    return usage;
+  }
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator(disk_cache_->folder, ec)) {
+    const std::string name = entry.path().filename().string();
+    if (entry.is_regular_file(ec) && name.rfind("undistort.", 0) == 0 && entry.path().extension() == ".exr") {
+      ++usage.first;
+      usage.second += entry.file_size(ec);
+    }
+  }
+  return usage;
+}
+
+int Session::clear_undistort_disk_cache(std::uint64_t* bytes) {
+  int removed = 0;
+  std::uint64_t freed = 0;
+  if (!disk_cache_) {
+    return 0;
+  }
+  std::vector<std::filesystem::path> files;
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator(disk_cache_->folder, ec)) {
+    const std::string name = entry.path().filename().string();
+    if (entry.is_regular_file(ec) && name.rfind("undistort.", 0) == 0 && entry.path().extension() == ".exr") {
+      files.push_back(entry.path());
+    }
+  }
+  for (const auto& file : files) {
+    std::error_code size_ec;
+    const std::uint64_t size = std::filesystem::file_size(file, size_ec);
+    if (remove_own_file(file, OutputKind::kImage).ok()) {  // only frames LibreCam wrote and nobody changed
+      ++removed;
+      freed += size_ec ? 0 : size;
+    }
+  }
+  if (bytes != nullptr) {
+    *bytes = freed;
+  }
+  return removed;
 }
 
 Vec2 Session::undistort_point(const Vec2& uv) const {
@@ -4137,12 +4398,60 @@ void Session::set_constraints(nlohmann::json constraints) {
     project_.extra = nlohmann::json::object();
   }
   const auto count = [&](const char* key) { return constraints.contains(key) && constraints.at(key).is_array() ? constraints.at(key).size() : 0U; };
-  if (!constraints.is_object() || count("distances") + count("planes") + count("axes") == 0) {
+  if (!constraints.is_object() || count("distances") + count("planes") + count("axes") + count("coplanar") == 0) {
     project_.extra.erase("constraints");
   } else {
     project_.extra["constraints"] = std::move(constraints);
   }
   edited_ = true;
+}
+
+Status Session::add_coplanar_group(const std::vector<int>& tracks) {
+  std::vector<int> ids = tracks;
+  std::sort(ids.begin(), ids.end());
+  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  if (ids.size() < 4) {
+    return Error{"select four or more points that lie on one plane (three always do)"};
+  }
+  nlohmann::json c = constraints();
+  c["coplanar"].push_back({{"tracks", ids}, {"sigma_relative", 0.01}});
+  set_constraints(std::move(c));
+  return ok_status();
+}
+
+std::vector<std::vector<int>> Session::coplanar_groups() const {
+  std::vector<std::vector<int>> out;
+  for (const nlohmann::json& g : constraints().value("coplanar", nlohmann::json::array())) {
+    if (g.is_object() && g.contains("tracks") && g.at("tracks").is_array()) {
+      out.push_back(g.at("tracks").get<std::vector<int>>());
+    }
+  }
+  return out;
+}
+
+bool Session::remove_coplanar_group(int index) {
+  nlohmann::json c = constraints();
+  if (!c.contains("coplanar") || !c.at("coplanar").is_array() || index < 0 ||
+      index >= static_cast<int>(c.at("coplanar").size())) {
+    return false;
+  }
+  c["coplanar"].erase(c["coplanar"].begin() + index);
+  set_constraints(std::move(c));
+  return true;
+}
+
+std::vector<CoplanarConstraint> Session::coplanar_constraints() const {
+  std::vector<CoplanarConstraint> out;
+  for (const nlohmann::json& g : constraints().value("coplanar", nlohmann::json::array())) {
+    if (!g.is_object() || !g.contains("tracks") || !g.at("tracks").is_array()) {
+      continue;
+    }
+    CoplanarConstraint group;
+    group.tracks = g.at("tracks").get<std::vector<int>>();
+    group.sigma_relative = g.value("sigma_relative", 0.01);
+    out.push_back(std::move(group));
+  }
+  return out;
 }
 
 nlohmann::json Session::constraints() const {
@@ -4788,24 +5097,21 @@ std::vector<int> Session::tracks_over_error(const ErrorCurve& curve) const {
 Session::TrimReport Session::trim_by_error(const ErrorCurve& curve, const std::vector<int>& ids) {
   TrimReport report;
   const std::set<int> only(ids.begin(), ids.end());
+  begin_edit_group();  // the whole trim undoes as one step
   for (const TrackError& t : track_errors()) {
     if (!only.empty() && !only.contains(t.id)) {
       continue;
     }
-    std::vector<FrameRange> runs;
+    std::vector<int> over;
     for (const auto& [frame, px] : t.by_frame) {
       if (px > error_limit(curve, frame)) {
-        if (!runs.empty() && runs.back().last + 1 == frame) {
-          runs.back().last = frame;
-        } else {
-          runs.push_back(FrameRange{frame, frame});
-        }
+        over.push_back(frame);
       }
     }
     int off = 0;
-    for (const FrameRange& run : runs) {
-      if (set_frames_enabled(t.id, run, false).ok()) {
-        off += run.last - run.first + 1;
+    if (!over.empty()) {
+      if (set_frames_enabled_at(t.id, over, false).ok()) {
+        off = static_cast<int>(over.size());
       }
     }
     if (off > 0) {
@@ -4813,6 +5119,7 @@ Session::TrimReport Session::trim_by_error(const ErrorCurve& curve, const std::v
       report.frames += off;
     }
   }
+  end_edit_group();
   return report;
 }
 

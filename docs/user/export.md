@@ -44,7 +44,7 @@ plate are the overscanned size, while the **redistort map and redistorted render
 they lay straight over the footage.
 
 * **Write STMaps...**: undistort and redistort maps as 32-bit float EXR (red and green hold the lookup position, 0 to
-  1), with the lens profile and the OFX parameter file (`lens.ofx.json`) beside them.
+  1; green counts up from the bottom, as compositors read it), with the lens profile and the OFX parameter file (`lens.ofx.json`) beside them.
 * **Write the undistorted plate...**: every frame with the lens taken off, at the overscanned size, to render against.
 * **Redistort a render...**: a render made on the undistorted plate gets the lens put back, at the plate's size.
 

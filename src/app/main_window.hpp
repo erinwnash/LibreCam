@@ -35,7 +35,9 @@
 #include "quality_strip.hpp"
 #include "solve_panel.hpp"
 #include "workflow_panel.hpp"
+#include "librecam/clip_metadata.hpp"
 #include "playback/frame_store.hpp"
+#include "playback/undistort_cache.hpp"
 #include "scene_view.hpp"
 #include "session/session.hpp"
 #include "track_panel.hpp"
@@ -219,7 +221,15 @@ class MainWindow : public QMainWindow {
   void syncModeActions();
   /// Play or pause. Playback waits for a frame the cache has not got ready yet, up to a moment, so
   /// what is cached plays at full speed and the rest as fast as it can be made.
-  void togglePlay();
+  void relinkFootage();
+  /// The sensor size (and a starting focal length) from a clip's own camera metadata, put in the Solve panel; says what.
+  QString applyClipCamera(const librecam::ClipCameraMetadata& clip);
+  void readClipCamera();  ///< File > Read Camera from Original Clip  ///< Point the project at its footage again after the files moved
+  void markCoplanar();   ///< The selected points as one coplanar group
+  void clearCoplanar();
+  void togglePlay(int direction = 1);  ///< Play that way; the same way again pauses, the other turns round
+  void stopPlay();
+  void showPlaying(int direction);  ///< Check the button of the way it plays (0: neither)
   void playTick();
   /// Sets or clears the work range (in and out frames) that tracking is limited to.
   void applyWorkRange();
@@ -447,6 +457,15 @@ class MainWindow : public QMainWindow {
   DisplaySettings m_displaySettings;
   // Declared after the session and the display pipeline the worker uses, so it is destroyed first.
   FrameStore m_store{default_frame_budget()};
+  /// Undistorted frames at the 3D view's size, for the Camera view (an eighth of memory at most).
+  UndistortCache m_undistortCache{std::max<std::uint64_t>(physical_memory_bytes() / 8, std::uint64_t{512} << 20)};
+  /// The undistorted plate for the 3D view's Camera view: from memory, else made (and kept) from the plate.
+  QImage undistortedForScene(int frame, const QImage& plate);
+  /// The disk cache as the Distortion panel and the settings have it, handed to the session.
+  void applyDiskCache();
+  void updateDiskCacheStatus();
+  void fillDiskCache();
+  void clearDiskCache();
   std::unique_ptr<FramePrefetcher> m_prefetch;
   QLabel* m_cacheLabel = nullptr;
   QToolButton* m_clearCacheButton = nullptr;
@@ -472,6 +491,8 @@ class MainWindow : public QMainWindow {
   QDoubleSpinBox* m_exposure = nullptr;
   QTimer* m_playTimer = nullptr;
   QAction* m_playAction = nullptr;
+  QAction* m_playBackAction = nullptr;
+  int m_playStarted = 0;  ///< The button that started playing: +1 play, -1 play backwards, 0 stopped
   QComboBox* m_playMode = nullptr;  ///< loop / once / ping-pong
   QSpinBox* m_playSpeed = nullptr;  ///< percent of 24 frames a second
   int m_playDirection = 1;          ///< +1 forward, -1 back (ping-pong turns it)

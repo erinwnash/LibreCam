@@ -1,0 +1,55 @@
+# Vision Research (Phantom) cameras.
+# Manufacturer-published figures only; see README.md.
+schema_version: "0.1"
+records:
+  - id: phantom-flex4k
+    maker: "Vision Research"
+    model: "Phantom Flex4K"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 27.6, height: 15.5}
+      photosite_pitch_um: 6.75
+      resolution: {width: 4096, height: 2304}
+      shutter: rolling
+    modes:
+      - name: "4K 16:9 full sensor"
+        resolution: {width: 4096, height: 2304}
+        filmback_mm: {width: 27.6, height: 15.5}
+    sources:
+      - https://www.phantomhighspeed.com/products/cameras/4kmedia/flex4k
+      - https://www.phantomhighspeed.com/-/media/project/ameteksxa/visionresearch/documents/datasheets/web/wdsflex4k.pdf?download=1
+    notes: "Figures from Vision Research's product page and data sheet. Their site refused automated access, so the values were taken from the pages' indexed text: check against the data sheet."
+  - id: phantom-veo4k
+    maker: "Vision Research"
+    model: "Phantom VEO4K (990, 590, PL)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 27.6, height: 15.6}
+      photosite_pitch_um: 6.75
+      resolution: {width: 4096, height: 2304}
+      shutter: rolling
+    modes:
+      - name: "4K 16:9 full sensor"
+        resolution: {width: 4096, height: 2304}
+        filmback_mm: {width: 27.6, height: 15.6}
+    sources:
+      - https://www.phantomhighspeed.com/-/media/project/ameteksxa/visionresearch/documents/datasheets/web/wdsveo4kfamily.pdf?download=1
+      - https://www.phantomhighspeed.com/-/media/project/ameteksxa/visionresearch/documents/datasheets/web/wdsveo4kpl.pdf?download=1
+    notes: "Figures from Vision Research's product page and data sheet. Their site refused automated access, so the values were taken from the pages' indexed text: check against the data sheet. The data sheet rounds the height to 15.6 mm where the Flex4K page prints 15.5 mm."
+  - id: phantom-v2640
+    maker: "Vision Research"
+    model: "Phantom v2640 (and v2640 Onyx)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 27.6, height: 26.3}
+      photosite_pitch_um: 13.5
+      resolution: {width: 2048, height: 1952}
+      shutter: global
+    modes:
+      - name: "Full sensor"
+        resolution: {width: 2048, height: 1952}
+        filmback_mm: {width: 27.6, height: 26.3}
+    sources:
+      - https://www.phantomhighspeed.com/products/cameras/ultrahighspeed/v2640
+      - https://www.phantomhighspeed.com/products/cameras/4kmedia/v2640onyx
+    notes: "Figures from Vision Research's product page and data sheet. Their site refused automated access, so the values were taken from the pages' indexed text: check against the data sheet. Binned modes use 27 um pixels over the same area."

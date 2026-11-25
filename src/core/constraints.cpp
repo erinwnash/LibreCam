@@ -1,6 +1,10 @@
 #include "librecam/constraints.hpp"
 
+#include <ceres/sphere_manifold.h>
+
+#include <Eigen/Eigenvalues>
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace librecam {
@@ -146,6 +150,17 @@ struct LockPositionCost {
   double w_;
 };
 
+// Signed distance of a point from the plane n . x = d (n a unit normal), weighted.
+struct CoplanarCost {
+  explicit CoplanarCost(double weight) : w_(weight) {}
+  template <typename T>
+  bool operator()(const T* n, const T* d, const T* x, T* r) const {
+    r[0] = T(w_) * (n[0] * x[0] + n[1] * x[1] + n[2] * x[2] - d[0]);
+    return true;
+  }
+  double w_;
+};
+
 // ---- Terms --------------------------------------------------------------------------------
 
 class SurveyTerm final : public SolveTerm {
@@ -213,6 +228,67 @@ class PlaneTerm final : public SolveTerm {
  private:
   PlaneConstraint p_;
   int index_;
+};
+
+// Points on one unknown plane: the plane (a unit normal on the sphere and an offset) is a variable of the solve,
+// started from the best fit through the points as they are, and each point is pulled towards it.
+class CoplanarTerm final : public SolveTerm {
+ public:
+  CoplanarTerm(CoplanarConstraint c, int index) : c_(std::move(c)), index_(index) {}
+  std::string name() const override {
+    return "coplanar " + std::to_string(index_);
+  }
+  std::vector<ceres::ResidualBlockId> add_to(TermContext& c) const override {
+    std::vector<int> points;
+    for (const int track : c_.tracks) {
+      const int j = c.point_of(track);
+      if (j >= 0 && std::find(points.begin(), points.end(), j) == points.end()) {
+        points.push_back(j);
+      }
+    }
+    if (points.size() < 4 || !(c_.sigma_relative > 0.0)) {
+      return {};  // three points always lie on a plane: nothing to pull towards
+    }
+    Vec3 centre = Vec3::Zero();
+    for (const int j : points) {
+      centre += c.points[static_cast<std::size_t>(j)];
+    }
+    centre /= static_cast<double>(points.size());
+    Eigen::Matrix3d scatter = Eigen::Matrix3d::Zero();
+    for (const int j : points) {
+      const Vec3 d = c.points[static_cast<std::size_t>(j)] - centre;
+      scatter += d * d.transpose();
+    }
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(scatter);
+    if (eig.info() != Eigen::Success) {
+      return {};
+    }
+    // Eigenvalues ascending: the smallest is across the plane, the other two its spread.
+    const double spread = std::sqrt((eig.eigenvalues()(1) + eig.eigenvalues()(2)) / static_cast<double>(points.size()));
+    if (!(spread > 0.0) || !std::isfinite(spread)) {
+      return {};  // the points sit on one spot or a line: no plane through them is better than another
+    }
+    const Vec3 normal = eig.eigenvectors().col(0).normalized();
+    plane_ = {normal.x(), normal.y(), normal.z()};
+    offset_ = normal.dot(centre);
+    c.problem.AddParameterBlock(plane_.data(), 3, new ceres::SphereManifold<3>());
+    c.problem.AddParameterBlock(&offset_, 1);
+    const double weight = 1.0 / (c_.sigma_relative * spread);
+    std::vector<ceres::ResidualBlockId> ids;
+    for (const int j : points) {
+      ids.push_back(c.problem.AddResidualBlock(
+          new ceres::AutoDiffCostFunction<CoplanarCost, 1, 3, 1, 3>(new CoplanarCost(weight)), nullptr,
+          plane_.data(), &offset_, c.points[static_cast<std::size_t>(j)].data()));
+    }
+    return ids;
+  }
+
+ private:
+  CoplanarConstraint c_;
+  int index_;
+  // The plane is the solve's own variable: it lives here, as long as the term (the problem keeps the term).
+  mutable std::array<double, 3> plane_{0.0, 0.0, 1.0};
+  mutable double offset_ = 0.0;
 };
 
 class AxisTerm final : public SolveTerm {
@@ -321,6 +397,11 @@ class LockOffTerm final : public SolveTerm {
 
 bool ConstraintSet::empty() const {
   return survey_points.empty() && distances.empty() && planes.empty() && axes.empty() &&
+         camera_positions.empty() && camera_orientations.empty() && lock_offs.empty() && coplanar.empty();
+}
+
+bool ConstraintSet::only_coplanar() const {
+  return !coplanar.empty() && survey_points.empty() && distances.empty() && planes.empty() && axes.empty() &&
          camera_positions.empty() && camera_orientations.empty() && lock_offs.empty();
 }
 
@@ -368,6 +449,10 @@ void add_constraints(SolveProblem& problem, const ConstraintSet& c) {
   index = 0;
   for (const LockOffConstraint& l : c.lock_offs) {
     push(std::make_shared<LockOffTerm>(l, index++));
+  }
+  index = 0;
+  for (const CoplanarConstraint& g : c.coplanar) {
+    push(std::make_shared<CoplanarTerm>(g, index++));
   }
 }
 

@@ -414,7 +414,10 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
     }
     constraint_terms_start = sp.terms.size();
     add_constraints(sp, cs);
-    robust.gauge.kind = cs.pins_world() ? GaugeKind::kNone : GaugeKind::kFixFirstCamera;
+    // Coplanar groups alone say nothing of the world's place or size: the solve's own gauge (scale held) stays.
+    robust.gauge.kind = cs.pins_world()      ? GaugeKind::kNone
+                        : cs.only_coplanar() ? GaugeKind::kFixFirstCameraAndScale
+                                             : GaugeKind::kFixFirstCamera;
     robust.max_iterations = std::max(robust.max_iterations, 60);
     health.notes.push_back("fitted with " + std::to_string(sp.terms.size() - constraint_terms_start) +
                            " constraints" + (cs.pins_world() ? " that pin the world" : ""));

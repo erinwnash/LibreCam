@@ -1,0 +1,27 @@
+# Panasonic cameras. From Panasonic's sensor reference manuals.
+# Manufacturer-published figures only; see README.md.
+schema_version: "0.1"
+records:
+  - id: panasonic-varicam-35
+    maker: "Panasonic"
+    model: "VariCam 35 (and VariCam Pure, VariCam LT)"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 26.688, height: 13.848}
+      photosite_pitch_um: 6.0
+      resolution: {width: 4448, height: 2308}
+      shutter: rolling
+    modes:
+      - name: "4K 17:9 (4096 x 2160)"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 24.576, height: 12.96}
+      - name: "UHD 16:9 (3840 x 2160)"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 23.04, height: 12.96}
+    sources:
+      - https://pro-av.panasonic.net/en/cinema_camera_varicam_eva/support/pdf/New_S35mm_MOS_Sensor.pdf
+      - https://pro-av.panasonic.net/en/cinema_camera_varicam_eva/support/pdf/VARICAM_35_Sensor.pdf
+      - https://info.panasonic.com/varicam-products.html
+    estimated_fields:
+      - "sensor.active_area_mm"
+    notes: "Sensor and active areas from Panasonic's VARICAM 35 sensor reference manuals. VariCam Pure is the VariCam 35 head with a Codex recorder; Panasonic states VariCam LT uses the same Super 35 sensor. The reference manual prints the effective area as 26.688 x 14.184 mm over 4448 x 2308 photosites at 6.0 um; 2308 x 6.0 um is 13.848 mm (14.184 mm would be 2364 photosites), so the height here is the photosites times the pitch."
