@@ -1,0 +1,36 @@
+# AJA cameras. Sensor sizes from the maker's own publications (spec pages,
+# manuals, support archives); see README.md.
+schema_version: "0.1"
+records:
+  - id: aja-cion
+    maker: "AJA"
+    model: "CION"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 22.5, height: 11.9}
+      photosite_pitch_um: 5.493
+      resolution: {width: 4096, height: 2166}
+      shutter: rolling
+    modes:
+      - name: "4K — 4096 x 2160p"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 22.5, height: 11.9}
+      - name: "UltraHD — 3840 x 2160p"
+        resolution: {width: 3840, height: 2160}
+        filmback_mm: {width: 22.5, height: 11.9}
+      - name: "2K — 2048 x 1080p"
+        resolution: {width: 2048, height: 1080}
+        filmback_mm: {width: 22.5, height: 11.9}
+      - name: "HD — 1920 x 1080p"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 22.5, height: 11.9}
+      - name: "HD — 1920 x 1080i"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 22.5, height: 11.9}
+    sources:
+      - "https://static.aja.com/products/cion/spec-sheet.pdf"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."

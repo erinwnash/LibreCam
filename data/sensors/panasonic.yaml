@@ -25,3 +25,43 @@ records:
     estimated_fields:
       - "sensor.active_area_mm"
     notes: "Sensor and active areas from Panasonic's VARICAM 35 sensor reference manuals. VariCam Pure is the VariCam 35 head with a Codex recorder; Panasonic states VariCam LT uses the same Super 35 sensor. The reference manual prints the effective area as 26.688 x 14.184 mm over 4448 x 2308 photosites at 6.0 um; 2308 x 6.0 um is 13.848 mm (14.184 mm would be 2364 photosites), so the height here is the photosites times the pitch."
+  - id: panasonic-lumix-gh5
+    maker: "Panasonic"
+    model: "Lumix GH5"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 17.3, height: 13}
+      photosite_pitch_um: 3.337
+      resolution: {width: 5184, height: 3895}
+      shutter: rolling
+    modes:
+      - name: "Still 4:3 — 5184 x 3888"
+        resolution: {width: 5184, height: 3888}
+        filmback_mm: {width: 17.3, height: 13}
+    sources:
+      - "https://help.na.panasonic.com/answers/features-and-specifications-lumix-g-series-dc-gh5/"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: panasonic-lumix-gh4
+    maker: "Panasonic"
+    model: "Lumix GH4"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 17.3, height: 13}
+      photosite_pitch_um: 3.754
+      resolution: {width: 4608, height: 3463}
+      shutter: rolling
+    modes:
+      - name: "Still 4:3 — 4608 x 3456"
+        resolution: {width: 4608, height: 3456}
+        filmback_mm: {width: 17.3, height: 13}
+    sources:
+      - "https://images-na.ssl-images-amazon.com/images/I/81AhyOgsfvL.pdf"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."

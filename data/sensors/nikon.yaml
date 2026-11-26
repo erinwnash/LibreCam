@@ -1,0 +1,90 @@
+# Nikon cameras. Sensor sizes from the maker's own publications (spec pages,
+# manuals, support archives); see README.md.
+schema_version: "0.1"
+records:
+  - id: nikon-d7100
+    maker: "Nikon"
+    model: "D7100"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 23.5, height: 15.6}
+      photosite_pitch_um: 3.917
+      resolution: {width: 6000, height: 3983}
+      shutter: rolling
+    modes:
+      - name: "Still, DX (24×16) image area: 6000 × 4000 [L], 4494 × 3000 [M], 2992 × 2000 [S]"
+        resolution: {width: 6000, height: 4000}
+        filmback_mm: {width: 23.5, height: 15.6}
+      - name: "Still, 1.3× (18×12) image area: 4800 × 3200 [L], 3600 × 2400 [M], 2400 × 1600 [S]"
+        resolution: {width: 4800, height: 3200}
+        filmback_mm: {width: 18, height: 12}
+      - name: "Video 1920 × 1080; 60i/50i"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 18, height: 12}
+    sources:
+      - "https://assets.contentstack.io/v3/assets/blt0e5ec1de4817c440/bltbd14db49714164ea/65b99e67a9d56810c52cc68d/D7100_EN.pdf"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: nikon-d7000
+    maker: "Nikon"
+    model: "D7000"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 23.6, height: 15.6}
+      photosite_pitch_um: 4.789
+      resolution: {width: 4928, height: 3257}
+      shutter: rolling
+    modes:
+      - name: "Still: 4,928 x 3,262 [L], 3,696 x 2,448 [M], 2,464 x 1,632 [S]"
+        resolution: {width: 4928, height: 3262}
+        filmback_mm: {width: 23.6, height: 15.6}
+    sources:
+      - "https://www.nikon.com/company/news/2010/0915_d7000_02/"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: nikon-d5100
+    maker: "Nikon"
+    model: "D5100"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 23.6, height: 15.6}
+      photosite_pitch_um: 4.789
+      resolution: {width: 4928, height: 3257}
+      shutter: rolling
+    modes:
+      - name: "Still: 4,928 X 3,264 (L), 3,696 X 2,448 (M), 2,464 X 1,632 (S)"
+        resolution: {width: 4928, height: 3264}
+        filmback_mm: {width: 23.6, height: 15.6}
+    sources:
+      - "https://www.nikon.com/company/news/2011/0405_d5100_01/"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: nikon-d90
+    maker: "Nikon"
+    model: "D90"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 23.6, height: 15.8}
+      photosite_pitch_um: 5.504
+      resolution: {width: 4288, height: 2871}
+      shutter: rolling
+    modes:
+      - name: "Still: 4,288 x 2,848 [L], 3,216 x 2,136 [M], 2,144 x 1,424 [S]"
+        resolution: {width: 4288, height: 2848}
+        filmback_mm: {width: 23.6, height: 15.8}
+    sources:
+      - "https://www.nikon.com/company/news/2008/0827_d90_01/"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."

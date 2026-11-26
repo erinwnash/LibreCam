@@ -1,0 +1,24 @@
+# Silicon Imaging cameras. Sensor sizes from the maker's own publications (spec pages,
+# manuals, support archives); see README.md.
+schema_version: "0.1"
+records:
+  - id: silicon-imaging-si-2k
+    maker: "Silicon Imaging"
+    model: "SI-2K"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 10.24, height: 5.76}
+      photosite_pitch_um: 5
+      resolution: {width: 2048, height: 1152}
+      shutter: rolling
+    modes:
+      - name: "2048 x 1152 (2K, DCI-compliant)"
+        resolution: {width: 2048, height: 1152}
+        filmback_mm: {width: 10.24, height: 5.76}
+    sources:
+      - "https://dn710003.ca.archive.org/0/items/manualzilla-id-7315320/7315320.pdf"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."

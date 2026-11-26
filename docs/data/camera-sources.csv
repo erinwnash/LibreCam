@@ -1,4 +1,6 @@
 Kind,Maker,Camera,Record id,Sensor (mm),Formats,Figures,Sources,File
+cine,AJA,CION,aja-cion,22.5 x 11.9,5,derived (estimated),https://static.aja.com/products/cion/spec-sheet.pdf,aja.yaml
+cine,apertus°,Axiom,apertus-axiom,22.5 x 16.9,3,derived (estimated),https://wiki.apertus.org/index.php?title=AXIOM_Beta%2FManual,apertus.yaml
 cine,ARRI,"ALEXA (Plus, Plus 4:3, M, Studio)",arri-alexa-classic,23.76 x 17.82,4,published,https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf,arri.yaml
 cine,ARRI,ALEXA 265,arri-alexa-265,54.12 x 25.58,3,published,https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf,arri.yaml
 cine,ARRI,ALEXA 35,arri-alexa-35,27.99 x 19.22,9,published,https://www.arri.com/resource/blob/405022/a7f09a1b2b341f7231be2503b9660c84/2026-07-arri-formatsandresolutionsoverview-v6-3-data.pdf https://www.arri.com/en/camera-systems/live-cameras/alexa-35-live/alexa-35-live https://www.arri.com/resource/blob/274722/c1f2dc31034e821eb74e5bb8154c6fa9/alexa-35-brochure-data.pdf,arri.yaml
@@ -18,20 +20,56 @@ cine,Blackmagic Design,Studio Camera 6K Pro,bmd-studio-camera-6k-pro,23.1 x 12.9
 cine,Blackmagic Design,URSA Broadcast G2,bmd-ursa-broadcast-g2,23.1 x 12.99,3,mixed,https://www.blackmagicdesign.com/products/blackmagicursabroadcast/techspecs,blackmagic.yaml
 cine,Blackmagic Design,URSA Mini Pro 12K (and 12K OLPF),bmd-ursa-mini-pro-12k,27.03 x 14.25,4,mixed,https://www.blackmagicdesign.com/products/blackmagicursaminipro/techspecs,blackmagic.yaml
 cine,Blackmagic Design,URSA Mini Pro 4.6K G2,bmd-ursa-mini-pro-4-6k-g2,25.34 x 14.25,2,derived (estimated),https://www.blackmagicdesign.com/products/blackmagicursaminipro/techspecs,blackmagic.yaml
+cine,Canon,EOS 1D C,canon-eos-1d-c,36 x 24,3,derived (estimated),https://global.canon/en/c-museum/product/cesc824.html,canon.yaml
+cine,Digital Bolex,D16,digital-bolex-d16,12.85 x 9.64,5,derived (estimated),https://storage.googleapis.com/m.storage.refocus.store/manuals/bolex/digital-bolex-d16.pdf,digital-bolex.yaml
 cine,Panasonic,"VariCam 35 (and VariCam Pure, VariCam LT)",panasonic-varicam-35,26.688 x 13.848,2,derived (estimated),https://pro-av.panasonic.net/en/cinema_camera_varicam_eva/support/pdf/New_S35mm_MOS_Sensor.pdf https://pro-av.panasonic.net/en/cinema_camera_varicam_eva/support/pdf/VARICAM_35_Sensor.pdf https://info.panasonic.com/varicam-products.html,panasonic.yaml
+cine,Panavision,Millennium DXL2,panavision-millennium-dxl2,40.96 x 21.6,1,derived (estimated),https://www.panavision.com/camera-and-optics/advanced-solutions/product-detail/dxl2-millennium-dxl2,panavision.yaml
 cine,RED,"DRAGON 6K (EPIC DRAGON, WEAPON DRAGON 6K, SCARLET-W)",red-dragon-6k,30.7 x 15.8,1,published,https://docs.red.com/955-0156/EPICSCARLETOperationGuide/en-us/Content/A_TechSpecs/Specs_EPIC_DRAGON.htm,red.yaml
 cine,RED,"GEMINI 5K S35 (EPIC-W 5K, DSMC2, RANGER)",red-gemini-5k-s35,30.72 x 18.0,41,published,https://docs.red.com/955-0172_v7.0/DSMC2GEMINIOperationGuide/Content/5_Advanced_Menus/1_Settings/Project/FormatGEMINI.htm https://docs.red.com/955-0172_v7.0/DSMC2GEMINIOperationGuide/Content/A_TechSpecs/Specs_DSMC2_GEMINI.htm,red.yaml
 cine,RED,"HELIUM 8K S35 (WEAPON, EPIC-W 8K, DSMC2, RANGER)",red-helium-8k-s35,29.9 x 15.77,72,published,https://docs.red.com/955-0171_v7.0/DSMC2HELIUMOperationGuide/Content/5_Advanced_Menus/1_Settings/Project/FormatHELIUM.htm https://docs.red.com/955-0155_v7.0/WEAPONEPICWOperationGuide/en-us/Content/A_TechSpecs/Specs_DSMC2_HELIUM.htm,red.yaml
 cine,RED,KOMODO 6K,red-komodo-6k,27.03 x 14.26,5,derived (estimated),https://docs.red.com/955-0196_v1.6/Content/A_TechSpecs/Specs_KOMODO_6K.htm,red.yaml
 cine,RED,"MONSTRO 8K VV (WEAPON, DSMC2, RANGER)",red-monstro-8k-vv,40.96 x 21.6,72,published,https://docs.red.com/955-0167_v7.4/DSMC2_MONSTRO_7_4/en-us/Content/5_Advanced_Menus/1_Settings/Project/FormatMONSTRO.htm https://docs.red.com/955-0167_v7.4/DSMC2_MONSTRO_7_4/en-us/Content/A_TechSpecs/Specs_DSMC2_MONSTRO.htm,red.yaml
 cine,RED,RAVEN 4.5K,red-raven-4-5k,23.0 x 10.8,1,published,https://docs.red.com/955-0154/REDRAVENOperationGuide/en-us/Content/A_TechSpecs/Specs_RAVEN.htm,red.yaml
+cine,RED,SCARLET-W 5K (DRAGON),red-scarlet-w-5k-dragon,25.6 x 13.5,45,derived (estimated),https://docs.red.com/955-0116_v7.4/SCARLET_DRAGON_7_4/en-us/Content/5_Advanced_Menus/1_Settings/Project/FormatScarletWDragon.htm,red.yaml
 cine,RED,"V-RAPTOR 8K VV (and V-RAPTOR [X], XL)",red-v-raptor-8k-vv,40.96 x 21.6,14,derived (estimated),"https://docs.red.com/955-0199/955-0199_V1.2_Rev_A_RED_PS_V-RAPTOR_Operation_Guide/Content/C_TechSpecs/Specs_V-RAPTOR.htm https://docs.red.com/955-0225/955-0225_V1.7+Rev-B+RED+PS,+V-RAPTOR+[X]+8K+VV+Operation+Guide+HTML/Content/B_TechSpecs/Specs_V-RAPTOR%20[X].htm",red.yaml
+cine,Silicon Imaging,SI-2K,silicon-imaging-si-2k,10.24 x 5.76,1,derived (estimated),https://dn710003.ca.archive.org/0/items/manualzilla-id-7315320/7315320.pdf,silicon-imaging.yaml
+cine,Sony,NEX-VG30H,sony-nex-vg30h,23.5 x 15.6,1,derived (estimated),https://www.techreleased.com/sony-introduces-first-35mm-full-frame-handycam/,sony.yaml
+cine,Sony,NEX-VG900,sony-nex-vg900,35.8 x 23.9,2,derived (estimated),https://www.techreleased.com/sony-introduces-first-35mm-full-frame-handycam/,sony.yaml
+cine,Sony,PXW-Z150,sony-pxw-z150,13.2 x 8.8,3,derived (estimated),https://manuals.plus/m/fb1134827b4b7d430491b798cf6f88c00f09c50a02aea1e5b4075a74c32a6df8.pdf,sony.yaml
 cine,Sony,VENICE (MPC-3610),sony-venice,36.0 x 24.0,10,published,https://www.sony.jp/professional/support/manual_pdf/c_c/MPC-3610_OM_4735109081.pdf,sony.yaml
 cine,Sony,VENICE 2 6K (MPC-3626),sony-venice-2-6k,36.0 x 24.0,10,published,https://www.sony.jp/professional/support/manual_pdf/c_c/MPC-3628_OM_5037217041.pdf,sony.yaml
 cine,Sony,VENICE 2 8K (MPC-3628),sony-venice-2-8k,35.9 x 24.0,11,published,https://www.sony.jp/professional/support/manual_pdf/c_c/MPC-3628_OM_5037217041.pdf,sony.yaml
+cine,Vision Research,Phantom 65,vision-research-phantom-65,51.2 x 30.5,1,derived (estimated),https://phantomhighspeed.my.site.com/?section=FAQ,vision-research.yaml
+cine,Vision Research,Phantom Flex,vision-research-phantom-flex,25.6 x 16,1,derived (estimated),https://phantomhighspeed.my.site.com/PhantomCommunity/s/detail/a0H1N00000MTwtAUAT,vision-research.yaml
 cine,Vision Research,Phantom Flex4K,phantom-flex4k,27.6 x 15.5,1,published,https://www.phantomhighspeed.com/products/cameras/4kmedia/flex4k https://www.phantomhighspeed.com/-/media/project/ameteksxa/visionresearch/documents/datasheets/web/wdsflex4k.pdf?download=1,vision-research.yaml
 cine,Vision Research,Phantom v2640 (and v2640 Onyx),phantom-v2640,27.6 x 26.3,1,published,https://www.phantomhighspeed.com/products/cameras/ultrahighspeed/v2640 https://www.phantomhighspeed.com/products/cameras/4kmedia/v2640onyx,vision-research.yaml
+cine,Vision Research,Phantom VEO-E 310L,vision-research-phantom-veo-e-310l,25.6 x 16,1,derived (estimated),https://www.phantomhighspeed.com/products/cameras/veo/veoe310l,vision-research.yaml
 cine,Vision Research,"Phantom VEO4K (990, 590, PL)",phantom-veo4k,27.6 x 15.6,1,published,https://www.phantomhighspeed.com/-/media/project/ameteksxa/visionresearch/documents/datasheets/web/wdsveo4kfamily.pdf?download=1 https://www.phantomhighspeed.com/-/media/project/ameteksxa/visionresearch/documents/datasheets/web/wdsveo4kpl.pdf?download=1,vision-research.yaml
+stills,Canon,EOS 1D MKIV,canon-eos-1d-mkiv,27.9 x 18.6,10,derived (estimated),https://global.canon/en/c-museum/product/dslr803.html,canon.yaml
+stills,Canon,EOS 1D X,canon-eos-1d-x,36 x 24,10,derived (estimated),https://global.canon/en/c-museum/product/dslr809.html,canon.yaml
+stills,Canon,EOS 5D MKII,canon-eos-5d-mkii,36 x 24,8,derived (estimated),https://global.canon/en/c-museum/product/dslr800.html,canon.yaml
+stills,Canon,EOS 5D MKIII,canon-eos-5d-mkiii,36 x 24,11,derived (estimated),https://global.canon/en/c-museum/product/dslr808.html,canon.yaml
+stills,Canon,EOS 5D MKIV,canon-eos-5d-mkiv,36 x 24,10,derived (estimated),https://global.canon/en/c-museum/product/dslr849.html,canon.yaml
+stills,Canon,EOS 60D,canon-eos-60d,22.3 x 14.9,5,derived (estimated),https://www.canon.co.uk/for_home/product_finder/cameras/digital_slr/eos_60d/specifications/,canon.yaml
+stills,Canon,EOS 6D,canon-eos-6d,35.8 x 23.9,11,derived (estimated),https://global.canon/en/c-museum/product/dslr813.html,canon.yaml
+stills,Canon,EOS 700D / Rebel T5i,canon-eos-700d-rebel-t5i,22.3 x 14.9,9,derived (estimated),https://sg.canon/en/support/6200160400,canon.yaml
+stills,Canon,EOS 80D,canon-eos-80d,22.3 x 14.9,26,derived (estimated),https://tw.canon/en/support/6200320100 https://www.canon.co.uk/for_home/product_finder/cameras/digital_slr/eos-80d/specifications/,canon.yaml
+stills,Leica,SL (Typ 601),leica-sl-typ-601,36 x 24,3,derived (estimated),https://leica-camera.com/sites/default/files/pm-56098-Technical-Data_SL-System_January2018_e.pdf,leica.yaml
+stills,Nikon,D5100,nikon-d5100,23.6 x 15.6,1,derived (estimated),https://www.nikon.com/company/news/2011/0405_d5100_01/,nikon.yaml
+stills,Nikon,D7000,nikon-d7000,23.6 x 15.6,1,derived (estimated),https://www.nikon.com/company/news/2010/0915_d7000_02/,nikon.yaml
+stills,Nikon,D7100,nikon-d7100,23.5 x 15.6,3,derived (estimated),https://assets.contentstack.io/v3/assets/blt0e5ec1de4817c440/bltbd14db49714164ea/65b99e67a9d56810c52cc68d/D7100_EN.pdf,nikon.yaml
+stills,Nikon,D90,nikon-d90,23.6 x 15.8,1,derived (estimated),https://www.nikon.com/company/news/2008/0827_d90_01/,nikon.yaml
+stills,Olympus,PEN E-P1,olympus-pen-e-p1,17.3 x 13,9,derived (estimated),https://download.omsystem.com/pages/inst/ep1/manual_ep1_ENU.pdf,olympus.yaml
+stills,Panasonic,Lumix GH4,panasonic-lumix-gh4,17.3 x 13,1,derived (estimated),https://images-na.ssl-images-amazon.com/images/I/81AhyOgsfvL.pdf,panasonic.yaml
+stills,Panasonic,Lumix GH5,panasonic-lumix-gh5,17.3 x 13,1,derived (estimated),https://help.na.panasonic.com/answers/features-and-specifications-lumix-g-series-dc-gh5/,panasonic.yaml
+stills,Sony,a7 II (ILCE-7M2),sony-a7-ii-ilce-7m2,35.8 x 23.9,1,derived (estimated),https://store.sony.com.sg/blogs/5282836119707_35299423420571/5282836119707__specifications,sony.yaml
+stills,Sony,a7 III (ILCE-7M3),sony-a7-iii-ilce-7m3,35.6 x 23.8,1,derived (estimated),https://www.sony-asia.com/electronics/support/e-mount-body-ilce-7-series/ilce-7m3/specifications,sony.yaml
+stills,Sony,a7R II (ILCE-7RM2),sony-a7r-ii-ilce-7rm2,35.9 x 24,1,derived (estimated),https://store.sony.com.sg/blogs/5282836676763_35299423289499/5282836676763__specifications,sony.yaml
+other,DJI,Phantom 4 Advanced (camera),dji-phantom-4-advanced-camera,13.1 x 8.76,8,derived (estimated),https://www.dji.com/support/product/phantom-4-adv,dji.yaml
+other,DJI,Phantom 4 Pro (camera),dji-phantom-4-pro-camera,13.1 x 8.76,8,derived (estimated),https://www.dji.com/support/product/phantom-4-pro?site=brandsite&from=landing_page https://dl.djicdn.com/downloads/phantom_4_pro/20200108/Quick_Start_Guide/Phantom_4_Pro_v2.0_Quick_Start_Guide_NA.pdf,dji.yaml
+other,DJI,Zenmuse X4S,dji-zenmuse-x4s,13.1 x 8.76,7,derived (estimated),https://www.dji.com/zenmuse-x4s/info?pbc=mF6h4ZTt,dji.yaml
+other,DJI,Zenmuse X5S,dji-zenmuse-x5s,18 x 13.5,12,derived (estimated),https://www.dji.com/zenmuse-x5s?as=0001&clickpid=770167&from=nav&pm=custom&site=brandsite https://www.dji.com/products/compare-zenmuse,dji.yaml
+other,DJI,Zenmuse X7,dji-zenmuse-x7,23.5 x 15.7,24,derived (estimated),https://www.dji.com/products/compare-zenmuse,dji.yaml
 phone,Apple,iPhone 12 Pro Max (Wide camera),apple-iphone-12-pro-max-wide,6.854 x 5.141,2,derived (estimated),https://www.apple.com/newsroom/2020/10/apple-introduces-iphone-12-pro-and-iphone-12-pro-max-with-5g/ https://support.apple.com/en-us/111874,phones-apple.yaml
 phone,Apple,iPhone 13 Pro and 13 Pro Max (Wide camera),apple-iphone-13-pro-wide,7.661 x 5.746,2,derived (estimated),https://www.apple.com/newsroom/2021/09/apple-unveils-iphone-13-pro-and-iphone-13-pro-max-more-pro-than-ever-before/ https://support.apple.com/en-us/111871,phones-apple.yaml
 phone,Apple,iPhone 14 Pro and 14 Pro Max (48MP Main camera),apple-iphone-14-pro-main,9.838 x 7.379,2,derived (estimated),https://www.apple.com/newsroom/2022/09/apple-debuts-iphone-14-pro-and-iphone-14-pro-max/ https://support.apple.com/en-us/111849,phones-apple.yaml

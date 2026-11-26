@@ -418,6 +418,12 @@ class MainWindow : public QMainWindow {
   void addProxy(const QString& kind);
   void importProxy();
   void refreshProxyList();
+  /// The proxy picked in the QC bar's list; empty for None.
+  [[nodiscard]] QString selectedProxy() const;
+  /// The QC Camera view's motion paths, from the tracks, in the plate behind it.
+  void updateScenePaths(int frame);
+  /// Shows one channel (2 red, 3 green, 4 blue, 1 luma) or, pressed again, the full colour (0).
+  void setViewChannel(int channel);
   void refresh3D();  ///< Hand the 3D view the scene again, keeping what is selected
  public:
   /// Show workspace 1..5 (Track, Solve, Distortion, QC, Export), for scripted runs.
@@ -555,6 +561,15 @@ class MainWindow : public QMainWindow {
   QAction* m_trackAction = nullptr;
   QAction* m_solveAction = nullptr;
   QAction* m_refineAction = nullptr;
+  QAction* m_refineBarAction = nullptr;  ///< "Refine Solve" beside Solve on the toolbar (Solve and Distortion pages)
+  /// How the QC Camera view's plate maps plate pixels: undistorted or as shot, its overscan and scale.
+  struct ScenePlateMap {
+    bool valid = false;
+    bool undistorted = false;
+    double left = 0.0;
+    double top = 0.0;
+    double scale = 1.0;
+  } m_scenePlateMap;
   QAction* m_runAction = nullptr;
   QAction* m_cancelAction = nullptr;
   QAction* m_retrackAction = nullptr;

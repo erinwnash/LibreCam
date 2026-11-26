@@ -1,0 +1,30 @@
+# Leica cameras. Sensor sizes from the maker's own publications (spec pages,
+# manuals, support archives); see README.md.
+schema_version: "0.1"
+records:
+  - id: leica-sl-typ-601
+    maker: "Leica"
+    model: "SL (Typ 601)"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 36, height: 24}
+      photosite_pitch_um: 6
+      resolution: {width: 6000, height: 4000}
+      shutter: rolling
+    modes:
+      - name: "Still, Full Frame (24 MP): 6000 × 4000 Pixel"
+        resolution: {width: 6000, height: 4000}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 1280×720p, 35mm mode (24/25/30/50/60/100/120 fps)"
+        resolution: {width: 1280, height: 720}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 1920×1080p, 35mm mode (24/25/30/50/60/100/120 fps)"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 36, height: 24}
+    sources:
+      - "https://leica-camera.com/sites/default/files/pm-56098-Technical-Data_SL-System_January2018_e.pdf"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."

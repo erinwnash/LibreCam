@@ -5025,6 +5025,37 @@ Status Session::move_proxy(const std::string& name, const Vec3& base) {
   return Error{"no proxy named " + name};
 }
 
+std::optional<Vec3> Session::proxy_rotation_degrees(const std::string& name) const {
+  for (const Dummy& d : dummies_of(project_)) {
+    if (d.name == name) {
+      const Vec3 zyx = d.world_from_dummy.so3().matrix().eulerAngles(2, 1, 0);
+      return Vec3(zyx.z(), zyx.y(), zyx.x()) * (180.0 / std::numbers::pi);
+    }
+  }
+  return std::nullopt;
+}
+
+Status Session::set_proxy_rotation(const std::string& name, const Vec3& degrees) {
+  const auto base = proxy_base(name);
+  if (!base) {
+    return Error{"no proxy named " + name};
+  }
+  std::vector<Dummy> all = dummies_of(project_);
+  constexpr double k = std::numbers::pi / 180.0;
+  const Eigen::Matrix3d r = (Eigen::AngleAxisd(degrees.z() * k, Vec3::UnitZ()) *
+                             Eigen::AngleAxisd(degrees.y() * k, Vec3::UnitY()) *
+                             Eigen::AngleAxisd(degrees.x() * k, Vec3::UnitX()))
+                                .toRotationMatrix();
+  for (Dummy& d : all) {
+    if (d.name == name) {
+      d.world_from_dummy.setRotationMatrix(r);
+    }
+  }
+  set_dummies(project_, all);
+  edited_ = true;
+  return move_proxy(name, *base);  // about its base: the base goes back where it stood
+}
+
 Result<std::string> Session::duplicate_proxy(const std::string& name) {
   std::vector<Dummy> all = dummies_of(project_);
   const auto original = std::find_if(all.begin(), all.end(), [&](const Dummy& d) { return d.name == name; });

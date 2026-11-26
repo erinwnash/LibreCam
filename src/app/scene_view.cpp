@@ -177,6 +177,19 @@ void SceneView::addButton(const QString& text, const QString& tip, std::function
   m_buttons.push_back(button);
 }
 
+void SceneView::addViewToggle(QAction* action) {
+  auto* button = new QToolButton(this);
+  button->setDefaultAction(action);
+  button->setAutoRaise(true);
+  button->setFocusPolicy(Qt::NoFocus);
+  QFont font = button->font();
+  font.setPointSizeF(std::max(7.0, font.pointSizeF() - 1.0));
+  button->setFont(font);
+  m_buttons.push_back(button);
+  layoutButtons();
+  button->show();
+}
+
 void SceneView::layoutButtons() {
   int x = 4;
   int y = 4;
@@ -756,6 +769,9 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
   }
 
   for (std::size_t i = 0; i < m_scene.points.size(); ++i) {
+    if (i < m_scene.point_track.size() && m_hiddenTracks.count(m_scene.point_track[i]) != 0) {
+      continue;  // left out by the point filter or a closed group
+    }
     if (!toScreen(m_scene.points[i], a)) {
       continue;
     }
@@ -764,6 +780,33 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     painter.setPen(QPen(chosen ? QColor(255, 160, 40) : bad ? QColor(230, 80, 80) : QColor(90, 200, 130),
                         chosen ? 5.0 : 3.0, Qt::SolidLine, Qt::RoundCap));
     painter.drawPoint(a);
+  }
+
+  // Motion paths through the camera: where each track has been (blue) and is going (pink), a dot per frame.
+  if (throughPlate() && !m_platePaths.empty()) {
+    const double k = plateScale();
+    const QPointF topLeft =
+        zoomed(QPointF((width() - m_background.width() * k) / 2.0, (height() - m_background.height() * k) / 2.0));
+    const double s = k * m_camZoom;
+    painter.save();
+    for (const PlatePath& path : m_platePaths) {
+      if (path.points.size() < 2 || m_hiddenTracks.count(path.id) != 0) {
+        continue;
+      }
+      const int alpha = path.chosen ? 230 : 130;
+      for (std::size_t i = 1; i < path.points.size(); ++i) {
+        const bool past = path.points[i].first <= m_frame;
+        painter.setPen(QPen(past ? QColor(90, 200, 255, alpha) : QColor(255, 110, 220, alpha), path.chosen ? 2.0 : 1.2));
+        painter.drawLine(topLeft + path.points[i - 1].second * s, topLeft + path.points[i].second * s);
+      }
+      painter.setPen(Qt::NoPen);
+      for (const auto& [f, p] : path.points) {
+        painter.setBrush(f <= m_frame ? QColor(90, 200, 255, alpha) : QColor(255, 110, 220, alpha));
+        painter.drawEllipse(topLeft + p * s, path.chosen ? 2.4 : 1.6, path.chosen ? 2.4 : 1.6);
+      }
+      painter.setBrush(Qt::NoBrush);
+    }
+    painter.restore();
   }
 
   // Object groups: each rigid body's points where it is on this frame (the nearest frame it was placed on),
@@ -1156,7 +1199,11 @@ void SceneView::drawProxies(QPainter& painter) {
       return d.world_from_dummy * librecam::Vec3(local.x() * d.size.x(), local.y() * d.size.y(), local.z() * d.size.z());
     };
     QPointF label;
-    painter.setPen(QPen(m_wireColour, 1.6));
+    // The proxy being edited: green and dashed, so it is plain which one the QC bar works on.
+    const bool editing = !m_selectedProxy.isEmpty() && QString::fromStdString(d.name) == m_selectedProxy;
+    const QColor wire = editing ? QColor(80, 230, 110) : m_wireColour;
+    const Qt::PenStyle dash = editing ? Qt::DashLine : Qt::SolidLine;
+    painter.setPen(QPen(wire, editing ? 2.0 : 1.6, dash));
     if (d.kind == "locator") {
       const auto line = [&](const librecam::Vec3& a, const librecam::Vec3& b) { drawLine3D(painter, at(a), at(b)); };
       line({-0.5, 0, 0}, {0.5, 0, 0});
@@ -1188,11 +1235,11 @@ void SceneView::drawProxies(QPainter& painter) {
       visible[i] = toScreen(world[i], screen[i]) ? 1 : 0;
     }
     // Lines: the whole thing in the wire view, the outline of the surfaces otherwise.
-    QColor line_colour = m_wireColour;
-    if (solid) {
+    QColor line_colour = wire;
+    if (solid && !editing) {
       line_colour.setAlpha(m_proxyStyle == ProxyStyle::kSolid ? 160 : 220);
     }
-    painter.setPen(QPen(line_colour, solid ? 1.0 : 1.6));
+    painter.setPen(QPen(line_colour, editing ? 2.0 : solid ? 1.0 : 1.6, dash));
     const auto draw_edge = [&](int a, int b) {
       const std::size_t ia = static_cast<std::size_t>(a);
       const std::size_t ib = static_cast<std::size_t>(b);
@@ -1206,7 +1253,7 @@ void SceneView::drawProxies(QPainter& painter) {
       for (const auto& edge : mesh->e) {
         draw_edge(edge[0], edge[1]);
       }
-    } else if (!solid || mesh->t.size() > budget) {
+    } else if (!solid || editing || mesh->t.size() > budget) {
       for (const auto& tri : mesh->t) {
         draw_edge(tri[0], tri[1]);
         draw_edge(tri[1], tri[2]);
@@ -1234,7 +1281,7 @@ void SceneView::drawProxies(QPainter& painter) {
       }
     }
     if (toScreen(d.world_from_dummy.translation(), label)) {
-      painter.setPen(QPen(m_wireColour, 1.0));
+      painter.setPen(QPen(wire, 1.0));
       painter.drawText(label + QPointF(6.0, -6.0), QString::fromStdString(d.name));
     }
   }

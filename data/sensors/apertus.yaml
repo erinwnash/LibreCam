@@ -1,0 +1,30 @@
+# apertus° cameras. Sensor sizes from the maker's own publications (spec pages,
+# manuals, support archives); see README.md.
+schema_version: "0.1"
+records:
+  - id: apertus-axiom
+    maker: "apertus°"
+    model: "Axiom"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 22.5, height: 16.9}
+      photosite_pitch_um: 5.493
+      resolution: {width: 4096, height: 3077}
+      shutter: rolling
+    modes:
+      - name: "4096 x 3072 — Super35 / CMV12000 sensor board"
+        resolution: {width: 4096, height: 3072}
+        filmback_mm: {width: 22.5, height: 16.9}
+      - name: "4000 x 3000 — Four Thirds / KAC12040 sensor board"
+        resolution: {width: 4000, height: 3000}
+        filmback_mm: {width: 18.8, height: 14.1}
+      - name: "1920 x 1080 — 16mm / CMV2000 sensor board"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 10.6, height: 5.94}
+    sources:
+      - "https://wiki.apertus.org/index.php?title=AXIOM_Beta%2FManual"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."

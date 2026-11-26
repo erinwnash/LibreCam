@@ -808,6 +808,10 @@ class Session {
   [[nodiscard]] std::optional<Vec3> proxy_base(const std::string& name) const;
   /// Moves a proxy so its base is at `base` (it keeps its turn and size).
   [[nodiscard]] Status move_proxy(const std::string& name, const Vec3& base);
+  /// A proxy's turn as rotations about world X, then Y, then Z, in degrees (R = Rz * Ry * Rx).
+  [[nodiscard]] std::optional<Vec3> proxy_rotation_degrees(const std::string& name) const;
+  /// Turns a proxy to these rotations (X, then Y, then Z, degrees) about its base, so it keeps standing where it is.
+  [[nodiscard]] Status set_proxy_rotation(const std::string& name, const Vec3& degrees);
   /// A copy of a proxy, beside the original (a little along its own X), named after its kind. Returns the name.
   [[nodiscard]] Result<std::string> duplicate_proxy(const std::string& name);
   /// A size that suits the shot for new proxy geometry: about 5 % of the typical distance from the camera to the

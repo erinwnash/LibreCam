@@ -337,7 +337,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                    [this] { refineSolve(); });
   m_refineAction->setToolTip(tr("Solve again starting from the current solve (after trimming frames or keys): the first "
                                 "solve guides the second, and the world stays where it is."));
-  m_runAction = calc->addAction(tr("Track and Solve"), QKeySequence(Qt::Key_R), this,
+  m_runAction = calc->addAction(tr("Track and Solve  (Ctrl+R)"), QKeySequence(Qt::CTRL | Qt::Key_R), this,
                                 [this] { trackAndSolve(); });
   m_retrackAction = calc->addAction(tr("Track Selected Points &Both Ways  (Shift+T)"), QKeySequence(Qt::SHIFT | Qt::Key_T), this,
                                     [this] { retrackSelected(); });
@@ -404,11 +404,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     librecam::TrackerMode mode;
   };
   const ModeItem modeItems[] = {{"&Pattern  (P)", Qt::Key_P, librecam::TrackerMode::kPattern},
-                                {"&Blob / marker  (B)", Qt::Key_B, librecam::TrackerMode::kMarker},
+                                {"&Blob / marker  (Shift+B)", Qt::Key_B, librecam::TrackerMode::kMarker},
                                 {"&Corner  (C)", Qt::Key_C, librecam::TrackerMode::kCorner}};
   for (int i = 0; i < 3; ++i) {
     QAction* a = trackerMenu->addAction(tr(modeItems[i].text));
-    a->setShortcut(QKeySequence(modeItems[i].key));
+    // R, G, B and Y pick the view's channel: Blob is Shift+B.
+    a->setShortcut(modeItems[i].key == Qt::Key_B ? QKeySequence(Qt::SHIFT | Qt::Key_B) : QKeySequence(modeItems[i].key));
     a->setCheckable(true);
     modeGroup->addAction(a);
     m_modeActions[i] = a;
@@ -416,8 +417,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   }
   m_modeActions[0]->setChecked(true);
   trackerMenu->addSeparator();
-  m_grabAction = trackerMenu->addAction(tr("&Grab: re-lock on the feature here  (G)"));
-  m_grabAction->setShortcut(QKeySequence(Qt::Key_G));
+  m_grabAction = trackerMenu->addAction(tr("&Grab: re-lock on the feature here  (Shift+G)"));
+  m_grabAction->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_G));
   connect(m_grabAction, &QAction::triggered, this, [this] { grabSelected(); });
   {
     QAction* worst = trackerMenu->addAction(tr("Select the &worst point on this frame"));
@@ -848,7 +849,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     displayChanged();
   });
   connect(m_viewCombo, &QComboBox::activated, this, [this] { displayChanged(); });
-  connect(m_channelCombo, &QComboBox::activated, this, [this] { displayChanged(); });
+  m_channelCombo->setToolTip(tr("Show one channel: R red, G green, B blue, Y luma; the same key again for the full "
+                                 "colour. Nothing is recached."));
+  connect(m_channelCombo, &QComboBox::activated, this, [this] { showFrame(m_slider->value()); });
   connect(m_exposure, &QDoubleSpinBox::valueChanged, this, [this] { displayChanged(); });
 
   // The panels. Tracks, Solve and Export share one column as tabs (the workspace brings the right one
@@ -2257,6 +2260,14 @@ void MainWindow::syncShortLabels() {
   }
 }
 
+void MainWindow::setViewChannel(int channel) {
+  const int now = m_channelCombo->currentIndex() == channel ? 0 : channel;
+  m_channelCombo->setCurrentIndex(now);
+  const QString names[5] = {tr("full colour"), tr("luma"), tr("red"), tr("green"), tr("blue")};
+  statusLine(tr("Showing %1").arg(names[now]));
+  showFrame(m_slider->value());
+}
+
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
   if (event->type() == QEvent::KeyPress) {
     // Space plays forward anywhere in the window (every page, the 3D view, the panels), except where it types: a
@@ -2276,6 +2287,27 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
           togglePlay(1);
         }
         return true;
+      }
+    }
+    // R, G, B, Y: one channel in every view; the same key again, the full colour. Not where it types.
+    {
+      const auto* press = static_cast<QKeyEvent*>(event);
+      const int k = press->key();
+      if ((k == Qt::Key_R || k == Qt::Key_G || k == Qt::Key_B || k == Qt::Key_Y) && press->modifiers() == Qt::NoModifier) {
+        auto* widget = qobject_cast<QWidget*>(watched);
+        const auto* combo = qobject_cast<QComboBox*>(watched);
+        const bool typing = qobject_cast<QLineEdit*>(watched) != nullptr ||
+                            qobject_cast<QAbstractSpinBox*>(watched) != nullptr ||
+                            qobject_cast<QPlainTextEdit*>(watched) != nullptr ||
+                            qobject_cast<QTextEdit*>(watched) != nullptr || (combo != nullptr && combo->isEditable());
+        QWidget* top = widget != nullptr ? widget->window() : nullptr;
+        const bool ours = top == this || (top != nullptr && qobject_cast<QDockWidget*>(top) != nullptr);
+        if (widget != nullptr && ours && !typing) {
+          if (!press->isAutoRepeat()) {
+            setViewChannel(k == Qt::Key_R ? 2 : k == Qt::Key_G ? 3 : k == Qt::Key_B ? 4 : 1);
+          }
+          return true;
+        }
       }
     }
     // Delivered only when no shortcut took the key, so the one-frame track steps still work when they can.
@@ -2550,7 +2582,8 @@ void MainWindow::displayChanged() {
   m_displaySettings.exposure_stops = m_exposure->value();
   static constexpr DisplayChannel kChannels[] = {DisplayChannel::kWeights, DisplayChannel::kLuma, DisplayChannel::kRed,
                                                  DisplayChannel::kGreen, DisplayChannel::kBlue};
-  m_displaySettings.channel = kChannels[std::clamp(m_channelCombo->currentIndex(), 0, 4)];
+  // The channel is picked on the shown picture (R, G, B, Y), not in the cached frames: changing it recaches nothing.
+  m_displaySettings.channel = kChannels[0];
   startPrefetch();
   showFrame(m_slider->value());
 }
@@ -2717,6 +2750,24 @@ void MainWindow::readClipCamera() {
 namespace {
 
 // A QImage over a cached frame's pixels without copying them; the image keeps the frame alive.
+// One channel of a shown picture as grey (1 luma, 2 red, 3 green, 4 blue), on the display's values, so a cached frame
+// needs no new render; 0 is the picture as it is.
+QImage channel_view(const QImage& image, int channel) {
+  if (channel <= 0 || channel > 4 || image.isNull()) {
+    return image;
+  }
+  QImage out = image.convertToFormat(QImage::Format_RGBA8888);
+  out.detach();
+  for (int y = 0; y < out.height(); ++y) {
+    uchar* p = out.scanLine(y);
+    for (int x = 0; x < out.width(); ++x, p += 4) {
+      const int v = channel == 2 ? p[0] : channel == 3 ? p[1] : channel == 4 ? p[2] : (p[0] * 54 + p[1] * 183 + p[2] * 19) >> 8;
+      p[0] = p[1] = p[2] = static_cast<uchar>(v);
+    }
+  }
+  return out;
+}
+
 QImage image_of(const std::shared_ptr<const DisplayFrame>& frame) {
   auto* keep = new std::shared_ptr<const DisplayFrame>(frame);
   return QImage(
@@ -3614,7 +3665,7 @@ void MainWindow::showFrame(int frame) {
     statusLine(problem);
     return;
   }
-  m_view->setImage(depthOverlaid(shown, frame));
+  m_view->setImage(depthOverlaid(channel_view(shown, m_channelCombo->currentIndex()), frame));
   {
     // The 3D view's Camera view can show this frame behind the points, through the solved camera. It draws a
     // pinhole camera, so the plate behind it is the undistorted one: on the distorted plate the ground and proxies
@@ -3655,7 +3706,10 @@ void MainWindow::showFrame(int frame) {
     const double fullW = static_cast<double>(cam.image_width) + o.left + o.right;
     const double scale = fullW > 0.0 ? behind.width() / fullW : 1.0;
     // The lens centre in the shown image's pixel-index units (pixel i centred on i), whatever its size.
-    m_scene->setBackground(behind, cam.fx * scale, (cam.cx + o.left + 0.5) * scale - 0.5,
+    m_scenePlateMap = {.valid = true, .undistorted = behindUndistorted, .left = static_cast<double>(o.left),
+                       .top = static_cast<double>(o.top), .scale = scale};
+    m_scene->setBackground(channel_view(behind, m_channelCombo->currentIndex()), cam.fx * scale,
+                           (cam.cx + o.left + 0.5) * scale - 0.5,
                            (cam.cy + o.top + 0.5) * scale - 0.5, cam.fy * scale);
     m_scene->setCameraFrame(o.none() ? QRectF()
                                      : QRectF(o.left * scale, o.top * scale, cam.image_width * scale,
@@ -3685,6 +3739,7 @@ void MainWindow::showFrame(int frame) {
         m_scene->setPlateOutline(outline);
       }
     }
+    updateScenePaths(frame);
   }
   m_view->setFrameLabel(frame);
   refreshRegions();
@@ -5285,25 +5340,31 @@ void MainWindow::refresh3D() {
   refreshProxyList();
 }
 
+QString MainWindow::selectedProxy() const {
+  return m_proxyCombo != nullptr && m_proxyCombo->currentIndex() > 0 ? m_proxyCombo->currentText() : QString();
+}
+
 void MainWindow::refreshProxyList() {
   if (m_proxyCombo == nullptr) {
     return;
   }
-  const QString keep = m_proxyCombo->currentText();
+  const QString keep = selectedProxy();
   m_updatingProxy = true;
   m_proxyCombo->clear();
+  m_proxyCombo->addItem(tr("None"));  // nothing picked: the size boxes, Place and Delete do nothing
   for (const librecam::Dummy& d : m_session.dummies()) {
     m_proxyCombo->addItem(QString::fromStdString(d.name));
   }
-  const int at = m_proxyCombo->findText(keep);
-  if (at >= 0) {
-    m_proxyCombo->setCurrentIndex(at);
+  const int at = keep.isEmpty() ? -1 : m_proxyCombo->findText(keep);
+  m_proxyCombo->setCurrentIndex(at > 0 ? at : 0);
+  if (m_scene != nullptr) {
+    m_scene->setSelectedProxy(selectedProxy());
   }
   // The size shown is the selected proxy's height (a mesh's overall scale).
   double shown = 1.0;
   bool any = false;
   for (const librecam::Dummy& d : m_session.dummies()) {
-    if (QString::fromStdString(d.name) == m_proxyCombo->currentText()) {
+    if (QString::fromStdString(d.name) == selectedProxy()) {
       shown = d.size.y();
       any = true;
     }
@@ -5311,7 +5372,7 @@ void MainWindow::refreshProxyList() {
   m_proxySize->setValue(shown);
   m_proxySize->setEnabled(any);
   for (const librecam::Dummy& d : m_session.dummies()) {
-    if (QString::fromStdString(d.name) == m_proxyCombo->currentText()) {
+    if (QString::fromStdString(d.name) == selectedProxy()) {
       m_proxyW->setValue(d.size.x());
       m_proxyH->setValue(d.size.y());
       m_proxyD->setValue(d.size.z());
@@ -5412,7 +5473,8 @@ void MainWindow::buildQcBar() {
       m_scene->setShowPath(on);
     });
   }
-  m_qcUndistortAction = bar->addAction(tr("Undistort"));
+  m_qcUndistortAction = new QAction(tr("Undistort"), this);
+  m_scene->addViewToggle(m_qcUndistortAction);  // beside Plate, Ground, Proxies in the view's own row
   m_qcUndistortAction->setCheckable(true);
   m_qcUndistortAction->setChecked(QSettings().value("qc/undistortPlate", false).toBool());
   m_qcUndistortAction->setToolTip(tr("Camera view: off, the plate as shot with the 3D overlay drawn through the lens; "
@@ -5463,17 +5525,17 @@ void MainWindow::buildQcBar() {
   m_proxySize->setToolTip(tr("The selected proxy's height; changing it scales the proxy about its base, so it keeps standing where it is."));
   bar->addWidget(m_proxySize);
   connect(m_proxySize, &QDoubleSpinBox::valueChanged, this, [this](double now) {
-    if (m_updatingProxy || m_proxyCombo->currentText().isEmpty()) {
+    if (m_updatingProxy || selectedProxy().isEmpty()) {
       return;
     }
     double was = 0.0;
     for (const librecam::Dummy& d : m_session.dummies()) {
-      if (QString::fromStdString(d.name) == m_proxyCombo->currentText()) {
+      if (QString::fromStdString(d.name) == selectedProxy()) {
         was = d.size.y();
       }
     }
     if (was > 0.0 && now > 0.0) {
-      (void)m_session.scale_proxy(m_proxyCombo->currentText().toStdString(), now / was);
+      (void)m_session.scale_proxy(selectedProxy().toStdString(), now / was);
       refresh3D();
     }
   });
@@ -5504,10 +5566,10 @@ void MainWindow::buildQcBar() {
     form->addRow(tr("Height (Y)"), m_proxyH);
     form->addRow(tr("Depth (Z)"), m_proxyD);
     const auto sized = [this] {
-      if (m_updatingProxy || m_proxyCombo->currentText().isEmpty()) {
+      if (m_updatingProxy || selectedProxy().isEmpty()) {
         return;
       }
-      const auto done = m_session.set_proxy_size(m_proxyCombo->currentText().toStdString(),
+      const auto done = m_session.set_proxy_size(selectedProxy().toStdString(),
                                                  librecam::Vec3(m_proxyW->value(), m_proxyH->value(), m_proxyD->value()));
       if (!done.ok()) {
         statusLine(QString::fromStdString(done.error().message));
@@ -5530,10 +5592,10 @@ void MainWindow::buildQcBar() {
     scaleRow->addWidget(scaleBy);
     form->addRow(tr("Scale"), scaleRow);
     connect(scaleBy, &QPushButton::clicked, this, [this, factor] {
-      if (m_proxyCombo->currentText().isEmpty()) {
+      if (selectedProxy().isEmpty()) {
         return;
       }
-      const auto done = m_session.scale_proxy(m_proxyCombo->currentText().toStdString(), factor->value());
+      const auto done = m_session.scale_proxy(selectedProxy().toStdString(), factor->value());
       if (!done.ok()) {
         statusLine(QString::fromStdString(done.error().message));
       }
@@ -5547,52 +5609,52 @@ void MainWindow::buildQcBar() {
     sizeButton->setMenu(menu);
     bar->addWidget(sizeButton);
   }
-  bar->addAction(tr("Duplicate"), this, [this] {
-    if (m_proxyCombo->currentText().isEmpty()) {
-      return;
-    }
-    const auto copy = m_session.duplicate_proxy(m_proxyCombo->currentText().toStdString());
-    refresh3D();
-    if (copy.ok()) {
-      m_proxyCombo->setCurrentText(QString::fromStdString(copy.value()));
-      refreshProxyList();
-    }
-  })->setToolTip(tr("Copy the selected proxy, beside it"));
   {
     // Where the selected proxy stands, typed.
     auto* place = new QToolButton(bar);
     place->setText(tr("Place"));
     place->setPopupMode(QToolButton::InstantPopup);
-    place->setToolTip(tr("Type where the selected proxy's base stands (world X, Y, Z)"));
+    place->setToolTip(tr("Type where the selected proxy's base stands (world X, Y, Z) and how it is turned (rotations "
+                         "about X, then Y, then Z, in degrees, about its base)"));
     auto* placeMenu = new QMenu(place);
     auto* box = new QWidget(placeMenu);
     auto* form = new QFormLayout(box);
-    QDoubleSpinBox* at[3];
-    for (int i = 0; i < 3; ++i) {
+    QDoubleSpinBox* at[6];
+    for (int i = 0; i < 6; ++i) {
       at[i] = new QDoubleSpinBox(box);
-      at[i]->setRange(-1.0e9, 1.0e9);
-      at[i]->setDecimals(4);
-      at[i]->setSingleStep(0.1);
-      form->addRow(QString(QChar('X' + i)), at[i]);
+      at[i]->setRange(i < 3 ? -1.0e9 : -360.0, i < 3 ? 1.0e9 : 360.0);
+      at[i]->setDecimals(i < 3 ? 4 : 3);
+      at[i]->setSingleStep(i < 3 ? 0.1 : 1.0);
+      if (i >= 3) {
+        at[i]->setSuffix(tr(" deg"));
+      }
+      form->addRow(i < 3 ? QString(QChar('X' + i)) : tr("Rotate %1").arg(QChar('X' + i - 3)), at[i]);
     }
-    auto* apply = new QPushButton(tr("Move"), box);
+    auto* apply = new QPushButton(tr("Move and turn"), box);
     form->addRow(apply);
     auto* widgetAction = new QWidgetAction(placeMenu);
     widgetAction->setDefaultWidget(box);
     placeMenu->addAction(widgetAction);
     place->setMenu(placeMenu);
     connect(placeMenu, &QMenu::aboutToShow, this, [this, at] {
-      if (const auto base = m_session.proxy_base(m_proxyCombo->currentText().toStdString())) {
+      if (const auto base = m_session.proxy_base(selectedProxy().toStdString())) {
         for (int i = 0; i < 3; ++i) {
           at[i]->setValue((*base)(i));
         }
       }
+      if (const auto turn = m_session.proxy_rotation_degrees(selectedProxy().toStdString())) {
+        for (int i = 0; i < 3; ++i) {
+          at[i + 3]->setValue((*turn)(i));
+        }
+      }
     });
     connect(apply, &QPushButton::clicked, this, [this, at, placeMenu] {
-      if (m_proxyCombo->currentText().isEmpty()) {
+      if (selectedProxy().isEmpty()) {
         return;
       }
-      (void)m_session.move_proxy(m_proxyCombo->currentText().toStdString(),
+      (void)m_session.set_proxy_rotation(selectedProxy().toStdString(),
+                                         librecam::Vec3(at[3]->value(), at[4]->value(), at[5]->value()));
+      (void)m_session.move_proxy(selectedProxy().toStdString(),
                                  librecam::Vec3(at[0]->value(), at[1]->value(), at[2]->value()));
       refresh3D();
       placeMenu->close();
@@ -5600,8 +5662,8 @@ void MainWindow::buildQcBar() {
     bar->addWidget(place);
   }
   bar->addAction(tr("Delete"), this, [this] {
-    if (!m_proxyCombo->currentText().isEmpty()) {
-      (void)m_session.remove_dummy(m_proxyCombo->currentText().toStdString());
+    if (!selectedProxy().isEmpty()) {
+      (void)m_session.remove_dummy(selectedProxy().toStdString());
       refresh3D();
     }
   })->setToolTip(tr("Delete the selected proxy"));
@@ -5980,7 +6042,48 @@ void MainWindow::refreshToolAvailability() {
   m_tracks->setTrackingEnabled(allowed);
 }
 
+void MainWindow::updateScenePaths(int frame) {
+  if (m_scene == nullptr) {
+    return;
+  }
+  if (m_pathsAction == nullptr || !m_pathsAction->isChecked() || !m_session.has_sequence() || !m_scenePlateMap.valid ||
+      m_scene->view() != SceneView::View::kCamera) {
+    m_scene->setPlatePaths({});
+    return;
+  }
+  std::set<int> chosen;
+  for (const int id : m_tracks->selectedIds()) {
+    chosen.insert(id);
+  }
+  std::set<int> ids = chosen;
+  if (m_pathsAllAction->isChecked()) {
+    for (const librecam::Track& t : m_session.project().tracks) {
+      ids.insert(t.id);
+    }
+    for (const librecam::Tracker& t : m_session.project().trackers) {
+      ids.insert(t.id);
+    }
+  }
+  const int span = m_pathFrames != nullptr ? m_pathFrames->value() : 20;
+  const int first = span == 0 ? m_session.first_frame() : std::max(m_session.first_frame(), frame - span);
+  const int last = span == 0 ? m_session.last_frame() : std::min(m_session.last_frame(), frame + span);
+  const ScenePlateMap& map = m_scenePlateMap;
+  std::vector<SceneView::PlatePath> paths;
+  for (const int id : ids) {
+    SceneView::PlatePath path;
+    path.id = id;
+    path.chosen = chosen.count(id) != 0;
+    for (const auto& [f, p] : m_session.track_path(id, first, last, map.undistorted)) {
+      // Plate pixel centres to the background's pixel edges.
+      path.points.emplace_back(f, QPointF((p.x() + 0.5 + map.left) * map.scale, (p.y() + 0.5 + map.top) * map.scale));
+    }
+    paths.push_back(std::move(path));
+  }
+  m_scene->setPlatePaths(std::move(paths));
+}
+
 void MainWindow::updatePaths(int frame) {
+  updateScenePaths(frame);
   if (m_pathsAction == nullptr || !m_pathsAction->isChecked() || !m_session.has_sequence()) {
     m_view->setPaths({});
     return;
@@ -6037,6 +6140,19 @@ void MainWindow::applyWorkspace(int workspace) {
   const bool refine = workspace == 3;  // QC
   if (m_qcBar != nullptr) {
     m_qcBar->setVisible(refine);
+  }
+  // Watching a tracking run belongs to tracking: not on Solve, Distortion or QC/Refine.
+  if (m_watchAction != nullptr) {
+    m_watchAction->setVisible(workspace != 1 && workspace != 2 && workspace != 3);
+  }
+  if (m_refineBarAction != nullptr) {
+    m_refineBarAction->setVisible(workspace == 1 || workspace == 2);
+  }
+  // The Distortion panel is not part of tracking.
+  if (workspace == 0) {
+    m_distortionDock->hide();
+  } else if (workspace != 4) {
+    m_distortionDock->show();
   }
   // The timeline and the playbar belong to every workspace but Export, which shows only what is written out.
   m_timelineDock->setVisible(workspace != 4);
@@ -6509,6 +6625,9 @@ void MainWindow::updateGroups(const std::vector<librecam::TrackRow>& rows) {
     m_timeline->setThinFrames(std::move(thin));
   }
   m_timeline->setGroups(std::move(list), static_cast<int>(rows.size()));
+  if (m_scene != nullptr) {
+    m_scene->setHiddenTracks(hidden);
+  }
   m_view->setHiddenTracks(std::move(hidden));
   {
     std::map<int, QColor> own;
@@ -6718,7 +6837,7 @@ void MainWindow::liveTick() {
   m_timeline->setCurrent(frame);
   m_frameLabel->setText(tr("Frame %1 / %2  (tracking)").arg(frame).arg(m_session.last_frame()));
   if (const auto cached = m_store.get(frame)) {
-    m_view->setImage(image_of(cached));
+    m_view->setImage(channel_view(image_of(cached), m_channelCombo->currentIndex()));
     m_view->setFrameLabel(frame);
     m_view->setMarkers({});  // the saved markers belong to the frame the run started on
   } else if (watched != nullptr) {
@@ -6726,7 +6845,7 @@ void MainWindow::liveTick() {
     // dot always agree.
     QString problem;
     if (const QImage made = plateImage(frame, false, &problem); !made.isNull()) {
-      m_view->setImage(made);
+      m_view->setImage(channel_view(made, m_channelCombo->currentIndex()));
       m_view->setFrameLabel(frame);
       m_view->setMarkers({});
     }
@@ -6837,7 +6956,7 @@ void MainWindow::buildTrackingBar() {
   shortText(m_trackAction, tr("Auto-track  T"));
   shortText(m_solveAction, tr("Solve  S"));
   shortText(m_recoverAction, tr("Re-track with camera"));
-  shortText(m_grabAction, tr("Grab  G"));
+  shortText(m_grabAction, tr("Grab  ⇧G"));
   shortText(m_clearFwdAction, tr("Clear after  Ctrl+Del"));
   shortText(m_clearBackAction, tr("Clear before  Ctrl+⌫"));
   shortText(m_deleteKeyAction, tr("Del key  ⌫"));
@@ -6869,9 +6988,14 @@ void MainWindow::buildTrackingBar() {
     tools->addAction(a);
   }
   tools->addSeparator();
-  for (QAction* a : {m_trackAction, m_solveAction, m_recoverAction}) {
+  for (QAction* a : {m_trackAction, m_solveAction}) {
     tools->addAction(a);
   }
+  // Refine Solve beside Solve, on the Solve and Distortion pages (the menu's action keeps Shift+S everywhere).
+  m_refineBarAction = tools->addAction(tr("Refine Solve  ⇧S"), this, [this] { m_refineAction->trigger(); });
+  m_refineBarAction->setToolTip(m_refineAction->toolTip());
+  m_refineBarAction->setVisible(false);
+  tools->addAction(m_recoverAction);
 
   buildQcBar();
   addToolBarBreak();

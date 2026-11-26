@@ -1,0 +1,24 @@
+# Panavision cameras. Sensor sizes from the maker's own publications (spec pages,
+# manuals, support archives); see README.md.
+schema_version: "0.1"
+records:
+  - id: panavision-millennium-dxl2
+    maker: "Panavision"
+    model: "Millennium DXL2"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 40.96, height: 21.6}
+      photosite_pitch_um: 5
+      resolution: {width: 8192, height: 4320}
+      shutter: rolling
+    modes:
+      - name: "8192 x 4320 (8K, Max Resolution)"
+        resolution: {width: 8192, height: 4320}
+        filmback_mm: {width: 40.96, height: 21.6}
+    sources:
+      - "https://www.panavision.com/camera-and-optics/advanced-solutions/product-detail/dxl2-millennium-dxl2"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."

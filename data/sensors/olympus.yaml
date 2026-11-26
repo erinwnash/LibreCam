@@ -1,0 +1,48 @@
+# Olympus cameras. Sensor sizes from the maker's own publications (spec pages,
+# manuals, support archives); see README.md.
+schema_version: "0.1"
+records:
+  - id: olympus-pen-e-p1
+    maker: "Olympus"
+    model: "PEN E-P1"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 17.3, height: 13}
+      photosite_pitch_um: 4.291
+      resolution: {width: 4032, height: 3030}
+      shutter: rolling
+    modes:
+      - name: "Still, Y (Large, 4:3): 4032 × 3024"
+        resolution: {width: 4032, height: 3024}
+        filmback_mm: {width: 17.3, height: 13}
+      - name: "Still, X (Middle, 4:3): 3200 × 2400"
+        resolution: {width: 3200, height: 2400}
+        filmback_mm: {width: 17.3, height: 13}
+      - name: "Still, X (Middle, 4:3): 2560 × 1920"
+        resolution: {width: 2560, height: 1920}
+        filmback_mm: {width: 17.3, height: 13}
+      - name: "Still, X (Middle, 4:3): 1600 × 1200"
+        resolution: {width: 1600, height: 1200}
+        filmback_mm: {width: 17.3, height: 13}
+      - name: "Still, W (Small, 4:3): 1280 × 960"
+        resolution: {width: 1280, height: 960}
+        filmback_mm: {width: 17.3, height: 13}
+      - name: "Still, W (Small, 4:3): 1024 × 768"
+        resolution: {width: 1024, height: 768}
+        filmback_mm: {width: 17.3, height: 13}
+      - name: "Still, W (Small, 4:3): 640 × 480"
+        resolution: {width: 640, height: 480}
+        filmback_mm: {width: 17.3, height: 13}
+      - name: "Video HD: 1280 × 720"
+        resolution: {width: 1280, height: 720}
+        filmback_mm: {width: 17.3, height: 13}
+      - name: "Video SD: 640 × 480"
+        resolution: {width: 640, height: 480}
+        filmback_mm: {width: 17.3, height: 13}
+    sources:
+      - "https://download.omsystem.com/pages/inst/ep1/manual_ep1_ENU.pdf"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."

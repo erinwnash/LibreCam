@@ -1,0 +1,36 @@
+# Digital Bolex cameras. Sensor sizes from the maker's own publications (spec pages,
+# manuals, support archives); see README.md.
+schema_version: "0.1"
+records:
+  - id: digital-bolex-d16
+    maker: "Digital Bolex"
+    model: "D16"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 12.85, height: 9.64}
+      photosite_pitch_um: 5.501
+      resolution: {width: 2336, height: 1752}
+      shutter: rolling
+    modes:
+      - name: "2048 x 1152 (Super 16mm mode)"
+        resolution: {width: 2048, height: 1152}
+        filmback_mm: {width: 12.85, height: 9.64}
+      - name: "1920 x 1080 (16mm mode)"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 12.85, height: 9.64}
+      - name: "1280 x 720 (720p mode)"
+        resolution: {width: 1280, height: 720}
+        filmback_mm: {width: 12.85, height: 9.64}
+      - name: "720 x 480 (480p mode)"
+        resolution: {width: 720, height: 480}
+        filmback_mm: {width: 12.85, height: 9.64}
+      - name: "2336 x 1752 (4x3)"
+        resolution: {width: 2336, height: 1752}
+        filmback_mm: {width: 12.85, height: 9.64}
+    sources:
+      - "https://storage.googleapis.com/m.storage.refocus.store/manuals/bolex/digital-bolex-d16.pdf"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."

@@ -1,0 +1,539 @@
+# Canon cameras. Sensor sizes from the maker's own publications (spec pages,
+# manuals, support archives); see README.md.
+schema_version: "0.1"
+records:
+  - id: canon-eos-1d-c
+    maker: "Canon"
+    model: "EOS 1D C"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 36, height: 24}
+      photosite_pitch_um: 6.944
+      resolution: {width: 5184, height: 3456}
+      shutter: rolling
+    modes:
+      - name: "Still 5184×3456 (Large)"
+        resolution: {width: 5184, height: 3456}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 4096×2160 (4K movie)"
+        resolution: {width: 4096, height: 2160}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 1920×1080 (Full HD movie)"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 36, height: 24}
+    sources:
+      - "https://global.canon/en/c-museum/product/cesc824.html"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: canon-eos-1d-x
+    maker: "Canon"
+    model: "EOS 1D X"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 36, height: 24}
+      photosite_pitch_um: 6.944
+      resolution: {width: 5184, height: 3456}
+      shutter: rolling
+    modes:
+      - name: "Still L — Approx. 17.90 megapixels (5184 x 3456)"
+        resolution: {width: 5184, height: 3456}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still M1 — Approx. 14.20 megapixels (4608 x 3072)"
+        resolution: {width: 4608, height: 3072}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still M2 — Approx. 8.00 megapixels (3456 x 2304)"
+        resolution: {width: 3456, height: 2304}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S — Approx. 4.50 megapixels (2592 x 1728)"
+        resolution: {width: 2592, height: 1728}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still RAW — Approx. 17.90 megapixels (5184 x 3456)"
+        resolution: {width: 5184, height: 3456}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still M-RAW — Approx. 10.10 megapixels (3888 x 2592)"
+        resolution: {width: 3888, height: 2592}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S-RAW — Approx. 4.50 megapixels (2592 x 1728)"
+        resolution: {width: 2592, height: 1728}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 1920 x 1080 (Full HD): 30p / 25p / 24p"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 1280 x 720 (HD): 60p / 50p"
+        resolution: {width: 1280, height: 720}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 640 x 480 (SD): 30p / 25p"
+        resolution: {width: 640, height: 480}
+        filmback_mm: {width: 36, height: 24}
+    sources:
+      - "https://global.canon/en/c-museum/product/dslr809.html"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+      - "sensor.active_area_mm"
+      - "modes.Still L \u2014 Approx. 17.90 megapixels (5184 x 3456).filmback_mm"
+      - "modes.Still M1 \u2014 Approx. 14.20 megapixels (4608 x 3072).filmback_mm"
+      - "modes.Still M2 \u2014 Approx. 8.00 megapixels (3456 x 2304).filmback_mm"
+      - "modes.Still S \u2014 Approx. 4.50 megapixels (2592 x 1728).filmback_mm"
+      - "modes.Still RAW \u2014 Approx. 17.90 megapixels (5184 x 3456).filmback_mm"
+      - "modes.Still M-RAW \u2014 Approx. 10.10 megapixels (3888 x 2592).filmback_mm"
+      - "modes.Still S-RAW \u2014 Approx. 4.50 megapixels (2592 x 1728).filmback_mm"
+      - "modes.Video 1920 x 1080 (Full HD): 30p / 25p / 24p.filmback_mm"
+      - "modes.Video 1280 x 720 (HD): 60p / 50p.filmback_mm"
+      - "modes.Video 640 x 480 (SD): 30p / 25p.filmback_mm"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: canon-eos-1d-mkiv
+    maker: "Canon"
+    model: "EOS 1D MKIV"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 27.9, height: 18.6}
+      photosite_pitch_um: 5.699
+      resolution: {width: 4896, height: 3264}
+      shutter: rolling
+    modes:
+      - name: "Still L — Approx. 16.00 megapixels (4896 x 3264)"
+        resolution: {width: 4896, height: 3264}
+        filmback_mm: {width: 27.9, height: 18.6}
+      - name: "Still M1 — Approx. 12.40 megapixels (4320 x 2880)"
+        resolution: {width: 4320, height: 2880}
+        filmback_mm: {width: 27.9, height: 18.6}
+      - name: "Still M2 — Approx. 8.40 megapixels (3552 x 2368)"
+        resolution: {width: 3552, height: 2368}
+        filmback_mm: {width: 27.9, height: 18.6}
+      - name: "Still S — Approx. 4.00 megapixels (2448 x 1632)"
+        resolution: {width: 2448, height: 1632}
+        filmback_mm: {width: 27.9, height: 18.6}
+      - name: "Still RAW — Approx. 16.00 megapixels (4896 x 3264)"
+        resolution: {width: 4896, height: 3264}
+        filmback_mm: {width: 27.9, height: 18.6}
+      - name: "Still M-RAW — Approx. 9.00 megapixels (3672 x 2448)"
+        resolution: {width: 3672, height: 2448}
+        filmback_mm: {width: 27.9, height: 18.6}
+      - name: "Still S-RAW — Approx. 4.00 megapixels (2448 x 1632)"
+        resolution: {width: 2448, height: 1632}
+        filmback_mm: {width: 27.9, height: 18.6}
+      - name: "Video 1920×1080 (Full HD): 30p/25p/24p"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 27.9, height: 18.6}
+      - name: "Video 1280×720 (HD): 60p/50p"
+        resolution: {width: 1280, height: 720}
+        filmback_mm: {width: 27.9, height: 18.6}
+      - name: "Video 640×480 (SD): 60p/50p"
+        resolution: {width: 640, height: 480}
+        filmback_mm: {width: 27.9, height: 18.6}
+    sources:
+      - "https://global.canon/en/c-museum/product/dslr803.html"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: canon-eos-5d-mkiv
+    maker: "Canon"
+    model: "EOS 5D MKIV"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 36, height: 24}
+      photosite_pitch_um: 5.357
+      resolution: {width: 6720, height: 4480}
+      shutter: rolling
+    modes:
+      - name: "Still L — Approx. 30.1 megapixels (6720 x 4480)"
+        resolution: {width: 6720, height: 4480}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still M — Approx. 13.3 megapixels (4464 x 2976)"
+        resolution: {width: 4464, height: 2976}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S1 — Approx. 7.5 megapixels (3360 x 2240)"
+        resolution: {width: 3360, height: 2240}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S2 — Approx. 2.5 megapixels (1920 x 1280)"
+        resolution: {width: 1920, height: 1280}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S3 — Approx. 0.35 megapixels (720 x 480)"
+        resolution: {width: 720, height: 480}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still RAW — Approx. 30.1 megapixels (6720 x 4480)"
+        resolution: {width: 6720, height: 4480}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still M-RAW — Approx. 16.9 megapixels (5040 x 3360)"
+        resolution: {width: 5040, height: 3360}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S-RAW — Approx. 7.5 megapixels (3360 x 2240)"
+        resolution: {width: 3360, height: 2240}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video Full HD (1920×1080)"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video HD (1280×720: High Frame Rate movie)"
+        resolution: {width: 1280, height: 720}
+        filmback_mm: {width: 36, height: 24}
+    sources:
+      - "https://global.canon/en/c-museum/product/dslr849.html"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+      - "sensor.active_area_mm"
+      - "modes.Still L \u2014 Approx. 30.1 megapixels (6720 x 4480).filmback_mm"
+      - "modes.Still M \u2014 Approx. 13.3 megapixels (4464 x 2976).filmback_mm"
+      - "modes.Still S1 \u2014 Approx. 7.5 megapixels (3360 x 2240).filmback_mm"
+      - "modes.Still S2 \u2014 Approx. 2.5 megapixels (1920 x 1280).filmback_mm"
+      - "modes.Still S3 \u2014 Approx. 0.35 megapixels (720 x 480).filmback_mm"
+      - "modes.Still RAW \u2014 Approx. 30.1 megapixels (6720 x 4480).filmback_mm"
+      - "modes.Still M-RAW \u2014 Approx. 16.9 megapixels (5040 x 3360).filmback_mm"
+      - "modes.Still S-RAW \u2014 Approx. 7.5 megapixels (3360 x 2240).filmback_mm"
+      - "modes.Video Full HD (1920\u00d71080).filmback_mm"
+      - "modes.Video HD (1280\u00d7720: High Frame Rate movie).filmback_mm"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: canon-eos-5d-mkiii
+    maker: "Canon"
+    model: "EOS 5D MKIII"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 36, height: 24}
+      photosite_pitch_um: 6.25
+      resolution: {width: 5760, height: 3840}
+      shutter: rolling
+    modes:
+      - name: "Still L — Approx. 22.10 megapixels (5760 x 3840)"
+        resolution: {width: 5760, height: 3840}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still M — Approx. 9.80 megapixels (3840 x 2560)"
+        resolution: {width: 3840, height: 2560}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S1 — Approx. 5.50 megapixels (2880 x 1920)"
+        resolution: {width: 2880, height: 1920}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S2 — Approx. 2.50 megapixels (1920 x 1280)"
+        resolution: {width: 1920, height: 1280}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S3 — Approx. 350,000 pixels (720 x 480)"
+        resolution: {width: 720, height: 480}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still RAW — Approx. 22.10 megapixels (5760 x 3840)"
+        resolution: {width: 5760, height: 3840}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still M-RAW — Approx. 10.50 megapixels (3960 x 2640)"
+        resolution: {width: 3960, height: 2640}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S-RAW — Approx. 5.50 megapixels (2880 x 1920)"
+        resolution: {width: 2880, height: 1920}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 1920×1080 (Full HD): 30p/25p/24p"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 1280×720 (HD): 60p/50p"
+        resolution: {width: 1280, height: 720}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 640×480 (SD): 30p/25p"
+        resolution: {width: 640, height: 480}
+        filmback_mm: {width: 36, height: 24}
+    sources:
+      - "https://global.canon/en/c-museum/product/dslr808.html"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+      - "sensor.active_area_mm"
+      - "modes.Still L \u2014 Approx. 22.10 megapixels (5760 x 3840).filmback_mm"
+      - "modes.Still M \u2014 Approx. 9.80 megapixels (3840 x 2560).filmback_mm"
+      - "modes.Still S1 \u2014 Approx. 5.50 megapixels (2880 x 1920).filmback_mm"
+      - "modes.Still S2 \u2014 Approx. 2.50 megapixels (1920 x 1280).filmback_mm"
+      - "modes.Still S3 \u2014 Approx. 350,000 pixels (720 x 480).filmback_mm"
+      - "modes.Still RAW \u2014 Approx. 22.10 megapixels (5760 x 3840).filmback_mm"
+      - "modes.Still M-RAW \u2014 Approx. 10.50 megapixels (3960 x 2640).filmback_mm"
+      - "modes.Still S-RAW \u2014 Approx. 5.50 megapixels (2880 x 1920).filmback_mm"
+      - "modes.Video 1920\u00d71080 (Full HD): 30p/25p/24p.filmback_mm"
+      - "modes.Video 1280\u00d7720 (HD): 60p/50p.filmback_mm"
+      - "modes.Video 640\u00d7480 (SD): 30p/25p.filmback_mm"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: canon-eos-5d-mkii
+    maker: "Canon"
+    model: "EOS 5D MKII"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 36, height: 24}
+      photosite_pitch_um: 6.41
+      resolution: {width: 5616, height: 3744}
+      shutter: rolling
+    modes:
+      - name: "Still L — Approx. 21.00 megapixels (5616 x 3744)"
+        resolution: {width: 5616, height: 3744}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still M — Approx. 11.10 megapixels (4080 x 2720)"
+        resolution: {width: 4080, height: 2720}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still S — Approx. 5.20 megapixels (2784 x 1856)"
+        resolution: {width: 2784, height: 1856}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still RAW — Approx. 21.00 megapixels (5616 x 3744)"
+        resolution: {width: 5616, height: 3744}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still sRAW1 — Approx. 10.00 megapixels (3861 x 2574)"
+        resolution: {width: 3861, height: 2574}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Still sRAW2 — Approx. 5.20 megapixels (2784 x 1856)"
+        resolution: {width: 2784, height: 1856}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 1920×1080 (Full HD)"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 36, height: 24}
+      - name: "Video 640×480 (SD)"
+        resolution: {width: 640, height: 480}
+        filmback_mm: {width: 36, height: 24}
+    sources:
+      - "https://global.canon/en/c-museum/product/dslr800.html"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+      - "sensor.active_area_mm"
+      - "modes.Still L \u2014 Approx. 21.00 megapixels (5616 x 3744).filmback_mm"
+      - "modes.Still M \u2014 Approx. 11.10 megapixels (4080 x 2720).filmback_mm"
+      - "modes.Still S \u2014 Approx. 5.20 megapixels (2784 x 1856).filmback_mm"
+      - "modes.Still RAW \u2014 Approx. 21.00 megapixels (5616 x 3744).filmback_mm"
+      - "modes.Still sRAW1 \u2014 Approx. 10.00 megapixels (3861 x 2574).filmback_mm"
+      - "modes.Still sRAW2 \u2014 Approx. 5.20 megapixels (2784 x 1856).filmback_mm"
+      - "modes.Video 1920\u00d71080 (Full HD).filmback_mm"
+      - "modes.Video 640\u00d7480 (SD).filmback_mm"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: canon-eos-6d
+    maker: "Canon"
+    model: "EOS 6D"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 35.8, height: 23.9}
+      photosite_pitch_um: 6.542
+      resolution: {width: 5472, height: 3653}
+      shutter: rolling
+    modes:
+      - name: "Still L — Approx. 20.00 megapixels (5472 x 3648)"
+        resolution: {width: 5472, height: 3648}
+        filmback_mm: {width: 35.8, height: 23.9}
+      - name: "Still M — Approx. 8.90 megapixels (3648 x 2432)"
+        resolution: {width: 3648, height: 2432}
+        filmback_mm: {width: 35.8, height: 23.9}
+      - name: "Still S1 — Approx. 5.00 megapixels (2736 x 1824)"
+        resolution: {width: 2736, height: 1824}
+        filmback_mm: {width: 35.8, height: 23.9}
+      - name: "Still S2 — Approx. 2.50 megapixels (1920 x 1280)"
+        resolution: {width: 1920, height: 1280}
+        filmback_mm: {width: 35.8, height: 23.9}
+      - name: "Still S3 — Approx. 350,000 pixels (720 x 480)"
+        resolution: {width: 720, height: 480}
+        filmback_mm: {width: 35.8, height: 23.9}
+      - name: "Still RAW — Approx. 20.00 megapixels (5472 x 3648)"
+        resolution: {width: 5472, height: 3648}
+        filmback_mm: {width: 35.8, height: 23.9}
+      - name: "Still M-RAW — Approx. 11.00 megapixels (4104 x 2736)"
+        resolution: {width: 4104, height: 2736}
+        filmback_mm: {width: 35.8, height: 23.9}
+      - name: "Still S-RAW — Approx. 5.00 megapixels (2736 x 1824)"
+        resolution: {width: 2736, height: 1824}
+        filmback_mm: {width: 35.8, height: 23.9}
+      - name: "Video 1920 x 1080 (Full HD): 30p / 25p / 24p"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 35.8, height: 23.9}
+      - name: "Video 1280 x 720 (HD): 60p / 50p"
+        resolution: {width: 1280, height: 720}
+        filmback_mm: {width: 35.8, height: 23.9}
+      - name: "Video 640 x 480 (SD): 30p / 25p"
+        resolution: {width: 640, height: 480}
+        filmback_mm: {width: 35.8, height: 23.9}
+    sources:
+      - "https://global.canon/en/c-museum/product/dslr813.html"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+      - "sensor.active_area_mm"
+      - "modes.Still L \u2014 Approx. 20.00 megapixels (5472 x 3648).filmback_mm"
+      - "modes.Still M \u2014 Approx. 8.90 megapixels (3648 x 2432).filmback_mm"
+      - "modes.Still S1 \u2014 Approx. 5.00 megapixels (2736 x 1824).filmback_mm"
+      - "modes.Still S2 \u2014 Approx. 2.50 megapixels (1920 x 1280).filmback_mm"
+      - "modes.Still S3 \u2014 Approx. 350,000 pixels (720 x 480).filmback_mm"
+      - "modes.Still RAW \u2014 Approx. 20.00 megapixels (5472 x 3648).filmback_mm"
+      - "modes.Still M-RAW \u2014 Approx. 11.00 megapixels (4104 x 2736).filmback_mm"
+      - "modes.Still S-RAW \u2014 Approx. 5.00 megapixels (2736 x 1824).filmback_mm"
+      - "modes.Video 1920 x 1080 (Full HD): 30p / 25p / 24p.filmback_mm"
+      - "modes.Video 1280 x 720 (HD): 60p / 50p.filmback_mm"
+      - "modes.Video 640 x 480 (SD): 30p / 25p.filmback_mm"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: canon-eos-60d
+    maker: "Canon"
+    model: "EOS 60D"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 22.3, height: 14.9}
+      photosite_pitch_um: 4.302
+      resolution: {width: 5184, height: 3464}
+      shutter: rolling
+    modes:
+      - name: "Still JPEG 3:2 (L) 5184 x 3456"
+        resolution: {width: 5184, height: 3456}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 3:2 (M) 3456 x 2304"
+        resolution: {width: 3456, height: 2304}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 3:2 (S1) 2592 x 1728"
+        resolution: {width: 2592, height: 1728}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 3:2 (S2) 1920 x 1280"
+        resolution: {width: 1920, height: 1280}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 3:2 (S3) 720 x 480"
+        resolution: {width: 720, height: 480}
+        filmback_mm: {width: 22.3, height: 14.9}
+    sources:
+      - "https://www.canon.co.uk/for_home/product_finder/cameras/digital_slr/eos_60d/specifications/"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: canon-eos-80d
+    maker: "Canon"
+    model: "EOS 80D"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 22.3, height: 14.9}
+      photosite_pitch_um: 3.717
+      resolution: {width: 6000, height: 4009}
+      shutter: rolling
+    modes:
+      - name: "Still JPEG 3:2 (L) 6000 x 4000"
+        resolution: {width: 6000, height: 4000}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 3:2 (M) 3984 x 2656"
+        resolution: {width: 3984, height: 2656}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 3:2 (S1) 2976 x 1984"
+        resolution: {width: 2976, height: 1984}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 3:2 (S2) 1920 x 1280"
+        resolution: {width: 1920, height: 1280}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 3:2 (S3) 720 x 480"
+        resolution: {width: 720, height: 480}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still RAW 6000 x 4000"
+        resolution: {width: 6000, height: 4000}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still M-RAW 4500 x 3000"
+        resolution: {width: 4500, height: 3000}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still S-RAW 3000 x 2000"
+        resolution: {width: 3000, height: 2000}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 4:3 (L) 5328 x 4000"
+        resolution: {width: 5328, height: 4000}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 4:3 (M) 3552 x 2664"
+        resolution: {width: 3552, height: 2664}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 4:3 (S1) 2656 x 1992"
+        resolution: {width: 2656, height: 1992}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 4:3 (S2) 1696 x 1280"
+        resolution: {width: 1696, height: 1280}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 4:3 (S3) 640 x 480"
+        resolution: {width: 640, height: 480}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 16:9 (L) 6000 x 3368"
+        resolution: {width: 6000, height: 3368}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 16:9 (M) 3984 x 2240"
+        resolution: {width: 3984, height: 2240}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 16:9 (S1) 2976 x 1680"
+        resolution: {width: 2976, height: 1680}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 16:9 (S2) 1920 x 1080"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 16:9 (S3) 720 x 408"
+        resolution: {width: 720, height: 408}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 1:1 (L) 4000 x 4000"
+        resolution: {width: 4000, height: 4000}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 1:1 (M) 2656 x 2656"
+        resolution: {width: 2656, height: 2656}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 1:1 (S1) 1984 x 1984"
+        resolution: {width: 1984, height: 1984}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 1:1 (S2) 1280 x 1280"
+        resolution: {width: 1280, height: 1280}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still JPEG 1:1 (S3) 480 x 480"
+        resolution: {width: 480, height: 480}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Movie MOV Full HD 1920 x 1080 (29.97p/25.00p/23.98p)"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Movie MP4 Full HD 1920 x 1080 (59.94p/50.00p/29.97p/25.00p/23.98p)"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Movie MP4 HD 1280 x 720 (59.94p/50.00p/29.97p/25.00p)"
+        resolution: {width: 1280, height: 720}
+        filmback_mm: {width: 22.3, height: 14.9}
+    sources:
+      - "https://tw.canon/en/support/6200320100"
+      - "https://www.canon.co.uk/for_home/product_finder/cameras/digital_slr/eos-80d/specifications/"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: canon-eos-700d-rebel-t5i
+    maker: "Canon"
+    model: "EOS 700D / Rebel T5i"
+    kind: stills
+    sensor:
+      active_area_mm: {width: 22.3, height: 14.9}
+      photosite_pitch_um: 4.302
+      resolution: {width: 5184, height: 3464}
+      shutter: rolling
+    modes:
+      - name: "Still L (Large) Approx. 17.90 megapixels (5184 x 3456)"
+        resolution: {width: 5184, height: 3456}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still M (Medium) Approx. 8.00 megapixels (3456 x 2304)"
+        resolution: {width: 3456, height: 2304}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still S1 (Small 1) Approx. 4.50 megapixels (2592 x 1728)"
+        resolution: {width: 2592, height: 1728}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still S2 (Small 2) Approx. 2.50 megapixels (1920 x 1280)"
+        resolution: {width: 1920, height: 1280}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still S3 (Small 3) Approx. 350,000 pixels (720 x 480)"
+        resolution: {width: 720, height: 480}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Still RAW Approx. 17.90 megapixels (5184 x 3456)"
+        resolution: {width: 5184, height: 3456}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Movie 1920x1080 (Full HD): 30p/25p/24p"
+        resolution: {width: 1920, height: 1080}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Movie 1280x720 (HD): 60p/50p"
+        resolution: {width: 1280, height: 720}
+        filmback_mm: {width: 22.3, height: 14.9}
+      - name: "Movie 640x480 (SD): 30p/25p"
+        resolution: {width: 640, height: 480}
+        filmback_mm: {width: 22.3, height: 14.9}
+    sources:
+      - "https://sg.canon/en/support/6200160400"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."

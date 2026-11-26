@@ -18,7 +18,10 @@ of recording modes, each with the filmback it uses and its de-squeeze factor.
 ## Files and what is still missing
 
 One file per maker (`arri.yaml`, `red.yaml`, `sony.yaml`, `blackmagic.yaml`, `vision-research.yaml`,
-`panasonic.yaml`, `phones.yaml`, `phones-apple.yaml`, `phones-samsung.yaml`). Cameras searched for but not yet found in a maker's own publications, with
+`panasonic.yaml`, `canon.yaml`, `nikon.yaml`, `dji.yaml`, `leica.yaml`, `olympus.yaml`, `aja.yaml`, `apertus.yaml`,
+`digital-bolex.yaml`, `panavision.yaml`, `silicon-imaging.yaml`, `phones.yaml`, `phones-apple.yaml`,
+`phones-samsung.yaml`). The stills, drone and older cinema bodies give the sensor size the maker publishes for each
+mode; makers seldom state the photosite count or the shutter, so those are marked estimated. Cameras searched for but not yet found in a maker's own publications, with
 where to look, are listed in `docs/data/sensor-todo.csv`; a record is added here only from the maker's own
 figures, never from a third-party compilation.
 

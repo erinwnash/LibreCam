@@ -6,6 +6,7 @@
 #include <QColor>
 #include <QImage>
 #include <QPolygonF>
+#include <QAction>
 #include <QWidget>
 #include <Eigen/Dense>
 #include <functional>
@@ -100,6 +101,29 @@ class SceneView : public QWidget {
   }
   /// Tracks selected elsewhere (the track list, the plate): their points are highlighted here.
   void setSelectedTracks(const std::set<int>& ids);
+  /// Tracks the point filter or a closed group leaves out: their points are not drawn.
+  void setHiddenTracks(std::set<int> ids) {
+    m_hiddenTracks = std::move(ids);
+    update();
+  }
+  /// The proxy being edited (in the QC bar): drawn green and dashed. Empty: none.
+  void setSelectedProxy(const QString& name) {
+    m_selectedProxy = name;
+    update();
+  }
+  /// A track's 2D motion path in the background's pixels (edges, not centres), (frame, position) in frame order.
+  struct PlatePath {
+    int id = 0;
+    bool chosen = false;
+    std::vector<std::pair<int, QPointF>> points;
+  };
+  /// Motion paths drawn over the plate through the camera: up to the current frame blue, after it pink.
+  void setPlatePaths(std::vector<PlatePath> paths) {
+    m_platePaths = std::move(paths);
+    update();
+  }
+  /// A toggle of the window's put in the view's own button row (after Plate, Ground, Proxies).
+  void addViewToggle(QAction* action);
 
   /// Screen position of a world point for the current view, for tests. Empty (-1e9) behind the eye.
   [[nodiscard]] QPointF project(const librecam::Vec3& world) const;
@@ -192,6 +216,9 @@ class SceneView : public QWidget {
   void setViewImpl(View view);
   PixelDistortion m_distort;
   QRectF m_cameraFrame;  ///< The plate's frame in the background's pixels; empty when they are the same
+  std::set<int> m_hiddenTracks;
+  QString m_selectedProxy;
+  std::vector<PlatePath> m_platePaths;
   QPolygonF m_plateOutline;  ///< The plate's edge through the lens, in the background's pixels
   bool m_showPath = true;
   /// Widget position of a picture position under the Camera view's zoom and pan (unchanged in other views).

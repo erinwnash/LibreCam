@@ -53,3 +53,63 @@ records:
       - https://www.phantomhighspeed.com/products/cameras/ultrahighspeed/v2640
       - https://www.phantomhighspeed.com/products/cameras/4kmedia/v2640onyx
     notes: "Figures from Vision Research's product page and data sheet. Their site refused automated access, so the values were taken from the pages' indexed text: check against the data sheet. Binned modes use 27 um pixels over the same area."
+  - id: vision-research-phantom-65
+    maker: "Vision Research"
+    model: "Phantom 65"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 51.2, height: 30.5}
+      photosite_pitch_um: 12.5
+      resolution: {width: 4096, height: 2440}
+      shutter: rolling
+    modes:
+      - name: "4096 x 2440"
+        resolution: {width: 4096, height: 2440}
+        filmback_mm: {width: 51.2, height: 30.5}
+    sources:
+      - "https://phantomhighspeed.my.site.com/?section=FAQ"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: vision-research-phantom-flex
+    maker: "Vision Research"
+    model: "Phantom Flex"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 25.6, height: 16}
+      photosite_pitch_um: 10
+      resolution: {width: 2560, height: 1600}
+      shutter: rolling
+    modes:
+      - name: "2560 x 1600"
+        resolution: {width: 2560, height: 1600}
+        filmback_mm: {width: 25.6, height: 16}
+    sources:
+      - "https://phantomhighspeed.my.site.com/PhantomCommunity/s/detail/a0H1N00000MTwtAUAT"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
+  - id: vision-research-phantom-veo-e-310l
+    maker: "Vision Research"
+    model: "Phantom VEO-E 310L"
+    kind: cine
+    sensor:
+      active_area_mm: {width: 25.6, height: 16}
+      photosite_pitch_um: 20
+      resolution: {width: 1280, height: 800}
+      shutter: rolling
+    modes:
+      - name: "1280 x 800"
+        resolution: {width: 1280, height: 800}
+        filmback_mm: {width: 25.6, height: 16}
+    sources:
+      - "https://www.phantomhighspeed.com/products/cameras/veo/veoe310l"
+    estimated_fields:
+      - "sensor.photosite_pitch_um"
+      - "sensor.resolution"
+      - "sensor.shutter"
+    notes: "Sizes as the maker publishes them (some given as approximate); the photosite count is the largest mode on the whole area and the pitch is the width over it; the shutter type is not stated."
