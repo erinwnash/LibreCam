@@ -25,7 +25,11 @@ if up points away from the way the camera is held, the export notes warn that it
 **With the ground and the proxy geometry** (on by default) puts the ground grid, sized as the Ground menu draws it,
 and every proxy into the USD, Alembic and Nuke exports, each as an object with its own pivot.
 
-Every export also writes `export_report.json`: what was written, the filmback and lens used, and the
+Every export keeps its sidecar files (the export report, the check files, the lens profile) in a `.data` folder
+inside the export folder, made when it is not there. What you export (cameras, scripts, maps, JSON data, the OFX
+lens file) goes where you point it.
+
+Every export also writes `.data/export_report.json`: what was written, the filmback and lens used, and the
 provenance of each: a value you gave is `measured`; a fitted lens, a profile adjusted on this shot, a
 guessed sensor size or a scale nobody fixed is `estimated`. A guessed filmback is a candidate from the
 image size, not a measurement; give the real one for work that needs it.
@@ -57,7 +61,7 @@ render a bigger image. The STMaps are written beside them. Every camera export (
 Flame, After Effects) for that package, from the templates in `src/export/setup_templates`.
 
 * **Write STMaps...**: undistort and redistort maps as 32-bit float EXR (red and green hold the lookup position, 0 to
-  1; green counts up from the bottom, as compositors read it), with the lens profile and the OFX parameter file (`lens.ofx.json`) beside them.
+  1; green counts up from the bottom, as compositors read it), with the OFX parameter file (`lens.ofx.json`) beside them and the lens profile in `.data`.
 * **Write the undistorted plate...**: every frame with the lens taken off, at the overscanned size, to render against.
 * **Redistort a render...**: a render made on the undistorted plate gets the lens put back, at the plate's size.
 

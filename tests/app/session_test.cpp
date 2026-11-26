@@ -1009,7 +1009,7 @@ TEST_CASE("session: a lens profile is a starting point; scene, undistorted view 
   const auto written = session.export_to("json", out);
   REQUIRE(written.ok());
   CHECK_FALSE(written.value().empty());
-  CHECK(fs::exists(out / "export_report.json"));
+  CHECK(fs::exists(out / ".data" / "export_report.json"));  // sidecars (every .json) go in the .data folder
 
   // With a lens solved, a 3D package gets two cameras: the plate camera (for the overscan in the EXR data window) and
   // the _overscan camera (the same focal length, the film back grown by the margins), and a setup sheet with the
@@ -1039,8 +1039,8 @@ TEST_CASE("session: a lens profile is a starting point; scene, undistorted view 
     // Even margins: the lens centre stays the same distance from the middle of the frame, in millimetres.
     CHECK(b.value().horizontal_offset_mm == Catch::Approx(a.value().horizontal_offset_mm).margin(1e-9));
     CHECK(b.value().vertical_offset_mm == Catch::Approx(a.value().vertical_offset_mm).margin(1e-9));
-    CHECK(read_file(wide_usd / "export_report.json").find("PLATE CAMERA") != std::string::npos);
-    CHECK(read_file(wide_usd / "camera_overscan_usd_report.json").find("OVERSCAN CAMERA") != std::string::npos);
+    CHECK(read_file(wide_usd / ".data" / "export_report.json").find("PLATE CAMERA") != std::string::npos);
+    CHECK(read_file(wide_usd / ".data" / "camera_overscan_usd_report.json").find("OVERSCAN CAMERA") != std::string::npos);
     const std::string sheet = read_file(wide_usd / "setup_usd.md");
     CHECK(sheet.find("{{") == std::string::npos);  // every value filled in
     CHECK(sheet.find(std::to_string(kW) + " x " + std::to_string(kH)) != std::string::npos);

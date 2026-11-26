@@ -1,9 +1,9 @@
 """Check a LibreCam Blender export inside Blender, with Blender's own camera code.
 
 After running the exported import script (import_camera_blender.py, or <name>_blender.py), run this file in the same
-Blender session, with the check file the export wrote beside it (<name>_blender_check.json):
+Blender session, with the check file the export wrote in the .data folder beside it (.data/<name>_blender_check.json):
 
-    blender --background --python <name>_blender.py --python blender_check_export.py -- <name>_blender_check.json
+    blender --background --python <name>_blender.py --python blender_check_export.py -- .data/<name>_blender_check.json
 
 or from the Scripting tab: set CHECK_FILE below to the check file's path and run it.
 

@@ -1,4 +1,5 @@
 #include "librecam/export/exporter.hpp"
+#include "librecam/output_guard.hpp"
 
 // Catch2 after the Ceres headers: both define CHECK, and the last include wins.
 #include <catch2/catch_test_macros.hpp>
@@ -186,7 +187,9 @@ TEST_CASE("exporter: running writes the files and the report beside them", "[exp
   REQUIRE(out.ok());
   REQUIRE(out.value().files.size() == 2);
   CHECK(slurp(dir.path / "nested" / "out.txt") == "data");
-  const json written = json::parse(slurp(dir.path / "nested" / kReportFileName));
+  // The report is a sidecar: it goes in the .data folder, which the export makes.
+  const json written = json::parse(slurp(dir.path / "nested" / kDataFolder / kReportFileName));
+  CHECK(out.value().files[1] == dir.path / "nested" / kDataFolder / kReportFileName);
   CHECK(written["exporter"] == "test.text");
   CHECK(written["sensor"]["state"] == "user");
   CHECK(written["files"] == json::array({"out.txt"}));
@@ -194,14 +197,15 @@ TEST_CASE("exporter: running writes the files and the report beside them", "[exp
   // No temporary files are left behind: the files, the report, and the manifest of what LibreCam wrote here (the
   // output guard replaces a file later only if it is listed there and unchanged).
   int count = 0;
-  for (const auto& e : fs::directory_iterator(dir.path / "nested")) {
+  for (const auto& e : fs::recursive_directory_iterator(dir.path / "nested")) {
     CHECK(e.path().filename().string().rfind(".librecam-", 0) != 0);  // no temporary file
     ++count;
   }
-  CHECK(count == 3);
+  CHECK(count == 5);  // out.txt and its manifest; .data with the report and its manifest
   const json manifest = json::parse(slurp(dir.path / "nested" / ".librecam_manifest.json"));
   CHECK(manifest["files"].contains("out.txt"));
-  CHECK(manifest["files"].contains(kReportFileName));
+  const json data_manifest = json::parse(slurp(dir.path / "nested" / kDataFolder / ".librecam_manifest.json"));
+  CHECK(data_manifest["files"].contains(kReportFileName));
 }
 
 TEST_CASE("exporter: the same export gives the same report", "[exporter]") {
@@ -212,7 +216,7 @@ TEST_CASE("exporter: the same export gives the same report", "[exporter]") {
   const ExportInput in = make_input(project, Filmback::known(36.0, 24.0, "db"));
   REQUIRE(run_export(reg, "test.text", in, json::object(), dir.path / "a").ok());
   REQUIRE(run_export(reg, "test.text", in, json::object(), dir.path / "b").ok());
-  CHECK(slurp(dir.path / "a" / kReportFileName) == slurp(dir.path / "b" / kReportFileName));
+  CHECK(slurp(dir.path / "a" / kDataFolder / kReportFileName) == slurp(dir.path / "b" / kDataFolder / kReportFileName));
 }
 
 TEST_CASE("exporter: the exporter's own report fields are kept", "[exporter]") {
@@ -233,7 +237,7 @@ TEST_CASE("exporter: the exporter's own report fields are kept", "[exporter]") {
   const auto out = run_export(reg, "test.target", make_input(project, Filmback::user(36, 24)),
                               json::object(), dir.path);
   REQUIRE(out.ok());
-  const json written = json::parse(slurp(dir.path / kReportFileName));
+  const json written = json::parse(slurp(dir.path / kDataFolder / kReportFileName));
   CHECK(written["target"] == "App 5.1");
   CHECK(written["target_verified"] == false);
   CHECK(mentions(out.value().report.warnings, "not yet checked"));

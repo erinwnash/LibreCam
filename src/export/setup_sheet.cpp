@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <string_view>
 
+#include "librecam/output_guard.hpp"
 #include "librecam/version.hpp"
 
 namespace librecam {
@@ -144,7 +145,7 @@ ExportFile setup_sheet(const ExportInput& input, const std::string& exporter_id,
   std::string check_file;
   for (const std::string& f : files) {
     if (f.ends_with("_check.json") || (f.starts_with("check_") && f.ends_with(".json"))) {
-      check_file = f;
+      check_file = export_relative_path(f, true);  // in the .data folder
     }
   }
   const bool animated = !input.lens_params_by_frame.empty() || !input.zoom.frames.empty();

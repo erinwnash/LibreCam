@@ -1,4 +1,5 @@
 #include "librecam/export/basic.hpp"
+#include "librecam/output_guard.hpp"
 
 // Catch2 after the Ceres headers: both define CHECK, and the last include wins.
 #include <Eigen/Geometry>
@@ -278,7 +279,7 @@ TEST_CASE("json_csv: files are written beside a report through run_export", "[js
   const auto out = run_export(reg, "chan", input_for(p), json::object(), dir);
   REQUIRE(out.ok());
   CHECK(fs::exists(dir / "camera.chan"));
-  CHECK(fs::exists(dir / kReportFileName));
+  CHECK(fs::exists(dir / kDataFolder / kReportFileName));
   CHECK(out.value().report.files == std::vector<std::string>{"camera.chan"});
   fs::remove_all(dir, ec);
 }

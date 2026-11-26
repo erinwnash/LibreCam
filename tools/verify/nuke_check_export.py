@@ -1,7 +1,8 @@
 """Check a LibreCam Nuke export inside Nuke, with Nuke's own camera code.
 
 Open the exported script (classic or Nuke 15+), then run this file from the Script Editor (File > Source, or paste it
-and run). It reads the export's check file (<name>_nuke_check.json or <name>_nuke15_check.json beside the script),
+and run). It reads the export's check file (<name>_nuke_check.json or <name>_nuke15_check.json in the .data folder beside the
+script),
 projects every listed point through the LibreCam_camera node on every listed frame with Nuke's projection, and
 compares with where LibreCam's solve puts the point. It reports the worst difference in pixels and writes the result
 beside the check file (<check>_result.json).
@@ -32,11 +33,14 @@ def find_check_file(camera):
     script = nuke.root().name()
     folder = os.path.dirname(script) if script and script != "Root" else ""
     wanted = "_nuke15_check.json" if camera.Class() == "Camera4" else "_nuke_check.json"
-    if folder and os.path.isdir(folder):
-        names = sorted(n for n in os.listdir(folder) if n.endswith("_check.json") or n.startswith("check_nuke"))
+    # Exports put their .json files in a .data folder; older exports put them beside the script.
+    for where in (os.path.join(folder, ".data"), folder) if folder else ():
+        if not os.path.isdir(where):
+            continue
+        names = sorted(n for n in os.listdir(where) if n.endswith("_check.json") or n.startswith("check_nuke"))
         for name in names:
             if name.endswith(wanted) or name == "check_" + wanted[1:-11] + ".json":
-                return os.path.join(folder, name)
+                return os.path.join(where, name)
     return nuke.getFilename("LibreCam check file", "*check*.json")
 
 

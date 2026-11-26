@@ -13,6 +13,7 @@
 #include "librecam/image_source.hpp"
 #include "librecam/lens_profile.hpp"
 #include "librecam/stmap.hpp"
+#include "librecam/output_guard.hpp"
 
 using namespace librecam;  // NOLINT(google-build-using-namespace)
 using Catch::Approx;
@@ -339,7 +340,11 @@ TEST_CASE("lens_export: it goes through run_export beside a report", "[lens_expo
   const auto out = run_export(reg, "lens", make_input(p), json::object(), dir);
   REQUIRE(out.ok());
   CHECK(fs::exists(dir / "stmap_undistort.exr"));
-  CHECK(fs::exists(dir / kReportFileName));
+  CHECK(fs::exists(dir / kDataFolder / kReportFileName));
+  CHECK(fs::exists(dir / "lens.ofx.json"));  // what the OFX plugin opens stays in the export folder
+  CHECK(fs::exists(dir / kDataFolder / "lens_profile.json"));  // the profile is a sidecar
+  CHECK_FALSE(fs::exists(dir / "lens_profile.json"));
+  CHECK(std::ranges::find(out.value().report.files, ".data/lens_profile.json") != out.value().report.files.end());
   CHECK(out.value().report.files.size() == 4);
   fs::remove_all(dir, ec);
 }

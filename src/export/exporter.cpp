@@ -268,7 +268,7 @@ Result<ExportOutcome> run_export(const ExporterRegistry& registry, const std::st
     }
   }
   for (const ExportFile& f : result.files) {
-    report.files.push_back(f.name);
+    report.files.push_back(export_relative_path(f.name, f.sidecar));  // sidecars are listed as .data/<name>
   }
 
   // Everything goes through the output guard in one call: each file is checked first (new, or listed in the folder's
@@ -276,12 +276,14 @@ Result<ExportOutcome> run_export(const ExporterRegistry& registry, const std::st
   ExportOutcome outcome;
   std::vector<ManagedFile> managed;
   for (const ExportFile& f : result.files) {
-    managed.push_back(ManagedFile{f.name, f.bytes});
-    outcome.files.push_back(directory / f.name);
+    managed.push_back(ManagedFile{f.name, f.bytes, f.sidecar});
+    outcome.files.push_back(directory / export_relative_path(f.name, f.sidecar));
   }
-  managed.push_back(ManagedFile{report_name, report.to_json().dump(2) + "\n"});
-  outcome.files.push_back(directory / report_name);
-  if (const Status s = write_managed_files(directory, managed); !s.ok()) {
+  managed.push_back(ManagedFile{report_name, report.to_json().dump(2) + "\n", true});
+  outcome.files.push_back(directory / export_relative_path(report_name, true));
+  // Sidecars (the report, check files, the lens profile) go in the .data folder, made when missing; the rest in
+  // `directory`.
+  if (const Status s = write_export_files(directory, managed); !s.ok()) {
     return Error{s.error().message};
   }
   outcome.report = std::move(report);

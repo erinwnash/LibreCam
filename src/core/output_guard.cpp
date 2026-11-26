@@ -590,7 +590,17 @@ Status write_file_guarded(const fs::path& path, std::string_view bytes, OutputKi
   return committed;
 }
 
-Status write_managed_files(const fs::path& directory, const std::vector<ManagedFile>& files) {
+namespace {
+
+/// What a check of an export folder found: the manifest to update and which files replace earlier ones.
+struct ManagedPlan {
+  nlohmann::json manifest;
+  bool manifest_exists = false;
+  std::vector<bool> replacing;
+};
+
+/// Every rule of write_managed_files, checked without writing anything (a folder that does not exist yet passes).
+Result<ManagedPlan> check_managed(const fs::path& directory, const std::vector<ManagedFile>& files) {
   std::set<std::string> seen;
   for (const ManagedFile& f : files) {
     if (!plain_name(f.name)) {
@@ -604,10 +614,6 @@ Status write_managed_files(const fs::path& directory, const std::vector<ManagedF
   const fs::file_status dir_status = fs::symlink_status(directory, ec);
   if (is_link_like(dir_status) || (fs::exists(dir_status) && !fs::is_directory(dir_status))) {
     return Error{"refusing to export into '" + directory.string() + "': it is a link or not a folder"};
-  }
-  fs::create_directories(directory, ec);
-  if (ec) {
-    return Error{"cannot create '" + directory.string() + "': " + ec.message()};
   }
 
   // What this folder's manifest says LibreCam wrote here.
@@ -645,6 +651,20 @@ Status write_managed_files(const fs::path& directory, const std::vector<ManagedF
       replacing[i] = true;
     }
   }
+  return ManagedPlan{std::move(manifest), manifest_exists, std::move(replacing)};
+}
+
+/// Writes files a check_managed of the same folder passed.
+Status write_checked(const fs::path& directory, const std::vector<ManagedFile>& files, ManagedPlan plan) {
+  std::error_code ec;
+  fs::create_directories(directory, ec);
+  if (ec) {
+    return Error{"cannot create '" + directory.string() + "': " + ec.message()};
+  }
+  nlohmann::json& manifest = plan.manifest;
+  const bool manifest_exists = plan.manifest_exists;
+  const std::vector<bool>& replacing = plan.replacing;
+  const fs::path manifest_path = directory / kManifestName;
 
   // Write them all to temporary files, then put them in place.
   std::vector<fs::path> temps;
@@ -686,6 +706,43 @@ Status write_managed_files(const fs::path& directory, const std::vector<ManagedF
     discard(manifest_temp);
   }
   return committed;
+}
+
+}  // namespace
+
+Status write_managed_files(const fs::path& directory, const std::vector<ManagedFile>& files) {
+  auto plan = check_managed(directory, files);
+  if (!plan.ok()) {
+    return Error{plan.error().message};
+  }
+  return write_checked(directory, files, std::move(plan.value()));
+}
+
+Status write_export_files(const fs::path& directory, const std::vector<ManagedFile>& files) {
+  std::vector<ManagedFile> main;
+  std::vector<ManagedFile> data;
+  for (const ManagedFile& f : files) {
+    (f.sidecar ? data : main).push_back(f);
+  }
+  const fs::path data_dir = directory / kDataFolder;
+  // Both folders are checked before either is written: an export is written whole or not at all.
+  auto main_plan = check_managed(directory, main);
+  if (!main_plan.ok()) {
+    return Error{main_plan.error().message};
+  }
+  auto data_plan = check_managed(data_dir, data);
+  if (!data_plan.ok()) {
+    return Error{data_plan.error().message};
+  }
+  if (!main.empty() || data.empty()) {
+    if (const Status s = write_checked(directory, main, std::move(main_plan.value())); !s.ok()) {
+      return s;
+    }
+  }
+  if (!data.empty()) {
+    return write_checked(data_dir, data, std::move(data_plan.value()));
+  }
+  return ok_status();
 }
 
 Status remove_own_file(const fs::path& path, OutputKind kind, const std::function<bool(const fs::path&)>& recognise) {

@@ -183,3 +183,13 @@ TEST_CASE("track_export: files are written inside the directory only", "[track_e
   CHECK_FALSE(write_exported(dir, {{"../escape.txt", "x"}}).ok());
   CHECK_FALSE(write_exported(dir, {{"a/b.txt", "x"}}).ok());
 }
+
+TEST_CASE("track_export: JSON tracks go where the user points them", "[track_export]") {
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "librecam_export_data_test";
+  std::filesystem::remove_all(dir);
+  REQUIRE(write_exported(dir, {{"tracks.json", "{}"}, {"tracks.csv", "a"}}).ok());
+  CHECK(std::filesystem::exists(dir / "tracks.json"));
+  CHECK_FALSE(std::filesystem::exists(dir / ".data"));
+  CHECK(std::filesystem::exists(dir / "tracks.csv"));
+  std::filesystem::remove_all(dir);
+}

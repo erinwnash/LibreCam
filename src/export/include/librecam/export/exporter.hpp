@@ -100,6 +100,7 @@ struct ExportInput {
 struct ExportFile {
   std::string name;   ///< A plain file name: no directory, no "..".
   std::string bytes;  ///< Text or binary.
+  bool sidecar = false;  ///< Supporting data (a check file, the lens profile): written in the export's .data folder.
 };
 
 struct ReportLensParam {

@@ -316,7 +316,7 @@ Result<ExportResult> LensExporter::run(const ExportInput& input,
     profile.extra["animated"] = {{"frames", frame_ids}, {"parameters", values}};
   }
   result.files.push_back(
-      ExportFile{.name = export_file_name(input, "lens_profile.json", "_lens_profile.json"), .bytes = serialize_lens_profile(profile) + "\n"});
+      ExportFile{.name = export_file_name(input, "lens_profile.json", "_lens_profile.json"), .bytes = serialize_lens_profile(profile) + "\n", .sidecar = true});
 
   if (animated) {
     result.report.warnings.push_back(

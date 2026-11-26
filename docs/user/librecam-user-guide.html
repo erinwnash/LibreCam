@@ -892,7 +892,11 @@ ST-Map fuse (MIT), Flame 2025 or later its own STMap node (<b>Use Entire Front F
 effect such as PixMap (free) or STMapper. The maps are bottom-left origin, so flip V in a tool that counts from the top.
 Steps not yet checked in a program are marked <i>(unverified)</i>. The templates are in
 <code>src/export/setup_templates</code>.</p>
-<p>Every export also writes <code>export_report.json</code>: what was written, the filmback and lens used, and
+<p><b>The .data folder.</b> Every export keeps its sidecar files (the export report, the check files, the lens profile)
+in a <code>.data</code> folder inside the export folder, made when it is not there. What you export goes where you point
+it: cameras, scripts, maps, JSON data and the OFX lens file.
+Some systems hide folders whose names start with a dot: show hidden files to see it.</p>
+<p>Every export also writes <code>.data/export_report.json</code>: what was written, the filmback and lens used, and
 whether each value was measured or estimated. A guessed filmback is a candidate from the image size,
 not a measurement; give the real one for work that needs it.</p>
 <h3>2D tracks and 3D points</h3>
@@ -919,15 +923,15 @@ file's positions do and can be tracked again. One <b>Undo</b> takes the whole im
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export panel with a format chosen.</div>
 
 <h3 id="verify">Checking an export in Nuke or Blender</h3>
-<p>The Nuke and Blender exports write a small check file beside the script (<code>&lt;name&gt;_nuke_check.json</code>,
-<code>&lt;name&gt;_nuke15_check.json</code>, <code>&lt;name&gt;_blender_check.json</code>): for a sample of frames, solved points
+<p>The Nuke and Blender exports write a small check file in the <code>.data</code> folder beside the script
+(<code>&lt;name&gt;_nuke_check.json</code>, <code>&lt;name&gt;_nuke15_check.json</code>, <code>&lt;name&gt;_blender_check.json</code>): for a sample of frames, solved points
 as the script places them and where LibreCam's solve puts each on the plate. A script in <code>tools/verify</code>
 projects the same points with the package's own camera code and reports the worst difference in pixels:</p>
 <table>
 <tr><th>Package</th><th>How</th></tr>
 <tr><td>Nuke (both scripts)</td><td>Open the exported script, then in the Script Editor run <code>tools/verify/nuke_check_export.py</code>
 (File &gt; Source). It uses Nuke's <code>nukescripts.snap3d</code> projection on <code>LibreCam_camera</code>.</td></tr>
-<tr><td>Blender</td><td><code>blender --background --python &lt;name&gt;_blender.py --python tools/verify/blender_check_export.py -- &lt;name&gt;_blender_check.json</code>,
+<tr><td>Blender</td><td><code>blender --background --python &lt;name&gt;_blender.py --python tools/verify/blender_check_export.py -- .data/&lt;name&gt;_blender_check.json</code>,
 or set <code>CHECK_FILE</code> in the script and run it from the Scripting tab after the import script. It uses
 Blender's <code>world_to_camera_view</code>.</td></tr>
 </table>
@@ -937,7 +941,7 @@ files are checked against each package's documented camera conventions on every 
 <h3>File names</h3>
 <p>The <b>Name</b> field under the folder names every file an export writes. It starts as the project's file name, so
 <code>astro_v004.json</code> gives <code>astro_v004.nk</code>, <code>astro_v004.usda</code>, <code>astro_v004.abc</code>,
-<code>astro_v004_undistort.exr</code>, <code>astro_v004_redistort.exr</code> and <code>astro_v004_nuke_report.json</code>.
+<code>astro_v004_undistort.exr</code>, <code>astro_v004_redistort.exr</code> and <code>.data/astro_v004_nuke_report.json</code>.
 Type another name to change it; a Nuke script reads its maps, geometry and stage by the same name. The JSON export is
 <code>&lt;name&gt;_scene.json</code>, so it never takes the project file's own name.</p>
 

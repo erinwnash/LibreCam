@@ -314,7 +314,8 @@ ExportFile dcc_check_file(const ExportInput& input, const DccCamera& camera, con
                                        "the top-left corner of the plate]"},
                               {"frames", std::move(frames)}};
   return ExportFile{.name = export_file_name(input, "check_" + exporter_id + ".json", "_" + exporter_id + "_check.json"),
-                    .bytes = doc.dump(1) + "\n"};
+                    .bytes = doc.dump(1) + "\n",
+                    .sidecar = true};
 }
 
 Status register_dcc_exporters(ExporterRegistry& registry) {

@@ -86,10 +86,25 @@ struct ImageWriteOptions {
 struct ManagedFile {
   std::string name;  ///< A plain file name.
   std::string bytes;
+  bool sidecar = false;  ///< write_export_files puts it in kDataFolder.
 };
 /// Writes the files of an export into `directory`: every file is checked first (listed in the folder's manifest and
 /// unchanged, or new), then all are written, then the manifest is updated. Nothing is written if any check fails.
 [[nodiscard]] Status write_managed_files(const std::filesystem::path& directory, const std::vector<ManagedFile>& files);
+
+/// Exports keep their sidecar files (the export report, check files, the lens profile) in this folder inside the
+/// export folder. What the user exports on purpose (cameras, scripts, JSON data, maps, the OFX lens file) stays in
+/// the export folder.
+inline constexpr const char* kDataFolder = ".data";
+
+/// Where an export file lands, relative to the export folder: "<kDataFolder>/name" for a sidecar.
+[[nodiscard]] inline std::string export_relative_path(const std::string& name, bool sidecar) {
+  return sidecar ? std::string(kDataFolder) + "/" + name : name;
+}
+
+/// write_managed_files for an export: files marked sidecar go to directory/kDataFolder (made when missing), the rest to
+/// directory. Every file in both folders is checked before any is written.
+[[nodiscard]] Status write_export_files(const std::filesystem::path& directory, const std::vector<ManagedFile>& files);
 
 /// Removes a file LibreCam made (see the rules for replacing); anything else is refused.
 [[nodiscard]] Status remove_own_file(const std::filesystem::path& path, OutputKind kind,
