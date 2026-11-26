@@ -69,7 +69,8 @@ std::shared_ptr<const DisplayFrame> UndistortCache::get(int frame) const {
 }
 
 std::shared_ptr<const DisplayFrame> UndistortCache::make(int frame, const unsigned char* source, int source_width,
-                                                         int source_height, int source_stride, int current) {
+                                                         int source_height, int source_stride, int current,
+                                                         bool keep) {
   std::vector<float> grid;
   std::string key;
   int out_w = 0;
@@ -148,6 +149,9 @@ std::shared_ptr<const DisplayFrame> UndistortCache::make(int frame, const unsign
   }
   for (std::thread& t : pool) {
     t.join();
+  }
+  if (!keep) {
+    return out;
   }
   std::lock_guard lock(mutex_);
   if (key != key_ || out_w != out_w_ || out_h != out_h_) {

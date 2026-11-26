@@ -42,8 +42,9 @@ class UndistortCache {
   [[nodiscard]] std::shared_ptr<const DisplayFrame> get(int frame) const;
   /// Undistorts `source` (the plate as shot, RGBA8, at any size) with the map, keeps it for `frame`, and returns
   /// it. Null when no map is ready. Samples with nothing behind them are transparent black.
+  /// `keep` false: only warps (the caller keeps the frame elsewhere).
   std::shared_ptr<const DisplayFrame> make(int frame, const unsigned char* source, int source_width,
-                                           int source_height, int source_stride, int current);
+                                           int source_height, int source_stride, int current, bool keep = true);
 
   /// Keeps a frame undistorted elsewhere (read back from the disk cache), when it is the map's output size.
   void keep(int frame, std::shared_ptr<const DisplayFrame> image, int current);

@@ -209,6 +209,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_clearCacheButton, &QToolButton::clicked, this, [this] { clearCacheDialog(); });
   statusBar()->addPermanentWidget(m_clearCacheButton);
   m_prefetch = std::make_unique<FramePrefetcher>(m_store, this);
+  m_undistortPrefetch = std::make_unique<FramePrefetcher>(m_undistortStore, this);
+  connect(m_undistortPrefetch.get(), &FramePrefetcher::frameReady, this, [this](int) { updateCacheLabel(); });
   connect(m_prefetch.get(), &FramePrefetcher::frameReady, this, [this](int frame) {
     updateCacheLabel();
     if (frame % 6 == 0) {
@@ -2257,14 +2259,19 @@ void MainWindow::syncShortLabels() {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
   if (event->type() == QEvent::KeyPress) {
-    // Space plays forward, but only from the viewer, the slider or the timeline: elsewhere it stays the key's own.
+    // Space plays forward anywhere in the window (every page, the 3D view, the panels), except where it types: a
+    // text or number box, an editable list. Dialogs keep it for their buttons.
     const auto* space = static_cast<QKeyEvent*>(event);
     if (space->key() == Qt::Key_Space && space->modifiers() == Qt::NoModifier) {
       auto* widget = qobject_cast<QWidget*>(watched);
-      const bool player =
-          widget != nullptr && (widget == m_view || m_view->isAncestorOf(widget) || widget == m_slider ||
-                                (m_timeline != nullptr && (widget == m_timeline || m_timeline->isAncestorOf(widget))));
-      if (player) {
+      const auto* combo = qobject_cast<QComboBox*>(watched);
+      const bool typing = qobject_cast<QLineEdit*>(watched) != nullptr ||
+                          qobject_cast<QAbstractSpinBox*>(watched) != nullptr ||
+                          qobject_cast<QPlainTextEdit*>(watched) != nullptr ||
+                          qobject_cast<QTextEdit*>(watched) != nullptr || (combo != nullptr && combo->isEditable());
+      QWidget* top = widget != nullptr ? widget->window() : nullptr;
+      const bool ours = top == this || (top != nullptr && qobject_cast<QDockWidget*>(top) != nullptr);
+      if (widget != nullptr && ours && !typing) {
         if (!space->isAutoRepeat()) {
           togglePlay(1);
         }
@@ -2799,6 +2806,28 @@ void MainWindow::clearCacheDialog() {
     return;
   }
   constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+  if (qcUndistortShown()) {
+    // The Camera view shows the undistorted plate: that is what is cleared (the plate's frames and the disk cache
+    // stay).
+    const auto sure = QMessageBox::question(
+        this, tr("Clear the undistorted frames"),
+        tr("Drop the undistorted frames held in memory (%1 GB)?\n\nThe plate's frames and the disk cache are kept; "
+           "undistorted frames are made or read again as they are next needed.")
+            .arg(static_cast<double>(m_undistortStore.bytes()) / kGiB, 0, 'f', 1),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    if (sure != QMessageBox::Yes) {
+      return;
+    }
+    m_undistortPrefetch->stop();
+    m_undistortStore.clear();
+    m_undistortCache.clear();
+    m_undistortLook.clear();
+    m_undistortRunning = false;
+    updateCacheLabel();
+    statusLine(tr("undistorted frames cleared from memory; they are cached again as they are next used"));
+    showFrame(m_slider->value());
+    return;
+  }
   const auto answer = QMessageBox::question(
       this, tr("Clear the frame cache"),
       tr("Drop every cached frame (%1 GB) and the frames the tracker holds?\n\nNothing else is lost; frames "
@@ -2892,6 +2921,17 @@ void MainWindow::updateCacheLabel() {
   }
   const std::size_t total = static_cast<std::size_t>(m_session.last_frame() - m_session.first_frame() + 1);
   constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+  if (qcUndistortShown()) {
+    // The Camera view shows the undistorted plate: its own frames in memory.
+    m_cacheLabel->setText(tr("undistorted: cached %1 / %2 frames (%3 of %4 GB); plate: %5 frames")
+                              .arg(m_undistortStore.held())
+                              .arg(total)
+                              .arg(static_cast<double>(m_undistortStore.bytes()) / kGiB, 0, 'f', 1)
+                              .arg(static_cast<double>(m_undistortStore.budget()) / kGiB, 0, 'f', 0)
+                              .arg(m_store.held()));
+    m_timeline->setCachedFrames(m_undistortStore.held_frames());
+    return;
+  }
   QString text = tr("cached %1 / %2 frames (%3 of %4 GB)")
                      .arg(m_store.held())
                      .arg(total)
@@ -2940,32 +2980,130 @@ QImage MainWindow::plateImage(int frame, bool undistorted, QString* problem, boo
   return image_of(made);
 }
 
-QImage MainWindow::undistortedForScene(int frame, const QImage& plate) {
+namespace {
+// An RGBA8 picture at another size (smooth), as a display frame. Safe off the GUI thread.
+std::shared_ptr<const DisplayFrame> sized_frame(const unsigned char* rgba, int width, int height, int stride,
+                                                int out_w, int out_h) {
+  const QImage source(rgba, width, height, stride, QImage::Format_RGBA8888);
+  const QImage sized = (width == out_w && height == out_h)
+                           ? source
+                           : source.scaled(out_w, out_h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+  const QImage rgba8 = sized.convertToFormat(QImage::Format_RGBA8888);
+  auto out = std::make_shared<DisplayFrame>();
+  out->width = rgba8.width();
+  out->height = rgba8.height();
+  out->rgba.resize(static_cast<std::size_t>(out->width) * out->height * 4);
+  for (int y = 0; y < out->height; ++y) {
+    std::memcpy(out->rgba.data() + static_cast<std::size_t>(y) * out->width * 4, rgba8.constScanLine(y),
+                static_cast<std::size_t>(out->width) * 4);
+  }
+  return out;
+}
+}  // namespace
+
+MainWindow::SceneUndistort MainWindow::sceneUndistort() const {
+  SceneUndistort t;
   const librecam::CameraDef& cam = m_session.project().camera;
-  const int plateW = static_cast<int>(cam.image_width);
-  const int plateH = static_cast<int>(cam.image_height);
-  if (plateW <= 0 || plateH <= 0 || plate.isNull()) {
-    return {};
+  t.plateW = static_cast<int>(cam.image_width);
+  t.plateH = static_cast<int>(cam.image_height);
+  if (t.plateW <= 0 || t.plateH <= 0) {
+    return t;
   }
   // The plate and the project's overscan around it (what the undistorted plate written for comp holds).
-  const librecam::Overscan o = m_session.undistort_overscan();
-  const int fullW = plateW + o.left + o.right;
-  const int fullH = plateH + o.top + o.bottom;
+  t.margins = m_session.undistort_overscan();
+  const int fullW = t.plateW + t.margins.left + t.margins.right;
+  const int fullH = t.plateH + t.margins.top + t.margins.bottom;
   // Made at what the view can show (twice its size, for zooming in), rounded so a small resize keeps the frames.
   const double dpr = m_scene->devicePixelRatioF();
   const int want = static_cast<int>(std::ceil(2.0 * dpr * std::max(m_scene->width(), m_scene->height()) / 256.0)) * 256;
   const double shrink = std::min(1.0, static_cast<double>(want) / std::max(fullW, fullH));
-  const int outW = std::max(1, static_cast<int>(std::lround(fullW * shrink)));
-  const int outH = std::max(1, static_cast<int>(std::lround(fullH * shrink)));
-  const std::string key = m_session.undistort_key() + "|" + std::to_string(m_store.generation()) + "|" +
-                          std::to_string(m_altActive ? m_altImage : -1);
-  m_undistortCache.prepare(key, plateW, plateH, outW, outH, m_session.pixel_distortion(), o.left, o.top, o.right,
-                           o.bottom);
-  if (auto held = m_undistortCache.get(frame)) {
+  t.outW = std::max(1, static_cast<int>(std::lround(fullW * shrink)));
+  t.outH = std::max(1, static_cast<int>(std::lround(fullH * shrink)));
+  t.key = m_session.undistort_key() + "|" + std::to_string(m_store.generation()) + "|" +
+          std::to_string(m_altActive ? m_altImage : -1);
+  return t;
+}
+
+bool MainWindow::qcUndistortShown() const {
+  return m_session.has_sequence() && m_session.project().lens.has_value() && m_qcUndistortAction != nullptr &&
+         m_qcUndistortAction->isChecked() && m_scene != nullptr && m_scene->isVisible() &&
+         m_scene->view() == SceneView::View::kCamera && !m_undistortAction->isChecked();
+}
+
+void MainWindow::syncUndistortPrefetch() {
+  if (!m_undistortPrefetch || !m_session.has_sequence()) {
+    return;
+  }
+  const int current = m_slider->value();
+  if (!qcUndistortShown()) {
+    if (m_undistortRunning) {
+      // Not shown: the worker rests; the frames it made stay, ready when the view comes back.
+      m_undistortPrefetch->configure(m_session.first_frame(), m_session.last_frame(), {}, current, m_undistortLook);
+      m_undistortRunning = false;
+      updateCacheLabel();
+    }
+    return;
+  }
+  const SceneUndistort t = sceneUndistort();
+  if (t.plateW <= 0) {
+    return;
+  }
+  m_undistortCache.prepare(t.key, t.plateW, t.plateH, t.outW, t.outH, m_session.pixel_distortion(), t.margins.left,
+                           t.margins.top, t.margins.right, t.margins.bottom);
+  const bool disk = m_session.undistort_disk_cache().has_value();
+  const std::string look = t.key + "|" + lookKey(false) + "|" + std::to_string(t.outW) + "x" +
+                           std::to_string(t.outH) + (disk ? "|disk" : "");
+  if (look == m_undistortLook && m_undistortRunning) {
+    m_undistortPrefetch->setCurrent(current);
+    return;
+  }
+  if (look != m_undistortLook) {
+    // Another lens, overscan, size or look: the frames held are not this picture any more.
+    m_undistortPrefetch->stop();
+    m_undistortStore.clear();
+  }
+  // Runs on the worker: the disk cache's frame when it holds it (read only, never written from here), else the
+  // plate's display frame (from memory when it is there) warped through the lens map.
+  const DisplaySettings settings = m_displaySettings;
+  const AltView alt = altView();
+  FramePrefetcher::Renderer renderer = [this, t, settings, alt, disk](int f) -> std::shared_ptr<const DisplayFrame> {
+    if (disk) {
+      if (const auto straight = m_session.undistort_cache_read(f)) {
+        std::vector<unsigned char> rgba;
+        if (m_display.render(straight->rgba.data(), straight->width, straight->height, settings, rgba)) {
+          return sized_frame(rgba.data(), straight->width, straight->height, straight->width * 4, t.outW, t.outH);
+        }
+      }
+    }
+    std::shared_ptr<const DisplayFrame> plate = m_store.get(f);
+    if (!plate) {
+      plate = renderFrame(f, settings, alt);
+    }
+    if (!plate) {
+      return nullptr;
+    }
+    return m_undistortCache.make(f, plate->rgba.data(), plate->width, plate->height, plate->width * 4, f, false);
+  };
+  m_undistortPrefetch->configure(m_session.first_frame(), m_session.last_frame(), std::move(renderer), current, look);
+  m_undistortLook = look;
+  m_undistortRunning = true;
+  updateCacheLabel();
+}
+
+QImage MainWindow::undistortedForScene(int frame, const QImage& plate) {
+  if (plate.isNull()) {
+    return {};
+  }
+  syncUndistortPrefetch();  // the map and the frames' look are this view's
+  const SceneUndistort t = sceneUndistort();
+  if (t.plateW <= 0) {
+    return {};
+  }
+  if (auto held = m_undistortStore.get(frame)) {
     return image_of(held);
   }
-  // With the disk cache on, the session reads the frame back (or undistorts and writes it the first time); the
-  // view-sized copy is then kept in memory like a warp made here.
+  std::shared_ptr<const DisplayFrame> made;
+  // With the disk cache on, the session reads the frame back (or undistorts and writes it the first time).
   if (m_session.undistort_disk_cache()) {
     const bool wasOnDisk = m_session.undistort_cached(frame);
     QString problem;
@@ -2974,24 +3112,22 @@ QImage MainWindow::undistortedForScene(int frame, const QImage& plate) {
       if (!wasOnDisk) {
         updateDiskCacheStatus();
       }
-      const QImage sized = straight.scaled(outW, outH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-                               .convertToFormat(QImage::Format_RGBA8888);
-      auto kept = std::make_shared<DisplayFrame>();
-      kept->width = sized.width();
-      kept->height = sized.height();
-      kept->rgba.resize(static_cast<std::size_t>(kept->width) * kept->height * 4);
-      for (int y = 0; y < kept->height; ++y) {
-        std::memcpy(kept->rgba.data() + static_cast<std::size_t>(y) * kept->width * 4, sized.constScanLine(y),
-                    static_cast<std::size_t>(kept->width) * 4);
-      }
-      m_undistortCache.keep(frame, kept, frame);
-      return image_of(kept);
+      const QImage rgba = straight.convertToFormat(QImage::Format_RGBA8888);
+      made = sized_frame(rgba.constBits(), rgba.width(), rgba.height(), static_cast<int>(rgba.bytesPerLine()), t.outW,
+                         t.outH);
     }
   }
-  const QImage rgba = plate.format() == QImage::Format_RGBA8888 ? plate : plate.convertToFormat(QImage::Format_RGBA8888);
-  const auto made = m_undistortCache.make(frame, rgba.constBits(), rgba.width(), rgba.height(),
-                                          static_cast<int>(rgba.bytesPerLine()), frame);
-  return made ? image_of(made) : QImage();
+  if (!made) {
+    const QImage rgba =
+        plate.format() == QImage::Format_RGBA8888 ? plate : plate.convertToFormat(QImage::Format_RGBA8888);
+    made = m_undistortCache.make(frame, rgba.constBits(), rgba.width(), rgba.height(),
+                                 static_cast<int>(rgba.bytesPerLine()), frame, false);
+  }
+  if (!made) {
+    return {};
+  }
+  m_undistortStore.put(frame, m_undistortStore.generation(), made, frame);  // the next visit is from memory
+  return image_of(made);
 }
 
 void MainWindow::applyDiskCache() {
@@ -3484,6 +3620,7 @@ void MainWindow::showFrame(int frame) {
     // pinhole camera, so the plate behind it is the undistorted one: on the distorted plate the ground and proxies
     // would slide against the picture wherever the lens bends it.
     const librecam::CameraDef& cam = m_session.project().camera;
+    syncUndistortPrefetch();  // follows the playhead when shown, rests when not
     QImage behind = shown;
     bool behindUndistorted = undistorted;
     const bool lens = m_session.project().lens.has_value();
@@ -3523,6 +3660,31 @@ void MainWindow::showFrame(int frame) {
     m_scene->setCameraFrame(o.none() ? QRectF()
                                      : QRectF(o.left * scale, o.top * scale, cam.image_width * scale,
                                               cam.image_height * scale));
+    if (o.none()) {
+      if (!m_outlineKey.empty()) {
+        m_scene->setPlateOutline({});
+        m_outlineKey.clear();
+      }
+    } else {
+      // The plate's edge taken out of the lens: where its real pixels end in the undistorted picture.
+      const std::string outlineKey = m_session.undistort_key() + "|" + std::to_string(scale);
+      if (outlineKey != m_outlineKey) {
+        m_outlineKey = outlineKey;
+        const double w = cam.image_width;
+        const double h = cam.image_height;
+        constexpr int kSteps = 48;
+        QPolygonF outline;
+        const auto add = [&](double x, double y) {
+          const librecam::Vec2 u = m_session.undistort_point(librecam::Vec2(x, y));
+          outline << QPointF((u.x() + 0.5 + o.left) * scale, (u.y() + 0.5 + o.top) * scale);
+        };
+        for (int i = 0; i < kSteps; ++i) add(-0.5 + w * i / kSteps, -0.5);
+        for (int i = 0; i < kSteps; ++i) add(w - 0.5, -0.5 + h * i / kSteps);
+        for (int i = 0; i < kSteps; ++i) add(w - 0.5 - w * i / kSteps, h - 0.5);
+        for (int i = 0; i < kSteps; ++i) add(-0.5, h - 0.5 - h * i / kSteps);
+        m_scene->setPlateOutline(outline);
+      }
+    }
   }
   m_view->setFrameLabel(frame);
   refreshRegions();
@@ -3776,6 +3938,11 @@ void MainWindow::playTick() {
   // The cache is filling ahead of the playhead; give it a moment to deliver the next frame rather
   // than stalling the picture on a slow synchronous decode, but not forever.
   if (!undistorted && !m_store.has(next) && m_playWait < 48) {
+    ++m_playWait;
+    return;
+  }
+  if (qcUndistortShown() && !m_undistortStore.has(next) && m_playWait < 48) {
+    m_undistortPrefetch->setCurrent(next);
     ++m_playWait;
     return;
   }

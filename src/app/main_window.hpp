@@ -462,6 +462,26 @@ class MainWindow : public QMainWindow {
   FrameStore m_store{default_frame_budget()};
   /// Undistorted frames at the 3D view's size, for the Camera view (an eighth of memory at most).
   UndistortCache m_undistortCache{std::max<std::uint64_t>(physical_memory_bytes() / 8, std::uint64_t{512} << 20)};
+  /// The undistorted frames for the Camera view, held in memory beside the plate's (m_store) and filled ahead of
+  /// the playhead in the background, from the disk cache when it holds the frame, else warped from the plate.
+  FrameStore m_undistortStore{std::max<std::uint64_t>(physical_memory_bytes() / 6, std::uint64_t{1} << 30)};
+  std::string m_undistortLook;    ///< What m_undistortStore's frames are (lens, overscan, size, look)
+  bool m_undistortRunning = false;  ///< Its prefetcher has a renderer
+  /// What the Camera view's undistorted plate is made at: the plate, the overscan, the size shown.
+  struct SceneUndistort {
+    int plateW = 0;
+    int plateH = 0;
+    int outW = 0;
+    int outH = 0;
+    librecam::Overscan margins;
+    std::string key;
+  };
+  [[nodiscard]] SceneUndistort sceneUndistort() const;
+  /// Whether the Camera view is showing the undistorted plate (QC Undistort on, looking through the camera).
+  [[nodiscard]] bool qcUndistortShown() const;
+  /// Starts, follows or pauses the undistorted frames' prefetch for what the Camera view shows now.
+  void syncUndistortPrefetch();
+  std::string m_outlineKey;  ///< What the plate outline drawn in the Camera view was made for
   /// The undistorted plate for the 3D view's Camera view: from memory, else made (and kept) from the plate.
   QImage undistortedForScene(int frame, const QImage& plate);
   /// The disk cache as the Distortion panel and the settings have it, handed to the session.
@@ -470,6 +490,7 @@ class MainWindow : public QMainWindow {
   void fillDiskCache();
   void clearDiskCache();
   std::unique_ptr<FramePrefetcher> m_prefetch;
+  std::unique_ptr<FramePrefetcher> m_undistortPrefetch;  ///< Fills m_undistortStore
   QLabel* m_cacheLabel = nullptr;
   QToolButton* m_clearCacheButton = nullptr;
   /// Set by Clear cache: caching waits for the next thing the user does instead of refilling at once.

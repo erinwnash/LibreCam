@@ -693,14 +693,26 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawImage(where, m_background);
     painter.setOpacity(1.0);
     if (!m_cameraFrame.isEmpty()) {
-      // The overscan is outside the camera's frame: dimmed, and the frame itself drawn.
+      // The camera's frame (what a render at the plate's format covers) and, dashed, where the plate's own pixels
+      // end once the lens is taken out. Between them is the overscan the redistort reads.
       const double s = k * m_camZoom;
       const QRectF frame(topLeft + m_cameraFrame.topLeft() * s, m_cameraFrame.size() * s);
-      QPainterPath outside;
-      outside.addRect(where);
-      QPainterPath inside;
-      inside.addRect(frame);
-      painter.fillPath(outside.subtracted(inside), QColor(0, 0, 0, 110));
+      if (m_plateOutline.size() > 2) {
+        QPolygonF edge;
+        edge.reserve(m_plateOutline.size());
+        for (const QPointF& p : m_plateOutline) {
+          edge << topLeft + p * s;
+        }
+        painter.save();
+        QPen dashed(QColor(90, 200, 255), 1.25, Qt::DashLine);
+        dashed.setCosmetic(true);
+        painter.setPen(dashed);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPolygon(edge);
+        painter.setPen(QColor(90, 200, 255));
+        painter.drawText(edge.boundingRect().bottomLeft() + QPointF(4.0, 14.0), tr("plate edge (through the lens)"));
+        painter.restore();
+      }
       painter.save();
       painter.setRenderHint(QPainter::Antialiasing, false);
       QPen pen(QColor(255, 196, 64), 1.5);

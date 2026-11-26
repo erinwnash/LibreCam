@@ -4309,6 +4309,22 @@ bool Session::undistort_cached(int frame) const {
   return same;
 }
 
+std::shared_ptr<const ImageFrame> Session::undistort_cache_read(int frame_number) const {
+  const std::filesystem::path file = undistort_cache_file(frame_number);
+  std::error_code ec;
+  if (file.empty() || !active_lens(project_) || !std::filesystem::exists(file, ec)) {
+    return nullptr;
+  }
+  const Overscan o = undistort_overscan();
+  auto read = read_image_file(file);
+  if (!read.ok() || read.value().metadata.value(kUndistortKeyAttr, std::string()) != undistort_key() ||
+      read.value().width != static_cast<int>(project_.camera.image_width) + o.left + o.right ||
+      read.value().height != static_cast<int>(project_.camera.image_height) + o.top + o.bottom) {
+    return nullptr;
+  }
+  return std::make_shared<const ImageFrame>(std::move(read.value()));
+}
+
 Result<int> Session::fill_undistort_disk_cache(const Progress& progress, const std::atomic<bool>* cancel) {
   if (!source_) {
     return no_sequence();

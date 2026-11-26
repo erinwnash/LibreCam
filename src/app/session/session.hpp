@@ -574,6 +574,9 @@ class Session {
   [[nodiscard]] std::filesystem::path undistort_cache_file(int frame) const;
   /// Whether the disk cache holds this frame for the lens as it is now.
   [[nodiscard]] bool undistort_cached(int frame) const;
+  /// The disk cache's frame for the lens and overscan as they are now (the plate plus the overscan), read only:
+  /// null when it is not there or was made otherwise. Never writes, so a background reader can use it.
+  [[nodiscard]] std::shared_ptr<const ImageFrame> undistort_cache_read(int frame) const;
   /// Writes every frame of the sequence that the disk cache does not hold for this lens. Returns how many it wrote.
   [[nodiscard]] Result<int> fill_undistort_disk_cache(const Progress& progress, const std::atomic<bool>* cancel);
   /// Removes the disk cache's frames (only files LibreCam wrote there). Returns how many; the bytes they took.

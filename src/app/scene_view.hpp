@@ -5,6 +5,7 @@
 #include <QRect>
 #include <QColor>
 #include <QImage>
+#include <QPolygonF>
 #include <QWidget>
 #include <Eigen/Dense>
 #include <functional>
@@ -79,6 +80,12 @@ class SceneView : public QWidget {
   /// that is not in the plate's frame) is dimmed. Empty: the background is the frame.
   void setCameraFrame(const QRectF& frame) {
     m_cameraFrame = frame;
+    update();
+  }
+  /// The plate's own edge taken through the lens, in the background's pixels: where the plate's real pixels end in
+  /// the undistorted picture (curved). Drawn dashed beside the camera frame. Empty: not drawn.
+  void setPlateOutline(const QPolygonF& outline) {
+    m_plateOutline = outline;
     update();
   }
   /// The camera path (its line and the small cameras along it): shown or not.
@@ -185,6 +192,7 @@ class SceneView : public QWidget {
   void setViewImpl(View view);
   PixelDistortion m_distort;
   QRectF m_cameraFrame;  ///< The plate's frame in the background's pixels; empty when they are the same
+  QPolygonF m_plateOutline;  ///< The plate's edge through the lens, in the background's pixels
   bool m_showPath = true;
   /// Widget position of a picture position under the Camera view's zoom and pan (unchanged in other views).
   [[nodiscard]] QPointF zoomed(const QPointF& unzoomed) const;
