@@ -630,7 +630,7 @@ Result<ManagedPlan> check_managed(const fs::path& directory, const std::vector<M
     manifest["generator"] = "LibreCam " + std::string(version());
   }
   if (const Status m = check_output_path(manifest_path, OutputKind::kAppOwned); !m.ok()) {
-    return m;
+    return m.error();
   }
 
   // Every file is checked before any is written.
@@ -638,7 +638,7 @@ Result<ManagedPlan> check_managed(const fs::path& directory, const std::vector<M
   for (std::size_t i = 0; i < files.size(); ++i) {
     const fs::path target = directory / files[i].name;
     if (const Status allowed = check_output_path(target, OutputKind::kAppOwned); !allowed.ok()) {
-      return allowed;
+      return allowed.error();
     }
     if (fs::exists(fs::symlink_status(target, ec))) {
       const auto listed = manifest["files"].find(files[i].name);
