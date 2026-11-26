@@ -4,7 +4,7 @@
 ;   makensis packaging/windows/installer.nsi
 ; Qt and every other library are DLLs in bin\ (dynamic linking, as the Qt licence needs).
 !define APP "LibreCam"
-!define VERSION "0.0.1"
+!define VERSION "0.0.2"
 Name "${APP} ${VERSION}"
 OutFile "LibreCam-${VERSION}-setup.exe"
 Icon "..\..\src\app\resources\librecam.ico"

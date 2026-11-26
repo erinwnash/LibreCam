@@ -27,7 +27,7 @@ Type stubs are in `src/python/librecam.pyi` (checked against the module source b
 ```python
 import librecam
 
-librecam.version()                                 # "0.0.1"
+librecam.version()                                 # "0.0.2"
 librecam.normalize_project(text)                   # validate a project, return canonical JSON
 solved_json, summary = librecam.solve(
     project_json,

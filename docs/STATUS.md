@@ -1,8 +1,8 @@
 # Status
 
-Updated 2026-11-25.
+Updated 2026-11-26.
 
-**0.0.1 alpha released** (Linux AppImage, Windows portable zip). Tracking, solving, lens distortion, world setup and
+**0.0.2 alpha** (Windows; 0.0.1 shipped as a Linux AppImage and a Windows portable zip). Tracking, solving, lens distortion, world setup and
 export work end to end. Known problems: `docs/known-issues.md`. Next: `docs/future-roadmap.md`.
 
 | Area | State |

@@ -1,6 +1,6 @@
 # Known issues
 
-Problems known in the current release (0.0.1), with what to do about them. Report others through the issue tracker
+Problems known in the current release (0.0.2), with what to do about them. Report others through the issue tracker
 (see the README); attach the file from **Help > Report a Problem...**.
 
 ## Platforms
@@ -46,9 +46,9 @@ Problems known in the current release (0.0.1), with what to do about them. Repor
 - **Camera keys in the package scripts use the package's spline interpolation**, which can overshoot a tiny amount
   between frames; motion blur follows that curve. USD and Alembic are not affected.
 - **The 0.0.1 builds export upside down** (USD, Alembic, Nuke, Maya, Houdini, Blender): the camera is below the
-  ground. The fix missed the 0.0.1 tag; it is in the next release. Export again with that.
+  ground. Fixed in 0.0.2; export again with it.
 - **STMaps from 0.0.1 and earlier are flipped top to bottom in compositors**: their green counted from the top, and
-  compositors read it from the bottom. Write them again with the next release. The OFX plugin was never affected.
+  compositors read it from the bottom. Write them again with 0.0.2. The OFX plugin was never affected.
 - **Refine in 0.0.1 and earlier could move the lens centre** even with *Lens centre: Fixed*, so repeated refines
   walked it off the middle. Check **Calc > Camera details**; after upgrading use **Calc > Reset lens centre to the middle**, then solve again.
 - **STMaps written beside a Nuke script before 2026-11-24 have no overscan**, whatever the Export tab said, so the
