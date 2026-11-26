@@ -11,8 +11,8 @@ maps and plates in Distortion, and all of them in the Export workspace (Alt+5). 
 |---|---|
 | `json`, `csv`, `chan` | camera path, points and lens as plain data, for scripts and other tools |
 | `blender`, `maya`, `houdini` | a script that builds the camera and points in that program when you run it there |
-| `nuke` | a compositor script for Nuke's classic 3D system: the camera, a locator per point, the ground and proxies (OBJs beside it), and the lens (STMap nodes; the maps are written beside it) |
-| `nuke15` | **Nuke 15+**, the new USD-based 3D system: the USD stage below and a script that imports it, with the STMap nodes |
+| nuke (legacy), id `nuke` | Nuke's classic 3D system: the camera (selected) and an overscan render camera linked to it, the points as one shape in the `LibreCam_locators` group (size and shape knobs, no axes), the ground and proxies as OBJs in `LibreCam_geometry`, ScanlineRender at the overscanned format and the redistort STMap; every path is the full path in the export folder |
+| nuke, id `nuke15` | **Nuke 15 and later**, the new USD-based 3D system: the USD stage below read by GeoImport, the camera as a node, ScanlineRender2 and the same lens setup |
 | `usd` | a USD stage with the camera, the points, a locator per point and, on a layer of their own, the ground and proxies; `metersPerUnit` follows the scene units |
 | `alembic` | an Alembic (Ogawa) archive laid out as the USD stage |
 
@@ -43,12 +43,18 @@ wide and as tall) or a **Final size**. It applies to the undistort side only: th
 plate are the overscanned size, while the **redistort map and redistorted renders are always the plate's size**, so
 they lay straight over the footage.
 
-The overscan is the project's, set on the Distortion page (Automatic, pixels, percent or final size); Export shows
+The overscan is the project's, set on the Distortion page (Automatic, pixels, percent or final size; locked there: **Change...**
+to try settings, **Lock** to apply them; new projects start with **Edit > Preferences**); Export shows
 it locked, and **Override** uses other values for one export (shown in red). How the maps fit together: the undistort
 map makes the **overscanned** image (the plate plus the overscan); the redistort map is the plate's size and reads that
 overscanned image (its red and green run 0 to 1 over the overscanned format). So CG for the redistort map is rendered at
 the overscanned format, with the camera's filmback grown to match (horizontal and vertical aperture times the
-overscanned size over the plate's); the exported camera has the plate's filmback.
+overscanned size over the plate's). With a lens solved, the `usd`, `alembic`, `maya`, `houdini` and `blender` exports carry two cameras: the **plate
+camera** (files as named), for renders with the overscan in the EXR **data window** (display window = plate; preferred),
+and the **overscan camera** (files named `_overscan`, filmback grown, same focal length), for renderers that can only
+render a bigger image. The STMaps are written beside them. Every camera export (and both Nuke scripts) also writes a
+**setup sheet**, `<name>_<format>_setup.md`: the solve's values and the load, render and comp steps (Nuke, Fusion,
+Flame, After Effects) for that package, from the templates in `src/export/setup_templates`.
 
 * **Write STMaps...**: undistort and redistort maps as 32-bit float EXR (red and green hold the lookup position, 0 to
   1; green counts up from the bottom, as compositors read it), with the lens profile and the OFX parameter file (`lens.ofx.json`) beside them.

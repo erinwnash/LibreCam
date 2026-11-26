@@ -65,6 +65,22 @@ struct DccCamera {
 
 /// The rotation order the package's Euler angles use, as for `euler_degrees`: R = Ra*Rb*Rc.
 [[nodiscard]] const char* dcc_rotation_order(DccApp app);
+/// The export's check file (<name>_<exporter>_check.json): for a sample of frames, solved points in the package's
+/// axes as written, and where LibreCam's solved camera puts each on the plate (pixels from the top-left corner of the
+/// image, pinhole, no lens). The tools/verify scripts project the same points with the package's own camera code and
+/// report the difference, which is how an export is verified in the real package. `camera` is the camera's name there.
+[[nodiscard]] ExportFile dcc_check_file(const ExportInput& input, const DccCamera& camera, const std::string& exporter_id,
+                                        const std::string& camera_name);
+/// A frame's angles about X, Y and Z (what a package's rotateX/Y/Z, rx/ry/rz or rotation_euler take): rotation_deg
+/// holds them in the order dcc_rotation_order names (Z, Y, X), not X, Y, Z.
+[[nodiscard]] inline Eigen::Vector3d dcc_rotation_xyz(const DccFrame& frame, DccApp app) {
+  const char* order = dcc_rotation_order(app);
+  Eigen::Vector3d out = Eigen::Vector3d::Zero();
+  for (int i = 0; i < 3; ++i) {
+    out[order[i] - 'X'] = frame.rotation_deg[i];
+  }
+  return out;
+}
 /// Maps a point of the exported world (ExportInput::up_axis says whether +Y or +Z is up in it) to the package's
 /// world axes (a proper rotation): the identity when the package has the same up (Y: Maya, Houdini, Nuke, USD,
 /// Alembic; Z: Blender), else the quarter turn about X that keeps the ground at the bottom.

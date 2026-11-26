@@ -7,6 +7,8 @@
 !define VERSION "0.0.1"
 Name "${APP} ${VERSION}"
 OutFile "LibreCam-${VERSION}-setup.exe"
+Icon "..\..\src\app\resources\librecam.ico"
+UninstallIcon "..\..\src\app\resources\librecam.ico"
 InstallDir "$PROGRAMFILES64\${APP}"
 RequestExecutionLevel admin
 Unicode true
@@ -21,12 +23,14 @@ Section "Install"
   CreateDirectory "$SMPROGRAMS\${APP}"
   CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\bin\librecam_gui.exe"
   CreateShortcut "$SMPROGRAMS\${APP}\Third-party notices.lnk" "$INSTDIR\share\doc\librecam\THIRD_PARTY_NOTICES.md"
+  CreateShortcut "$SMPROGRAMS\${APP}\User guide.lnk" "$INSTDIR\share\doc\librecam\librecam-user-guide.html"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 SectionEnd
 
 Section "Uninstall"
   Delete "$SMPROGRAMS\${APP}\${APP}.lnk"
   Delete "$SMPROGRAMS\${APP}\Third-party notices.lnk"
+  Delete "$SMPROGRAMS\${APP}\User guide.lnk"
   RMDir "$SMPROGRAMS\${APP}"
   RMDir /r "$INSTDIR"
 SectionEnd

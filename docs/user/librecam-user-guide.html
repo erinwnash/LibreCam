@@ -27,7 +27,7 @@
 <body>
 
 <h1>LibreCam User Guide</h1>
-<p>For LibreCam as built on 2026-11-24. This guide describes what the program
+<p>For LibreCam as built on 2026-11-26. This guide describes what the program
 does today. Known problems are in <code>docs/known-issues.md</code>, plans in
 <code>docs/future-roadmap.md</code>.</p>
 <p>Images are not included yet. Dashed boxes mark where screenshots will go.</p>
@@ -97,7 +97,7 @@ and the 3D positions of the features it followed. You then export that camera an
 <tr><th>Area</th><th>Where</th><th>What it is for</th></tr>
 <tr><td>Menu bar</td><td>Top</td><td>File, Edit, Calc, Tracker, Point, View, Scripts, Window, Help. See <a href="#menus">Menu reference</a>.</td></tr>
 <tr><td>Workspaces bar</td><td>Under the menu</td><td>Tabs <b>Track</b>, <b>Solve</b>, <b>Distortion</b>, <b>QC</b>, <b>Export</b> (<kbd>Alt+1</kbd>..<kbd>Alt+5</kbd>). Each brings the right panels forward. They are views of the same project, not steps of a wizard; use any at any time.</td></tr>
-<tr><td>Display toolbar</td><td>Under the workspaces</td><td>Colour: Input (what the pixel values are encoded as), Display, View, Exposure (stops) and Channel (colour, luma, R, G, B). Changes only what you see, not what is tracked.</td></tr>
+<tr><td>Display toolbar</td><td>Under the workspaces</td><td>Colour: Input (what the pixel values are encoded as), Display, View, Exposure (stops) and Channel (colour, luma, R, G, B; also the keys <kbd>R</kbd>, <kbd>G</kbd>, <kbd>B</kbd>, <kbd>Y</kbd>). Changes only what you see, not what is tracked.</td></tr>
 <tr><td>Overlays toolbar</td><td>Toolbar row</td><td>Motion paths, path length (± frames), paths of all points, the <b>Show</b> point filter, Follow and Watch live.</td></tr>
 <tr><td>Viewer (the plate)</td><td>Centre</td><td>The current frame with markers, tracker boxes, paths, regions and the loupe.</td></tr>
 <tr><td>Quality strip</td><td>Under the plate</td><td>How well the tracker matches its pattern as it works: green good, red near the point where the track stops.</td></tr>
@@ -119,7 +119,7 @@ and the 3D positions of the features it followed. You then export that camera an
       In the load dialog, leave out a slate or handles with First/Last frame and choose the colour space.</li>
   <li>Optional: <b>Calc &gt; Load Lens Profile</b> if you measured the lens (see <a href="#lens">Lens distortion</a>).</li>
   <li>Optional: in the Solve panel, choose the camera (sensor) and focal length if you know them.</li>
-  <li><b>Calc &gt; Track and Solve</b> (<kbd>R</kbd>). Progress shows in the status bar; <kbd>Esc</kbd> cancels and leaves the project as it was.</li>
+  <li><b>Calc &gt; Track and Solve</b> (<kbd>Ctrl+R</kbd>). Progress shows in the status bar; <kbd>Esc</kbd> cancels and leaves the project as it was.</li>
   <li>Read the solve health in the Solve panel: the reprojection error in pixels, frames solved, focal length, distortion.</li>
   <li>If needed, fix tracks (<a href="#fix">Improving a solve</a>) and press <kbd>S</kbd> to solve again.</li>
   <li><b>Calc &gt; World</b>: pick ground points, an origin and a scale. In QC (<kbd>Alt+4</kbd>), if the scene came out
@@ -152,11 +152,18 @@ the earlier camera guides the extension so solved frames stay put.</p>
 <p>Frames are read in the background ahead of the play head and kept in memory, so scrubbing and
 playback are fast. <b>View &gt; Cache size...</b> sets how much memory the cache may use (by default
 half of the machine's memory). The tracker keeps its own copy of the frames it has read.</p>
-<p><b>Once a frame is cached it stays cached</b> until you clear the cache yourself. Changing the look (exposure,
-channel, display, the undistorted view) does not throw the cached plate away: the other look is cached on top of it,
+<p><b>Once a frame is cached it stays cached</b> until you clear the cache yourself. Picking a channel never touches the
+cache (it is applied to the picture as it is shown). Changing the look (exposure, display, the undistorted view) does
+not throw the cached plate away: the other look is cached on top of it,
 in whatever memory is left under the limit, and gives way first when memory runs short. To free the memory, click
 the bin icon beside the cache use in the status bar (<b>Clear the frame cache</b>); it asks first, says how much it
 frees, and the frames are read again from disk as they are next needed.</p>
+<p>The QC Camera view's <b>undistorted plate</b> has a memory cache of its own beside the plate's. While Undistort is on
+it is filled ahead of the play head, from the undistort disk cache where that holds the frame and otherwise by taking the
+lens out of the cached plate frames, and playback waits for it as it does for the plate. Turning Undistort off keeps
+those frames, so switching back and forth is immediate. The cache readout and the timeline's cache bar show the cache of
+what the view is showing, and <b>Clear the frame cache</b> clears that one: the undistorted frames when the Camera view
+shows the undistorted plate (the plate cache and the disk cache are kept), the plate otherwise.</p>
 
 <!-- ================================================================== -->
 <h2 id="view">5. Viewing the plate</h2>
@@ -172,7 +179,9 @@ frees, and the frames are read again from disk as they are next needed.</p>
 <h3>Colour</h3>
 <p>The Display toolbar shows the plate through OpenColorIO: pick the <b>Input</b> encoding, the
 <b>Display</b> and the <b>View</b>. <i>Un-tone-mapped</i> shows the plate as it is, which is usually right for
-tracking. <b>Exposure</b> is in stops, in linear light. <b>Channel</b> shows colour, luma, or one channel.
+tracking. <b>Exposure</b> is in stops, in linear light. <b>Channel</b> shows colour, luma, or one channel. In every view
+<kbd>R</kbd>, <kbd>G</kbd>, <kbd>B</kbd> and <kbd>Y</kbd> show red, green, blue or luma, and the same key again goes back to
+the full colour; nothing is recached. The keys type as usual in a text or number box.
 None of this changes what the tracker reads; for that, see <a href="#timage">The tracking image</a>.</p>
 <h3>What is drawn over the plate</h3>
 <table>
@@ -182,7 +191,7 @@ None of this changes what the tracker reads; for that, see <a href="#timage">The
 <tr><td>Pattern and search boxes</td><td>Drawn on the selected tracker; drag edges and corners to resize.</td></tr>
 <tr><td>Motion paths</td><td><kbd>Shift+P</kbd>: where the selected points have been (blue) and are going (pink). Path length in the Overlays toolbar (0 = whole shot). "Paths of all points" draws every point's path.</td></tr>
 <tr><td>Loupe</td><td>View &gt; Loupe: a magnifier at the top right showing the pixels around the selected point with a cross at the exact sub-pixel position. Drag its title bar to move it.</td></tr>
-<tr><td>Live tracking</td><td>View &gt; Watch tracking live: while tracking, positions appear as they are found and the frame follows.</td></tr>
+<tr><td>Live tracking</td><td>View &gt; Watch tracking live (Track and Export workspaces): while tracking, positions appear as they are found and the frame follows.</td></tr>
 <tr><td>Undistorted view</td><td>View &gt; Undistorted: the plate and markers with the solved lens removed (after a solve). Editing is off in this view.</td></tr>
 <tr><td>Show filter</td><td>Overlays toolbar <b>Show</b>: All points, Active, Switched off, Rejected by the check, Moving objects, Bad in the solve, Placed by hand. Applies to the plate and the lists.</td></tr>
 <tr><td>Isolate</td><td><kbd>I</kbd>: show only the selected points.</td></tr>
@@ -197,7 +206,7 @@ None of this changes what the tracker reads; for that, see <a href="#timage">The
 <h2 id="play">6. Playback and moving through the shot</h2>
 <table>
 <tr><th>Action</th><th>Key / control</th></tr>
-<tr><td>Play / pause</td><td><kbd>Space</kbd> (also <kbd>Return</kbd>), or the play button</td></tr>
+<tr><td>Play / pause</td><td><kbd>Space</kbd> anywhere in the window, every workspace and the 3D view included (not while typing in a text or number box), also <kbd>Return</kbd>, or the play button</td></tr>
 <tr><td>Step one frame</td><td><kbd>Ctrl+Left</kbd> / <kbd>Ctrl+Right</kbd>, or the transport buttons</td></tr>
 <tr><td>Jump by the step size</td><td><kbd>Left</kbd> / <kbd>Right</kbd>. Set the step in the <b>Jump</b> box on the transport (1 to 100).</td></tr>
 <tr><td>First / last frame</td><td><kbd>Home</kbd> / <kbd>End</kbd></td></tr>
@@ -238,7 +247,7 @@ one frame (see <a href="#manual">Tracking a point</a>).</p>
 <!-- ================================================================== -->
 <h2 id="auto">8. Auto-tracking</h2>
 <p>Auto-track finds features and follows them through the shot. Run it with <b>Auto-track (T)</b> in the
-Workflow panel, <b>Calc &gt; Track</b> (<kbd>T</kbd>), or <b>Calc &gt; Track and Solve</b> (<kbd>R</kbd>). The status bar
+Workflow panel, <b>Calc &gt; Track</b> (<kbd>T</kbd>), or <b>Calc &gt; Track and Solve</b> (<kbd>Ctrl+R</kbd>). The status bar
 says what is running and how far along; <kbd>Esc</kbd> cancels.</p>
 <h3>Track settings (Workflow panel)</h3>
 <p>The Track settings section follows what is selected: with one point selected it shows that
@@ -247,7 +256,7 @@ point's own settings; otherwise it shows the settings for an auto-track or regio
 <tr><th>Setting</th><th>Meaning</th></tr>
 <tr><td>Points</td><td>How many features auto-track keeps alive.</td></tr>
 <tr><td>Sensitivity</td><td>Low takes only the strongest corners; high takes nearly anything with texture.</td></tr>
-<tr><td>Point type</td><td>Pattern, Blob / marker, or Corner: how a point finds its feature (<kbd>P</kbd>, <kbd>B</kbd>, <kbd>C</kbd>).</td></tr>
+<tr><td>Point type</td><td>Pattern, Blob / marker, or Corner: how a point finds its feature (<kbd>P</kbd>, <kbd>Shift+B</kbd>, <kbd>C</kbd>).</td></tr>
 <tr><td>New pattern</td><td>When a point takes a fresh pattern from the frame it is on: never (always the first frame), while the first frame still agrees, every few frames, or where the match weakens.</td></tr>
 <tr><td>Grab under</td><td>The match score (1 is perfect) under which a new pattern is grabbed. The track stops at a lower score.</td></tr>
 <tr><td>Pick up after occlusion</td><td>A feature hidden for a while (something passes in front) is looked for on the far side and continued. It is looked for in its search box first, then in a box 20 % larger, then 50 % larger again (1.8 times the box) when it is really lost rather than just covered; a match on the edge of the widened box is not taken.</td></tr>
@@ -298,10 +307,10 @@ The new point is a key on this frame.</p>
 <table>
 <tr><th>Type</th><th>Key</th><th>Use for</th></tr>
 <tr><td>Pattern</td><td><kbd>P</kbd></td><td>Any textured feature. The pattern may warp (move, rotate, scale) as it is followed.</td></tr>
-<tr><td>Blob / marker</td><td><kbd>B</kbd></td><td>A round, even spot on a plain background, such as a tracking marker.</td></tr>
+<tr><td>Blob / marker</td><td><kbd>Shift+B</kbd></td><td>A round, even spot on a plain background, such as a tracking marker.</td></tr>
 <tr><td>Corner</td><td><kbd>C</kbd></td><td>Where two straight edges meet.</td></tr>
 </table>
-<p>Change the type at any moment from the <b>Tracker</b> menu. <b>Grab</b> (<kbd>G</kbd>) re-locks the point onto the
+<p>Change the type at any moment from the <b>Tracker</b> menu. <b>Grab</b> (<kbd>Shift+G</kbd>) re-locks the point onto the
 feature as it is on the current frame: blob and corner trackers snap to the feature's centre and the
 frame becomes a key; a pattern tracker takes a fresh pattern where it is. Grab works on auto-track's points too, so
 you can take one over and repair it by hand: grab it, then track it on from there.</p>
@@ -518,8 +527,8 @@ rather than stopping it.</p>
 <tr><th>Item</th><th>Key</th><th>What it does</th></tr>
 <tr><td>Track</td><td><kbd>T</kbd></td><td>Auto-track (or track the selected points, depending on the Track settings mode).</td></tr>
 <tr><td>Solve</td><td><kbd>S</kbd></td><td>Solve the camera and points from the tracks.</td></tr>
-<tr><td>Track and Solve</td><td><kbd>R</kbd></td><td>Both in one go. When the solve finds no pair of frames to start from (too few points seen on enough frames), it tracks more points and solves once more before giving up.</td></tr>
-<tr><td>Refine from the current solve</td><td><kbd>Shift+S</kbd></td><td>Solve again starting from the solve you have (<a href="#manual">Refining a solve</a>).</td></tr>
+<tr><td>Track and Solve</td><td><kbd>Ctrl+R</kbd></td><td>Both in one go. When the solve finds no pair of frames to start from (too few points seen on enough frames), it tracks more points and solves once more before giving up.</td></tr>
+<tr><td>Refine from the current solve</td><td><kbd>Shift+S</kbd></td><td>Solve again starting from the solve you have (<a href="#manual">Refining a solve</a>). Also the <b>Refine Solve</b> button beside Solve on the toolbar, in the Solve and Distortion workspaces.</td></tr>
 <tr><td>Track Selected Points Both Ways</td><td><kbd>Shift+T</kbd></td><td>Follow the selected points from their keys forward and backward.</td></tr>
 <tr><td>Fill Dead Frames of Selected Points</td><td></td><td>Mend frames a point lost for a moment between good ones (the timeline shows them as gaps). Each is matched again from the good frame before it and the good frame after it, and kept only where both find the same place; the rest stay dead and the status line says how many. Stretches of up to 3 dead frames. Also on the right-click menu of the viewer, the point list and the timeline. Undoable.</td></tr>
 <tr><td>Re-track with the solved Camera</td><td></td><td>After a solve: look for frames where a point was lost or tracked badly, at the place the camera and the point's 3D position say it should be.</td></tr>
@@ -685,6 +694,8 @@ chosen proxy</b> deletes one.</p>
 <tr><td>Show or hide the plate behind the points</td><td>Button <b>Plate</b> (in the Camera view; the plate is drawn through the solved camera's focal length and lens centre, so the points and proxy geometry sit on it)</td></tr>
 <tr><td>Show or hide the ground plane (a grid on z = 0)</td><td>Button <b>Ground</b></td></tr>
 <tr><td>Show or hide the proxy geometry</td><td>Button <b>Proxies</b></td></tr>
+<tr><td>The plate through the lens or with the lens taken out (Camera view)</td><td>Button <b>Undistort</b>, beside Proxies. Off: the plate as shot, the overlay drawn through the lens. On: the undistorted plate with the project's overscan and a straight overlay; the amber <b>camera frame</b> is what a render at the plate's format covers, and the dashed blue <b>plate edge (through the lens)</b> is where the plate's own pixels end.</td></tr>
+<tr><td>Motion paths and the point filter (Camera view)</td><td>The Overlays toolbar's Motion paths, path length, Paths of all points and <b>Show</b> filter work here as on the plate: paths are drawn over the plate, and points left out by the filter or a closed group are hidden.</td></tr>
 <tr><td>Perspective / orthographic</td><td>Numpad <kbd>5</kbd></td></tr>
 <tr><td>Frame everything</td><td><kbd>Home</kbd> (button All)</td></tr>
 <tr><td>Frame the camera path</td><td>Button Path</td></tr>
@@ -720,6 +731,14 @@ last word. <b>Check the lens against the tracks</b> refits the camera with the l
 (supported, not shown either way, or contradicted), the deviation with and without, a table of rings out from the centre
 (distortion grows towards the edges, so that is where a lens should help), and notes: tracks that do not reach the
 edges, or a lens map that folds back before the corners.</p>
+<h3>Overscan</h3>
+<p>How much bigger the undistorted plate is than the plate, set once for the project here: the undistort disk cache, the
+QC undistorted plate, the undistorted plates and the STMaps in Export all use it. <b>Automatic</b> is the least that keeps
+every plate pixel (the same on every side); or <b>Pixels on every side</b>, <b>Percent of the plate</b>, or the <b>Final
+size</b>. The setting is <b>locked</b>: press <b>Change...</b> to unlock it and try settings (the readout shows the sizes),
+then <b>Lock</b> to apply. Only a setting that differs from the one the project had is applied, and only then is the disk
+cache out of date and you are asked whether to cache it again. New projects start with the overscan set in
+<b>Edit &gt; Preferences</b>.</p>
 <h3>A grid or straight lines</h3>
 <p>A grid shot of the same lens is the most precise start, and straight edges in the plate are the backup. The page's
 buttons open the grid, line and handle tools; either way, run the check afterwards.</p>
@@ -763,7 +782,10 @@ you are looking. <b>Up</b> for a proxy is the world's own up (see below), so it 
 came out. The proxy box lists every proxy; <b>Size</b> is the chosen proxy's height (an imported mesh's scale) and
 changing it scales the proxy about its base, so it keeps standing where it is. <b>W x H x D</b> sizes it on each axis
 separately, in scene units (Width along X, Height along Y, Depth along Z, so a 2 m wide, 1 m deep box is typed as
-such), or <b>Scale by this</b> factor; it scales about its base too. <b>Duplicate</b> copies it beside the original, <b>Place</b> lets you type where its base stands (world X, Y, Z) and <b>Delete</b> removes it.</p>
+such), or <b>Scale by this</b> factor; it scales about its base too. <b>Place</b> (beside W x H x D) lets you type where
+its base stands (world X, Y, Z) and how it is turned (<b>Rotate X, Y, Z</b> in degrees, applied X then Y then Z, about its
+base); <b>Move and turn</b> applies both. <b>Delete</b> removes it. The first entry of the proxy box is <b>None</b> (no
+proxy picked, so the size boxes, Place and Delete do nothing); the picked proxy is drawn green and dashed in the 3D view.</p>
 <h3>Wire, transparent or solid</h3>
 <p><b>Wire</b>, <b>Transparent</b> and <b>Solid</b> choose how proxies are drawn in the 3D view; the choice is remembered.
 <b>Colours</b> sets the colour of the proxy wireframe, of the proxy surfaces, and of the ground grid's lines.</p>
@@ -835,15 +857,41 @@ scene does.</p>
 <tr><th>Format id</th><th>Writes</th></tr>
 <tr><td><code>json</code>, <code>csv</code>, <code>chan</code></td><td>Camera path, points and lens as plain data, for scripts and other tools</td></tr>
 <tr><td><code>blender</code>, <code>maya</code>, <code>houdini</code></td><td>A script that builds the camera and points when run in that program</td></tr>
-<tr><td><code>nuke</code></td><td>A compositor script for Nuke's classic 3D system: the camera, a locator (Axis) for each point gathered in a <code>locators</code> Scene, the ground and the proxies as OBJ files beside the script read into a <code>proxy_geometry</code> Scene, and the lens (STMap nodes)</td></tr>
-<tr><td><code>nuke15</code></td><td><b>Nuke 15+</b>, the new USD-based 3D system: the USD stage below and a script that imports it, with the STMap nodes</td></tr>
+<tr><td><b>nuke</b></td><td><b>Nuke 15 and later</b>, the new USD-based 3D system: the USD stage below read by a GeoImport node, the solved camera as the new 3D system's own camera node (<code>Camera4</code>, named <code>LibreCam_camera</code>, selected), and a ready render: a Constant at the overscanned format, <b>ScanlineRender2</b> through <code>LibreCam_render_camera</code> (linked to the camera, its film back grown by the overscan), and the redistort STMap that puts the lens back at the plate's format. An undistort STMap waits for the plate at <code>plate_in</code>; the plate itself is not read.</td></tr>
+<tr><td><b>nuke (legacy)</b></td><td>Nuke's classic 3D system: the same camera, render camera, ScanlineRender and lens setup, with every point in the group <code>LibreCam_locators</code> as one shape moved to each point (no axes in the viewer). The group's <b>size</b> knob sizes them all and its <b>shape</b> knob picks a sphere, cube, cylinder or card. The ground and the proxies are OBJ files read in the group <code>LibreCam_geometry</code>.</td></tr>
 <tr><td><code>usd</code></td><td>A USD stage with the camera, the points, a locator for each point (<code>/LibreCam/locators</code>) and, on a layer of their own (<code>/LibreCam/geometry</code>), the ground and the proxies</td></tr>
 <tr><td><code>alembic</code></td><td>An Alembic archive laid out as the USD stage (the locators are empty transforms: Alembic has no locator type)</td></tr>
 </table>
 <p><b>With the ground and the proxy geometry</b> (on by default) puts the ground, the grid as the Ground menu sizes it,
 and every proxy into the USD, Alembic and Nuke exports, each as an object with its own pivot, so it lines up with
 the camera and the points there as it does in the 3D view. The Nuke 15+ and classic Nuke scripts are written from the
-documentation and have not been opened in Nuke yet; check the camera against the plate before relying on them.</p>
+documentation and have not been opened in Nuke yet; check the camera against the plate before relying on them.
+In both, every file a node reads (the STMaps, the OBJs, the USD stage) is named by its <b>full path in the export
+folder</b>, so the script works wherever it is opened from; move the folder and the paths need changing. The STMaps are
+read <b>raw</b> (as data, no colour conversion, in any colour config); change that on the Read nodes if your pipeline
+wants a named data space such as ACES <i>Utility - Raw</i>. In the file lists the ids are <code>nuke15</code> (shown as
+nuke) and <code>nuke</code> (shown as nuke (legacy)), as scripts and the command line name them.</p>
+<p><b>Cameras for undistorted renders.</b> Renders from a 3D package are made without the lens, with overscan, and the
+lens is put back in compositing with the redistort STMap (written beside every camera export, with the same overscan:
+the project's, or the Export tab's override). There are two ways to render the overscan, so when the solve kept a lens
+the <code>usd</code>, <code>alembic</code>, <code>maya</code>, <code>houdini</code> and <code>blender</code> exports
+carry two cameras:</p>
+<table>
+<tr><th>Files</th><th>Camera</th><th>Render</th></tr>
+<tr><td>as named (<code>astro_v004.usda</code>)</td><td>The <b>plate camera</b>: plate size, plate film back</td><td><b>Data window</b> (preferred): the renderer writes the overscan outside the display window, so the EXR's display window is the plate and its data window the overscan (Karma <code>dataWindowNDC</code>, Mantra <code>vm_overscan</code>, Arnold render region)</td></tr>
+<tr><td><code>_overscan</code> (<code>astro_v004_overscan.usda</code>)</td><td>The <b>overscan camera</b>: the same lens seeing the overscanned frame (film back grown by the margins, focal length unchanged)</td><td><b>Crop</b>: a bigger image, for renderers without a data window (Blender)</td></tr>
+</table>
+<p>Without a lens solve there is one camera, the plate's. Each report says which camera it is (PLATE CAMERA or
+OVERSCAN CAMERA).</p>
+<p><b>Setup sheet.</b> Every camera export (the five above and both Nuke scripts) also writes
+<code>&lt;name&gt;_&lt;format&gt;_setup.md</code> (<code>setup_&lt;format&gt;.md</code> without a name): this solve's values (plate
+and overscan sizes, the EXR data window, focal length, film back, frames, lens, file names) and the steps for that
+package: loading the camera, rendering with a data window or crop, and treating the render in Nuke, Fusion, Flame and
+After Effects. For Fusion, Flame and After Effects render with the crop method. Fusion uses the free
+ST-Map fuse (MIT), Flame 2025 or later its own STMap node (<b>Use Entire Front Frame</b>), After Effects an STMap
+effect such as PixMap (free) or STMapper. The maps are bottom-left origin, so flip V in a tool that counts from the top.
+Steps not yet checked in a program are marked <i>(unverified)</i>. The templates are in
+<code>src/export/setup_templates</code>.</p>
 <p>Every export also writes <code>export_report.json</code>: what was written, the filmback and lens used, and
 whether each value was measured or estimated. A guessed filmback is a candidate from the image size,
 not a measurement; give the real one for work that needs it.</p>
@@ -870,6 +918,22 @@ file's positions do and can be tracked again. One <b>Undo</b> takes the whole im
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export tracks or points dialog.</div>
 <div class="placeholder">SCREENSHOT PLACEHOLDER: the Export panel with a format chosen.</div>
 
+<h3 id="verify">Checking an export in Nuke or Blender</h3>
+<p>The Nuke and Blender exports write a small check file beside the script (<code>&lt;name&gt;_nuke_check.json</code>,
+<code>&lt;name&gt;_nuke15_check.json</code>, <code>&lt;name&gt;_blender_check.json</code>): for a sample of frames, solved points
+as the script places them and where LibreCam's solve puts each on the plate. A script in <code>tools/verify</code>
+projects the same points with the package's own camera code and reports the worst difference in pixels:</p>
+<table>
+<tr><th>Package</th><th>How</th></tr>
+<tr><td>Nuke (both scripts)</td><td>Open the exported script, then in the Script Editor run <code>tools/verify/nuke_check_export.py</code>
+(File &gt; Source). It uses Nuke's <code>nukescripts.snap3d</code> projection on <code>LibreCam_camera</code>.</td></tr>
+<tr><td>Blender</td><td><code>blender --background --python &lt;name&gt;_blender.py --python tools/verify/blender_check_export.py -- &lt;name&gt;_blender_check.json</code>,
+or set <code>CHECK_FILE</code> in the script and run it from the Scripting tab after the import script. It uses
+Blender's <code>world_to_camera_view</code>.</td></tr>
+</table>
+<p>Under 0.5 px everywhere is a pass: the camera lines up in that package as it does in LibreCam. Each run writes
+<code>&lt;check&gt;_result.json</code> beside the check file; send it with a report if it fails. Inside LibreCam the same
+files are checked against each package's documented camera conventions on every build, to a hundredth of a pixel.</p>
 <h3>File names</h3>
 <p>The <b>Name</b> field under the folder names every file an export writes. It starts as the project's file name, so
 <code>astro_v004.json</code> gives <code>astro_v004.nk</code>, <code>astro_v004.usda</code>, <code>astro_v004.abc</code>,
@@ -879,8 +943,10 @@ Type another name to change it; a Nuke script reads its maps, geometry and stage
 
 <h3>Distortion: STMaps, undistorted plates and redistorting</h3>
 <p>The <b>Distortion</b> section (in front in the Distortion workspace; also <b>File &gt; Write Undistort / Redistort STMaps
-(EXR)...</b>) writes everything that carries the lens. First choose the <b>overscan</b>: how much bigger the undistorted
-image is than the plate, so nothing is cropped when the lens is taken off.</p>
+(EXR)...</b>) writes everything that carries the lens. It uses the project's <b>overscan</b> (how much bigger the undistorted image is
+than the plate, so nothing is cropped when the lens is taken off), set on the Distortion page (<a href="#distortion">Overscan</a>);
+here it is shown locked. To use another one for one export, tick <b>Override the project's overscan for this export</b>:
+the fields unlock, turn red and the readout says OVERRIDDEN.</p>
 <table>
 <tr><th>Overscan</th><th>Meaning</th></tr>
 <tr><td><b>Pixels on every side</b></td><td>The same number of pixels added left, right, top and bottom.</td></tr>
@@ -1009,6 +1075,7 @@ with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
 <tr><td>Undo point edit</td><td><kbd>Ctrl+Z</kbd>, <kbd>U</kbd></td></tr>
 <tr><td>Redo point edit</td><td><kbd>Ctrl+Shift+Z</kbd>, <kbd>Ctrl+Y</kbd></td></tr>
 <tr><td>Delete selected points (undoable)</td><td><kbd>Delete</kbd></td></tr>
+<tr><td>Preferences... (defaults for new projects: the overscan)</td><td></td></tr>
 <tr><td>Select all points</td><td><kbd>Ctrl+A</kbd></td></tr>
 <tr><td>Grow selection</td><td><kbd>Shift+Up</kbd></td></tr>
 <tr><td>Shrink selection</td><td><kbd>Shift+Down</kbd></td></tr>
@@ -1019,8 +1086,8 @@ with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
 <h3>Tracker</h3>
 <table>
 <tr><th>Item</th><th>Key</th></tr>
-<tr><td>Pattern / Blob-marker / Corner</td><td><kbd>P</kbd> / <kbd>B</kbd> / <kbd>C</kbd></td></tr>
-<tr><td>Grab: re-lock on the feature here</td><td><kbd>G</kbd></td></tr>
+<tr><td>Pattern / Blob-marker / Corner</td><td><kbd>P</kbd> / <kbd>Shift+B</kbd> / <kbd>C</kbd></td></tr>
+<tr><td>Grab: re-lock on the feature here</td><td><kbd>Shift+G</kbd></td></tr>
 <tr><td>Tracking image &gt; Luma, Red, Green, Blue, Band-pass, Edges, Y, Desaturated</td><td></td></tr>
 <tr><td>Track on the alternative image</td><td><kbd>F</kbd></td></tr>
 </table>
@@ -1056,22 +1123,26 @@ numpy and the <code>librecam</code> module, which is built with <code>-DLIBRECAM
 <h3>Help</h3>
 <table>
 <tr><th>Item</th><th>Key</th></tr>
+<tr><td>User Guide</td><td></td></tr>
 <tr><td>Report a Problem...</td><td></td></tr>
 </table>
+<p><b>User Guide</b> opens this guide in your web browser. It ships with LibreCam in <code>share/doc/librecam</code>
+beside the licence; the Windows installer also adds it to the Start menu.</p>
 
 <!-- ================================================================== -->
 <h2 id="keys">25. Keyboard and mouse reference</h2>
 <p>All keys can be changed in <b>Window &gt; Keyboard shortcuts</b>. These are the defaults.</p>
 <table>
 <tr><th>Key</th><th>Action</th></tr>
-<tr><td><kbd>Space</kbd> / <kbd>Return</kbd></td><td>Play / pause</td></tr>
+<tr><td><kbd>Space</kbd> / <kbd>Return</kbd></td><td>Play / pause (Space anywhere in the window, except while typing)</td></tr>
+<tr><td><kbd>R</kbd> / <kbd>G</kbd> / <kbd>B</kbd> / <kbd>Y</kbd></td><td>Show the red / green / blue channel / luma in every view; the same key again: full colour</td></tr>
 <tr><td><kbd>Left</kbd> / <kbd>Right</kbd></td><td>Jump back / forward by the step size</td></tr>
 <tr><td><kbd>Ctrl+Left</kbd> / <kbd>Ctrl+Right</kbd></td><td>One frame back / forward</td></tr>
 <tr><td><kbd>Home</kbd> / <kbd>End</kbd></td><td>First / last frame (in the 3D view: Home frames everything)</td></tr>
 <tr><td><kbd>Up</kbd> / <kbd>Down</kbd></td><td>Previous / next point in the list</td></tr>
 <tr><td><kbd>Page Up</kbd> / <kbd>Page Down</kbd></td><td>Previous / next key of the selected point</td></tr>
 <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>Work range in / out</td></tr>
-<tr><td><kbd>T</kbd> / <kbd>S</kbd> / <kbd>R</kbd></td><td>Track / Solve / Track and Solve</td></tr>
+<tr><td><kbd>T</kbd> / <kbd>S</kbd> / <kbd>Ctrl+R</kbd></td><td>Track / Solve / Track and Solve</td></tr>
 <tr><td><kbd>Shift+T</kbd></td><td>Track the selected points both ways</td></tr>
 <tr><td><kbd>Alt+Right</kbd> / <kbd>Alt+Left</kbd></td><td>Track forward / backward from the playhead to the next key (keys are not changed)</td></tr>
 <tr><td><kbd>Shift+Right</kbd> / <kbd>Shift+Left</kbd></td><td>Track one frame forward / backward (never selects anything)</td></tr>
@@ -1082,8 +1153,8 @@ numpy and the <code>librecam</code> module, which is built with <code>-DLIBRECAM
 <tr><td><kbd>V</kbd> <kbd>A</kbd> <kbd>M</kbd> <kbd>L</kbd></td><td>Select, Add, Marquee select, Lasso select tools</td></tr>
 <tr><td><kbd>Shift+M</kbd> / <kbd>Shift+L</kbd></td><td>Marquee / Lasso region tools</td></tr>
 <tr><td><kbd>I</kbd></td><td>Isolate the selected points</td></tr>
-<tr><td><kbd>P</kbd> / <kbd>B</kbd> / <kbd>C</kbd></td><td>Tracker type: pattern / blob / corner</td></tr>
-<tr><td><kbd>G</kbd></td><td>Grab: re-lock on the feature</td></tr>
+<tr><td><kbd>P</kbd> / <kbd>Shift+B</kbd> / <kbd>C</kbd></td><td>Tracker type: pattern / blob / corner</td></tr>
+<tr><td><kbd>Shift+G</kbd></td><td>Grab: re-lock on the feature</td></tr>
 <tr><td><kbd>F</kbd></td><td>Toggle the tracking image</td></tr>
 <tr><td><kbd>E</kbd> / <kbd>Shift+E</kbd></td><td>Set or clear end / start here</td></tr>
 <tr><td><kbd>X</kbd></td><td>Switch the selected points off / on in the solve</td></tr>

@@ -33,8 +33,10 @@ def test_the_installer_ships_the_stage_the_licence_files_and_the_gui():
     assert 'File /r "stage\\*.*"' in nsi
     assert "bin\\librecam_gui.exe" in nsi
     assert "THIRD_PARTY_NOTICES.md" in nsi
+    assert "librecam-user-guide.html" in nsi and "librecam.ico" in nsi
     assert all(f in (mc.REPO / "src" / "app" / "CMakeLists.txt").read_text(encoding="utf-8")
-               for f in ("LICENSE", "THIRD_PARTY_NOTICES.md"))
+               for f in ("LICENSE", "THIRD_PARTY_NOTICES.md", "docs/user/librecam-user-guide.html", "librecam.rc"))
+    assert (mc.REPO / "src" / "app" / "resources" / "librecam.ico").is_file()
 
 
 def test_qt_is_linked_dynamically():

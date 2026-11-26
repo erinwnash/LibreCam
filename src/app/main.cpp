@@ -21,6 +21,7 @@
 //                                         with --auto, put the lens back on a render of the plate
 
 #include <QApplication>
+#include <QIcon>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QCommandLineParser>
@@ -119,6 +120,13 @@ int main(int argc, char* argv[]) {
   LibreCam::install_crash_report();
   QApplication app(argc, argv);
   apply_theme(app);
+  {
+    QIcon icon;  // a tracking marker; every size, so each place picks a sharp one
+    for (const int size : {16, 24, 32, 48, 64, 128, 256}) {
+      icon.addFile(QStringLiteral(":/icons/librecam_%1.png").arg(size), QSize(size, size));
+    }
+    QApplication::setWindowIcon(icon);
+  }
   QCoreApplication::setOrganizationName("LibreCam");  // where the user's settings are kept
   QCoreApplication::setApplicationName("LibreCam");
   QCommandLineParser parser;

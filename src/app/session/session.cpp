@@ -5916,11 +5916,75 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
     const double width_mm = entry.sensor_width_mm * applied_squeeze;
     input.filmback = Filmback::user(width_mm, entry.sensor_height_mm > 0.0 ? entry.sensor_height_mm : width_mm / aspect);
   }
+  // Renders from a 3D package are made undistorted with overscan, and the lens is put back in compositing with the
+  // redistort STMap. The overscan is settings["overscan"] when given (the Export tab's), else the project's
+  // (Distortion page). Two ways to render it, so with a lens solved a 3D package gets two cameras:
+  //  - the plate camera (the files as named), for renderers that put the overscan in the EXR data window around the
+  //    plate-sized display window (the preferred way);
+  //  - the overscan camera (the files named _overscan), the same lens (focal length in pixels) seeing the wider frame:
+  //    image and film back grown by the margins, centre moved by the left and top ones, for renderers that can only
+  //    render the overscan as a bigger image.
+  // The Nuke scripts build their render camera from the overscan themselves. Every camera export gets a setup sheet
+  // (settings["setup_sheet"] false leaves it out) with the values filled in.
+  const bool nuke_or_lens = exporter_id == "nuke" || exporter_id == "nuke15" || exporter_id == "lens";
+  const bool package_camera = exporter_id == "usd" || exporter_id == "alembic" || exporter_id == "maya" ||
+                              exporter_id == "houdini" || exporter_id == "blender";
+  input.setup_sheet = passed.value("setup_sheet", true);
+  passed.erase("setup_sheet");
+  if (input.lens) {
+    Overscan fallback = undistort_overscan();  // the plate's pixels; a desqueezed export is wider by the squeeze
+    fallback.left = static_cast<int>(std::lround(fallback.left * applied_squeeze));
+    fallback.right = static_cast<int>(std::lround(fallback.right * applied_squeeze));
+    const auto margins = overscan_setting(passed, y_up.camera.image_width, y_up.camera.image_height, fallback);
+    if (!margins.ok()) {
+      return margins.error();
+    }
+    input.overscan = margins.value();
+  }
+  if (!nuke_or_lens) {
+    passed.erase("overscan");  // used up here: the other exporters do not take it
+  }
+  std::vector<std::filesystem::path> written;
+  if (input.lens && package_camera && !input.overscan.none()) {
+    const Overscan& o = input.overscan;
+    const int plate_w = y_up.camera.image_width;
+    const int plate_h = y_up.camera.image_height;
+    Project grown = y_up;
+    grown.camera.image_width = plate_w + o.left + o.right;
+    grown.camera.image_height = plate_h + o.top + o.bottom;
+    grown.camera.cx += o.left;
+    grown.camera.cy += o.top;
+    ExportInput wide = input;
+    wide.project = &grown;
+    wide.setup_sheet = false;  // the plate camera's sheet covers both
+    wide.file_stem = (input.file_stem.empty() ? std::string("camera") : input.file_stem) + "_overscan";
+    wide.filmback = input.filmback.resized(input.filmback.width_mm() * grown.camera.image_width / plate_w,
+                                           input.filmback.height_mm() * grown.camera.image_height / plate_h);
+    const std::string margins_text = std::to_string(o.left) + " px left, " + std::to_string(o.top) + " top, " +
+                                     std::to_string(o.right) + " right, " + std::to_string(o.bottom) + " bottom";
+    wide.notes.push_back("OVERSCAN CAMERA: the plate camera grown to " + std::to_string(grown.camera.image_width) +
+                         " x " + std::to_string(grown.camera.image_height) + " (" + margins_text +
+                         "), no lens distortion. Render at that size where the renderer cannot put the overscan in "
+                         "the EXR data window, then redistort with the redistort STMap.");
+    auto wide_outcome = run_export(registry, exporter_id, wide, passed, directory);
+    if (!wide_outcome.ok()) {
+      return wide_outcome.error();
+    }
+    for (const auto& f : wide_outcome.value().files) {
+      input.overscan_camera_files.push_back(f.filename().string());
+    }
+    written = wide_outcome.value().files;
+    input.notes.push_back("PLATE CAMERA: " + std::to_string(plate_w) + " x " + std::to_string(plate_h) +
+                          ", no lens distortion. Render undistorted with the overscan (" + margins_text +
+                          ") in the EXR data window, then redistort with the redistort STMap. The _overscan files "
+                          "hold the camera grown to the overscan, for renderers without a data window.");
+  }
   auto outcome = run_export(registry, exporter_id, input, passed, directory);
   if (!outcome.ok()) {
     return outcome.error();
   }
-  return outcome.value().files;
+  written.insert(written.begin(), outcome.value().files.begin(), outcome.value().files.end());
+  return written;
 }
 
 }  // namespace librecam

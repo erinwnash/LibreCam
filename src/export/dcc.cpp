@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numbers>
 #include <set>
 
@@ -113,6 +114,9 @@ class DccExporter final : public Exporter {
     result.files.push_back(ExportFile{.name = export_file_name(input, file_of(app_), std::string("_") + to_string(app_) +
                                                                         (app_ == DccApp::kMaya ? ".mel" : ".py")),
                                       .bytes = std::move(text)});
+    if (app_ == DccApp::kBlender) {
+      result.files.push_back(dcc_check_file(input, cam.value(), id(), "LibreCam"));
+    }
     return result;
   }
 
@@ -197,8 +201,10 @@ Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
   cam.focal_mm = p.camera.fx * cam.sensor_width_mm / cam.width;
   // Both focal lengths stay exact for non-square pixels: the sensor height absorbs the ratio.
   cam.sensor_height_mm = cam.focal_mm * cam.height / p.camera.fy;
-  cam.principal_offset_x_px = p.camera.cx - cam.width / 2.0;
-  cam.principal_offset_y_px = p.camera.cy - cam.height / 2.0;
+  // The lens centre is in pixel-index units (pixel i is centred on i), so the middle of the image is (width - 1) / 2
+  // there; the packages measure from the image's edge, where the middle is width / 2.
+  cam.principal_offset_x_px = p.camera.cx + 0.5 - cam.width / 2.0;
+  cam.principal_offset_y_px = p.camera.cy + 0.5 - cam.height / 2.0;
 
   const Eigen::Matrix3d world = dcc_world_from_native(app, input.up_axis);
   cam.world = world;
@@ -251,6 +257,64 @@ Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
     }
   }
   return cam;
+}
+
+ExportFile dcc_check_file(const ExportInput& input, const DccCamera& camera, const std::string& exporter_id,
+                          const std::string& camera_name) {
+  constexpr std::size_t kMaxFrames = 12;
+  constexpr std::size_t kMaxPoints = 60;
+  const Project& p = *input.project;
+  std::map<int, Vec3> world;
+  for (const PointEntry& e : p.points) {
+    world[e.track_id] = e.position;
+  }
+  std::map<int, const Sophus::SE3d*> pose_of;
+  for (const FramePose& fp : p.poses) {
+    pose_of[fp.frame] = &fp.camera_from_world;
+  }
+  nlohmann::json frames = nlohmann::json::array();
+  const std::size_t n = camera.frames.size();
+  const std::size_t step = std::max<std::size_t>(1, (n + kMaxFrames - 1) / kMaxFrames);
+  for (std::size_t i = 0; i < n; i += step) {
+    const int frame = camera.frames[i].frame;
+    const auto pose = pose_of.find(frame);
+    if (pose == pose_of.end()) {
+      continue;
+    }
+    nlohmann::json rows = nlohmann::json::array();
+    for (const auto& [id, at] : camera.points) {
+      const auto w = world.find(id);
+      if (w == world.end()) {
+        continue;
+      }
+      const Vec3 c = *pose->second * w->second;
+      if (!(c.z() > 1e-6)) {
+        continue;
+      }
+      // Pixels from the image's top-left corner: LibreCam's pixel i is centred on i, so add half a pixel.
+      const double x = p.camera.fx * c.x() / c.z() + p.camera.cx + 0.5;
+      const double y = p.camera.fy * c.y() / c.z() + p.camera.cy + 0.5;
+      if (x < 0.0 || y < 0.0 || x > p.camera.image_width || y > p.camera.image_height) {
+        continue;
+      }
+      rows.push_back({id, at[0], at[1], at[2], x, y});
+      if (rows.size() >= kMaxPoints) {
+        break;
+      }
+    }
+    frames.push_back({{"frame", frame}, {"points", std::move(rows)}});
+  }
+  const nlohmann::json doc = {{"format", "librecam.export_check"},
+                              {"version", 1},
+                              {"exporter", exporter_id},
+                              {"camera", camera_name},
+                              {"width", camera.width},
+                              {"height", camera.height},
+                              {"note", "points: [track id, x, y, z in the package's axes, expected x, y in pixels from "
+                                       "the top-left corner of the plate]"},
+                              {"frames", std::move(frames)}};
+  return ExportFile{.name = export_file_name(input, "check_" + exporter_id + ".json", "_" + exporter_id + "_check.json"),
+                    .bytes = doc.dump(1) + "\n"};
 }
 
 Status register_dcc_exporters(ExporterRegistry& registry) {

@@ -424,6 +424,8 @@ class MainWindow : public QMainWindow {
   void updateScenePaths(int frame);
   /// Shows one channel (2 red, 3 green, 4 blue, 1 luma) or, pressed again, the full colour (0).
   void setViewChannel(int channel);
+  /// Edit > Preferences: defaults for new projects (the overscan, so far).
+  void openPreferences();
   void refresh3D();  ///< Hand the 3D view the scene again, keeping what is selected
  public:
   /// Show workspace 1..5 (Track, Solve, Distortion, QC, Export), for scripted runs.

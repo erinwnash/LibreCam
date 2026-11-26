@@ -8,15 +8,18 @@
 // tests/export/golden/nuke/), so every version in the table says `verified = false`, the export
 // report says so, and nothing here should be trusted until a golden file exists for that version.
 //
-// What is written:
+// What is written (every file a node reads is named by its full path in the export folder, ExportInput::directory):
 //   Root       frame range, fps, the image format
-//   Camera2    translate, rotate (rotation order ZXY), focal, haperture, vaperture, win_translate,
-//              each animated as a curve over the solved frames (runs split at gaps)
-//   Axis2      one per solved point, named "track_<id>", into a Scene named "locators"
-//   ReadGeo2   the ground and each proxy, read from an OBJ written beside the script (geo_<name>.obj), into a
-//              Scene named "proxy_geometry" (a locator proxy is an Axis2 there)
-//   Read, STMap  (only with a lens) the STMaps of the lens exporter, "stmap_undistort.exr" and
-//              "stmap_redistort.exr", which the user writes beside the script with the lens export
+//   Camera2    LibreCam_camera (selected): translate, rotate (rotation order ZXY), focal, haperture, vaperture,
+//              win_translate, each animated as a curve over the solved frames (runs split at gaps)
+//   Camera2    LibreCam_render_camera (with a lens): linked to it by expressions, the film back grown by the overscan
+//   Group      LibreCam_locators: one shape (Sphere, Cube, Cylinder or Card, the group's "shape" knob, sized by its
+//              "size" knob) moved to every solved point by a TransformGeo named "track_<id>", into a Scene: no axes
+//   Group      LibreCam_geometry: the ground and each proxy, a ReadGeo2 of an OBJ in the export folder
+//   Scene      LibreCam_scene: both groups
+//   Constant, ScanlineRender  the render, at the overscanned format with a lens (the plate's without)
+//   Read, STMap  (only with a lens) the STMaps of the lens exporter read raw (data), an undistort STMap waiting for
+//              the plate at plate_in, and the redistort STMap on the render, which comes out at the plate's format
 // What is not written: Tracker nodes. Their node syntax cannot be guessed; plain tracker data is in
 // the CSV and CHAN exports, and tracker nodes wait for a golden file.
 //
@@ -24,11 +27,11 @@
 // and flagged in the report until a golden confirms it.
 //
 // "nuke15" is for the USD-based 3D system of Nuke 15 and later: the USD export (camera.usda: the camera, a locator
-// for each point, and the ground and the proxies on a layer of their own) and a scene.nk that imports it with a
-// GeoImport node and adds the STMaps. Unverified in the same way.
+// for each point, and the ground and the proxies on a layer of their own) imported by a GeoImport node, the solved
+// camera as a Camera4 node (the new system's camera), and the same render and lens setup with ScanlineRender2. Unverified in the same way.
 //
-// Settings: "nuke_version": one of nuke_versions() (default the first); "locators": false leaves out the points'
-// Axis2 nodes; "frames": [first, last];
+// Settings: "nuke_version": one of nuke_versions() (default the first); "locators": false leaves out the locators;
+// "overscan": as the lens export takes it (the maps' overscan, so the render format matches); "frames": [first, last];
 // "scale": multiply positions; "fps": default 24.
 
 #include <string>

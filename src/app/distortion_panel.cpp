@@ -212,22 +212,51 @@ DistortionPanel::DistortionPanel(QWidget* parent) : QWidget(parent) {
     row->addWidget(m_overscanPixels);
     row->addWidget(m_overscanPercent);
     row->addWidget(m_overscanSize);
+    m_overscanLock = new QPushButton(tr("Change..."), page);
+    m_overscanLock->setToolTip(tr("The overscan is locked. Change unlocks it to try settings; Lock applies the new "
+                                  "setting (only then is the disk cache out of date, and you are asked to recache)."));
+    row->addWidget(m_overscanLock);
     layout->addLayout(row);
     m_overscanReadout = new QLabel(page);
     m_overscanReadout->setWordWrap(true);
     layout->addWidget(m_overscanReadout);
-    const auto changed = [this] {
-      showOverscanMode();
-      if (!m_loading) {
+    // While unlocked, a change is only shown: it is applied when the overscan is locked again.
+    const auto changed = [this] { showOverscanMode(); };
+    connect(m_overscanLock, &QPushButton::clicked, this, [this] {
+      if (!m_overscanUnlocked) {
+        setOverscanEditable(true);
+        return;
+      }
+      const auto now = overscanSpec();
+      const auto same = [](const std::optional<librecam::OverscanSpec>& a, const std::optional<librecam::OverscanSpec>& b) {
+        if (a.has_value() != b.has_value()) {
+          return false;
+        }
+        if (!a) {
+          return true;
+        }
+        if (a->mode != b->mode) {
+          return false;
+        }
+        return a->mode == librecam::OverscanMode::kSize ? a->width == b->width && a->height == b->height
+                                                        : a->amount == b->amount;
+      };
+      const bool differs = !same(now, m_appliedSpec);
+      if (differs) {
+        m_appliedSpec = now;
+      }
+      setOverscanEditable(false);
+      if (differs) {
         emit overscanChanged();
       }
-    };
+    });
     connect(m_overscanMode, &QComboBox::activated, this, changed);
     connect(m_overscanPixels, &QDoubleSpinBox::editingFinished, this, changed);
     connect(m_overscanPercent, &QDoubleSpinBox::editingFinished, this, changed);
     connect(m_overscanWidth, &QSpinBox::editingFinished, this, changed);
     connect(m_overscanHeight, &QSpinBox::editingFinished, this, changed);
     showOverscanMode();
+    setOverscanEditable(false);
   }
 
   // ---- Undistorted plate on disk ----
@@ -517,6 +546,21 @@ void DistortionPanel::setDiskCacheStatus(const QString& text) {
   m_diskStatus->setText(text);
 }
 
+void DistortionPanel::setOverscanEditable(bool editable) {
+  m_overscanUnlocked = editable;
+  for (QWidget* w : {static_cast<QWidget*>(m_overscanMode), static_cast<QWidget*>(m_overscanPixels),
+                     static_cast<QWidget*>(m_overscanPercent), m_overscanSize}) {
+    w->setEnabled(editable);
+  }
+  m_overscanLock->setText(editable ? tr("Lock") : tr("Change..."));
+  m_overscanLock->setStyleSheet(editable ? QStringLiteral("color: #e04848; font-weight: bold;") : QString());
+  if (!editable) {
+    // Locked: what the project has is shown.
+    const auto applied = m_appliedSpec;
+    setOverscanSpec(applied);
+  }
+}
+
 void DistortionPanel::showOverscanMode() {
   const int mode = m_overscanMode->currentIndex();
   m_overscanPixels->setVisible(mode == 1);
@@ -546,6 +590,10 @@ std::optional<librecam::OverscanSpec> DistortionPanel::overscanSpec() const {
 }
 
 void DistortionPanel::setOverscanSpec(const std::optional<librecam::OverscanSpec>& spec) {
+  m_appliedSpec = spec;
+  if (m_overscanUnlocked) {
+    return;  // being changed: the boxes keep what is being tried until Lock
+  }
   const bool was = m_loading;
   m_loading = true;
   const QSignalBlocker b0(m_overscanMode);

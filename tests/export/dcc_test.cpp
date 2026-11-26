@@ -58,7 +58,8 @@ ExportInput input_for(const Project& p, Filmback fb = Filmback::user(36.0, 20.25
   return in;
 }
 
-/// Where the package's camera puts a point of the solve, in pixels (top-left origin).
+/// Where the package's camera puts a point of the solve, in LibreCam's pixels (pixel i centred on i; the package
+/// measures from the image's edge, half a pixel more).
 Eigen::Vector2d reproject(const DccCamera& cam, std::size_t frame_index, const Vec3& native_point) {
   const DccFrame& f = cam.frames[frame_index];
   const std::string order = dcc_rotation_order(cam.app);
@@ -67,8 +68,8 @@ Eigen::Vector2d reproject(const DccCamera& cam, std::size_t frame_index, const V
   const Eigen::Vector3d c = r.transpose() * (world - f.position);  // camera looks down -z, +y up
   const double fx = cam.focal_mm / cam.sensor_width_mm * cam.width;
   const double fy = cam.focal_mm / cam.sensor_height_mm * cam.height;
-  return {cam.width / 2.0 + cam.principal_offset_x_px + fx * c.x() / -c.z(),
-          cam.height / 2.0 + cam.principal_offset_y_px - fy * c.y() / -c.z()};
+  return {cam.width / 2.0 + cam.principal_offset_x_px + fx * c.x() / -c.z() - 0.5,
+          cam.height / 2.0 + cam.principal_offset_y_px - fy * c.y() / -c.z() - 0.5};
 }
 
 std::string run_text(const char* id, const Project& p, const json& settings = json::object()) {
@@ -114,8 +115,9 @@ TEST_CASE("dcc: an off-centre principal point is carried for Blender and flagged
   const Project p = make_project(kW / 2.0 + 40.0, kH / 2.0 - 25.0);
   const auto blender = bake_dcc_camera(input_for(p), DccApp::kBlender, json::object());
   REQUIRE(blender.ok());
-  CHECK(blender.value().principal_offset_x_px == Approx(40.0));
-  CHECK(blender.value().principal_offset_y_px == Approx(-25.0));
+  // The packages measure from the image's edge; LibreCam's pixel i is centred on i: half a pixel more.
+  CHECK(blender.value().principal_offset_x_px == Approx(40.5));
+  CHECK(blender.value().principal_offset_y_px == Approx(-24.5));
   const Intrinsics k{.fx = p.camera.fx, .fy = p.camera.fy, .cx = p.camera.cx, .cy = p.camera.cy};
   const Eigen::Vector2d want = project(Pose{p.poses[0].camera_from_world}, k, p.points[0].position)
                                    .value_or(Vec2(-1e9, -1e9));
@@ -127,7 +129,7 @@ TEST_CASE("dcc: an off-centre principal point is carried for Blender and flagged
   CHECK(blender_text.find("shift_x") != std::string::npos);
   // The script's shift is what Blender's convention needs: positive moves the frame right, so the
   // axis meets the image left of centre, i.e. shift_x = (width/2 - cx) / width.
-  CHECK(blender_text.find(std::to_string(-40.0 / kW).substr(0, 6)) != std::string::npos);
+  CHECK(blender_text.find(std::to_string(-40.5 / kW).substr(0, 7)) != std::string::npos);
 
   ExporterRegistry reg;
   REQUIRE(register_dcc_exporters(reg).ok());

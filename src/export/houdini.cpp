@@ -22,7 +22,7 @@ std::string emit_houdini(const DccCamera& cam, const std::string& header,
       t += ", " + num(f.position[i]);
     }
     for (int i = 0; i < 3; ++i) {
-      t += ", " + num(f.rotation_deg[i]);
+      t += ", " + num(dcc_rotation_xyz(f, cam.app)[i]);
     }
     t += "),\n";
   }

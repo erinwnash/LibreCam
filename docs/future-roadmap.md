@@ -110,6 +110,22 @@ or deletes tracks without the user.
 Later: dense reconstruction, meshing and optional depth estimation as plugins, each with a model-weight
 licence review.
 
+## Pipeline integration
+
+A studio's production-tracking system should be able to set where a shot's files go and what they are called,
+from a plugin, without a rebuild. Today a script can only drive a headless `librecam.Session` (open, track, solve,
+save, export with a `"name"` and a folder); the Script console works on a copy of the project, so it cannot change
+the open window. To make a real pipeline plugin possible (2026-11-26):
+
+1. **Python plugin loader.** Bind the plugin host (`docs/sdk/README.md`) so a Python file can add a menu item and a
+   panel (pick the shot or task) and register hooks: on open, on save, before export, after export.
+2. **Project pipeline settings.** A block in the project with the save folder, the export folder and a name template
+   (`{shot}_{task}_v{version:03}` and the like). The Export panel reads it as its defaults, a plugin sets it, and
+   what was filled in from a template is shown as such.
+3. **Scripts on the live session.** Scripts and plugins act on the open project (with undo), not a copy.
+4. **Wider bindings.** Camera and lens get/set, export profiles and the menu commands by id, so a plugin can do
+   what the window does (the ledger in `docs/api/command_parity.json` is the checklist).
+
 ## Interface
 
 - Most use will be in the GUI, so the CLI stays small and lightly tested (owner direction, 2026-11-11).

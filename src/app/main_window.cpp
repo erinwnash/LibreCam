@@ -297,6 +297,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                    [this] { deleteSelected(); });
   addAction(m_deleteAction);
   edit->addSeparator();
+  edit->addAction(tr("&Preferences..."), this, [this] { openPreferences(); });
+  edit->addSeparator();
   edit->addAction(tr("Select &all points"), QKeySequence::SelectAll, this, [this] {
     std::vector<int> ids;
     for (const librecam::TrackRow& r : m_session.track_rows()) {
@@ -1601,8 +1603,22 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     restoreState(m_defaultLayout);
     applyWorkspace(0);
   });
-#ifdef LIBRECAM_PROBLEM_REPORTS
   auto* helpMenu = menuBar()->addMenu(tr("&Help"));
+  helpMenu->addAction(tr("&User Guide"), this, [this] {
+    // Installed beside the licence (share/doc/librecam); a build run from its build folder uses the source copy.
+    const QString installed = QDir(QCoreApplication::applicationDirPath())
+                                  .absoluteFilePath(QStringLiteral("../share/doc/librecam/librecam-user-guide.html"));
+    QString guide = QFileInfo::exists(installed) ? installed : QString();
+#ifdef LIBRECAM_GUIDE_SOURCE
+    if (guide.isEmpty() && QFileInfo::exists(QStringLiteral(LIBRECAM_GUIDE_SOURCE))) {
+      guide = QStringLiteral(LIBRECAM_GUIDE_SOURCE);
+    }
+#endif
+    if (guide.isEmpty() || !QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(guide).canonicalFilePath()))) {
+      statusLine(tr("Could not open the user guide: it is not at %1").arg(QDir::toNativeSeparators(installed)));
+    }
+  });
+#ifdef LIBRECAM_PROBLEM_REPORTS
   helpMenu->addAction(tr("Report a &Problem..."), this, [this] { reportProblem(); });
 #endif
 
@@ -2260,6 +2276,54 @@ void MainWindow::syncShortLabels() {
   }
 }
 
+void MainWindow::openPreferences() {
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Preferences"));
+  auto* layout = new QVBoxLayout(&dialog);
+  auto* note = new QLabel(tr("Defaults for new projects. A project you open keeps its own settings; change those on "
+                             "their pages."),
+                          &dialog);
+  note->setWordWrap(true);
+  layout->addWidget(note);
+  auto* form = new QFormLayout();
+  QSettings saved;
+  auto* mode = new QComboBox(&dialog);
+  mode->addItems({tr("Automatic (the least that keeps every plate pixel)"), tr("Pixels on every side"),
+                  tr("Percent of the plate")});
+  mode->setCurrentIndex(std::clamp(saved.value("defaults/overscanMode", 0).toInt(), 0, 2));
+  auto* pixels = new QDoubleSpinBox(&dialog);
+  pixels->setRange(0.0, 20000.0);
+  pixels->setDecimals(0);
+  pixels->setSuffix(tr(" px"));
+  pixels->setValue(saved.value("defaults/overscanPixels", 64.0).toDouble());
+  auto* percent = new QDoubleSpinBox(&dialog);
+  percent->setRange(0.0, 400.0);
+  percent->setDecimals(2);
+  percent->setSuffix(tr(" %"));
+  percent->setValue(saved.value("defaults/overscanPercent", 10.0).toDouble());
+  form->addRow(tr("Overscan"), mode);
+  form->addRow(tr("Pixels on every side"), pixels);
+  form->addRow(tr("Percent of the plate"), percent);
+  const auto shown = [mode, pixels, percent] {
+    pixels->setEnabled(mode->currentIndex() == 1);
+    percent->setEnabled(mode->currentIndex() == 2);
+  };
+  connect(mode, &QComboBox::currentIndexChanged, &dialog, shown);
+  shown();
+  layout->addLayout(form);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  layout->addWidget(buttons);
+  if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  saved.setValue("defaults/overscanMode", mode->currentIndex());
+  saved.setValue("defaults/overscanPixels", pixels->value());
+  saved.setValue("defaults/overscanPercent", percent->value());
+  statusLine(tr("Preferences saved: new projects start with them"));
+}
+
 void MainWindow::setViewChannel(int channel) {
   const int now = m_channelCombo->currentIndex() == channel ? 0 : channel;
   m_channelCombo->setCurrentIndex(now);
@@ -2610,6 +2674,18 @@ bool MainWindow::openSequence(const QString& spec, std::optional<std::pair<int, 
                          {"format", m_session.sequence_spec().extension().string()}});
   if (m_session.sequence_spec() != before) {
     m_store.clear();  // another plate: the frames held are not its frames
+  }
+  if (!keepProject) {
+    // A new project starts with the overscan set in Edit > Preferences (Automatic unless one was chosen).
+    QSettings saved;
+    const int mode = saved.value("defaults/overscanMode", 0).toInt();
+    if (mode == 1 || mode == 2) {
+      librecam::OverscanSpec spec;
+      spec.mode = mode == 1 ? librecam::OverscanMode::kPixels : librecam::OverscanMode::kPercent;
+      spec.amount = saved.value(mode == 1 ? "defaults/overscanPixels" : "defaults/overscanPercent", mode == 1 ? 64.0 : 10.0)
+                        .toDouble();
+      m_session.set_overscan_spec(spec);
+    }
   }
   m_valueUndo->clear();  // the boxes show another shot's values now
   m_slider->setRange(m_session.first_frame(), m_session.last_frame());
@@ -8062,6 +8138,10 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
   if (m_exportPanel->onlyWorkRange() && (m_in >= 0 || m_out >= 0)) {
     settings["frames"] = {m_in >= 0 ? m_in : m_session.first_frame(), m_out >= 0 ? m_out : m_session.last_frame()};
   }
+  // With a lens solved, renders are made undistorted at this overscan (in the EXR data window with the plate camera,
+  // or as a bigger image with the _overscan camera; Nuke's render camera and format), matching the STMaps written
+  // with it. Each export gets a setup sheet with the values filled in.
+  settings["overscan"] = overscanSettings();
   const auto written = m_session.export_to(exporterId.toStdString(), directory.toStdString(), settings);
   note("export", {{"ok", written.ok()}, {"format", exporterId.toStdString()}});
   if (!written.ok()) {
@@ -8069,9 +8149,14 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
     return false;
   }
   QString lensNote;
-  if (exporterId == QLatin1String("nuke") || exporterId == QLatin1String("nuke15")) {
-    // The script's STMap nodes read maps from its own folder, so write them there too: both maps, with the overscan
-    // and the name the Export tab sets, so they are the maps the script names and the straight plate keeps its edges.
+  const bool cameraExport = exporterId == QLatin1String("nuke") || exporterId == QLatin1String("nuke15") ||
+                            exporterId == QLatin1String("usd") || exporterId == QLatin1String("alembic") ||
+                            exporterId == QLatin1String("maya") || exporterId == QLatin1String("houdini") ||
+                            exporterId == QLatin1String("blender");
+  if (cameraExport) {
+    // The camera is the undistorted render camera, so the maps that take the lens out of the plate and put it back
+    // on the render go beside it: both maps, with the overscan and the name the Export tab sets (the ones a Nuke
+    // script's STMap nodes read from its own folder).
     if (m_session.project().lens.has_value()) {
       const auto maps = m_session.export_to(
           "lens", directory.toStdString(),
@@ -8080,7 +8165,7 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
                            : tr("; the lens maps could not be written: %1")
                                  .arg(QString::fromStdString(maps.error().message));
     } else {
-      lensNote = tr("; no lens distortion in this script because no lens was kept by the solve");
+      lensNote = tr("; no lens maps: the solve kept no lens, so the camera is the plate's own");
     }
   }
   statusLine(tr("exported %1 files to %2%3").arg(written.value().size()).arg(directory).arg(lensNote));
@@ -8096,14 +8181,17 @@ void MainWindow::lensProfileDialog() {
 
 void MainWindow::exportDialog() {
   QStringList ids;
+  QStringList shown;
   for (const std::string& id : librecam::Session::exporter_ids()) {
     ids << QString::fromStdString(id);
+    shown << (id == "nuke15" ? QStringLiteral("nuke") : id == "nuke" ? QStringLiteral("nuke (legacy)") : ids.back());
   }
   bool accepted = false;
-  const QString id = QInputDialog::getItem(this, tr("Export camera"), tr("Format:"), ids, 0, false, &accepted);
+  const QString picked = QInputDialog::getItem(this, tr("Export camera"), tr("Format:"), shown, 0, false, &accepted);
   if (!accepted) {
     return;
   }
+  const QString id = ids.value(static_cast<int>(shown.indexOf(picked)));
   const QString dir = QFileDialog::getExistingDirectory(this, tr("Export to folder"));
   if (!dir.isEmpty()) {
     exportTo(id, dir);

@@ -12,7 +12,7 @@ from a folder of frames to an exported camera. The full manual is
 ## First solve
 1. **File > Open Sequence** and pick one frame. The colour space and frame rate are taken from the files when they
    say; the window shows the plate and a frame slider.
-2. **Calc > Track and Solve** (R). A progress bar runs; **Esc** cancels and leaves the project as it was. If the solve
+2. **Calc > Track and Solve** (Ctrl+R). A progress bar runs; **Esc** cancels and leaves the project as it was. If the solve
    finds no pair of frames to start from, it tracks more points and tries once more.
 3. Read the result:
 

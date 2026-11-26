@@ -26,6 +26,7 @@
 #include "librecam/project.hpp"
 #include "librecam/provenance.hpp"
 #include "librecam/result.hpp"
+#include "librecam/stmap.hpp"
 #include "librecam/zoom.hpp"
 
 namespace librecam {
@@ -69,7 +70,26 @@ struct ExportInput {
   /// The name every file of the export starts with ("astro_v004" gives astro_v004.nk, astro_v004_undistort.exr):
   /// letters, digits, '.', '-' and '_' only. Empty: the fixed names (scene.nk, stmap_undistort.exr, camera.usda).
   std::string file_stem;
+  /// The folder the export is written to, absolute, with forward slashes (set by run_export). Scripts that read the
+  /// files they come with (a Nuke script's Read and ReadGeo nodes) name them by full path in it. Empty: unknown.
+  std::string directory;
+  /// The margins of the undistorted, overscanned frame the export's renders are made at (Session::export_to sets
+  /// the project's when a lens is solved; none without a lens). The camera exporters for 3D packages are handed the
+  /// camera already grown to it; the Nuke exporters build their render camera and STMap setup from it when their
+  /// settings do not name an overscan.
+  Overscan overscan;
+  /// Write a setup sheet (setup_sheet.hpp) beside the camera: how to load it, render with it and comp the render.
+  bool setup_sheet = false;
+  /// The files of the overscan camera exported beside this one (the camera grown to the overscan, for renderers that
+  /// cannot put the overscan in the EXR data window), for the setup sheet to name. Empty: none.
+  std::vector<std::string> overscan_camera_files;
 };
+
+/// The "overscan" setting as the exporters take it, resolved against a `width` x `height` plate: a whole number of
+/// pixels on every side, {"mode": "pixels" or "percent", "amount": n} or {"mode": "size", "width": w, "height": h}.
+/// `fallback` when `settings` has no "overscan".
+[[nodiscard]] Result<Overscan> overscan_setting(const nlohmann::json& settings, int width, int height,
+                                                const Overscan& fallback = Overscan{});
 
 /// The name of one file of an export: the export's name followed by `suffix` when it has one, else `fixed`.
 [[nodiscard]] inline std::string export_file_name(const ExportInput& input, const std::string& fixed,

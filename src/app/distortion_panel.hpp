@@ -144,6 +144,12 @@ class DistortionPanel : public QWidget {
   QSpinBox* m_overscanWidth = nullptr;
   QSpinBox* m_overscanHeight = nullptr;
   QLabel* m_overscanReadout = nullptr;
+  /// Change / Lock: the overscan is locked until Change is pressed, and applied (overscanChanged) only when it is
+  /// locked again with a different setting, so trying settings never marks the disk cache out of date.
+  QPushButton* m_overscanLock = nullptr;
+  bool m_overscanUnlocked = false;
+  std::optional<librecam::OverscanSpec> m_appliedSpec;  ///< What the project has (shown while locked)
+  void setOverscanEditable(bool editable);
   void showOverscanMode();
   bool m_loading = false;  ///< Rows are being filled: their change signals are not the user's.
   bool m_squeezed = false;  ///< The plate is anamorphic.

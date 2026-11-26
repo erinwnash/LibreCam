@@ -1011,6 +1011,47 @@ TEST_CASE("session: a lens profile is a starting point; scene, undistorted view 
   CHECK_FALSE(written.value().empty());
   CHECK(fs::exists(out / "export_report.json"));
 
+  // With a lens solved, a 3D package gets two cameras: the plate camera (for the overscan in the EXR data window) and
+  // the _overscan camera (the same focal length, the film back grown by the margins), and a setup sheet with the
+  // values filled in.
+  {
+    const auto read_file = [](const fs::path& path) {
+      std::ifstream in(path, std::ios::binary);
+      return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const fs::path flat_usd = scratch.path / "usd_flat";
+    const fs::path wide_usd = scratch.path / "usd_wide";
+    REQUIRE(session.export_to("usd", flat_usd, {{"overscan", 0}}).ok());
+    CHECK_FALSE(fs::exists(flat_usd / "camera_overscan.usda"));  // no overscan: one camera
+    const auto both = session.export_to("usd", wide_usd, {{"overscan", {{"mode", "pixels"}, {"amount", 6}}}});
+    REQUIRE(both.ok());
+    REQUIRE(fs::exists(wide_usd / "camera_overscan.usda"));
+    const auto a = librecam::read_usda(read_file(flat_usd / "camera.usda"));
+    const auto plate = librecam::read_usda(read_file(wide_usd / "camera.usda"));
+    const auto b = librecam::read_usda(read_file(wide_usd / "camera_overscan.usda"));
+    REQUIRE(a.ok());
+    REQUIRE(plate.ok());
+    REQUIRE(b.ok());
+    CHECK(plate.value().horizontal_aperture_mm == Catch::Approx(a.value().horizontal_aperture_mm));
+    CHECK(b.value().focal_length_mm == Catch::Approx(a.value().focal_length_mm));
+    CHECK(b.value().horizontal_aperture_mm == Catch::Approx(a.value().horizontal_aperture_mm * (kW + 12) / kW));
+    CHECK(b.value().vertical_aperture_mm == Catch::Approx(a.value().vertical_aperture_mm * (kH + 12) / kH));
+    // Even margins: the lens centre stays the same distance from the middle of the frame, in millimetres.
+    CHECK(b.value().horizontal_offset_mm == Catch::Approx(a.value().horizontal_offset_mm).margin(1e-9));
+    CHECK(b.value().vertical_offset_mm == Catch::Approx(a.value().vertical_offset_mm).margin(1e-9));
+    CHECK(read_file(wide_usd / "export_report.json").find("PLATE CAMERA") != std::string::npos);
+    CHECK(read_file(wide_usd / "camera_overscan_usd_report.json").find("OVERSCAN CAMERA") != std::string::npos);
+    const std::string sheet = read_file(wide_usd / "setup_usd.md");
+    CHECK(sheet.find("{{") == std::string::npos);  // every value filled in
+    CHECK(sheet.find(std::to_string(kW) + " x " + std::to_string(kH)) != std::string::npos);
+    CHECK(sheet.find(std::to_string(kW + 12) + " x " + std::to_string(kH + 12)) != std::string::npos);
+    CHECK(sheet.find("camera_overscan.usda") != std::string::npos);
+    CHECK(sheet.find("dataWindowNDC") != std::string::npos);
+    const std::string flat_sheet = read_file(flat_usd / "setup_usd.md");
+    CHECK(flat_sheet.find("{{") == std::string::npos);
+    CHECK(flat_sheet.find("_overscan") == std::string::npos);
+  }
+
   // Take the lens off the whole plate, then put it back: the result lies over the original.
   const fs::path flat_dir = scratch.path / "flat";
   const auto undistorted = session.write_undistorted_plate(flat_dir);
@@ -2840,16 +2881,16 @@ TEST_CASE("session: USD and Alembic exports carry the ground and the proxies, wh
       CHECK((at_point - exported_point(scene.value().points, scene.value().point_ids, id)).norm() < 1e-5);
     }
   }
-  // Nuke, classic 3D: an Axis2 per point into a "locators" Scene, the ground and the box as OBJs read into a
-  // "proxy_geometry" Scene, the locator proxy as an Axis2 there.
+  // Nuke, classic 3D: one shape moved to every point (and to the locator proxy) in the LibreCam_locators group, the
+  // ground and the box as OBJs read by full path in the LibreCam_geometry group.
   {
     const fs::path out = scratch.path / "nuke";
     REQUIRE(session.export_to("nuke", out).ok());
     const std::string nk = slurp(out / "scene.nk");
-    CHECK(nk.find("name locators") != std::string::npos);
-    CHECK(nk.find("name proxy_geometry") != std::string::npos);
-    CHECK(nk.find("Scene {\n inputs " + std::to_string(ids.size()) + "\n name locators") != std::string::npos);
-    CHECK(nk.find("Scene {\n inputs 3\n name proxy_geometry") != std::string::npos);
+    CHECK(nk.find("name LibreCam_locators") != std::string::npos);
+    CHECK(nk.find("name LibreCam_geometry") != std::string::npos);
+    CHECK(nk.find("Scene {\n  inputs " + std::to_string(ids.size() + 1) + "\n  name locators") != std::string::npos);
+    CHECK(nk.find("Scene {\n  inputs 2\n  name geometry") != std::string::npos);
     REQUIRE(fs::exists(out / "geo_ground.obj"));
     REQUIRE(fs::exists(out / "geo_box_1.obj"));
     std::istringstream obj(slurp(out / "geo_ground.obj"));

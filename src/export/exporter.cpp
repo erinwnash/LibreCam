@@ -9,6 +9,7 @@
 #include <system_error>
 #include <utility>
 
+#include "librecam/export/setup_sheet.hpp"
 #include "librecam/output_guard.hpp"
 #include "librecam/version.hpp"
 
@@ -176,6 +177,35 @@ std::vector<std::string> ExporterRegistry::ids() const {
   return out;
 }
 
+Result<Overscan> overscan_setting(const nlohmann::json& settings, int width, int height, const Overscan& fallback) {
+  if (!settings.is_object() || !settings.contains("overscan")) {
+    return fallback;
+  }
+  OverscanSpec spec{.mode = OverscanMode::kPixels, .amount = 0.0};
+  {
+    const nlohmann::json& o = settings["overscan"];
+    if (o.is_number_integer() && o.get<int>() >= 0) {
+      spec.amount = o.get<int>();
+    } else if (o.is_object() && o.contains("mode") && o["mode"].is_string()) {
+      const std::string mode = o["mode"].get<std::string>();
+      if ((mode == "pixels" || mode == "percent") && o.contains("amount") && o["amount"].is_number()) {
+        spec.mode = mode == "pixels" ? OverscanMode::kPixels : OverscanMode::kPercent;
+        spec.amount = o["amount"].get<double>();
+      } else if (mode == "size" && o.contains("width") && o.contains("height") && o["width"].is_number_integer() &&
+                 o["height"].is_number_integer()) {
+        spec.mode = OverscanMode::kSize;
+        spec.width = o["width"].get<int>();
+        spec.height = o["height"].get<int>();
+      } else {
+        return Error{R"(The overscan must be {"mode": "pixels" or "percent", "amount": n} or {"mode": "size", "width": w, "height": h}.)"};
+      }
+    } else {
+      return Error{"The overscan must be a whole number of pixels, 0 or more, or an overscan object."};
+    }
+  }
+  return resolve_overscan(spec, width, height);
+}
+
 Result<ExportOutcome> run_export(const ExporterRegistry& registry, const std::string& exporter_id,
                                  const ExportInput& input, const nlohmann::json& settings,
                                  const fs::path& directory) {
@@ -186,13 +216,30 @@ Result<ExportOutcome> run_export(const ExporterRegistry& registry, const std::st
   if (input.project == nullptr) {
     return Error{"There is no project to export."};
   }
-  auto made = exporter->run(input, settings);
+  ExportInput placed = input;
+  if (placed.directory.empty() && !directory.empty()) {
+    std::error_code ec;
+    const fs::path full = fs::absolute(directory, ec);
+    const std::u8string text = (ec ? directory : full).lexically_normal().generic_u8string();
+    placed.directory.assign(reinterpret_cast<const char*>(text.data()), text.size());
+    while (placed.directory.size() > 1 && placed.directory.back() == '/') {
+      placed.directory.pop_back();
+    }
+  }
+  auto made = exporter->run(placed, settings);
   if (!made.ok()) {
     return Error{made.error().message};
   }
   ExportResult& result = made.value();
   if (result.files.empty()) {
     return Error{"Exporter '" + exporter_id + "' produced no files."};
+  }
+  if (placed.setup_sheet && has_setup_sheet(exporter_id)) {
+    std::vector<std::string> names;
+    for (const ExportFile& f : result.files) {
+      names.push_back(f.name);
+    }
+    result.files.push_back(setup_sheet(placed, exporter_id, settings, names));
   }
   // A named export's report says which export it belongs to, so several exports can share a folder.
   const std::string report_name =

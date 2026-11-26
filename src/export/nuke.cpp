@@ -9,6 +9,7 @@
 #include "librecam/export/basic.hpp"
 #include "librecam/export/dcc.hpp"
 #include "librecam/export/usd.hpp"
+#include "librecam/stmap.hpp"
 
 namespace librecam {
 
@@ -40,10 +41,20 @@ std::string nuke_file(const std::string& path) {
   return out + "\"";
 }
 
+// A file of the export by its full path in the export's folder (forward slashes, as Nuke wants on every system), so
+// the script reads it wherever the script is opened from. Without a folder (an export not written to disk) the
+// plain name.
+std::string full_path(const ExportInput& input, const std::string& name) {
+  return input.directory.empty() ? name : input.directory + "/" + name;
+}
+
 constexpr double kDefaultFps = 24.0;
 constexpr double kFullTurn = 360.0;
 constexpr double kHalfTurn = 180.0;
+// Nuke's rot_order ZXY turns about Z first, then X, then Y: R = Ry * Rx * Rz, which euler_degrees calls "YXZ" and
+// answers (y, x, z). The rotate knob takes (x, y, z).
 constexpr const char* kRotationOrder = "ZXY";
+constexpr const char* kRotationProduct = "YXZ";
 
 using camera_io::num;
 
@@ -73,13 +84,222 @@ std::string triple(const std::vector<int>& frames, const std::vector<std::array<
   return out + "}";
 }
 
+std::string format_value(int w, int h, const std::string& name) {
+  return "\"" + std::to_string(w) + " " + std::to_string(h) + " 0 0 " + std::to_string(w) + " " + std::to_string(h) +
+         " 1 " + name + "\"";
+}
+
+std::string at(int x, int y) {
+  return " xpos " + std::to_string(x) + "\n ypos " + std::to_string(y) + "\n";
+}
+
+
+/// The camera's curves in Nuke's rotation order, each angle kept within half a turn of the frame before.
+struct NukeCurves {
+  std::vector<int> frames;
+  std::vector<std::array<double, 3>> position;
+  std::vector<std::array<double, 3>> rotation;
+};
+
+Result<NukeCurves> nuke_curves(const DccCamera& c) {
+  NukeCurves out;
+  for (const DccFrame& f : c.frames) {
+    auto r = rotation_from_euler(f.rotation_deg, dcc_rotation_order(c.app));
+    if (!r.ok()) {
+      return Error{r.error().message};
+    }
+    auto angles = euler_degrees(r.value(), kRotationProduct);
+    if (!angles.ok()) {
+      return Error{angles.error().message};
+    }
+    Eigen::Vector3d a(angles.value()[1], angles.value()[0], angles.value()[2]);  // (x, y, z) for the rotate knob
+    if (!out.rotation.empty()) {
+      for (int axis = 0; axis < 3; ++axis) {
+        const double prev = out.rotation.back()[static_cast<std::size_t>(axis)];
+        while (a[axis] - prev > kHalfTurn) {
+          a[axis] -= kFullTurn;
+        }
+        while (a[axis] - prev < -kHalfTurn) {
+          a[axis] += kFullTurn;
+        }
+      }
+    }
+    out.frames.push_back(f.frame);
+    out.position.push_back({f.position[0], f.position[1], f.position[2]});
+    out.rotation.push_back({a[0], a[1], a[2]});
+  }
+  if (out.frames.empty()) {
+    return Error{"There are no solved frames to export."};
+  }
+  return out;
+}
+
+/// The window offset of the lens centre: in units of half the image width and height, the optical axis on the other
+/// side of the frame from the window (x) and y up. `extra_x`/`extra_y` move the centre (pixels) for an overscanned
+/// format, whose own centre is not the plate's when the margins differ.
+std::string win_translate(const DccCamera& c, double width, double height, double extra_x, double extra_y) {
+  return "{" + num(-(c.principal_offset_x_px + extra_x) / (width / 2.0)) + " " +
+         num((c.principal_offset_y_px + extra_y) / (height / 2.0)) + "}";
+}
+
+/// The solved camera, animated, at the plate's format: the one to hand on (selected, so it is the node in front).
+std::string camera_node(const std::string& node_class, const DccCamera& c, const NukeCurves& k, int x, int y) {
+  std::string t = node_class + " {\n inputs 0\n";
+  t += " rot_order " + std::string(kRotationOrder) + "\n";
+  t += " translate " + triple(k.frames, k.position) + "\n";
+  t += " rotate " + triple(k.frames, k.rotation) + "\n";
+  t += " focal " + num(c.focal_mm) + "\n";
+  t += " haperture " + num(c.sensor_width_mm) + "\n";
+  t += " vaperture " + num(c.sensor_height_mm) + "\n";
+  t += " win_translate " + win_translate(c, c.width, c.height, 0.0, 0.0) + "\n";
+  t += " name LibreCam_camera\n selected true\n" + at(x, y) + "}\n";
+  return t;
+}
+
+/// The render camera: the solved camera's every knob by expression, with the film back grown by the overscan so it
+/// sees the whole overscanned format (and the window moved when the margins are not even).
+std::string render_camera_node(const std::string& node_class, const DccCamera& c, const Overscan& o, int x, int y) {
+  const double full_w = static_cast<double>(c.width + o.left + o.right);
+  const double full_h = static_cast<double>(c.height + o.top + o.bottom);
+  const std::string src = "LibreCam_camera";
+  std::string t = node_class + " {\n inputs 0\n";
+  t += " rot_order {{" + src + ".rot_order}}\n";
+  t += " translate {{" + src + ".translate.x} {" + src + ".translate.y} {" + src + ".translate.z}}\n";
+  t += " rotate {{" + src + ".rotate.x} {" + src + ".rotate.y} {" + src + ".rotate.z}}\n";
+  t += " focal {{" + src + ".focal}}\n";
+  t += " haperture {{" + src + ".haperture*" + num(full_w / c.width) + "}}\n";
+  t += " vaperture {{" + src + ".vaperture*" + num(full_h / c.height) + "}}\n";
+  t += " win_translate " + win_translate(c, full_w, full_h, 0.5 * (o.left - o.right), 0.5 * (o.top - o.bottom)) + "\n";
+  t += " label \"overscan " + std::to_string(static_cast<int>(full_w)) + " x " + std::to_string(static_cast<int>(full_h)) +
+       ", linked to LibreCam_camera\"\n";
+  t += " name LibreCam_render_camera\n" + at(x, y) + "}\n";
+  return t;
+}
+
+/// A Read of an STMap beside the script, as data (raw: no colour conversion, in any OCIO config). A lens that changes
+/// over the shot has a map per frame.
+std::string stmap_read(const ExportInput& input, const std::string& kind, bool animated, int first, int last, int x,
+                       int y) {
+  const std::string stem = export_file_name(input, "stmap_" + kind, "_" + kind);
+  std::string t = "Read {\n inputs 0\n file " + nuke_file(full_path(input, stem + (animated ? ".####.exr" : ".exr"))) + "\n";
+  if (animated) {
+    t += " first " + std::to_string(first) + "\n last " + std::to_string(last) + "\n";
+    t += " origfirst " + std::to_string(first) + "\n origlast " + std::to_string(last) + "\n origset true\n";
+  }
+  t += " raw true\n";
+  t += " label \"STMap (data, read raw)\"\n";
+  t += " name stmap_" + kind + "\n" + at(x, y) + "}\n";
+  return t;
+}
+
+/// The render and the lens around it, below the camera and the scene (pushed as $N_cam, $N_render_cam and $N_scene):
+///   plate_in -> STMap (undistort map)           the plate made straight, at the overscanned format
+///   Constant (overscanned format) -> ScanlineRender (scene, render camera)
+///   ScanlineRender -> STMap (redistort map)     the render with the lens put back, at the plate's format
+/// Without a lens: a Constant at the plate's format and the solved camera.
+std::string render_setup(const ExportInput& input, const DccCamera& c, const Overscan& o, const std::string& render_class,
+                         int first, int last) {
+  const bool lens = static_cast<bool>(input.lens);
+  const bool animated = lens && (!input.lens_params_by_frame.empty() || !input.zoom.frames.empty());
+  const int full_w = c.width + o.left + o.right;
+  const int full_h = c.height + o.top + o.bottom;
+  std::string t;
+  if (lens) {
+    t += stmap_read(input, "undistort", animated, first, last, 400, -200);
+    t += "set N_undistort_map [stack 0]\n";
+    t += stmap_read(input, "redistort", animated, first, last, 400, 200);
+    t += "set N_redistort_map [stack 0]\n";
+    // Where the plate goes in: the undistort is ready for it.
+    t += "NoOp {\n inputs 0\n label \"connect the plate here\"\n name plate_in\n" + at(250, -200) + "}\n";
+    t += "set N_plate [stack 0]\n";
+    t += "push $N_undistort_map\npush $N_plate\n";
+    t += "STMap {\n inputs 2\n channels rgba\n uv rgb\n label \"plate, lens taken out (overscanned)\"\n"
+         " name undistort_plate\n" + at(250, -100) + "}\n";
+  }
+  t += "Constant {\n inputs 0\n channels rgba\n format " +
+       format_value(lens ? full_w : c.width, lens ? full_h : c.height, lens ? "LibreCam_overscan" : "LibreCam_plate") +
+       "\n label \"render format\"\n name render_format\n" + at(100, 0) + "}\n";
+  t += "set N_render_bg [stack 0]\n";
+  // ScanlineRender's inputs: 0 the background (its format is the render's), 1 the scene, 2 the camera.
+  t += std::string("push ") + (lens ? "$N_render_cam" : "$N_cam") + "\npush $N_scene\npush $N_render_bg\n";
+  t += render_class + " {\n inputs 3\n";
+  if (render_class == "ScanlineRender2") {
+    t += " \"@b;Material\" 1\n \"@b;Lighting\" 1\n legacy_rasterization_mode true\n";  // as Nuke 15 saves it
+  } else {
+    t += " antialiasing low\n";
+  }
+  t += " label \"" + std::string(lens ? "rendered at the overscanned format" : "rendered at the plate's format") + "\"\n";
+  t += " name LibreCam_render\n" + at(100, 100) + "}\n";
+  if (lens) {
+    t += "set N_render [stack 0]\npush $N_redistort_map\npush $N_render\n";
+    t += "STMap {\n inputs 2\n channels rgba\n uv rgb\n label \"render, lens put back (plate format)\"\n"
+         " name redistort_render\n" + at(100, 200) + "}\n";
+  }
+  return t;
+}
+
+/// A size for the locator shapes that suits the scene: half a percent of the size of the cloud of points.
+double locator_size(const DccCamera& c) {
+  if (c.points.size() < 2) {
+    return 0.1;
+  }
+  Eigen::Vector3d lo = c.points.front().second;
+  Eigen::Vector3d hi = lo;
+  for (const auto& [id, p] : c.points) {
+    lo = lo.cwiseMin(p);
+    hi = hi.cwiseMax(p);
+  }
+  const double size = 0.005 * (hi - lo).norm();
+  return size > 0.0 && std::isfinite(size) ? size : 0.1;
+}
+
+/// Shared checks of the version, the frame rate and the camera.
+Result<double> fps_of(const nlohmann::json& settings) {
+  double fps = kDefaultFps;
+  if (settings.is_object() && settings.contains("fps")) {
+    if (!settings["fps"].is_number() || !(settings["fps"].get<double>() > 0.0) ||
+        !std::isfinite(settings["fps"].get<double>())) {
+      return Error{"The frame rate must be a positive number."};
+    }
+    fps = settings["fps"].get<double>();
+  }
+  return fps;
+}
+
+std::string root_node(const DccCamera& c, const NukeCurves& k, double fps) {
+  std::string t = "Root {\n inputs 0\n";
+  t += " frame " + std::to_string(k.frames.front()) + "\n";
+  t += " first_frame " + std::to_string(k.frames.front()) + "\n";
+  t += " last_frame " + std::to_string(k.frames.back()) + "\n";
+  t += " fps " + num(fps) + "\n";
+  t += " format " + format_value(c.width, c.height, "LibreCam") + "\n}\n";
+  return t;
+}
+
+void lens_warnings(const ExportInput& input, const Overscan& o, ExportReport& report) {
+  if (input.lens) {
+    report.warnings.emplace_back(
+        "The STMap Reads name the maps by their full path in the export folder (" +
+        full_path(input, export_file_name(input, "stmap_undistort", "_undistort")) + ".exr and the redistort map); "
+        "they are read raw, as data. The render is made at the overscanned format (" +
+        std::to_string(o.left) + ", " + std::to_string(o.top) + ", " + std::to_string(o.right) + ", " +
+        std::to_string(o.bottom) + " px of overscan) through LibreCam_render_camera, whose film back is the solved "
+        "camera's grown by the overscan, and the redistort STMap puts the lens back at the plate's format.");
+  } else {
+    report.warnings.emplace_back(
+        "This script has no lens distortion: the solve kept no lens (none was set, and the fit found "
+        "none that earned its place), so there are no STMap nodes and no distortion maps. If the "
+        "plate is distorted, set or load a lens and solve again.");
+  }
+}
+
 class NukeExporter final : public Exporter {
  public:
   [[nodiscard]] std::string id() const override {
     return "nuke";
   }
   [[nodiscard]] std::string title() const override {
-    return "Nuke, classic 3D system (.nk, unverified)";
+    return "Nuke (legacy): the classic 3D system (.nk, unverified)";
   }
   [[nodiscard]] std::vector<std::string> extensions() const override {
     return {"nk"};
@@ -102,48 +322,25 @@ class NukeExporter final : public Exporter {
       }
       version = &*it;
     }
-    double fps = kDefaultFps;
-    if (settings.is_object() && settings.contains("fps")) {
-      if (!settings["fps"].is_number() || !(settings["fps"].get<double>() > 0.0) ||
-          !std::isfinite(settings["fps"].get<double>())) {
-        return Error{"The frame rate must be a positive number."};
-      }
-      fps = settings["fps"].get<double>();
+    const auto fps = fps_of(settings);
+    if (!fps.ok()) {
+      return fps.error();
     }
     auto baked = bake_dcc_camera(input, DccApp::kMaya, settings);
     if (!baked.ok()) {
       return Error{baked.error().message};
     }
     const DccCamera& c = baked.value();
-
-    std::vector<int> frames;
-    std::vector<std::array<double, 3>> position;
-    std::vector<std::array<double, 3>> rotation;
-    for (const DccFrame& f : c.frames) {
-      auto r = rotation_from_euler(f.rotation_deg, dcc_rotation_order(c.app));
-      if (!r.ok()) {
-        return Error{r.error().message};
-      }
-      auto angles = euler_degrees(r.value(), kRotationOrder);
-      if (!angles.ok()) {
-        return Error{angles.error().message};
-      }
-      Eigen::Vector3d a = angles.value();
-      if (!rotation.empty()) {  // keep each angle within half a turn of the last frame
-        for (int axis = 0; axis < 3; ++axis) {
-          const double prev = rotation.back()[static_cast<std::size_t>(axis)];
-          while (a[axis] - prev > kHalfTurn) {
-            a[axis] -= kFullTurn;
-          }
-          while (a[axis] - prev < -kHalfTurn) {
-            a[axis] += kFullTurn;
-          }
-        }
-      }
-      frames.push_back(f.frame);
-      position.push_back({f.position[0], f.position[1], f.position[2]});
-      rotation.push_back({a[0], a[1], a[2]});
+    const auto curves = nuke_curves(c);
+    if (!curves.ok()) {
+      return curves.error();
     }
+    const NukeCurves& k = curves.value();
+    const auto margins = overscan_setting(settings, c.width, c.height, input.overscan);
+    if (!margins.ok()) {
+      return margins.error();
+    }
+    const Overscan& o = margins.value();
 
     ExportReport report = make_report(input, id());
     report.target = "Nuke " + version->id + (version->verified ? "" : " (unverified)");
@@ -161,60 +358,71 @@ class NukeExporter final : public Exporter {
         "The scale of a solve is arbitrary unless a survey constraint fixed it (estimated).");
     report.warnings.emplace_back(
         "Tracker nodes are not written; use the CSV or CHAN exports for tracker data.");
-
-    if (input.lens) {
-      report.warnings.emplace_back(
-          "The STMap nodes read " + export_file_name(input, "stmap_undistort", "_undistort") + ".exr and " +
-          export_file_name(input, "stmap_redistort", "_redistort") +
-          ".exr from the script's folder; the app writes them next to the script, but a script saved elsewhere "
-          "needs them copied.");
-    } else {
-      report.warnings.emplace_back(
-          "This script has no lens distortion: the solve kept no lens (none was set, and the fit found "
-          "none that earned its place), so there are no STMap nodes and no distortion maps. If the "
-          "plate is distorted, set or load a lens and solve again.");
-    }
+    lens_warnings(input, o, report);
 
     std::string t = "#! LibreCam export for Nuke " + version->id + " (unverified syntax)\n";
-    t += "version " + std::to_string(version->major) + " " + std::to_string(version->minor) + " v" +
+    t += "version " + std::to_string(version->major) + "." + std::to_string(version->minor) + " v" +
          std::to_string(version->release) + "\n";
     t += report.as_comment_block("# ");
-    t += "Root {\n inputs 0\n";
-    t += " frame " + std::to_string(frames.front()) + "\n";
-    t += " first_frame " + std::to_string(frames.front()) + "\n";
-    t += " last_frame " + std::to_string(frames.back()) + "\n";
-    t += " fps " + num(fps) + "\n";
-    t += " format \"" + std::to_string(c.width) + " " + std::to_string(c.height) + " 0 0 " +
-         std::to_string(c.width) + " " + std::to_string(c.height) + " 1 LibreCam\"\n}\n";
-
-    t += "Camera2 {\n inputs 0\n";
-    t += " rot_order " + std::string(kRotationOrder) + "\n";
-    t += " translate " + triple(frames, position) + "\n";
-    t += " rotate " + triple(frames, rotation) + "\n";
-    t += " focal " + num(c.focal_mm) + "\n";
-    t += " haperture " + num(c.sensor_width_mm) + "\n";
-    t += " vaperture " + num(c.sensor_height_mm) + "\n";
-    // The window moves the frame, so the optical axis meets the image on the other side.
-    t += " win_translate {" + num(-c.principal_offset_x_px / (c.width / 2.0)) + " " +
-         num(c.principal_offset_y_px / (c.height / 2.0)) + "}\n";
-    t += " name LibreCam\n}\n";
-
-    // A locator (Axis2) for each point, gathered on a layer of their own: a Scene node takes the Axis2 nodes just
-    // written off the stack ("locators": false leaves them out).
-    std::vector<ExportFile> objects;
-    if (!(settings.is_object() && settings.value("locators", true) == false) && !c.points.empty()) {
-      for (const auto& [track_id, p] : c.points) {
-        t += "Axis2 {\n inputs 0\n translate {" + num(p[0]) + " " + num(p[1]) + " " + num(p[2]) +
-             "}\n name track_" + std::to_string(track_id) + "\n}\n";
-      }
-      t += "Scene {\n inputs " + std::to_string(c.points.size()) + "\n name locators\n}\n";
+    t += root_node(c, k, fps.value());
+    t += camera_node("Camera2", c, k, -200, -200);
+    t += "set N_cam [stack 0]\n";
+    if (input.lens) {
+      t += render_camera_node("Camera2", c, o, -200, -100);
+      t += "set N_render_cam [stack 0]\n";
     }
-    // The ground and the proxies on another layer: the classic system reads geometry from files, so each object is
-    // an OBJ beside the script (its vertices in Nuke's axes) read by a ReadGeo2, all into one Scene.
+
+    // The locators: one shape (a sphere, a cube, a cylinder or a card, picked on the group) moved to every point by a
+    // TransformGeo, all in one group, so there are no axes in the viewer and one knob sizes them all.
+    std::vector<std::pair<std::string, Eigen::Vector3d>> spots;
+    if (!(settings.is_object() && settings.value("locators", true) == false)) {
+      for (const auto& [track_id, p] : c.points) {
+        spots.emplace_back("track_" + std::to_string(track_id), p);
+      }
+    }
+    for (const ExportGeometry& g : input.geometry) {
+      if (g.vertices.empty() || g.triangles.empty()) {  // a locator proxy: a spot of its own
+        const Eigen::Matrix4d m = dcc_object_matrix(c, g.world_from_local);
+        spots.emplace_back(nuke_node_name(g.name), Eigen::Vector3d(m(0, 3), m(1, 3), m(2, 3)));
+      }
+    }
+    int layers = 0;
+    if (!spots.empty()) {
+      t += "Group {\n inputs 0\n name LibreCam_locators\n label \"[value shape] x [value size]\"\n";
+      t += " addUserKnob {20 LibreCam l LibreCam}\n";
+      t += " addUserKnob {7 size l \"locator size\" R 0 1}\n size " + num(locator_size(c)) + "\n";
+      t += " addUserKnob {4 shape l shape M {Sphere Cube Cylinder Card}}\n";
+      t += at(0, -200) + "}\n";
+      // Switch: input 0 is the sphere, so it is pushed last.
+      t += " Card2 {\n  inputs 0\n  name shape_card\n }\n";
+      t += " Cylinder {\n  inputs 0\n  radius 0.5\n  height 1\n  name shape_cylinder\n }\n";
+      t += " Cube {\n  inputs 0\n  name shape_cube\n }\n";
+      t += " Sphere {\n  inputs 0\n  radius 0.5\n  name shape_sphere\n }\n";
+      t += " Switch {\n  inputs 4\n  which {{parent.shape}}\n  name shape_switch\n }\n";
+      t += " TransformGeo {\n  uniform_scale {{parent.size}}\n  name shape_size\n }\n";
+      t += " set N_shape [stack 0]\n";
+      for (std::size_t i = 0; i < spots.size(); ++i) {
+        if (i > 0) {
+          t += " push $N_shape\n";
+        }
+        const Eigen::Vector3d& p = spots[i].second;
+        t += " TransformGeo {\n  translate {" + num(p[0]) + " " + num(p[1]) + " " + num(p[2]) + "}\n  name " +
+             spots[i].first + "\n }\n";
+      }
+      t += " Scene {\n  inputs " + std::to_string(spots.size()) + "\n  name locators\n }\n";
+      t += " Output {\n  name Output1\n }\nend_group\n";
+      t += "set N_locators [stack 0]\n";
+      ++layers;
+    }
+
+    // The ground and the proxies: the classic system reads geometry from files, so each object is an OBJ in the
+    // export folder (its vertices in Nuke's axes) read by a ReadGeo2 by its full path, all in one group.
+    std::vector<ExportFile> objects;
+    std::string reads;
     std::size_t meshes = 0;
     for (const ExportGeometry& g : input.geometry) {
       if (g.vertices.empty() || g.triangles.empty()) {
-        continue;  // a locator proxy: an Axis2 of its own
+        continue;
       }
       const Eigen::Matrix4d m = dcc_object_matrix(c, g.world_from_local);
       std::string obj = "# LibreCam " + g.kind + " " + g.name + ", in Nuke's axes (Y up)\no " + g.name + "\n";
@@ -227,35 +435,34 @@ class NukeExporter final : public Exporter {
       }
       const std::string file = export_file_name(input, "geo_" + g.name + ".obj", "_geo_" + g.name + ".obj");
       objects.push_back(ExportFile{.name = file, .bytes = std::move(obj)});
-      t += "ReadGeo2 {\n inputs 0\n file " + nuke_file(file) + "\n name " + nuke_node_name(g.name) + "\n}\n";
+      reads += " ReadGeo2 {\n  inputs 0\n  file " + nuke_file(full_path(input, file)) + "\n  name " + nuke_node_name(g.name) +
+               "\n }\n";
       ++meshes;
     }
-    for (const ExportGeometry& g : input.geometry) {
-      if (g.vertices.empty() || g.triangles.empty()) {
-        const Eigen::Matrix4d m = dcc_object_matrix(c, g.world_from_local);
-        t += "Axis2 {\n inputs 0\n translate {" + num(m(0, 3)) + " " + num(m(1, 3)) + " " + num(m(2, 3)) +
-             "}\n name " + nuke_node_name(g.name) + "\n}\n";
-        ++meshes;
-      }
-    }
     if (meshes > 0) {
-      t += "Scene {\n inputs " + std::to_string(meshes) + "\n name proxy_geometry\n}\n";
-      report.warnings.emplace_back("The ground and the proxies are OBJ files beside the script (" +
-                                   export_file_name(input, "geo_<name>.obj", "_geo_<name>.obj") + "), read by "
-                                   "ReadGeo2 nodes: keep them with the script.");
+      t += "Group {\n inputs 0\n name LibreCam_geometry\n label \"ground and proxies\"\n" + at(150, -200) + "}\n";
+      t += reads;
+      t += " Scene {\n  inputs " + std::to_string(meshes) + "\n  name geometry\n }\n";
+      t += " Output {\n  name Output1\n }\nend_group\n";
+      t += "set N_geometry [stack 0]\n";
+      ++layers;
+      report.warnings.emplace_back("The ground and the proxies are OBJ files in the export folder (" +
+                                   full_path(input, export_file_name(input, "geo_<name>.obj", "_geo_<name>.obj")) +
+                                   "), read by full path in the LibreCam_geometry group.");
     }
-
-    if (input.lens) {
-      for (const char* kind : {"undistort", "redistort"}) {
-        const std::string map = export_file_name(input, "stmap_" + std::string(kind), "_" + std::string(kind)) + ".exr";
-        t += "Read {\n inputs 0\n file " + nuke_file(map) + "\n raw true\n name stmap_" + kind + "\n}\n";
-      }
-      t += "STMap {\n inputs 2\n uv rgb\n name undistort\n}\n";
+    // Everything the render sees, in one Scene.
+    if (layers > 0) {
+      t += spots.empty() ? "" : "push $N_locators\n";
+      t += meshes > 0 ? "push $N_geometry\n" : "";
     }
+    t += "Scene {\n inputs " + std::to_string(layers) + "\n name LibreCam_scene\n" + at(0, -50) + "}\n";
+    t += "set N_scene [stack 0]\n";
+    t += render_setup(input, c, o, "ScanlineRender", k.frames.front(), k.frames.back());
 
     ExportResult result;
     result.report = std::move(report);
     result.files.push_back(ExportFile{.name = export_file_name(input, "scene.nk", ".nk"), .bytes = std::move(t)});
+    result.files.push_back(dcc_check_file(input, c, id(), "LibreCam_camera"));
     for (ExportFile& f : objects) {
       result.files.push_back(std::move(f));
     }
@@ -263,15 +470,16 @@ class NukeExporter final : public Exporter {
   }
 };
 
-// Nuke 15 and later have a 3D system built on USD. Its scene is the USD export (camera, a locator for each point,
-// the ground and the proxies on a layer of their own), and the script imports that stage and adds the STMaps.
+// Nuke 15 and later have a 3D system built on USD. Its scene is the USD export (camera, a locator for each point, the
+// ground and the proxies on a layer of their own), imported by a GeoImport node by its full path; the solved camera
+// is a node of its own, and the render and the lens are set up as for the classic system with ScanlineRender2.
 class Nuke15Exporter final : public Exporter {
  public:
   [[nodiscard]] std::string id() const override {
     return "nuke15";
   }
   [[nodiscard]] std::string title() const override {
-    return "Nuke 15+, new 3D system (USD + .nk, unverified)";
+    return "Nuke: the new USD-based 3D system, Nuke 15 and later (USD + .nk, unverified)";
   }
   [[nodiscard]] std::vector<std::string> extensions() const override {
     return {"nk", "usda"};
@@ -283,62 +491,66 @@ class Nuke15Exporter final : public Exporter {
     if (const Status added = register_usd_exporter(usd); !added.ok()) {
       return added.error();
     }
-    auto stage = usd.find("usd")->run(input, settings);
+    nlohmann::json usd_settings = settings.is_object() ? settings : nlohmann::json::object();
+    usd_settings.erase("overscan");
+    auto stage = usd.find("usd")->run(input, usd_settings);
     if (!stage.ok()) {
       return stage.error();
     }
-    double fps = kDefaultFps;
-    if (settings.is_object() && settings.contains("fps") && settings["fps"].is_number()) {
-      fps = settings["fps"].get<double>();
+    const auto fps = fps_of(settings);
+    if (!fps.ok()) {
+      return fps.error();
     }
     auto baked = bake_dcc_camera(input, DccApp::kMaya, settings);
     if (!baked.ok()) {
       return Error{baked.error().message};
     }
     const DccCamera& c = baked.value();
+    const auto curves = nuke_curves(c);
+    if (!curves.ok()) {
+      return curves.error();
+    }
+    const NukeCurves& k = curves.value();
+    const auto margins = overscan_setting(settings, c.width, c.height, input.overscan);
+    if (!margins.ok()) {
+      return margins.error();
+    }
+    const Overscan& o = margins.value();
+    const std::string stage_file = full_path(input, export_file_name(input, "camera.usda", ".usda"));
 
     ExportReport report = make_report(input, id());
     report.target = "Nuke 15 and later, the USD-based 3D system (unverified)";
     report.target_verified = false;
     report.warnings.emplace_back(
-        "No scene saved by Nuke's new 3D system has been compared with this script: the GeoImport node and its "
-        "knob are written from the documentation. Open " + export_file_name(input, "scene.nk", "_nuke15.nk") +
-        ", check the camera against the plate, and if the node does not load, import " +
-        export_file_name(input, "camera.usda", ".usda") + " with a GeoImport node by hand.");
+        "No scene saved by Nuke's new 3D system has been compared with this script: GeoImport, Camera4 (the new 3D "
+        "system's camera) and ScanlineRender2 are written from the documentation. If a node does not load, import " + stage_file +
+        " with a GeoImport node by hand.");
     report.warnings.emplace_back(
         "In the imported stage the camera is /LibreCam/camera, a locator for each point is under /LibreCam/locators "
-        "and the ground and the proxies are under /LibreCam/geometry.");
+        "and the ground and the proxies are under /LibreCam/geometry; the solved camera is also the node "
+        "LibreCam_camera, which the render uses.");
     report.warnings.emplace_back(
         "The scale of a solve is arbitrary unless a survey constraint fixed it (estimated).");
-    if (input.lens) {
-      report.warnings.emplace_back(
-          "The STMap nodes read " + export_file_name(input, "stmap_undistort", "_undistort") + ".exr and " +
-          export_file_name(input, "stmap_redistort", "_redistort") +
-          ".exr from the script's folder; the app writes them next to the script.");
-    }
+    lens_warnings(input, o, report);
 
     std::string t = "#! LibreCam export for Nuke 15+, new 3D system (unverified syntax)\n";
+    t += "version 15.0 v1\n";
     t += report.as_comment_block("# ");
-    t += "Root {\n inputs 0\n";
-    t += " frame " + std::to_string(c.frames.front().frame) + "\n";
-    t += " first_frame " + std::to_string(c.frames.front().frame) + "\n";
-    t += " last_frame " + std::to_string(c.frames.back().frame) + "\n";
-    t += " fps " + num(fps) + "\n";
-    t += " format \"" + std::to_string(c.width) + " " + std::to_string(c.height) + " 0 0 " +
-         std::to_string(c.width) + " " + std::to_string(c.height) + " 1 LibreCam\"\n}\n";
-    t += "GeoImport {\n inputs 0\n file " + nuke_file(export_file_name(input, "camera.usda", ".usda")) +
-         "\n name LibreCam_stage\n}\n";
+    t += root_node(c, k, fps.value());
+    t += camera_node("Camera4", c, k, -200, -200);
+    t += "set N_cam [stack 0]\n";
     if (input.lens) {
-      for (const char* kind : {"undistort", "redistort"}) {
-        const std::string map = export_file_name(input, "stmap_" + std::string(kind), "_" + std::string(kind)) + ".exr";
-        t += "Read {\n inputs 0\n file " + nuke_file(map) + "\n raw true\n name stmap_" + kind + "\n}\n";
-      }
-      t += "STMap {\n inputs 2\n uv rgb\n name undistort\n}\n";
+      t += render_camera_node("Camera4", c, o, -200, -100);
+      t += "set N_render_cam [stack 0]\n";
     }
+    t += "GeoImport {\n inputs 0\n file " + nuke_file(stage_file) + "\n name LibreCam_stage\n" + at(0, -200) + "}\n";
+    t += "set N_scene [stack 0]\n";
+    t += render_setup(input, c, o, "ScanlineRender2", k.frames.front(), k.frames.back());
 
     ExportResult result;
     result.report = std::move(report);
     result.files.push_back(ExportFile{.name = export_file_name(input, "scene.nk", "_nuke15.nk"), .bytes = std::move(t)});
+    result.files.push_back(dcc_check_file(input, c, id(), "LibreCam_camera"));
     for (ExportFile& f : stage.value().files) {
       result.files.push_back(std::move(f));
     }

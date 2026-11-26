@@ -110,8 +110,9 @@ TEST_CASE("nuke: the exporters (classic 3D and Nuke 15+) are registered once; cl
   const Project p = make_project();
   const auto made = run_nuke(input_for(p));
   REQUIRE(made.ok());
-  REQUIRE(made.value().files.size() == 1);
+  REQUIRE(made.value().files.size() == 2);  // the script and its check file (tools/verify)
   CHECK(made.value().files[0].name == "scene.nk");
+  CHECK(made.value().files[1].name == "check_nuke.json");
 }
 
 TEST_CASE("nuke: every listed version is unverified until a golden file exists", "[nuke]") {
@@ -124,7 +125,7 @@ TEST_CASE("nuke: every listed version is unverified until a golden file exists",
     CHECK_FALSE(made.value().report.target_verified);
     CHECK(made.value().report.target.find("unverified") != std::string::npos);
     const std::string text = made.value().files[0].bytes;
-    CHECK(text.find("version " + std::to_string(v.major) + " " + std::to_string(v.minor) + " v") !=
+    CHECK(text.find("version " + std::to_string(v.major) + "." + std::to_string(v.minor) + " v") !=
           std::string::npos);
   }
 }
@@ -155,9 +156,10 @@ TEST_CASE("nuke: the camera curves carry the solved path, with a run per stretch
     for (int axis = 0; axis < 3; ++axis) {
       CHECK(t[static_cast<std::size_t>(axis)].at(f.frame) == Approx(f.position[axis]).margin(1e-9));
     }
-    // The rotation read back (order ZXY, as Nuke's default) is the baked rotation.
-    const Eigen::Vector3d angles(r[0].at(f.frame), r[1].at(f.frame), r[2].at(f.frame));
-    const auto from_file = rotation_from_euler(angles, "ZXY");
+    // The rotation read back is the baked rotation: rotate is (x, y, z) and rot_order ZXY turns about Z first, then
+    // X, then Y, so R = Ry * Rx * Rz.
+    const Eigen::Vector3d angles(r[1].at(f.frame), r[0].at(f.frame), r[2].at(f.frame));
+    const auto from_file = rotation_from_euler(angles, "YXZ");
     const auto want = rotation_from_euler(f.rotation_deg, dcc_rotation_order(DccApp::kMaya));
     REQUIRE(from_file.ok());
     REQUIRE(want.ok());
@@ -170,12 +172,12 @@ TEST_CASE("nuke: the lens in millimetres and the window follow the principal poi
   const std::string text = text_of(run_nuke(input_for(p)));
   CHECK(text.find(" focal 28.125\n") != std::string::npos);
   CHECK(text.find(" haperture 36\n") != std::string::npos);
-  // win_translate: -40/(1920/2) and -25/(1080/2), in units of the half image.
+  // win_translate: -40.5/(1920/2) and -24.5/(1080/2), in units of the half image (edge-based centre).
   const std::size_t at = text.find(" win_translate {");
   REQUIRE(at != std::string::npos);
   const double wx = std::strtod(text.c_str() + at + 16, nullptr);
-  CHECK(wx == Approx(-40.0 / 960.0));
-  CHECK(text.find(std::to_string(-25.0 / 540.0).substr(0, 7)) != std::string::npos);
+  CHECK(wx == Approx(-40.5 / 960.0));
+  CHECK(text.find(std::to_string(-24.5 / 540.0).substr(0, 7)) != std::string::npos);
 }
 
 TEST_CASE("nuke: points become Axis nodes named for their track", "[nuke]") {
@@ -273,8 +275,8 @@ TEST_CASE("nuke: a named export names the script and the maps, OBJ and stage it 
   REQUIRE(made.ok());
   CHECK(made.value().files.at(0).name == "astro_v004.nk");
   const std::string& text = made.value().files.at(0).bytes;
-  CHECK(text.find("file astro_v004_undistort.exr") != std::string::npos);
-  CHECK(text.find("file astro_v004_redistort.exr") != std::string::npos);
+  CHECK(text.find("astro_v004_undistort.exr\"") != std::string::npos);
+  CHECK(text.find("astro_v004_redistort.exr\"") != std::string::npos);
   CHECK(text.find("stmap_undistort.exr") == std::string::npos);
 
   ExporterRegistry reg;
@@ -282,7 +284,7 @@ TEST_CASE("nuke: a named export names the script and the maps, OBJ and stage it 
   const auto fifteen = reg.find("nuke15")->run(in, json::object());
   REQUIRE(fifteen.ok());
   CHECK(fifteen.value().files.at(0).name == "astro_v004_nuke15.nk");
-  CHECK(fifteen.value().files.at(0).bytes.find("file_path astro_v004.usda") != std::string::npos);
+  CHECK(fifteen.value().files.at(0).bytes.find("astro_v004.usda\"") != std::string::npos);
   CHECK(std::ranges::any_of(fifteen.value().files, [](const ExportFile& f) { return f.name == "astro_v004.usda"; }));
 }
 
@@ -321,4 +323,48 @@ TEST_CASE("nuke: STMaps are read raw, files are quoted, Nuke 15 imports the stag
   CHECK(script.find("file_path") == std::string::npos);  // GeoImport has no such knob
   CHECK(script.find("GeoImport {\n inputs 0\n file \"") != std::string::npos);
   CHECK(script.find("raw true") != std::string::npos);
+}
+
+TEST_CASE("nuke: files are read by their full path in the export folder; locators are one shape in a group; the render "
+          "and the lens are set up", "[nuke]") {
+  const Project p = make_project();
+  ExportInput in = input_for(p);
+  in.directory = "D:/shots/astro/export";
+  auto lens = make_lens_model("brown_conrady");
+  REQUIRE(lens.ok());
+  in.lens = std::shared_ptr<const LensModel>(std::move(lens.value()));
+  in.lens_params = {-0.1, 0.0, 0.0, 0.0};
+  ExportGeometry proxy;
+  proxy.name = "box_1";
+  proxy.kind = "box";
+  proxy.vertices = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+  proxy.triangles = {{0, 1, 2}};
+  in.geometry.push_back(proxy);
+  const auto made = run_nuke(in, json{{"overscan", json{{"mode", "pixels"}, {"amount", 64}}}});
+  REQUIRE(made.ok());
+  const std::string& text = made.value().files.at(0).bytes;
+  CHECK(text.find("file \"D:/shots/astro/export/stmap_undistort.exr\"") != std::string::npos);
+  CHECK(text.find("file \"D:/shots/astro/export/stmap_redistort.exr\"") != std::string::npos);
+  CHECK(text.find("file \"D:/shots/astro/export/geo_box_1.obj\"") != std::string::npos);
+  CHECK(text.find("Axis2") == std::string::npos);  // no axes in the viewer
+  CHECK(text.find("name LibreCam_locators") != std::string::npos);
+  CHECK(text.find("which {{parent.shape}}") != std::string::npos);
+  CHECK(text.find("uniform_scale {{parent.size}}") != std::string::npos);
+  CHECK(text.find("name LibreCam_geometry") != std::string::npos);
+  CHECK(text.find("name LibreCam_camera\n selected true") != std::string::npos);
+  CHECK(text.find("name LibreCam_render_camera") != std::string::npos);
+  CHECK(text.find(std::to_string(kW + 128) + " " + std::to_string(kH + 128) + " 0 0") != std::string::npos);
+  CHECK(text.find("ScanlineRender {\n inputs 3") != std::string::npos);
+  CHECK(text.find("name redistort_render") != std::string::npos);
+
+  ExporterRegistry reg;
+  REQUIRE(register_nuke_exporter(reg).ok());
+  const auto modern = reg.find("nuke15")->run(in, json{{"overscan", 64}});
+  REQUIRE(modern.ok());
+  const std::string& script = modern.value().files.at(0).bytes;
+  CHECK(script.find("file \"D:/shots/astro/export/camera.usda\"") != std::string::npos);
+  CHECK(script.find("Camera4 {") != std::string::npos);
+  CHECK(script.find("legacy_rasterization_mode true") != std::string::npos);
+  CHECK(script.find("ScanlineRender2 {\n inputs 3") != std::string::npos);
+  CHECK(script.find("name redistort_render") != std::string::npos);
 }

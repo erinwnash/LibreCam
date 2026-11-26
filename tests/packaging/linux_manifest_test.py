@@ -35,6 +35,7 @@ def test_the_install_rules_install_the_programs_the_notices_and_an_rpath():
     app = (mc.REPO / "src" / "app" / "CMakeLists.txt").read_text(encoding="utf-8")
     assert "install(TARGETS librecam_gui" in app and "INSTALL_RPATH" in app
     assert "THIRD_PARTY_NOTICES.md" in app
+    assert "docs/user/librecam-user-guide.html" in app  # the user guide ships beside the notices
     assert "install(TARGETS librecam " in (mc.REPO / "src" / "cli" / "CMakeLists.txt").read_text(encoding="utf-8")
 
 

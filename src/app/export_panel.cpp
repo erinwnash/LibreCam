@@ -119,7 +119,7 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
     connect(m_export, &QPushButton::clicked, this, [this] {
       const QString dir = folder();
       if (!dir.isEmpty()) {
-        emit exportRequested(m_format->currentText(), dir);
+        emit exportRequested(m_format->currentData().toString(), dir);
       }
     });
   }
@@ -300,7 +300,7 @@ QString ExportPanel::folder() {
 void ExportPanel::saveChoices() {
   QSettings saved;
   saved.setValue("export/folder", m_folder->text());
-  saved.setValue("export/format", m_format->currentText());
+  saved.setValue("export/format", m_format->currentData().toString());
   saved.setValue("export/fps", m_fps->value());
   saved.setValue("export/frameOffset", m_offset->value());
   saved.setValue("export/scale", m_scale->value());
@@ -322,10 +322,15 @@ void ExportPanel::setFormats(const QStringList& ids) {
   m_format->clear();
   for (const QString& id : ids) {
     if (id != QLatin1String("lens")) {  // the maps are in the Distortion section
-      m_format->addItem(id);
+      // Shown names: the new 3D system's script is plain "nuke", the classic one "nuke (legacy)"; the id underneath
+      // (what scripts and saved settings use) is unchanged.
+      const QString shown = id == QLatin1String("nuke15") ? QStringLiteral("nuke")
+                            : id == QLatin1String("nuke") ? QStringLiteral("nuke (legacy)")
+                                                          : id;
+      m_format->addItem(shown, id);
     }
   }
-  const int at = m_format->findText(QSettings().value("export/format").toString());
+  const int at = m_format->findData(QSettings().value("export/format").toString());
   if (at >= 0) {
     m_format->setCurrentIndex(at);
   }

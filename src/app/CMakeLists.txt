@@ -160,6 +160,15 @@ add_executable(librecam_gui
   report/report_dialog.hpp
 )
 
+# The icon, a tracking marker (tools/icons/make_icon.py draws every size): in the executable on Windows, and
+# as a Qt resource for the window icon everywhere.
+if(WIN32)
+  target_sources(librecam_gui PRIVATE resources/librecam.rc)
+endif()
+qt_add_resources(librecam_gui "librecam_icon" PREFIX "/icons" BASE resources
+  FILES resources/librecam_16.png resources/librecam_24.png resources/librecam_32.png resources/librecam_48.png
+        resources/librecam_64.png resources/librecam_128.png resources/librecam_256.png)
+
 # The crash handler (Qt-free, so the tests can crash a child process on purpose and read what it wrote).
 librecam_app_library(librecam_crash_report crash_report crash_report.cpp)
 if(WIN32)
@@ -242,7 +251,10 @@ if(WIN32)
           PATTERN "dxcompiler.dll" EXCLUDE PATTERN "dxil.dll" EXCLUDE)
 endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
+              "${PROJECT_SOURCE_DIR}/docs/user/librecam-user-guide.html"
         DESTINATION share/doc/librecam)
+# Help > User Guide opens the installed copy; a build that is not installed falls back to the source tree's.
+target_compile_definitions(librecam_gui PRIVATE LIBRECAM_GUIDE_SOURCE="${PROJECT_SOURCE_DIR}/docs/user/librecam-user-guide.html")
 
 # Problem reports from the command line: make (on the user's machine), inspect, replay (on ours). docs/report/README.md.
 librecam_app_library(librecam_report_session report_session report/report_session.cpp)

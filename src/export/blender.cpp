@@ -17,8 +17,8 @@ std::string emit_blender(const DccCamera& cam, const std::string& header,
   t += "# (frame, location, rotation in degrees)\nFRAMES = [\n";
   for (const DccFrame& f : cam.frames) {
     t += "    (" + std::to_string(f.frame) + ", (" + num(f.position[0]) + ", " +
-         num(f.position[1]) + ", " + num(f.position[2]) + "), (" + num(f.rotation_deg[0]) + ", " +
-         num(f.rotation_deg[1]) + ", " + num(f.rotation_deg[2]) + ")),\n";
+         num(f.position[1]) + ", " + num(f.position[2]) + "), (" + num(dcc_rotation_xyz(f, cam.app)[0]) + ", " +
+         num(dcc_rotation_xyz(f, cam.app)[1]) + ", " + num(dcc_rotation_xyz(f, cam.app)[2]) + ")),\n";
   }
   t += "]\n# (track id, location)\nPOINTS = [\n";
   for (const auto& [id, p] : cam.points) {

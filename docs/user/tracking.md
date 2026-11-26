@@ -46,7 +46,7 @@ marker; nothing is guessed. Editing is off while a step runs and while the plate
 ## Placing your own trackers
 Click empty plate to place one on the current frame; Track (T) follows it. **Shift+Right** / **Shift+Left** track the
 selected points one frame (they never change the selection). Delete removes the selected tracker and what was solved
-from it; solve again to use the rest. **Grab** (G) works on auto-track's points too, so you can take one over and
+from it; solve again to use the rest. **Grab** (Shift+G) works on auto-track's points too, so you can take one over and
 repair it.
 
 A track never leaves its search box: a match outside it counts as lost and the frame is left for you. A feature that

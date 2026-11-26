@@ -1,0 +1,2 @@
+// The Windows executable's icon (Explorer, taskbar, shortcuts). Made by tools/icons/make_icon.py.
+IDI_ICON1 ICON "librecam.ico"

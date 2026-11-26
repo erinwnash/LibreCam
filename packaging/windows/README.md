@@ -14,7 +14,12 @@ cmake --install build/windows-release --config Release --prefix packaging/window
   not bundled).
 
 The stage holds `bin\` (the executables, every DLL vcpkg and windeployqt put beside them, and the Qt
-plugin folders) and `share\doc\librecam\` (`LICENSE`, `THIRD_PARTY_NOTICES.md`).
+plugin folders) and `share\doc\librecam\` (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `librecam-user-guide.html`,
+which Help > User Guide opens).
+
+The icon (a tracking marker) is drawn by `tools/icons/make_icon.py`: `src/app/resources/librecam.ico` for the
+executable and installer, PNGs for the window, `packaging/linux/librecam.svg` for Linux. Rerun it after changing
+the design and commit what it writes.
 
 ## Checks
 `python -m pytest tests/packaging/windows_manifest_test.py` checks, without Windows, that the

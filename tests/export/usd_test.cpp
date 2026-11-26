@@ -67,7 +67,8 @@ Eigen::Vector2d reproject(const UsdScene& s, std::size_t frame, const Vec3& nati
   const double fy = s.focal_length_mm / s.vertical_aperture_mm * kH;
   const double off_x = -s.horizontal_offset_mm / s.horizontal_aperture_mm * kW;
   const double off_y = s.vertical_offset_mm / s.vertical_aperture_mm * kH;
-  return {kW / 2.0 + off_x + fx * c.x() / -c.z(), kH / 2.0 + off_y - fy * c.y() / -c.z()};
+  // The package measures from the image's edge; LibreCam's pixel i is centred on i: half a pixel less.
+  return {kW / 2.0 + off_x + fx * c.x() / -c.z() - 0.5, kH / 2.0 + off_y - fy * c.y() / -c.z() - 0.5};
 }
 
 }  // namespace
