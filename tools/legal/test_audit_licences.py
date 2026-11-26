@@ -92,6 +92,14 @@ def test_a_banned_or_unknown_row_is_reported_by_name():
     assert any("Eps" in f and "not recognised" in f for f in findings)
 
 
+def test_an_unrecognised_licence_passes_only_with_owner_sign_off():
+    text = NOTICES.replace("## Licence decisions", "| Runtime | 1 | Vendor terms | https://r | x |\n\n"
+                           "## Licence decisions")
+    assert any("Runtime" in f and "not recognised" in f for f in au.audit(text, []))
+    signed = text.replace("| Gamma | Not approved yet. |", "| Gamma | Approved. |\n| Runtime (app-local) | Approved. |")
+    assert au.audit(signed, []) == []
+
+
 def test_every_dependency_must_be_recorded():
     findings = au.audit(NOTICES.replace("| Gamma | Not approved yet. |", "| Gamma | Approved. |"),
                         ["alpha", "beta", "mystery-lib"])

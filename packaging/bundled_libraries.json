@@ -85,10 +85,9 @@
     {"pattern": "qico*", "notice": "Qt 6", "dynamic": true},
     {"pattern": "qjpeg*", "notice": "Qt 6", "dynamic": true},
     {"pattern": "qsvg*", "notice": "Qt 6", "dynamic": true},
-    {"pattern": "qtuiotouchplugin*", "notice": "Qt 6", "dynamic": true},
-    {"pattern": "qnetworklistmanager*", "notice": "Qt 6", "dynamic": true},
-    {"pattern": "qcertonlybackend*", "notice": "Qt 6", "dynamic": true},
-    {"pattern": "qschannelbackend*", "notice": "Qt 6", "dynamic": true}
+    {"pattern": "vcruntime140*", "notice": "Microsoft Visual C++ Runtime"},
+    {"pattern": "msvcp140*", "notice": "Microsoft Visual C++ Runtime"},
+    {"pattern": "concrt140*", "notice": "Microsoft Visual C++ Runtime"}
   ],
   "data_files": [
     "LICENSE",

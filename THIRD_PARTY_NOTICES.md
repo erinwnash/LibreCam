@@ -58,6 +58,7 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | expat | vcpkg (transitive, via OpenColorIO) | MIT (verified in installed copyright file) | https://github.com/libexpat/libexpat | XML parsing |
 | pystring | vcpkg (transitive, via OpenColorIO) | BSD-3-Clause (verified in installed copyright file) | https://github.com/imageworks/pystring | String helpers |
 | Qt 6 | vcpkg / system install | **LGPL-3.0** - dynamic linking required (LGPL v3 allows static linking only with a compliance offering) | https://www.qt.io | Application framework for the desktop GUI (`src/app`); used by the `librecam_gui` target through the imported targets `Qt6::Core`, `Qt6::Gui` and `Qt6::Widgets`, all consumed as shared libraries so users can swap the Qt libraries at run time |
+| Microsoft Visual C++ Runtime | 14.50 (Visual Studio 2026; vcruntime140, vcruntime140_1, msvcp140, msvcp140_1, msvcp140_2, concrt140) | Microsoft Visual Studio Distributable Code terms | https://aka.ms/vs/18/redistribution | Windows only: the C++ runtime copied beside the executables in the portable zip, so it runs without the redistributable installed; unmodified |
 
 ## Licence decisions (owner sign-off, 2026-11-11)
 
@@ -69,6 +70,7 @@ Record every third-party library, dataset or asset: name, version, licence (veri
 | Qt 6, PySide6 and the docking library (LGPL) | Approved when the GUI links dynamically with the licence notices recorded above (Qt imported targets plus the shared librecam_core); LibreCam core itself carries no UI dependencies. Ask again for GPL or commercial-dual libraries. |
 | FBX SDK (proprietary) | Not used. FBX export is dropped from 12E; Alembic and USD only. FBX is reached through `docs/export/fbx-recipe.md` (the user's own Blender converts the Alembic); LibreCam writes no FBX. |
 | USD (OpenUSD) | Not linked or bundled: `.usda` is written by our own code (`src/export/usd.cpp`). The `usd-core` Python wheel (OpenUSD, a modified Apache-2.0 with a trademark clause) is used only as an optional, unbundled checker by `tools/gate/usd_reader_check.py`. Linking the library later needs the owner's sign-off. |
+| Microsoft Visual C++ Runtime (Windows zip) | Approved by the owner 2026-11-26: the six runtime DLLs the binaries import ship app-local in the Windows zip, unmodified, under Microsoft's Distributable Code terms. No other Microsoft files (not the DirectX shader compiler). |
 | Data (lens, sensor, plates) | CC0, public domain, CC-BY and ODC-By only, with attribution recorded here. No CC-BY-SA, ODbL, NC or unclear terms. |
 
 ## Data sets used for checks

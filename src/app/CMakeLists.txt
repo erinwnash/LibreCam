@@ -246,9 +246,30 @@ endif()
 if(WIN32)
   # The DLLs vcpkg and windeployqt put beside the executable, plugin folders included. Not the DirectX
   # shader compiler windeployqt adds for Qt's Direct3D 12 path: the GUI is Qt Widgets and never loads it,
-  # and dxil.dll is under Microsoft's own licence.
+  # and dxil.dll is under Microsoft's own licence. Nor Qt Network and the plugins that are its only users
+  # (TUIO touch, network information, TLS): LibreCam opens no connections, and Qt Network would also need an
+  # OpenSSL that is not shipped.
   install(DIRECTORY "$<TARGET_FILE_DIR:librecam_gui>/" DESTINATION bin FILES_MATCHING PATTERN "*.dll"
-          PATTERN "dxcompiler.dll" EXCLUDE PATTERN "dxil.dll" EXCLUDE)
+          PATTERN "dxcompiler.dll" EXCLUDE PATTERN "dxil.dll" EXCLUDE PATTERN "Qt6Network*.dll" EXCLUDE
+          PATTERN "generic" EXCLUDE PATTERN "networkinformation" EXCLUDE PATTERN "tls" EXCLUDE)
+  # The Visual C++ runtime beside the executables, so the zip runs on a PC without Microsoft's redistributable
+  # installed (Microsoft's Distributable Code terms allow this app-local copy; owner sign-off in
+  # THIRD_PARTY_NOTICES.md). Only the DLLs the shipped binaries import.
+  if(MSVC)
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+    include(InstallRequiredSystemLibraries)
+    set(librecam_crt "")
+    foreach(dll IN LISTS CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+      get_filename_component(dll_name "${dll}" NAME)
+      string(TOLOWER "${dll_name}" dll_name)
+      if(dll_name MATCHES "^(vcruntime140|vcruntime140_1|msvcp140|msvcp140_1|msvcp140_2|concrt140)\\.dll$")
+        list(APPEND librecam_crt "${dll}")
+      endif()
+    endforeach()
+    install(PROGRAMS ${librecam_crt} DESTINATION bin)
+  endif()
+  # What to run, at the top of the unzipped folder.
+  install(FILES "${PROJECT_SOURCE_DIR}/packaging/windows/README.txt" DESTINATION .)
 endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
               "${PROJECT_SOURCE_DIR}/docs/user/librecam-user-guide.html"

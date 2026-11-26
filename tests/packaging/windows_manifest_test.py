@@ -61,5 +61,6 @@ def test_a_staged_tree_has_no_unlisted_dll_and_has_qt():
     # Hosts look for the module directly in Contents/Win64, not in a per-configuration folder.
     assert (stage / "OFX" / "LibreCamLens.ofx.bundle" / "Contents" / "Win64" / "LibreCamLens.ofx").is_file()
     assert not (names & {"dxcompiler.dll", "dxil.dll"}), "the DirectX shader compiler is not shipped"
+    assert not any(n.lower().startswith("qt6network") for n in names), "Qt Network is not shipped (no networking)"
     for f in mc.MANIFEST["data_files"]:
         assert (stage / "share" / "doc" / "librecam" / f).is_file(), f

@@ -158,7 +158,7 @@ def audit(notices_text, dependencies):
         klass, detail = classify(licence)
         if klass == BANNED:
             findings.append(f"{name}: licence '{detail}' is not allowed")
-        elif klass == UNKNOWN:
+        elif klass == UNKNOWN and not has_approval(name, decisions):
             findings.append(f"{name}: licence not recognised ({licence[:60]!r}); record a licence "
                             "this audit can classify, or ask for sign-off")
         elif klass == WEAK and not has_approval(name, decisions):
