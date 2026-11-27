@@ -11,6 +11,12 @@ packaging/linux/appimage.sh
 
 Qt is linked dynamically and deployed beside the program by linuxdeploy, as its licence needs.
 
+## Settings
+Every Linux build (AppImage, a distro build, a `cmake --install`) saves the user's settings in one INI file,
+`$XDG_CONFIG_HOME/LibreCam/LibreCam.ini`, which is `~/.config/LibreCam/LibreCam.ini` when `XDG_CONFIG_HOME` is not
+set. Nothing is written inside the AppImage or the install prefix. A `LibreCam.conf` left there by an older build is
+moved into the INI file on the first start and removed. To start from the defaults, delete the file.
+
 ## Distro builds
 Arch: `sudo pacman -S --needed base-devel cmake ninja git curl zip unzip tar pkgconf python qt6-base`,
 then follow `docs/dev/building.md`. Any distribution with Qt 6 base (Widgets), a C++20 compiler and

@@ -26,6 +26,7 @@
 #include <QMouseEvent>
 #include <QCommandLineParser>
 #include <QPalette>
+#include <QSettings>
 #include <QStyleFactory>
 #include <QTimer>
 #include <functional>
@@ -113,6 +114,50 @@ void apply_theme(QApplication& app) {
   app.setStyleSheet(sheet);
 }
 
+/// The user's settings live in one INI file, never in the Windows registry:
+///   Windows  %APPDATA%\LibreCam\LibreCam.ini
+///   Linux    $XDG_CONFIG_HOME/LibreCam/LibreCam.ini (~/.config/LibreCam/LibreCam.ini)
+/// Called after the organisation and application names are set and before anything reads a setting. Settings an
+/// older build kept in Qt's native place (the registry on Windows, LibreCam.conf on Linux) are moved over once, and
+/// the old copy removed, only when the INI file has none yet and was written.
+void use_ini_settings() {
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  const QString org = QCoreApplication::organizationName();
+  const QString app = QCoreApplication::applicationName();
+#ifdef Q_OS_WIN
+  {
+    // Opening the registry settings creates their key, so look for it first and touch nothing if it is not there.
+    QSettings software(QStringLiteral("HKEY_CURRENT_USER\\Software"), QSettings::NativeFormat);
+    if (!software.childGroups().contains(org, Qt::CaseInsensitive)) {
+      return;
+    }
+  }
+#endif
+  QSettings old(QSettings::NativeFormat, QSettings::UserScope, org, app);
+  const QStringList keys = old.allKeys();
+  if (keys.isEmpty()) {
+    return;
+  }
+  QSettings ini;
+  if (ini.allKeys().isEmpty()) {
+    for (const QString& key : keys) {
+      ini.setValue(key, old.value(key));
+    }
+  }
+  ini.sync();
+  if (ini.status() != QSettings::NoError) {
+    return;  // keep the old settings when the INI file could not be written
+  }
+#ifdef Q_OS_WIN
+  QSettings(QStringLiteral("HKEY_CURRENT_USER\\Software"), QSettings::NativeFormat).remove(org);
+#else
+  const std::filesystem::path conf = old.fileName().toStdWString();
+  if (conf.extension() == ".conf") {
+    (void)librecam::remove_own_file(conf, librecam::OutputKind::kAppOwned);
+  }
+#endif
+}
+
 }  // namespace
 
 // NOLINTNEXTLINE(readability-identifier-naming): Qt expects argc/argv in main()
@@ -129,6 +174,7 @@ int main(int argc, char* argv[]) {
   }
   QCoreApplication::setOrganizationName("LibreCam");  // where the user's settings are kept
   QCoreApplication::setApplicationName("LibreCam");
+  use_ini_settings();
   QCommandLineParser parser;
   parser.addPositionalArgument("sequence", "Image sequence to open.");
   QCommandLineOption autoOpt("auto", "Track and solve, print the outcome and exit.");

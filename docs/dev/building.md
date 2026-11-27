@@ -89,6 +89,20 @@ build.
 Sanity check that the build works: `ctest --preset linux-debug -R graph` is a quick, small set (a
 second or two) that exercises the library end to end.
 
+## Where the built program keeps its settings
+
+The GUI saves its settings (recent files, shortcuts, layouts, view and export choices) in one INI file, the same
+for a build tree, an install and a package:
+
+| Platform | File |
+|---|---|
+| Linux | `$XDG_CONFIG_HOME/LibreCam/LibreCam.ini` (`~/.config/LibreCam/LibreCam.ini` when it is not set) |
+| Windows | `%APPDATA%\LibreCam\LibreCam.ini` |
+
+It never writes the Windows registry. `src/app/main.cpp` (`use_ini_settings`) sets this before anything reads a
+setting and moves settings an older build kept in the registry or in `LibreCam.conf` once. Delete the file for
+the defaults; set `XDG_CONFIG_HOME` to a scratch folder to try a build without touching your own settings.
+
 ## Linux release package (AppImage)
 
     cmake --preset <your-release-preset> && cmake --build --preset <your-release-preset>

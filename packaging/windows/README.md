@@ -11,7 +11,8 @@ cmake --install build/windows-release --config Release --prefix packaging/window
 * **Portable zip (what is released):** `cmake -E tar cf LibreCam-portable.zip --format=zip -- packaging/windows/stage`.
   Unzip anywhere and run `bin\librecam_gui.exe`; `README.txt` at the top says so. Nothing is installed: the
   Visual C++ runtime DLLs the binaries import are copied into `bin\` (owner sign-off in
-  `THIRD_PARTY_NOTICES.md`), and Qt Network with its plugins is left out (LibreCam opens no connections).
+  `THIRD_PARTY_NOTICES.md`), and Qt Network with its plugins is left out (LibreCam opens no connections). Settings go in
+  `%APPDATA%\LibreCam\LibreCam.ini`; nothing is written to the registry or inside the unzipped folder.
 * **Installer:** `makensis packaging\windows\installer.nsi` (NSIS, zlib licence, installed separately;
   not bundled).
 

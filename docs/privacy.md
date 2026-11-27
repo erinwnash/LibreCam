@@ -9,6 +9,8 @@ connection at all.
 Everything LibreCam writes goes to places you can see:
 
 - your **project files** (tracks, solved cameras, lens settings) where you save them;
+- your **settings** (recent files, shortcuts, view and export choices) in one INI file: `%APPDATA%\LibreCam\LibreCam.ini` on Windows, `$XDG_CONFIG_HOME/LibreCam/LibreCam.ini` (usually `~/.config/LibreCam/LibreCam.ini`) on Linux.
+  Nothing is written to the Windows registry;
 - **autosave and recovery files** next to the project or in the user cache folder, so a crash does
   not lose work;
 - the **proxy and image cache** in the user cache folder (`DiskCache`), a copy of derived pixels
