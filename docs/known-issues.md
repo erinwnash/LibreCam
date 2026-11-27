@@ -1,6 +1,6 @@
 # Known issues
 
-Problems known in the current release (0.0.2), with what to do about them. Report others through the issue tracker
+Problems known in the current release (0.0.3), with what to do about them. Report others through the issue tracker
 (see the README); attach the file from **Help > Report a Problem...**.
 
 ## Platforms

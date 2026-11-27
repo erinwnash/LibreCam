@@ -1,8 +1,8 @@
 # Status
 
-Updated 2026-11-26.
+Updated 2026-11-27.
 
-**0.0.2 alpha** (Windows; 0.0.1 shipped as a Linux AppImage and a Windows portable zip). Tracking, solving, lens distortion, world setup and
+**0.0.3 alpha** (Windows portable zip; 0.0.1 also shipped as a Linux AppImage). New in 0.0.3: the thorough distortion adjustment, the anamorphic lens with terms that change around the image, Brown-Conrady with a third radial term. Tracking, solving, lens distortion, world setup and
 export work end to end. Known problems: `docs/known-issues.md`. Next: `docs/future-roadmap.md`.
 
 | Area | State |

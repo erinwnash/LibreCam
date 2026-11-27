@@ -2,7 +2,7 @@
 
 Free and open source match-move tracker (3D camera and object tracking) with a rich lens model and self-calibration.
 
-Status: **0.0.2 alpha** (`docs/STATUS.md`).
+Status: **0.0.3 alpha** (`docs/STATUS.md`).
 
 - Design: `docs/design.md`
 - Contributing: `CONTRIBUTING.md`; terms: `CONTEXT.md`
