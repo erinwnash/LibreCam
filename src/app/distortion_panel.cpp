@@ -122,6 +122,13 @@ DistortionPanel::DistortionPanel(QWidget* parent) : QWidget(parent) {
   run->addWidget(m_adjust, 1);
   run->addWidget(m_cancel);
   layout->addLayout(run);
+  m_adjustThorough = new QPushButton(tr("Thorough adjust from tracks (Slow)"), page);
+  m_adjustThorough->setToolTip(
+      tr("Every candidate is solved on the whole shot until it settles, the search widens when the best lens lies at "
+         "the end of the range, and the higher terms are freed one group at a time, each kept when it brings the "
+         "tracks closer. Terms the edges do not pin down are held near zero, and no step may fold the lens in the "
+         "overscan, so the result is always a usable lens. Minutes, not seconds; Cancel keeps the best so far."));
+  layout->addWidget(m_adjustThorough);
   m_progress = new QLabel(page);
   m_progress->setWordWrap(true);
   layout->addWidget(m_progress);
@@ -332,6 +339,7 @@ DistortionPanel::DistortionPanel(QWidget* parent) : QWidget(parent) {
     m_typical->setCurrentIndex(0);
   });
   connect(m_adjust, &QPushButton::clicked, this, [this] { emit adjustRequested(); });
+  connect(m_adjustThorough, &QPushButton::clicked, this, [this] { emit adjustThoroughRequested(); });
   connect(m_cancel, &QPushButton::clicked, this, [this] { emit cancelRequested(); });
   connect(m_check, &QPushButton::clicked, this, [this] { emit checkRequested(); });
   connect(m_solve, &QPushButton::clicked, this, [this] { emit solveRequested(); });
@@ -387,8 +395,7 @@ void DistortionPanel::rebuildTerms(const QString& model) {
       // The anamorphic model has parameters that are not distortion (the squeeze, which the camera carries, the focus
       // and focal slopes, the centre): they stay at their defaults and are not shown.
       const bool anamorphic = model == QLatin1String("anamorphic");
-      const bool distortion_term = term_name == "kx1" || term_name == "kx2" || term_name == "ky1" || term_name == "ky2" ||
-                                   term_name == "cyl_x" || term_name == "cyl_y";
+      const bool distortion_term = librecam::is_lens_distortion_term("anamorphic", term_name);
       row->setVisible(!anamorphic || distortion_term);
       auto* unlock = new QToolButton(row);
       unlock->setText(tr("Edit"));
@@ -467,6 +474,7 @@ void DistortionPanel::setChoices(const DistortionChoices& choices) {
 
 void DistortionPanel::setBusy(bool busy) {
   m_adjust->setEnabled(!busy);
+  m_adjustThorough->setEnabled(!busy);
   m_check->setEnabled(!busy);
   m_solve->setEnabled(!busy);
   m_cancel->setEnabled(busy);

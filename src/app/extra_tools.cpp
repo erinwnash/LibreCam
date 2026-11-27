@@ -173,7 +173,7 @@ QString camera_details_html(const librecam::Session& session) {
   }
   if (copy.lens) {
     row(tr("Lens model"), tr("%1 (%2)").arg(QString::fromStdString(copy.lens->model)).arg(source_of(copy.lens->source)));
-    const auto model = librecam::make_lens_model(copy.lens->model);
+    const auto model = librecam::make_lens_model(copy.lens->model, copy.lens->version);
     for (std::size_t i = 0; i < copy.lens->params.size(); ++i) {
       QString name = QStringLiteral("p%1").arg(i);
       if (model.ok() && static_cast<int>(i) < model.value()->parameter_count()) {

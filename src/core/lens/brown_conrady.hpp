@@ -34,4 +34,9 @@ inline constexpr int kBrownConradyDefaultOrder = 2;  ///< k1, k2, p1, p2
 /// two tangential terms p1, p2. Fails if `radial_order` is outside 1..6.
 Result<std::unique_ptr<LensModel>> make_brown_conrady_lens_model(int radial_order);
 
+/// The registry's "brown_conrady" version 2: the same formulation with three radial terms (k1, k2, k3, p1, p2),
+/// what new fits use. Version 1 (k1, k2, p1, p2) stays for projects and profiles saved with it.
+inline constexpr int kBrownConradyV2Order = 3;
+std::unique_ptr<LensModel> make_brown_conrady_v2_lens_model();
+
 }  // namespace librecam

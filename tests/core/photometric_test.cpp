@@ -164,7 +164,7 @@ double reprojection_error(const std::vector<Sophus::SE3d>& poses, const std::vec
 }
 
 std::shared_ptr<const LensModel> barrel() {
-  auto made = make_lens_model("brown_conrady");
+  auto made = make_lens_model("brown_conrady", 1);
   REQUIRE(made.ok());
   return {std::move(made.value())};
 }

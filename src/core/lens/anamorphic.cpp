@@ -27,6 +27,7 @@ constexpr double kMaxSqueeze = 3.0;
 constexpr int kMaxNewtonIterations = 60;
 constexpr double kNewtonTol = 1e-14;
 constexpr double kTwoPi = 6.28318530717958647692;
+constexpr std::size_t kMaxParams = kAnamorphicV2ParameterCount;
 
 constexpr auto idx(AnamorphicParam p) {
   return static_cast<std::size_t>(p);
@@ -36,61 +37,96 @@ double cube(double v) {
   return v * v * v;
 }
 
-/// Parameters unpacked for the maths.
+/// Parameters unpacked for the maths. The version 2 terms are zero for a version 1 lens.
 struct Unpacked {
   double squeeze;
   double kx1, kx2, ky1, ky2;
   double cyl_x, cyl_y, axis_x, axis_y;
   double cx, cy;
+  double kx3 = 0.0, ky3 = 0.0;
+  double ex1 = 0.0, ex2 = 0.0, ex3 = 0.0;
+  double ey1 = 0.0, ey2 = 0.0, ey3 = 0.0;
 };
 
-Unpacked unpack(const double* p) {
-  return Unpacked{
+Unpacked unpack(const double* p, bool extended) {
+  using P = AnamorphicParam;
+  Unpacked a{
       .squeeze = anamorphic_effective_squeeze(p),
-      .kx1 = p[static_cast<int>(AnamorphicParam::kKx1)],
-      .kx2 = p[static_cast<int>(AnamorphicParam::kKx2)],
-      .ky1 = p[static_cast<int>(AnamorphicParam::kKy1)],
-      .ky2 = p[static_cast<int>(AnamorphicParam::kKy2)],
-      .cyl_x = p[static_cast<int>(AnamorphicParam::kCylX)],
-      .cyl_y = p[static_cast<int>(AnamorphicParam::kCylY)],
-      .axis_x = p[static_cast<int>(AnamorphicParam::kAxisX)],
-      .axis_y = p[static_cast<int>(AnamorphicParam::kAxisY)],
-      .cx = p[static_cast<int>(AnamorphicParam::kCenterX)],
-      .cy = p[static_cast<int>(AnamorphicParam::kCenterY)],
+      .kx1 = p[idx(P::kKx1)],
+      .kx2 = p[idx(P::kKx2)],
+      .ky1 = p[idx(P::kKy1)],
+      .ky2 = p[idx(P::kKy2)],
+      .cyl_x = p[idx(P::kCylX)],
+      .cyl_y = p[idx(P::kCylY)],
+      .axis_x = p[idx(P::kAxisX)],
+      .axis_y = p[idx(P::kAxisY)],
+      .cx = p[idx(P::kCenterX)],
+      .cy = p[idx(P::kCenterY)],
   };
+  if (extended) {
+    a.kx3 = p[idx(P::kKx3)];
+    a.ky3 = p[idx(P::kKy3)];
+    a.ex1 = p[idx(P::kEx1)];
+    a.ex2 = p[idx(P::kEx2)];
+    a.ex3 = p[idx(P::kEx3)];
+    a.ey1 = p[idx(P::kEy1)];
+    a.ey2 = p[idx(P::kEy2)];
+    a.ey3 = p[idx(P::kEy3)];
+  }
+  return a;
+}
+
+/// The per-axis gains Px, Py of the offset q and their partial derivatives.
+struct Gains {
+  double px, py;            // Px, Py
+  double dpx_dqx, dpx_dqy;  // dPx/dqx, dPx/dqy
+  double dpy_dqx, dpy_dqy;  // dPy/dqx, dPy/dqy
+};
+
+Gains gains(const Unpacked& a, double qx, double qy) {
+  const double qx2 = qx * qx;
+  const double qy2 = qy * qy;
+  const double r2 = qx2 + qy2;
+  const double r4 = r2 * r2;
+  Gains g{};
+  g.px = 1.0 + (a.kx1 * r2) + (a.kx2 * r4) + (a.kx3 * r4 * r2) + (a.ex1 * qx2) + (a.ex2 * r2 * qx2) + (a.ex3 * qx2 * qx2);
+  g.py = 1.0 + (a.ky1 * r2) + (a.ky2 * r4) + (a.ky3 * r4 * r2) + (a.ey1 * qy2) + (a.ey2 * r2 * qy2) + (a.ey3 * qy2 * qy2);
+  // d(radial part)/dq_i = q_i * (2 k1 + 4 k2 r2 + 6 k3 r2^2).
+  const double ax = (2.0 * a.kx1) + (4.0 * a.kx2 * r2) + (6.0 * a.kx3 * r4);
+  const double ay = (2.0 * a.ky1) + (4.0 * a.ky2 * r2) + (6.0 * a.ky3 * r4);
+  g.dpx_dqx = qx * (ax + (2.0 * a.ex1) + (2.0 * a.ex2 * (qx2 + r2)) + (4.0 * a.ex3 * qx2));
+  g.dpx_dqy = qy * (ax + (2.0 * a.ex2 * qx2));
+  g.dpy_dqx = qx * (ay + (2.0 * a.ey2 * qy2));
+  g.dpy_dqy = qy * (ay + (2.0 * a.ey1) + (2.0 * a.ey2 * (qy2 + r2)) + (4.0 * a.ey3 * qy2));
+  return g;
 }
 
 /// Desqueezed forward map F(u) = c + D(u - c), no domain checks.
 Vec2 desqueezed(const Unpacked& a, const Vec2& u) {
   const double qx = u.x() - a.cx;
   const double qy = u.y() - a.cy;
-  const double r2 = qx * qx + qy * qy;
-  const double gx = 1.0 + (r2 * (a.kx1 + (a.kx2 * r2)));
-  const double gy = 1.0 + (r2 * (a.ky1 + (a.ky2 * r2)));
-  return {a.cx + (qx * gx) + (a.cyl_x * (cube(qx - a.axis_x) + cube(a.axis_x))),
-          a.cy + (qy * gy) + (a.cyl_y * (cube(qy - a.axis_y) + cube(a.axis_y)))};
+  const Gains g = gains(a, qx, qy);
+  return {a.cx + (qx * g.px) + (a.cyl_x * (cube(qx - a.axis_x) + cube(a.axis_x))),
+          a.cy + (qy * g.py) + (a.cyl_y * (cube(qy - a.axis_y) + cube(a.axis_y)))};
 }
 
 /// Jacobian of D with respect to q (equal to the Jacobian of F with respect to u).
 Mat2 desqueezed_jacobian(const Unpacked& a, const Vec2& u) {
   const double qx = u.x() - a.cx;
   const double qy = u.y() - a.cy;
-  const double r2 = qx * qx + qy * qy;
-  const double gx = 1.0 + (r2 * (a.kx1 + (a.kx2 * r2)));
-  const double gy = 1.0 + (r2 * (a.ky1 + (a.ky2 * r2)));
-  const double dgx = a.kx1 + (2.0 * a.kx2 * r2);
-  const double dgy = a.ky1 + (2.0 * a.ky2 * r2);
+  const Gains g = gains(a, qx, qy);
   Mat2 jac;
-  jac(0, 0) = gx + (2.0 * qx * qx * dgx) + (3.0 * a.cyl_x * (qx - a.axis_x) * (qx - a.axis_x));
-  jac(0, 1) = 2.0 * qx * qy * dgx;
-  jac(1, 0) = 2.0 * qx * qy * dgy;
-  jac(1, 1) = gy + (2.0 * qy * qy * dgy) + (3.0 * a.cyl_y * (qy - a.axis_y) * (qy - a.axis_y));
+  jac(0, 0) = g.px + (qx * g.dpx_dqx) + (3.0 * a.cyl_x * (qx - a.axis_x) * (qx - a.axis_x));
+  jac(0, 1) = qx * g.dpx_dqy;
+  jac(1, 0) = qy * g.dpy_dqx;
+  jac(1, 1) = g.py + (qy * g.dpy_dqy) + (3.0 * a.cyl_y * (qy - a.axis_y) * (qy - a.axis_y));
   return jac;
 }
 
 class AnamorphicLensModel final : public LensModel {
  public:
-  AnamorphicLensModel() {
+  explicit AnamorphicLensModel(int version)
+      : version_(version), count_(version >= 2 ? kAnamorphicV2ParameterCount : kAnamorphicParameterCount) {
     using P = AnamorphicParam;
     metas_[idx(P::kSqueeze)] = {.name = "squeeze",
                                 .unit = "ratio",
@@ -168,6 +204,22 @@ class AnamorphicLensModel final : public LensModel {
                                 .min_value = -0.5,
                                 .max_value = 0.5,
                                 .default_prior_sigma = 0.01};
+    const std::array<std::pair<const char*, double>, 8> shape = {{{"kx3", 0.02},
+                                                                  {"ky3", 0.02},
+                                                                  {"ex1", 0.05},
+                                                                  {"ex2", 0.03},
+                                                                  {"ex3", 0.03},
+                                                                  {"ey1", 0.05},
+                                                                  {"ey2", 0.03},
+                                                                  {"ey3", 0.03}}};
+    for (std::size_t i = 0; i < shape.size(); ++i) {
+      metas_[idx(P::kKx3) + i] = {.name = shape[i].first,
+                                  .unit = "dimensionless",
+                                  .default_value = 0.0,
+                                  .min_value = -1.0,
+                                  .max_value = 1.0,
+                                  .default_prior_sigma = shape[i].second};
+    }
   }
 
   [[nodiscard]] std::string_view id() const override {
@@ -175,15 +227,15 @@ class AnamorphicLensModel final : public LensModel {
   }
 
   [[nodiscard]] int version() const override {
-    return 1;
+    return version_;
   }
 
   [[nodiscard]] int parameter_count() const override {
-    return kAnamorphicParameterCount;
+    return count_;
   }
 
   [[nodiscard]] std::span<const LensParamMeta> parameters() const override {
-    return {metas_.data(), metas_.size()};
+    return {metas_.data(), static_cast<std::size_t>(count_)};
   }
 
   ValidityDomain validity_domain(const double* params) const override {
@@ -192,21 +244,21 @@ class AnamorphicLensModel final : public LensModel {
     }
     // The scan below depends only on the parameter values, and distort() asks for it once for every point at every
     // solver iteration: remember the last answer. It is kept per thread, so the model stays safe to share.
-    thread_local std::array<double, kAnamorphicParameterCount> cached_key{};
+    thread_local std::array<double, kMaxParams> cached_key{};
+    thread_local int cached_count = 0;
     thread_local ValidityDomain cached_value{};
-    thread_local bool cached = false;
-    if (cached && std::equal(cached_key.begin(), cached_key.end(), params)) {
+    if (cached_count == count_ && std::equal(cached_key.begin(), cached_key.begin() + count_, params)) {
       return cached_value;
     }
     cached_value = scan_validity_domain(params);
-    std::copy(params, params + kAnamorphicParameterCount, cached_key.begin());
-    cached = true;
+    std::copy(params, params + count_, cached_key.begin());
+    cached_count = count_;
     return cached_value;
   }
 
   /// The radial and angular scan for the largest disc on which the lens map stays invertible.
-  ValidityDomain scan_validity_domain(const double* params) const {
-    const Unpacked a = unpack(params);
+  [[nodiscard]] ValidityDomain scan_validity_domain(const double* params) const {
+    const Unpacked a = unpack(params, extended());
     double last_good = 0.0;
     double max_d = 0.0;
     bool bad = false;
@@ -242,12 +294,12 @@ class AnamorphicLensModel final : public LensModel {
     };
   }
 
-  bool distort(const double* params, const Vec2& undistorted, Vec2& distorted,
-               double* d_params = nullptr, double* d_point = nullptr) const override {
+  bool distort(const double* params, const Vec2& undistorted, Vec2& distorted, double* d_params = nullptr,
+               double* d_point = nullptr) const override {
     if (!is_valid_undistorted(params, undistorted)) {
       return false;
     }
-    const Unpacked a = unpack(params);
+    const Unpacked a = unpack(params, extended());
     const Vec2 f = desqueezed(a, undistorted);
     distorted = {f.x() / a.squeeze, f.y()};
 
@@ -270,7 +322,7 @@ class AnamorphicLensModel final : public LensModel {
     if (!is_valid_distorted(params, distorted)) {
       return false;
     }
-    const Unpacked a = unpack(params);
+    const Unpacked a = unpack(params, extended());
     const double max_u = validity_domain(params).max_undistorted_radius;
     const Vec2 target(distorted.x() * a.squeeze, distorted.y());  // Desqueezed target of F.
     Vec2 u = target;
@@ -303,19 +355,23 @@ class AnamorphicLensModel final : public LensModel {
   }
 
  private:
+  [[nodiscard]] bool extended() const {
+    return version_ >= 2;
+  }
+
   static bool squeeze_ok(const double* params) {
     const double s = anamorphic_effective_squeeze(params);
     return std::isfinite(s) && s >= kMinSqueeze && s <= kMaxSqueeze;
   }
 
-  /// Row-major 2 x 15 parameter Jacobian of the distorted point.
-  static void fill_param_jacobian(const double* params, const Unpacked& a, const Vec2& u,
-                                  const Vec2& f, const Mat2& jac, double* out) {
+  /// Row-major 2 x parameter_count() parameter Jacobian of the distorted point.
+  void fill_param_jacobian(const double* params, const Unpacked& a, const Vec2& u, const Vec2& f, const Mat2& jac,
+                           double* out) const {
     using P = AnamorphicParam;
-    constexpr std::size_t kN = kAnamorphicParameterCount;
-    std::fill(out, out + (2U * kN), 0.0);
+    const auto n = static_cast<std::size_t>(count_);
+    std::fill(out, out + (2U * n), 0.0);
     double* row_x = out;
-    double* row_y = out + kN;
+    double* row_y = out + n;
 
     const double qx = u.x() - a.cx;
     const double qy = u.y() - a.cy;
@@ -330,8 +386,7 @@ class AnamorphicLensModel final : public LensModel {
     const double focal = params[idx(P::kFocalLength)];
     row_x[idx(P::kSqueeze)] = ds_dsqueeze_chain;
     row_x[idx(P::kSqueezeFocusSlope)] = ds_dsqueeze_chain / focus;
-    row_x[idx(P::kSqueezeFocalSlope)] =
-        ds_dsqueeze_chain * (focal - kAnamorphicReferenceFocalLengthMm);
+    row_x[idx(P::kSqueezeFocalSlope)] = ds_dsqueeze_chain * (focal - kAnamorphicReferenceFocalLengthMm);
     row_x[idx(P::kFocusDistance)] = ds_dsqueeze_chain * (-slope_focus / (focus * focus));
     row_x[idx(P::kFocalLength)] = ds_dsqueeze_chain * slope_focal;
 
@@ -344,19 +399,33 @@ class AnamorphicLensModel final : public LensModel {
     // Cylindrical terms and their decentred axes.
     row_x[idx(P::kCylX)] = (cube(qx - a.axis_x) + cube(a.axis_x)) * inv_s;
     row_y[idx(P::kCylY)] = cube(qy - a.axis_y) + cube(a.axis_y);
-    row_x[idx(P::kAxisX)] =
-        a.cyl_x * 3.0 * ((a.axis_x * a.axis_x) - ((qx - a.axis_x) * (qx - a.axis_x))) * inv_s;
-    row_y[idx(P::kAxisY)] =
-        a.cyl_y * 3.0 * ((a.axis_y * a.axis_y) - ((qy - a.axis_y) * (qy - a.axis_y)));
+    row_x[idx(P::kAxisX)] = a.cyl_x * 3.0 * ((a.axis_x * a.axis_x) - ((qx - a.axis_x) * (qx - a.axis_x))) * inv_s;
+    row_y[idx(P::kAxisY)] = a.cyl_y * 3.0 * ((a.axis_y * a.axis_y) - ((qy - a.axis_y) * (qy - a.axis_y)));
 
     // Optical centre: d = S (c + D(u - c)), so dD/dc = -dD/dq.
     row_x[idx(P::kCenterX)] = (1.0 - jac(0, 0)) * inv_s;
     row_x[idx(P::kCenterY)] = -jac(0, 1) * inv_s;
     row_y[idx(P::kCenterX)] = -jac(1, 0);
     row_y[idx(P::kCenterY)] = 1.0 - jac(1, 1);
+
+    if (extended()) {
+      const double qx2 = qx * qx;
+      const double qy2 = qy * qy;
+      const double r6 = r2 * r2 * r2;
+      row_x[idx(P::kKx3)] = qx * r6 * inv_s;
+      row_x[idx(P::kEx1)] = qx * qx2 * inv_s;
+      row_x[idx(P::kEx2)] = qx * qx2 * r2 * inv_s;
+      row_x[idx(P::kEx3)] = qx * qx2 * qx2 * inv_s;
+      row_y[idx(P::kKy3)] = qy * r6;
+      row_y[idx(P::kEy1)] = qy * qy2;
+      row_y[idx(P::kEy2)] = qy * qy2 * r2;
+      row_y[idx(P::kEy3)] = qy * qy2 * qy2;
+    }
   }
 
-  std::array<LensParamMeta, kAnamorphicParameterCount> metas_{};
+  int version_ = 1;
+  int count_ = kAnamorphicParameterCount;
+  std::array<LensParamMeta, kMaxParams> metas_{};
 };
 
 }  // namespace
@@ -366,14 +435,12 @@ double anamorphic_effective_squeeze(const double* params) {
     return std::numeric_limits<double>::quiet_NaN();
   }
   using P = AnamorphicParam;
-  return params[idx(P::kSqueeze)] +
-         (params[idx(P::kSqueezeFocusSlope)] / params[idx(P::kFocusDistance)]) +
-         (params[idx(P::kSqueezeFocalSlope)] *
-          (params[idx(P::kFocalLength)] - kAnamorphicReferenceFocalLengthMm));
+  return params[idx(P::kSqueeze)] + (params[idx(P::kSqueezeFocusSlope)] / params[idx(P::kFocusDistance)]) +
+         (params[idx(P::kSqueezeFocalSlope)] * (params[idx(P::kFocalLength)] - kAnamorphicReferenceFocalLengthMm));
 }
 
-std::unique_ptr<LensModel> make_anamorphic_lens_model() {
-  return std::make_unique<AnamorphicLensModel>();
+std::unique_ptr<LensModel> make_anamorphic_lens_model(int version) {
+  return std::make_unique<AnamorphicLensModel>(version >= 2 ? 2 : 1);
 }
 
 }  // namespace librecam

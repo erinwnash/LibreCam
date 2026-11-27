@@ -1,12 +1,17 @@
 #include "librecam/distortion_adjust.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
+#include <future>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <utility>
 
 #include "librecam/lens_block.hpp"
@@ -162,6 +167,19 @@ bool map_is_monotonic(const LensModel& model, const std::vector<double>& params,
 
 }  // namespace
 
+bool is_lens_distortion_term(std::string_view model_id, std::string_view term) {
+  if (model_id != "anamorphic") {
+    return true;
+  }
+  for (const std::string_view t : {"kx1", "kx2", "kx3", "ky1", "ky2", "ky3", "ex1", "ex2", "ex3", "ey1", "ey2", "ey3",
+                                   "cyl_x", "cyl_y"}) {
+    if (term == t) {
+      return true;
+    }
+  }
+  return false;
+}
+
 Result<DistortionCheck> check_distortion(const Project& solved, const SolverOptions& options) {
   const Project working = placed_only(solved);
   auto problem = build_problem(working, ProblemOptions{.ignore_unplaced_frames = true});
@@ -169,7 +187,17 @@ Result<DistortionCheck> check_distortion(const Project& solved, const SolverOpti
     return problem.error();
   }
   const std::string model_id = solved.lens ? solved.lens->model : std::string("brown_conrady");
-  auto model = model_for(model_id);
+  // The lens the project carries, at its own version (a project from an older build keeps its older lens).
+  auto model = [&]() -> Result<std::shared_ptr<const LensModel>> {
+    if (!solved.lens) {
+      return model_for(model_id);
+    }
+    auto made = make_lens_model(solved.lens->model, solved.lens->version);
+    if (!made.ok()) {
+      return made.error();
+    }
+    return std::shared_ptr<const LensModel>(std::move(made.value()));
+  }();
   if (!model.ok()) {
     return model.error();
   }
@@ -540,6 +568,529 @@ Result<DistortionAdjustResult> adjust_distortion(const Project& solved, const Di
         "you know it.");
   }
   auto check = check_distortion(result.project, so);
+  if (check.ok()) {
+    result.check = check.value();
+  }
+  return result;
+}
+
+// ---- The thorough adjustment ----
+
+namespace {
+
+constexpr double kTwoPi = 6.28318530717958647692;
+constexpr double kOverscanMargin = 0.15;  ///< The lens map is checked on the frame grown by this much on every side.
+constexpr int kThoroughIterations = 200;  ///< Iterations of one solve: enough that it settles, not a cap that ranks.
+constexpr int kTopStarts = 3;             ///< Candidates the joint pass starts from.
+constexpr int kMaxWidenings = 3;          ///< Times the scan range doubles when its best value lies on an end.
+constexpr int kMaxRounds = 4;             ///< Re-fits of every adjusted term until the deviation stops falling.
+
+/// The lens map is finite and does not fold anywhere on the frame grown by `margin` (the overscan): the point
+/// Jacobian stays positive on a grid, and the map keeps increasing outward along eight directions (the axes
+/// and the diagonals, where a term that varies around the image folds first).
+bool map_holds(const LensModel& model, const std::vector<double>& params, double half_x, double half_y, double margin) {
+  constexpr int kGrid = 25;
+  const double ex = half_x * (1.0 + margin);
+  const double ey = half_y * (1.0 + margin);
+  std::array<double, 4> jac{};
+  for (int i = 0; i < kGrid; ++i) {
+    for (int j = 0; j < kGrid; ++j) {
+      const Vec2 u(ex * ((2.0 * i / (kGrid - 1)) - 1.0), ey * ((2.0 * j / (kGrid - 1)) - 1.0));
+      Vec2 d = Vec2::Zero();
+      if (!model.distort(params.data(), u, d, nullptr, jac.data()) || !d.allFinite()) {
+        return false;
+      }
+      if (!((jac[0] * jac[3]) - (jac[1] * jac[2]) > 0.0)) {
+        return false;
+      }
+    }
+  }
+  for (int k = 0; k < 8; ++k) {
+    const double a = kTwoPi * k / 8.0;
+    const Vec2 dir(std::cos(a) * ex, std::sin(a) * ey);
+    const Vec2 unit = dir.normalized();
+    double previous = 0.0;
+    for (int step = 1; step <= 64; ++step) {
+      Vec2 d = Vec2::Zero();
+      if (!model.distort(params.data(), dir * (step / 64.0), d)) {
+        return false;
+      }
+      const double along = d.dot(unit);
+      if (!(along > previous)) {
+        return false;
+      }
+      previous = along;
+    }
+  }
+  return true;
+}
+
+/// Groups of terms the thorough adjustment frees one after the other, lowest order first. Only models whose
+/// terms are ordered by how far out they act take part.
+std::vector<std::vector<std::string>> term_stages(std::string_view model_id) {
+  if (model_id == "anamorphic") {
+    return {{"kx2", "ky2"}, {"ex1", "ey1"}, {"ex2", "ey2", "ex3", "ey3"}, {"kx3", "ky3"}, {"cyl_x", "cyl_y"}};
+  }
+  if (model_id == "brown_conrady") {
+    return {{"k2"}, {"k3"}, {"k4"}, {"p1", "p2"}};
+  }
+  if (model_id == "division" || model_id == "rational" || model_id.starts_with("fisheye_")) {
+    return {{"k2"}, {"k3"}, {"k4"}, {"k5"}, {"k6"}};
+  }
+  return {};
+}
+
+int term_index(const LensModel& model, std::string_view name) {
+  for (int i = 0; i < model.parameter_count(); ++i) {
+    if (model.parameter_name(i) == name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/// Share of the observations beyond `fraction` of the way from the image centre to a corner.
+double share_beyond(const SolveProblem& p, int width, int height, double fraction) {
+  if (p.observations.empty()) {
+    return 0.0;
+  }
+  const double half_w = 0.5 * width;
+  const double half_h = 0.5 * height;
+  const double corner = std::max(1.0, std::hypot(half_w, half_h));
+  std::size_t out = 0;
+  for (const ProblemObservation& o : p.observations) {
+    out += std::hypot(o.uv.x() - half_w, o.uv.y() - half_h) / corner > fraction ? 1U : 0U;
+  }
+  return static_cast<double>(out) / static_cast<double>(p.observations.size());
+}
+
+std::string format_value(double v) {
+  std::array<char, 32> text{};
+  std::snprintf(text.data(), text.size(), "%.4g", v);
+  return text.data();
+}
+
+}  // namespace
+
+bool thorough_adjust_supported(std::string_view model_id) {
+  return !term_stages(model_id).empty();
+}
+
+Result<DistortionAdjustResult> adjust_distortion_thorough(const Project& solved, const DistortionAdjustOptions& options) {
+  if (!thorough_adjust_supported(options.model)) {
+    // A free-form or composed model has no order to free its terms in: the standard adjustment does it.
+    auto standard = adjust_distortion(solved, options);
+    if (standard.ok()) {
+      standard.value().notes.push_back("The " + options.model +
+                                       " lens has no ordered terms to free one by one, so the standard adjustment "
+                                       "was made.");
+    }
+    return standard;
+  }
+  if (solved.lens && solved.lens->source == ParamSource::kKnown) {
+    return Error{"the lens is a given (measured) one; adjusting from the tracks would overwrite it"};
+  }
+  const Project working = placed_only(solved);
+  if (working.tracks.empty() || working.poses.empty()) {
+    return Error{"solve the camera first: the distortion is adjusted from the solved tracks"};
+  }
+  auto problem = build_problem(working, ProblemOptions{.ignore_unplaced_frames = true});
+  if (!problem.ok()) {
+    return problem.error();
+  }
+  auto made = model_for(options.model);
+  if (!made.ok()) {
+    return made.error();
+  }
+  const std::shared_ptr<const LensModel> model = made.value();
+  const int count = model->parameter_count();
+  const auto n = static_cast<std::size_t>(count);
+  const std::vector<double> none = model->default_parameters();
+  std::vector<double> values = none;
+  for (std::size_t i = 0; i < n && i < options.start.size(); ++i) {
+    values[i] = options.start[i];
+  }
+
+  // Which terms are searched (Unknown), refined near their start (Fine adjust), freed stage by stage (a Fixed
+  // distortion term still at its neutral value) or given (Fixed at a value someone chose: held).
+  std::vector<ParamPreset> states(n, ParamPreset::kFixed);
+  if (options.states.empty()) {
+    for (int i = 0; i < count; ++i) {
+      const std::string_view name = model->parameter_name(i);
+      if (name == "k1" || name == "kx1" || name == "ky1") {
+        states[static_cast<std::size_t>(i)] = ParamPreset::kUnknown;
+      }
+    }
+  } else {
+    for (std::size_t i = 0; i < n && i < options.states.size(); ++i) {
+      states[i] = options.states[i];
+    }
+  }
+  std::vector<bool> held(n, false);  // given values the adjustment must not move
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::string_view name = model->parameter_name(static_cast<int>(i));
+    held[i] = states[i] == ParamPreset::kFixed &&
+              (!is_lens_distortion_term(options.model, name) || std::abs(values[i] - none[i]) > 1e-12);
+  }
+
+  SolveProblem base = std::move(problem.value());
+  base.intrinsics.fix(2);
+  base.intrinsics.fix(3);
+  if (base.pixel_aspect_sigma <= 0.0) {
+    base.pixel_aspect_sigma = 0.01;
+  }
+  const bool focal_given = base.intrinsics.states.size() >= 2 && base.intrinsics.states[0].state == ParamState::kFixed;
+  const int width = working.camera.image_width;
+  const int height = working.camera.image_height;
+  const double half_x = 0.5 * width / std::max(1.0, working.camera.fx);
+  const double half_y = 0.5 * height / std::max(1.0, working.camera.fy);
+  const auto valid = [&](const std::vector<double>& p) { return map_holds(*model, p, half_x, half_y, kOverscanMargin); };
+
+  // Slipping tracks must not bend the lens: the fits weigh large residuals down (a robust loss); the last camera
+  // fit uses the caller's own loss.
+  SolverOptions so = options.solver;
+  if (so.loss.kind == LossKind::kNone) {
+    so.loss = LossConfig{LossKind::kHuber, 2.0};
+  }
+  const auto bail = [&]() { return stopped(so); };
+
+  DistortionAdjustResult result;
+  {
+    auto pin = fit_with_lens(base, model, none, focal_given, kThoroughIterations, options.solver);
+    if (!pin.ok() && !bail()) {
+      return pin.error();
+    }
+    result.rms_pinhole_px = pin.ok() ? pin.value().summary.rms_px : kInf;
+  }
+
+  struct Best {
+    std::vector<double> values;
+    double rms = kInf;
+    std::optional<SolveOutput> output;
+  };
+  Best best;
+  int number = 0;
+  double reported_best = kInf;
+  const auto record = [&](DistortionLevel level, const std::vector<double>& tried, const Result<SolveOutput>& out,
+                          bool candidate) {
+    DistortionAttempt a;
+    a.number = ++number;
+    a.level = level;
+    a.params = tried;
+    a.rms_px = out.ok() ? out.value().summary.rms_px : kInf;
+    if (candidate && out.ok() && a.rms_px < best.rms) {
+      best.values = tried;
+      best.rms = a.rms_px;
+      best.output = out.value();
+    }
+    reported_best = std::min(reported_best, a.rms_px);
+    a.best_rms_px = reported_best;
+    result.attempts.push_back(a);
+    if (options.on_attempt) {
+      options.on_attempt(a);
+    }
+  };
+
+  // Candidate lenses scored in parallel: every solve is single-threaded and the results are collected in the order
+  // the candidates were made, so the outcome does not depend on the number of cores.
+  const std::size_t cores = std::max(1U, std::thread::hardware_concurrency());
+  const auto score = [&](const std::vector<std::vector<double>>& candidates) {
+    std::vector<Result<SolveOutput>> outs;
+    outs.reserve(candidates.size());
+    for (std::size_t from = 0; from < candidates.size() && !bail(); from += cores) {
+      std::vector<std::future<Result<SolveOutput>>> running;
+      for (std::size_t i = from; i < std::min(candidates.size(), from + cores); ++i) {
+        running.push_back(std::async(std::launch::async, [&, i]() -> Result<SolveOutput> {
+          if (!valid(candidates[i])) {
+            return Error{"the lens map folds back inside the overscan"};
+          }
+          return fit_with_lens(base, model, candidates[i], /*hold_focal=*/true, kThoroughIterations, so);
+        }));
+      }
+      for (auto& f : running) {
+        outs.push_back(f.get());
+      }
+    }
+    std::vector<double> rms;
+    for (std::size_t i = 0; i < outs.size(); ++i) {
+      record(DistortionLevel::kCoarse, candidates[i], outs[i], true);
+      rms.push_back(outs[i].ok() ? outs[i].value().summary.rms_px : kInf);
+    }
+    return rms;
+  };
+
+  // ---- 1. The main terms: a scan of the whole shot, widened while the best value lies on an end, then narrowed.
+  struct Tried {
+    std::vector<double> values;
+    double rms;
+  };
+  std::vector<Tried> tried_all;
+  double width_scan = options.search_half_width;
+  for (int term = 0; term < count && !bail(); ++term) {
+    const auto t = static_cast<std::size_t>(term);
+    if (states[t] != ParamPreset::kUnknown) {
+      continue;
+    }
+    const int steps = std::max(3, options.coarse_steps | 1);
+    double centre = values[t];
+    double half = width_scan;
+    double best_value = centre;
+    double step = 0.0;
+    for (int widen = 0; widen <= kMaxWidenings && !bail(); ++widen) {
+      step = 2.0 * half / static_cast<double>(steps - 1);
+      std::vector<std::vector<double>> candidates;
+      for (int i = 0; i < steps; ++i) {
+        std::vector<double> c = values;
+        c[t] = centre - half + (step * static_cast<double>(i));
+        candidates.push_back(std::move(c));
+      }
+      const std::vector<double> rms = score(candidates);
+      if (rms.empty()) {
+        break;
+      }
+      std::size_t at = 0;
+      for (std::size_t i = 0; i < rms.size(); ++i) {
+        tried_all.push_back({candidates[i], rms[i]});
+        if (rms[i] < rms[at]) {
+          at = i;
+        }
+      }
+      best_value = candidates[at][t];
+      const bool on_end = at == 0 || at + 1 == rms.size();
+      const LensParamMeta& meta = model->parameter_meta(term);
+      if (!on_end || !std::isfinite(rms[at]) || centre - (2.0 * half) < meta.min_value ||
+          centre + (2.0 * half) > meta.max_value) {
+        break;
+      }
+      centre = best_value;  // the valley lies beyond the range: look further that way
+      half *= 2.0;
+    }
+    // Golden section on the bracket around the best candidate.
+    double lo = best_value - step;
+    double hi = best_value + step;
+    for (int i = 0; i < options.refine_attempts && !bail(); ++i) {
+      const double x1 = hi - (kGolden * (hi - lo));
+      const double x2 = lo + (kGolden * (hi - lo));
+      std::vector<double> c1 = values;
+      std::vector<double> c2 = values;
+      c1[t] = x1;
+      c2[t] = x2;
+      const std::vector<double> rms = score({c1, c2});
+      if (rms.size() < 2) {
+        break;
+      }
+      tried_all.push_back({c1, rms[0]});
+      tried_all.push_back({c2, rms[1]});
+      if (rms[0] < rms[1]) {
+        hi = x2;
+      } else {
+        lo = x1;
+      }
+    }
+    if (!best.values.empty()) {
+      values[t] = best.values[t];
+    }
+    width_scan *= 0.5;
+  }
+
+  // ---- 2. The joint pass from the best few candidates: the main terms, the fine-adjust ones and the focal length.
+  std::vector<bool> freed(n, false);
+  for (std::size_t i = 0; i < n; ++i) {
+    freed[i] = !held[i] && states[i] != ParamPreset::kFixed;
+  }
+  const double edge_share = share_beyond(base, width, height, kEdgeFraction);
+  const double corner_share = share_beyond(base, width, height, 0.8);
+  // How freely a higher term may move: fully where tracks reach the edges, held close to zero where they do not.
+  const double coverage = std::clamp(edge_share / 0.25, 0.15, 1.0);
+
+  const auto joint_solve = [&](const std::vector<double>& start, const std::vector<bool>& free_terms) {
+    SolveProblem joint = base;
+    joint.lens = make_lens_block(model);
+    joint.lens.parameters.values = start;
+    for (int i = 0; i < count; ++i) {
+      const auto ii = static_cast<std::size_t>(i);
+      if (!free_terms[ii]) {
+        joint.lens.fix(i);
+      } else if (states[ii] == ParamPreset::kFineAdjust) {
+        joint.lens.set_prior(i, values[ii], preset_sigma(ParamPreset::kFineAdjust, kFineSigmaScale));
+      } else if (states[ii] != ParamPreset::kUnknown) {
+        // A higher term: free, but pulled towards zero in proportion to how little of the frame's edge is tracked.
+        joint.lens.set_prior(i, none[ii], model->parameter_meta(i).default_prior_sigma * coverage);
+      }
+    }
+    SolverOptions o = so;
+    o.max_iterations = kThoroughIterations;
+    return solve(joint, o);
+  };
+
+  // A joint result is taken as far as the lens map allows: a step that folds the map is shortened, and the camera
+  // refitted to the shortened lens.
+  using Kept = std::optional<std::pair<std::vector<double>, SolveOutput>>;
+  const auto accept = [&](const std::vector<double>& from, const Result<SolveOutput>& out, bool& shortened) -> Kept {
+    shortened = false;
+    if (!out.ok()) {
+      return std::nullopt;
+    }
+    const std::vector<double>& to = out.value().problem.lens.parameters.values;
+    if (valid(to)) {
+      return std::make_pair(to, out.value());
+    }
+    shortened = true;
+    for (const double t : {0.75, 0.5, 0.25, 0.125}) {
+      std::vector<double> blend = from;
+      for (std::size_t i = 0; i < n; ++i) {
+        blend[i] = from[i] + (t * (to[i] - from[i]));
+      }
+      if (!valid(blend)) {
+        continue;
+      }
+      auto refit = fit_with_lens(base, model, blend, focal_given, kThoroughIterations, so);
+      if (refit.ok()) {
+        return std::make_pair(blend, refit.value());
+      }
+    }
+    return std::nullopt;
+  };
+
+  {
+    std::stable_sort(tried_all.begin(), tried_all.end(), [](const Tried& a, const Tried& b) { return a.rms < b.rms; });
+    std::vector<std::vector<double>> starts;
+    for (const Tried& t : tried_all) {
+      if (!std::isfinite(t.rms) || static_cast<int>(starts.size()) >= kTopStarts) {
+        continue;
+      }
+      const bool distinct = std::none_of(starts.begin(), starts.end(), [&](const std::vector<double>& s) {
+        double d = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+          d = std::max(d, std::abs(s[i] - t.values[i]));
+        }
+        return d < 1e-3;
+      });
+      if (distinct) {
+        starts.push_back(t.values);
+      }
+    }
+    if (starts.empty()) {
+      starts.push_back(values);
+    }
+    std::vector<std::future<Result<SolveOutput>>> running;
+    running.reserve(starts.size());
+    for (const std::vector<double>& s : starts) {
+      running.push_back(std::async(std::launch::async, [&, s]() { return joint_solve(s, freed); }));
+    }
+    for (std::size_t i = 0; i < running.size(); ++i) {
+      const Result<SolveOutput> out = running[i].get();
+      bool shortened = false;
+      const Kept kept = accept(starts[i], out, shortened);
+      if (kept) {
+        record(DistortionLevel::kFine, kept->first, kept->second, true);
+      } else {
+        record(DistortionLevel::kFine, starts[i], Error{"the joint fit could not be solved inside the overscan"}, false);
+      }
+    }
+  }
+  if (best.values.empty() || !best.output.has_value()) {
+    if (bail()) {
+      return cancelled_error();
+    }
+    return Error{"no attempt of the distortion adjustment could be solved"};
+  }
+
+  // ---- 3. Higher terms, one group at a time, each kept when it brings the tracks closer.
+  std::vector<std::string> pulled;
+  for (const std::vector<std::string>& stage : term_stages(options.model)) {
+    if (bail()) {
+      break;
+    }
+    std::vector<bool> with = freed;
+    bool any = false;
+    for (const std::string& name : stage) {
+      const int i = term_index(*model, name);
+      if (i >= 0 && !held[static_cast<std::size_t>(i)] && !freed[static_cast<std::size_t>(i)]) {
+        with[static_cast<std::size_t>(i)] = true;
+        any = true;
+      }
+    }
+    if (!any) {
+      continue;
+    }
+    const std::vector<double> from = best.values;
+    const double before = best.rms;
+    const Result<SolveOutput> out = joint_solve(from, with);
+    bool shortened = false;
+    const Kept kept = accept(from, out, shortened);
+    std::string names;
+    for (const std::string& s : stage) {
+      names += (names.empty() ? "" : ", ") + s;
+    }
+    if (kept && kept->second.summary.rms_px < before * 0.9995) {
+      record(DistortionLevel::kFine, kept->first, kept->second, true);
+      freed = with;
+      if (shortened) {
+        pulled.push_back(names + " (stopped short of folding the lens map in the overscan)");
+      }
+    } else if (kept) {
+      record(DistortionLevel::kFine, kept->first, kept->second, false);
+    } else {
+      record(DistortionLevel::kFine, from, Error{"could not be solved inside the overscan"}, false);
+    }
+  }
+
+  // ---- 4. Every adjusted term again, until the deviation stops falling (the robust loss settles the tracks).
+  for (int round = 0; round < kMaxRounds && !bail(); ++round) {
+    const double before = best.rms;
+    const Result<SolveOutput> out = joint_solve(best.values, freed);
+    bool shortened = false;
+    const Kept kept = accept(best.values, out, shortened);
+    if (!kept) {
+      break;
+    }
+    record(DistortionLevel::kFine, kept->first, kept->second, true);
+    if (!(best.rms < before * 0.999)) {
+      break;
+    }
+  }
+
+  // ---- 5. The camera fitted once more with the lens held, under the caller's own loss: what the user gets.
+  if (!bail()) {
+    auto final_fit = fit_with_lens(base, model, best.values, focal_given, kThoroughIterations, options.solver);
+    if (final_fit.ok()) {
+      best.output = final_fit.value();
+      best.rms = final_fit.value().summary.rms_px;
+    }
+  }
+
+  result.cancelled = bail();
+  result.params = best.values;
+  result.rms_px = best.rms;
+  result.project = apply_solution(solved, *best.output);
+  result.project.lens = ProjectLens{std::string(model->id()), model->version(), best.values, ParamSource::kEstimated};
+
+  std::string terms;
+  for (int i = 0; i < count; ++i) {
+    const auto ii = static_cast<std::size_t>(i);
+    if (freed[ii] && is_lens_distortion_term(options.model, model->parameter_name(i))) {
+      terms += (terms.empty() ? "" : ", ") + std::string(model->parameter_name(i)) + " " + format_value(best.values[ii]);
+    }
+  }
+  result.notes.push_back("Thorough adjustment: " + std::to_string(result.attempts.size()) +
+                         " solves of the whole shot; terms used: " + (terms.empty() ? std::string("none") : terms) + ".");
+  if (coverage < 1.0) {
+    result.notes.push_back("Only " + std::to_string(static_cast<int>(std::lround(edge_share * 100.0))) +
+                           "% of the track positions are beyond 60% of the way to the corners (" +
+                           std::to_string(static_cast<int>(std::lround(corner_share * 100.0))) +
+                           "% beyond 80%), so the higher terms were held close to zero where the edges are not "
+                           "tracked. Track features out to the corners to pin them down.");
+  }
+  for (const std::string& p : pulled) {
+    result.notes.push_back("Held back: " + p + ".");
+  }
+  if (!focal_given) {
+    result.notes.push_back(
+        "The focal length was not given, so it is solved too and can trade against the distortion: hold it if you "
+        "know it.");
+  }
+  auto check = check_distortion(result.project, options.solver);
   if (check.ok()) {
     result.check = check.value();
   }

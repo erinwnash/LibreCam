@@ -28,7 +28,7 @@ constexpr double kNewtonTol = 1e-14;
 
 class BrownConradyLensModel final : public LensModel {
  public:
-  explicit BrownConradyLensModel(int order) : order_(order) {
+  explicit BrownConradyLensModel(int order, int version = 1) : order_(order), version_(version) {
     const auto n = static_cast<std::size_t>(order);
     constexpr std::array<double, kMaxOrder> kSigmas = {0.1, 0.05, 0.03, 0.02, 0.01, 0.01};
     for (std::size_t i = 0; i < n; ++i) {
@@ -58,7 +58,7 @@ class BrownConradyLensModel final : public LensModel {
   }
 
   [[nodiscard]] int version() const override {
-    return 1;
+    return version_;
   }
 
   [[nodiscard]] int parameter_count() const override {
@@ -248,6 +248,7 @@ class BrownConradyLensModel final : public LensModel {
   }
 
   int order_;
+  int version_ = 1;
   std::array<LensParamMeta, kMaxParams> metas_{};
 };
 
@@ -259,6 +260,10 @@ Result<std::unique_ptr<LensModel>> make_brown_conrady_lens_model(int radial_orde
                  std::to_string(radial_order)};
   }
   return std::unique_ptr<LensModel>(std::make_unique<BrownConradyLensModel>(radial_order));
+}
+
+std::unique_ptr<LensModel> make_brown_conrady_v2_lens_model() {
+  return std::make_unique<BrownConradyLensModel>(kBrownConradyV2Order, 2);
 }
 
 }  // namespace librecam

@@ -306,7 +306,7 @@ TEST_CASE("stmap: an undistorted plate with overscan is bigger, and redistorting
 
 TEST_CASE("stmap: the overscan a lens needs keeps every plate pixel in the undistorted image, and no less does",
           "[stmap][overscan]") {
-  auto made = make_lens_model("brown_conrady");
+  auto made = make_lens_model("brown_conrady", 1);
   REQUIRE(made.ok());
   const LensModel& lens = *made.value();
   constexpr int kW = 96;

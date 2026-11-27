@@ -163,7 +163,7 @@ TEST_CASE("nodes: undistort samples where the STMap says", "[nodes]") {
   Graph g = with_source(reg, "undistort", lens);
   const ImagePtr out = run_image(g, "n");
 
-  const auto model = make_lens_model("brown_conrady");
+  const auto model = make_lens_model("brown_conrady", 1);
   REQUIRE(model.ok());
   StmapRequest rq;
   rq.model = model.value().get();

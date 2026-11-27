@@ -22,8 +22,10 @@ using librecam::testing::make_lens_shot;
 
 namespace {
 
+// The two-term Brown-Conrady lens (version 1) these profile cases were written for: a profile with a third radial
+// term at zero and no covariance is a different case (that term may move a little with the shot).
 std::shared_ptr<const LensModel> brown() {
-  auto m = make_lens_model("brown_conrady");
+  auto m = make_lens_model("brown_conrady", 1);
   REQUIRE(m.ok());
   return std::shared_ptr<const LensModel>(std::move(m.value()));
 }
@@ -124,7 +126,7 @@ TEST_CASE("lens_stage: a known lens is left alone", "[core][lens_stage]") {
 TEST_CASE("lens_stage: the stored lens round trips through the project file and builds a problem",
           "[core][lens_stage]") {
   Project p = project_through_lens(-0.1, 0.0, 6);
-  p.lens = ProjectLens{"brown_conrady", 1, brown()->default_parameters(), ParamSource::kEstimated};
+  p.lens = ProjectLens{"brown_conrady", brown()->version(), brown()->default_parameters(), ParamSource::kEstimated};
   p.lens->params.at(0) = -0.08;
   const auto parsed = parse_project(serialize_project(p));
   REQUIRE(parsed.ok());

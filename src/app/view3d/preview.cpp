@@ -168,7 +168,10 @@ PreviewRenderer::resolve_lens_model() const {
       model_id = "identity";
     }
 
-    auto created = make_lens_model(model_id);
+    // Values saved with an older version of the lens (fewer terms) are read with that version.
+    const bool listed = project_->camera.extra.contains("lens_params") && project_->camera.extra["lens_params"].is_array();
+    auto created = listed ? make_lens_model_for_count(model_id, project_->camera.extra["lens_params"].size())
+                          : make_lens_model(model_id);
     std::shared_ptr<const LensModel> model;
     if (created.ok()) {
       model = std::move(created.value());

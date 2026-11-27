@@ -725,6 +725,27 @@ tracked points agree with best, then adjusts everything together. Each attempt a
 its deviation in pixels and the best so far. Cancel keeps the best attempt. A long shot is scanned on a sample of its
 frames and tracks and the winner is refitted on all of it. If you gave the focal length, it is held throughout; if not,
 it is solved too, and it can trade against the distortion, so hold it when you know it.</p>
+<p><b>Thorough adjust from tracks (Slow)</b>, below it, takes minutes instead of seconds and goes further. It runs in a
+window with Cancel (which keeps the best lens so far) that holds the rest of the window.</p>
+<ul>
+<li>Every candidate is solved on the <b>whole shot</b>, every frame and track, until the solve settles; if the best
+lens lies at the end of the range, the search widens that way and runs again.</li>
+<li>The joint pass starts from the <b>best three</b> candidates, not only the best one.</li>
+<li>The <b>higher terms are freed one group at a time</b>, lowest order first (k2, then k3, then the tangential terms; for
+the anamorphic lens the second radial pair, then the terms that change around the image, then the sixth order, then the
+cylindrical ones), and each is kept when it brings the tracks closer.</li>
+<li>Nothing is given up on: a higher term the tracks cannot pin down (few of them reach the edges and corners) is held
+<b>close to zero</b> in proportion, so it fits what the tracks show without inventing a curl where nothing is tracked, and
+a step that would make the lens map <b>fold back anywhere in the overscan</b> is shortened to the largest step that does
+not. The result is always a usable lens, as close as the tracks allow.</li>
+<li>Tracks that slip are weighed down while it fits, so they cannot bend the lens.</li>
+<li>A term you set to <b>Fixed at a value of your own</b> is a given and stays there; terms Fixed at zero are the ones it
+frees. The notes say which terms it used and where the edges were too thinly tracked to pin a term down.</li>
+</ul>
+<p>The lens models it frees stage by stage are the radial ones (Brown-Conrady, division, rational, the fisheyes) and the
+anamorphic lens; for the smooth warp and tilt-and-shift it makes the standard adjustment and says so. New fits use
+<b>Brown-Conrady with three radial terms</b> (k1, k2, k3 and the tangential p1, p2); a project or lens file made with the
+older two-term version keeps it.</p>
 <h3>Check against the tracks</h3>
 <p>Whatever the lens came from (this page, a grid, drawn lines, a database record, numbers you typed) the tracks have the
 last word. <b>Check the lens against the tracks</b> refits the camera with the lens and without it and shows the verdict
@@ -760,6 +781,11 @@ marked as a guess.</li>
 </ul>
 <p>The solve then keeps fy / fx at the squeeze instead of pulling the pixels square, the focal length you enter is the
 vertical (nominal) one, and the Distortion page switches to the anamorphic lens, whose two axes bend separately.
+Besides the radial terms of each axis (kx1, kx2, kx3 and ky1, ky2, ky3) the anamorphic lens has terms that let each axis
+bend differently along the diagonals than along the axes (ex1, ex2, ex3 for the horizontal, ey1, ey2, ey3 for the
+vertical): the mustache shape and edge fall-off of anamorphic glass. Leave them Fixed at zero and let <b>Thorough adjust
+from tracks</b> free them, or the standard adjustment searches only kx1 and ky1. Projects and lens files made before
+0.0.3 keep the earlier anamorphic lens, which has the radial and cylindrical terms only.
 <b>Exports are desqueezed by default:</b> the exported picture is the plate stretched to width times the squeeze with square
 pixels, the camera is the spherical equivalent, and the report gives the size to desqueeze your plate to before using the
 camera, tracks or lens maps. Check an anamorphic export against a real scene before relying on it: the convention a

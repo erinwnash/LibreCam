@@ -2892,11 +2892,45 @@ Session::DistortionSetup Session::distortion_setup() const {
   } catch (const nlohmann::json::exception&) {
     return DistortionSetup{};  // a damaged entry is the defaults, not an error
   }
+  // A setup saved for an older version of the lens (Brown-Conrady with two radial terms, the first anamorphic lens) is
+  // moved onto the current one by term name, so p1 does not land on k3.
+  const bool squeezed = std::abs(camera_pixel_aspect(project_.camera) - 1.0) > 1e-9;
+  const std::string id = (setup.model.empty() || setup.model == "auto") ? (squeezed ? "anamorphic" : "brown_conrady") : setup.model;
+  auto latest = make_lens_model(id);
+  const std::size_t saved = std::max(setup.start.size(), setup.states.size());
+  if (latest.ok() && saved > 0 && saved != static_cast<std::size_t>(latest.value()->parameter_count())) {
+    for (int v = latest.value()->version() - 1; v >= 1; --v) {
+      auto older = make_lens_model(id, v);
+      if (!older.ok() || static_cast<std::size_t>(older.value()->parameter_count()) != saved) {
+        continue;
+      }
+      const LensModel& now = *latest.value();
+      std::vector<double> start = now.default_parameters();
+      std::vector<int> states(start.size(), 0);
+      for (int i = 0; i < older.value()->parameter_count(); ++i) {
+        const auto from = static_cast<std::size_t>(i);
+        for (int j = 0; j < now.parameter_count(); ++j) {
+          if (now.parameter_name(j) == older.value()->parameter_name(i)) {
+            const auto to = static_cast<std::size_t>(j);
+            if (from < setup.start.size()) {
+              start[to] = setup.start[from];
+            }
+            if (from < setup.states.size()) {
+              states[to] = setup.states[from];
+            }
+          }
+        }
+      }
+      setup.start = std::move(start);
+      setup.states = std::move(states);
+      break;
+    }
+  }
   return setup;
 }
 
 Result<DistortionAdjustResult> Session::fit_distortion(const std::function<void(const DistortionAttempt&)>& progress,
-                                                       const std::atomic<bool>* cancel) {
+                                                       const std::atomic<bool>* cancel, bool thorough) {
   if (!source_) {
     return no_sequence();
   }
@@ -2909,7 +2943,7 @@ Result<DistortionAdjustResult> Session::fit_distortion(const std::function<void(
   // Tracks switched off take no part in the fit; they keep their places afterwards.
   Project input = project_;
   std::erase_if(input.tracks, [](const Track& t) { return t.weight <= 0.0; });
-  auto fitted = librecam::adjust_distortion(input, adjust);
+  auto fitted = thorough ? librecam::adjust_distortion_thorough(input, adjust) : librecam::adjust_distortion(input, adjust);
   if (!fitted.ok()) {
     return fitted.error();
   }
@@ -2932,6 +2966,7 @@ Result<DistortionAdjustResult> Session::fit_distortion(const std::function<void(
   SolveReport report{frames, frames, static_cast<int>(project_.points.size()), result.rms_px, {}};
   report.lens = distortion_label(result.params);
   report.notes.push_back(result.cancelled ? "distortion adjustment stopped; the best attempt so far was kept"
+                         : thorough       ? "distortion adjusted from the tracks (thorough)"
                                           : "distortion adjusted from the tracks");
   record_version(report);
   result.project = Project{};  // the session holds the current one; keep only the figures
@@ -3982,7 +4017,7 @@ std::optional<ActiveLens> active_lens(const Project& project) {
   if (!project.lens) {
     return std::nullopt;
   }
-  auto made = make_lens_model(project.lens->model);
+  auto made = make_lens_model(project.lens->model, project.lens->version);
   if (!made.ok() ||
       static_cast<int>(project.lens->params.size()) != made.value()->parameter_count()) {
     return std::nullopt;

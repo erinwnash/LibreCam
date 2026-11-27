@@ -202,7 +202,7 @@ Result<CalibrationProfile> LensPanelModel::fit_views(const std::vector<GridDetec
     return Error{"There are no grid views to calibrate from."};
   }
   GridCalibOptions options;
-  options.model_id = std::string(model_->id());
+  options.model_id = std::string(model_->id()) + "@v" + std::to_string(model_->version());  // the panel's own version
   auto cal = calibrate_grid(usable, spec_, width_, height_, options);
   if (!cal.ok()) {
     return Error{cal.error().message};

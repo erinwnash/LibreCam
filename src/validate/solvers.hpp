@@ -92,6 +92,29 @@ struct UnknownLensResult {
 Result<UnknownLensResult> run_unknown_lens(const SolverOptions& options, const Project& input,
                                            const Truth& truth);
 
+/// Result of an adjust-from-the-tracks run (the Distortion page's two buttons).
+struct AdjustRun {
+  std::string mode;                 ///< "fast" or "thorough".
+  std::string lens_id;
+  int lens_version = 1;
+  std::vector<std::string> names;   ///< Lens parameter names, model order.
+  std::vector<double> params;       ///< The lens chosen.
+  double rms_px = 0.0;              ///< Deviation of the tracks with it.
+  double rms_pinhole_px = 0.0;      ///< Deviation with no lens.
+  double field_error_rms_px = 0.0;  ///< Against the true camera and lens, over 90% of the image.
+  double field_error_max_px = 0.0;
+  double focal_truth_px = 0.0;
+  double focal_estimate_px = 0.0;
+  int attempts = 0;
+  double seconds = 0.0;
+  std::vector<std::string> notes;
+};
+
+/// The distortion adjustment as the application runs it: the shot is first solved with no lens (poses and points
+/// from the perturbed truth, the focal length free unless `fix_intrinsics`), then the lens of the truth's family is
+/// adjusted from the tracks, `thorough` choosing the slow adjustment. Scored by the field error against the truth.
+Result<AdjustRun> run_adjust(const SolverOptions& options, const Project& input, const Truth& truth, bool thorough);
+
 /// Names of the built-in stand-in solvers, for help text.
 std::vector<std::string> solver_names();
 

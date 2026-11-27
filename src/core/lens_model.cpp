@@ -320,6 +320,15 @@ LensModelRegistry LensModelRegistry::with_builtins() {
     const Status status = registry.register_model(entry.id, 1, std::move(entry.factory));
     (void)status;
   }
+  // Brown-Conrady version 2 (a third radial term) and anamorphic version 2 (angular terms): new fits take it, projects and profiles saved with version 1 keep it.
+  const Status v2 = registry.register_model("anamorphic", 2, []() -> std::unique_ptr<LensModel> {
+    return make_anamorphic_lens_model(2);
+  });
+  (void)v2;
+  const Status bc2 = registry.register_model("brown_conrady", 2, []() -> std::unique_ptr<LensModel> {
+    return make_brown_conrady_v2_lens_model();
+  });
+  (void)bc2;
   return registry;
 }
 
@@ -445,6 +454,20 @@ const LensModelRegistry& builtin_lens_registry() {
 
 Result<std::unique_ptr<LensModel>> make_lens_model(std::string_view id) {
   return builtin_lens_registry().create(id);
+}
+
+Result<std::unique_ptr<LensModel>> make_lens_model_for_count(std::string_view id, std::size_t count) {
+  auto latest = make_lens_model(id);
+  if (!latest.ok() || static_cast<std::size_t>(latest.value()->parameter_count()) == count) {
+    return latest;
+  }
+  for (int v = latest.value()->version() - 1; v >= 1; --v) {
+    auto older = make_lens_model(id, v);
+    if (older.ok() && static_cast<std::size_t>(older.value()->parameter_count()) == count) {
+      return older;
+    }
+  }
+  return latest;
 }
 
 Result<std::unique_ptr<LensModel>> make_lens_model(std::string_view id, int version) {

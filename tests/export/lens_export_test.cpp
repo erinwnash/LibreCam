@@ -43,7 +43,7 @@ ExportInput make_input(const Project& p) {
   ExportInput in;
   in.project = &p;
   in.filmback = Filmback::user(36.0, 24.0);
-  auto made = make_lens_model("brown_conrady");
+  auto made = make_lens_model("brown_conrady", 1);
   REQUIRE(made.ok());
   in.lens = std::shared_ptr<const LensModel>(std::move(made.value()));
   in.lens_params = {-0.10, 0.01, 0.0, 0.0};
@@ -134,9 +134,12 @@ TEST_CASE("lens_export: the maps are the STMaps the core builds, with the parame
   REQUIRE(back.ok());
   REQUIRE(back.value().rgba.size() == expected.value().rgba.size());
   for (std::size_t i = 0; i < back.value().rgba.size(); ++i) {
-    const float want = expected.value().rgba[i];
+    float want = expected.value().rgba[i];
     if (std::isnan(want)) {
       continue;
+    }
+    if (i % 4 == 1) {
+      want = 1.0F - want;  // the file's green counts from the bottom, as compositors read it (stmap_io.cpp)
     }
     REQUIRE(back.value().rgba[i] == Approx(want).margin(1e-6));
   }

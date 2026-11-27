@@ -45,7 +45,12 @@ TEST_CASE("builtin registry covers all built-in families", "[lens_profile]") {
     REQUIRE(model.ok());
     CHECK(model.value()->id() == id);
   }
-  CHECK(registry.entries().size() == 11U);
+  // Eleven families; brown_conrady and anamorphic also have a version 2.
+  CHECK(registry.entries().size() == 13U);
+  CHECK(registry.contains("brown_conrady", 1));
+  CHECK(registry.contains("brown_conrady", 2));
+  CHECK(registry.contains("anamorphic", 1));
+  CHECK(registry.contains("anamorphic", 2));
 }
 
 TEST_CASE("profile round trip keeps provenance, covariance and unknown fields", "[lens_profile]") {

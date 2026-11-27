@@ -90,6 +90,7 @@ class DistortionPanel : public QWidget {
  signals:
   void setupChanged();     ///< A start value or a state was changed.
   void adjustRequested();  ///< Adjust from the tracks.
+  void adjustThoroughRequested();  ///< Thorough adjust from the tracks (slow).
   void checkRequested();   ///< Check the lens against the tracks.
   void solveRequested();   ///< Solve again with this setup.
   void cancelRequested();
@@ -123,6 +124,7 @@ class DistortionPanel : public QWidget {
   std::vector<Term> m_terms;
   QLabel* m_lensNow = nullptr;
   QPushButton* m_adjust = nullptr;
+  QPushButton* m_adjustThorough = nullptr;
   QPushButton* m_cancel = nullptr;
   QPushButton* m_check = nullptr;
   QPushButton* m_solve = nullptr;

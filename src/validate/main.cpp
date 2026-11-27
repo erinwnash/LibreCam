@@ -5,6 +5,8 @@
 //                     [--max-abs-rotation-deg DEG] [--max-point-rmse M]
 //
 //   librecam-validate <project.json> <truth.json> --lens-recovery [--seed N] [--noise S]
+//   librecam-validate <project.json> <truth.json> --adjust-distortion fast|thorough [--seed N] [--noise S]
+//                     [--fix-intrinsics]   (the Distortion page's adjustment, scored against the true lens)
 //                     [--loss L] [--loss-scale PX] [--max-iterations N]
 //     Lens family and fixed parameters come from the truth file's `lens` entry; the lens starts
 //     ideal. Prints the recovered parameters with their 1-sigma values as JSON.
@@ -36,6 +38,7 @@ struct Args {
   double max_point_rmse = -1.0;
   bool lens_recovery = false;
   bool unknown_lens = false;
+  std::string adjust;  ///< --adjust-distortion fast|thorough
 };
 
 int usage(const std::string& message) {
@@ -70,6 +73,12 @@ bool parse_args(const std::vector<std::string>& argv, Args& a, std::string& erro
       a.lens_recovery = true;
     } else if (arg == "--unknown-lens") {
       a.unknown_lens = true;
+    } else if (arg == "--adjust-distortion") {
+      if (!value("--adjust-distortion", a.adjust)) return false;
+      if (a.adjust != "fast" && a.adjust != "thorough") {
+        error = "--adjust-distortion takes fast or thorough";
+        return false;
+      }
     } else if (arg == "--solver") {
       if (!value("--solver", a.solver.name)) return false;
     } else if (arg == "--seed") {
@@ -116,8 +125,8 @@ bool parse_args(const std::vector<std::string>& argv, Args& a, std::string& erro
     error = "expected <project.json> and <truth.json>";
     return false;
   }
-  if (a.solver.name.empty() && !a.lens_recovery && !a.unknown_lens) {
-    error = "--solver, --lens-recovery or --unknown-lens is required";
+  if (a.solver.name.empty() && !a.lens_recovery && !a.unknown_lens && a.adjust.empty()) {
+    error = "--solver, --lens-recovery, --unknown-lens or --adjust-distortion is required";
     return false;
   }
   a.project_path = positional[0];
@@ -152,6 +161,32 @@ int run(int argc, char** argv) {
   const auto truth = librecam::load_truth(args.truth_path);
   if (!truth.ok()) {
     return usage(truth.error().message);
+  }
+  if (!args.adjust.empty()) {
+    const auto res = librecam::validate::run_adjust(args.solver, project.value(), truth.value(), args.adjust == "thorough");
+    if (!res.ok()) {
+      return usage(res.error().message);
+    }
+    const librecam::validate::AdjustRun& r = res.value();
+    json lens = json::object();
+    for (std::size_t i = 0; i < r.names.size() && i < r.params.size(); ++i) {
+      lens[r.names[i]] = r.params[i];
+    }
+    const json out = {{"schema_version", "0.1"},
+                      {"mode", "adjust-distortion"},
+                      {"adjust", r.mode},
+                      {"lens", {{"id", r.lens_id}, {"version", r.lens_version}, {"parameters", lens}}},
+                      {"rms_px", r.rms_px},
+                      {"rms_pinhole_px", r.rms_pinhole_px},
+                      {"field_error_rms_px", r.field_error_rms_px},
+                      {"field_error_max_px", r.field_error_max_px},
+                      {"focal_truth_px", r.focal_truth_px},
+                      {"focal_estimate_px", r.focal_estimate_px},
+                      {"attempts", r.attempts},
+                      {"seconds", r.seconds},
+                      {"notes", r.notes}};
+    std::cout << out.dump(2) << "\n";
+    return 0;
   }
   if (args.unknown_lens) {
     const auto res =

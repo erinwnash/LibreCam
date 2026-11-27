@@ -21,6 +21,7 @@
 #include <atomic>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "librecam/param_state.hpp"
@@ -101,6 +102,24 @@ struct DistortionAdjustResult {
 /// points, or its lens is a given (measured) one, which an adjustment must not overwrite.
 [[nodiscard]] Result<DistortionAdjustResult> adjust_distortion(const Project& solved,
                                                                const DistortionAdjustOptions& options = {});
+
+/// The thorough adjustment (slow): the main terms scanned on the whole shot (every candidate solved until it settles,
+/// the range widened while the best value lies on an end), the joint pass started from the best few candidates,
+/// then the higher terms freed one group at a time, each kept when it brings the tracks closer. A higher term is
+/// pulled towards zero in proportion to how little of the frame edge is tracked, and a step that would fold the
+/// lens map anywhere in the overscan is shortened to the largest one that does not; every result is a usable lens.
+/// Tracks that slip are weighed down by a robust loss. Models without ordered terms (smooth warp, tilt and shift)
+/// get the standard adjustment. Same preconditions as adjust_distortion.
+[[nodiscard]] Result<DistortionAdjustResult> adjust_distortion_thorough(const Project& solved,
+                                                                        const DistortionAdjustOptions& options = {});
+
+/// True when the thorough adjustment frees the terms of the model `model_id` stage by stage.
+[[nodiscard]] bool thorough_adjust_supported(std::string_view model_id);
+
+/// Whether parameter `term` of lens model `model_id` is a distortion term (what the Distortion page shows and the
+/// adjustment may search). Every term of a spherical model is; the anamorphic model's squeeze, focus and focal
+/// slopes, cylinder axes and centre are not (the squeeze belongs to the camera).
+[[nodiscard]] bool is_lens_distortion_term(std::string_view model_id, std::string_view term);
 
 /// Checks the lens the project carries (or none) against its tracks: the camera and points are refitted
 /// once with the lens held and once with no lens, and the two are compared overall and ring by ring.

@@ -1511,6 +1511,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     refreshPanels();
   });
   connect(m_distortionPanel, &DistortionPanel::adjustRequested, this, [this] { adjustDistortion(); });
+  connect(m_distortionPanel, &DistortionPanel::adjustThoroughRequested, this, [this] { adjustDistortion(true); });
   connect(m_distortionPanel, &DistortionPanel::checkRequested, this, [this] { checkDistortion(); });
   connect(m_distortionPanel, &DistortionPanel::solveRequested, this, [this] { solveOnly(); });
   connect(m_distortionPanel, &DistortionPanel::cancelRequested, this, [this] { cancelStep(); });
@@ -7955,7 +7956,7 @@ void MainWindow::pushDistortionSetup() {
   m_session.set_distortion_setup(setup);
 }
 
-void MainWindow::adjustDistortion() {
+void MainWindow::adjustDistortion(bool thorough) {
   if (m_busy) {
     return;
   }
@@ -7965,12 +7966,16 @@ void MainWindow::adjustDistortion() {
   }
   pushDistortionSetup();
   m_distortionPanel->clearAttempts();
-  startJob([this](const librecam::Session::Progress&) -> JobResult {
+  startJob([this, thorough](const librecam::Session::Progress& progress) -> JobResult {
     const auto fitted = m_session.fit_distortion(
-        [this](const librecam::DistortionAttempt& a) {
+        [this, thorough, progress](const librecam::DistortionAttempt& a) {
           QMetaObject::invokeMethod(this, [this, a] { m_distortionPanel->addAttempt(a); }, Qt::QueuedConnection);
+          if (thorough && progress) {
+            progress(tr("Attempt %1, best deviation %2 px").arg(a.number).arg(a.best_rms_px, 0, 'f', 3).toStdString(),
+                     -1.0);
+          }
         },
-        &m_cancel);
+        &m_cancel, thorough);
     if (!fitted.ok()) {
       return {false, librecam::is_cancelled(fitted.error()) ? cancelledText() : QString::fromStdString(fitted.error().message)};
     }
@@ -7982,7 +7987,7 @@ void MainWindow::adjustDistortion() {
                       .arg(r.rms_px, 0, 'f', 3)
                       .arg(r.rms_pinhole_px, 0, 'f', 3)
                       .arg(r.attempts.size())};
-  });
+  }, thorough, tr("Thorough distortion adjustment"));
 }
 
 void MainWindow::checkDistortion() {
@@ -8062,11 +8067,11 @@ void MainWindow::refreshDistortion() {
   QString detail = tr("Lens from the tracks");
   if (lens) {
     QStringList terms;
-    if (auto made = librecam::make_lens_model(lens->model); made.ok() && made.value()->parameter_count() == static_cast<int>(lens->params.size())) {
+    if (auto made = librecam::make_lens_model(lens->model, lens->version);
+        made.ok() && made.value()->parameter_count() == static_cast<int>(lens->params.size())) {
       for (int i = 0; i < made.value()->parameter_count(); ++i) {
         const std::string_view term_name = made.value()->parameter_name(i);
-        if (lens->model == "anamorphic" && term_name != "kx1" && term_name != "kx2" && term_name != "ky1" &&
-            term_name != "ky2" && term_name != "cyl_x" && term_name != "cyl_y") {
+        if (!librecam::is_lens_distortion_term(lens->model, term_name)) {
           continue;  // the anamorphic model's other parameters are not distortion terms
         }
         terms << QStringLiteral("%1 %2")

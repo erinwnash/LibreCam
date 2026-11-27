@@ -351,7 +351,8 @@ class MainWindow : public QMainWindow {
   /// The Distortion page: its start and states go to the session (every solve's lens step uses them); the
   /// adjustment from the tracks runs as a job with its attempts shown; the check is the lens against the tracks.
   void pushDistortionSetup();
-  void adjustDistortion();
+  /// `thorough`: the slow adjustment, in a window with Cancel that holds the rest of the window.
+  void adjustDistortion(bool thorough = false);
   void checkDistortion();
   void refreshDistortion();
   /// The session has work that is not in the project file (or there is no file yet).

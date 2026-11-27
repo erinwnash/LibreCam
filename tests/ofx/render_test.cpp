@@ -37,7 +37,7 @@ ExportInput make_input(const Project& p) {
   ExportInput in;
   in.project = &p;
   in.filmback = Filmback::user(36.0, 24.0);
-  auto made = make_lens_model("brown_conrady");
+  auto made = make_lens_model("brown_conrady", 1);
   REQUIRE(made.ok());
   in.lens = std::shared_ptr<const LensModel>(std::move(made.value()));
   in.lens_params = {-0.10, 0.01, 0.0, 0.0};

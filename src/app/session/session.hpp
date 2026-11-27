@@ -495,8 +495,10 @@ class Session {
   /// Adjusts the distortion from the tracks of the current solution (see adjust_distortion), keeps the
   /// result as the current solution and as a version. `progress` hears every attempt; `cancel` keeps the best
   /// so far.
+  /// `thorough`: the slow adjustment (adjust_distortion_thorough), the whole shot and every higher term.
   [[nodiscard]] Result<DistortionAdjustResult> fit_distortion(
-      const std::function<void(const DistortionAttempt&)>& progress, const std::atomic<bool>* cancel);
+      const std::function<void(const DistortionAttempt&)>& progress, const std::atomic<bool>* cancel,
+      bool thorough = false);
   /// Checks whatever lens the project carries against its tracks (from any source), without changing it.
   [[nodiscard]] Result<DistortionCheck> distortion_check(const std::atomic<bool>* cancel = nullptr) const;
   /// The last adjustment made on this session (not saved with the project).

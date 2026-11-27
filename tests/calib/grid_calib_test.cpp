@@ -42,7 +42,7 @@ struct Camera {
 
 Camera make_camera(double focal_px = 900.0) {
   Camera camera;
-  auto made = librecam::make_lens_model("brown_conrady");
+  auto made = librecam::make_lens_model("brown_conrady", 1);
   REQUIRE(made.ok());
   camera.model = std::move(made.value());
   camera.lens = camera.model->default_parameters();

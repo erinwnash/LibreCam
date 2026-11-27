@@ -2065,7 +2065,8 @@ TEST_CASE("session: the distortion setup is kept, fits from the tracks, and feed
   librecam::Session reopened;
   REQUIRE(reopened.load(saved).ok());
   CHECK(reopened.distortion_setup().start.at(0) == Catch::Approx(0.03));
-  CHECK(reopened.distortion_setup().states == std::vector<int>({0, 0, 0, 0}));
+  // Four entries were saved, the layout of the two-term lens: they come back moved onto today's lens by name.
+  CHECK(reopened.distortion_setup().states == std::vector<int>({0, 0, 0, 0, 0}));
 }
 
 TEST_CASE("session: an anamorphic plate says so at ingest and the squeeze is part of the camera",

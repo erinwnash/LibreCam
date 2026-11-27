@@ -153,7 +153,7 @@ TEST_CASE("alembic: points and ids come back; Alembic stores positions as single
 TEST_CASE("alembic: the lens and the estimated flags travel with the file", "[alembic]") {
   const Project p = make_project();
   auto in = input_for(p, Filmback::estimated(36.0, 20.25, "guess"));
-  auto lens = make_lens_model("brown_conrady");
+  auto lens = make_lens_model("brown_conrady", 1);
   REQUIRE(lens.ok());
   in.lens = std::shared_ptr<const LensModel>(std::move(lens.value()));
   in.lens_params = {-0.1, 0.02, 0.0, 0.0};

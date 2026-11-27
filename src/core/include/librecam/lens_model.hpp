@@ -209,6 +209,10 @@ Result<std::unique_ptr<LensModel>> make_lens_model(std::string_view id);
 /// Create a built-in lens model by string id and explicit version.
 Result<std::unique_ptr<LensModel>> make_lens_model(std::string_view id, int version);
 
+/// The latest version of `id` that takes `count` parameters (values saved by an older build carry no version; the
+/// count tells which one they were made with). The latest version when none matches.
+Result<std::unique_ptr<LensModel>> make_lens_model_for_count(std::string_view id, std::size_t count);
+
 /// Built-in identity (zero-distortion) lens model ("identity", version 1, 0 parameters).
 std::unique_ptr<LensModel> make_identity_lens_model();
 

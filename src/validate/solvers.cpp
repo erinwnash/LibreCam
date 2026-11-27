@@ -1,15 +1,18 @@
 #include "solvers.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <random>
 #include <set>
 
+#include "lens/anamorphic.hpp"
 #include "lens/brown_conrady.hpp"
 #include "lens/division.hpp"
 #include "lens/fisheye.hpp"
 #include "librecam/covariance.hpp"
+#include "librecam/distortion_adjust.hpp"
 #include "librecam/focal_init.hpp"
 #include "librecam/identifiability.hpp"
 #include "librecam/model_select.hpp"
@@ -167,6 +170,9 @@ Result<std::shared_ptr<const LensModel>> make_lens_by_id(const std::string& id) 
     auto m = make_brown_conrady_lens_model(2);
     if (!m.ok()) return Error{m.error().message};
     return std::shared_ptr<const LensModel>(std::move(m.value()));
+  }
+  if (id == "anamorphic") {
+    return std::shared_ptr<const LensModel>(make_anamorphic_lens_model(2));
   }
   if (id == "division") {
     auto m = make_division_lens_model(3);
@@ -371,6 +377,76 @@ Result<UnknownLensResult> run_unknown_lens(const SolverOptions& options, const P
     result.oracle_available = true;
   }
   return result;
+}
+
+Result<AdjustRun> run_adjust(const SolverOptions& options, const Project& input, const Truth& truth, bool thorough) {
+  if (!truth.lens) {
+    return Error{"truth file has no lens entry"};
+  }
+  const LensTruth& lt = *truth.lens;
+  auto truth_model = make_lens_by_id(lt.id);
+  if (!truth_model.ok()) {
+    return Error{truth_model.error().message};
+  }
+  // The shot solved with no lens, the way a user's first solve is: what the adjustment starts from.
+  Project start = perturb(truth_as_project(input, truth), options);
+  start.lens.reset();
+  start.camera.source = options.fix_intrinsics ? ParamSource::kKnown : ParamSource::kEstimated;
+  const auto so = make_solver_options(options);
+  if (!so.ok()) {
+    return Error{so.error().message};
+  }
+  // The principal point stays at the image centre, as the application's solve keeps it; free, it drifts to soak up the
+  // distortion the no-lens solve cannot explain. A known focal length is held by build_problem itself.
+  auto first = build_problem(start);
+  if (!first.ok()) {
+    return Error{"solve with no lens: " + first.error().message};
+  }
+  SolveProblem pinhole = first.value();
+  pinhole.intrinsics.fix(2);
+  pinhole.intrinsics.fix(3);
+  const auto pinhole_out = librecam::solve(pinhole, so.value());
+  if (!pinhole_out.ok()) {
+    return Error{"solve with no lens: " + pinhole_out.error().message};
+  }
+  const Result<Project> solved = apply_solution(start, pinhole_out.value());
+  DistortionAdjustOptions adjust;
+  adjust.model = lt.id;
+  adjust.solver = so.value();
+  adjust.solver.max_iterations = 100;
+  const auto began = std::chrono::steady_clock::now();
+  auto fitted = thorough ? adjust_distortion_thorough(solved.value(), adjust) : adjust_distortion(solved.value(), adjust);
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+  if (!fitted.ok()) {
+    return Error{fitted.error().message};
+  }
+  const DistortionAdjustResult& r = fitted.value();
+  AdjustRun run;
+  run.mode = thorough ? "thorough" : "fast";
+  run.lens_id = lt.id;
+  run.params = r.params;
+  run.rms_px = r.rms_px;
+  run.rms_pinhole_px = r.rms_pinhole_px;
+  run.attempts = static_cast<int>(r.attempts.size());
+  run.seconds = seconds;
+  run.notes = r.notes;
+  run.focal_truth_px = truth.intrinsics.fx;
+  if (!r.project.lens) {
+    return Error{"the adjustment left no lens"};
+  }
+  run.lens_version = r.project.lens->version;
+  auto est_model = make_lens_model(r.project.lens->model, r.project.lens->version);
+  if (!est_model.ok()) {
+    return Error{est_model.error().message};
+  }
+  for (int i = 0; i < est_model.value()->parameter_count(); ++i) {
+    run.names.emplace_back(est_model.value()->parameter_name(i));
+  }
+  const Intrinsics est_k{r.project.camera.fx, r.project.camera.fy, r.project.camera.cx, r.project.camera.cy};
+  run.focal_estimate_px = est_k.fx;
+  field_error(*est_model.value(), r.params, est_k, *truth_model.value(), lt.parameters, truth.intrinsics,
+              input.camera.image_width, input.camera.image_height, run.field_error_max_px, run.field_error_rms_px);
+  return run;
 }
 
 std::vector<std::string> solver_names() {

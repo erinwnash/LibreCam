@@ -163,7 +163,7 @@ TEST_CASE("distortion: a given focal length is held through the adjustment", "[c
 
 TEST_CASE("distortion: a given (measured) lens is not overwritten", "[core][distortion]") {
   Project p = shot_through_lens(-0.1, 0.0, 25);
-  p.lens = ProjectLens{"brown_conrady", 1, brown()->default_parameters(), ParamSource::kKnown};
+  p.lens = ProjectLens{"brown_conrady", brown()->version(), brown()->default_parameters(), ParamSource::kKnown};
   CHECK_FALSE(adjust_distortion(p).ok());
 }
 
@@ -189,7 +189,7 @@ TEST_CASE("distortion: the check finds a lens that does not belong to the shot",
   Project p = shot_through_lens(-0.1, 0.0, 27);
   std::vector<double> wrong = brown()->default_parameters();
   wrong[static_cast<std::size_t>(lens_param_index(*brown(), "k1"))] = 0.2;  // the opposite bend
-  p.lens = ProjectLens{"brown_conrady", 1, wrong, ParamSource::kEstimated};
+  p.lens = ProjectLens{"brown_conrady", brown()->version(), wrong, ParamSource::kEstimated};
   const auto c = check_distortion(p);
   REQUIRE(c.ok());
   CHECK(c.value().rms_with_px > c.value().rms_without_px);
@@ -200,7 +200,7 @@ TEST_CASE("distortion: the check shows where the lens helps, ring by ring", "[co
   Project p = shot_through_lens(-0.12, 0.0, 28);
   std::vector<double> right = brown()->default_parameters();
   right[static_cast<std::size_t>(lens_param_index(*brown(), "k1"))] = -0.12;
-  p.lens = ProjectLens{"brown_conrady", 1, right, ParamSource::kEstimated};
+  p.lens = ProjectLens{"brown_conrady", brown()->version(), right, ParamSource::kEstimated};
   const auto c = check_distortion(p);
   REQUIRE(c.ok());
   CHECK(c.value().verdict == DistortionVerdict::kSupported);
@@ -219,7 +219,7 @@ TEST_CASE("distortion: a lens that folds back before the corners is flagged", "[
   std::vector<double> folded = brown()->default_parameters();
   folded[static_cast<std::size_t>(lens_param_index(*brown(), "k1"))] = 0.9;
   folded[static_cast<std::size_t>(lens_param_index(*brown(), "k2"))] = -1.4;  // opposite signs, large
-  p.lens = ProjectLens{"brown_conrady", 1, folded, ParamSource::kEstimated};
+  p.lens = ProjectLens{"brown_conrady", brown()->version(), folded, ParamSource::kEstimated};
   const auto c = check_distortion(p);
   if (c.ok()) {
     CHECK_FALSE(c.value().monotonic);

@@ -36,6 +36,9 @@ LENS_LAYOUT = {
     "division": (1, ["k1", "k2", "k3"], [0.0, 0.0, 0.0]),                  # rational order 3
     "fisheye_equidistant": (1, ["k1", "k2", "k3", "k4"], [0.0] * 4),
     "fisheye_equisolid": (1, ["k1", "k2", "k3", "k4"], [0.0] * 4),
+    # version 2: per-axis radial terms plus the terms that vary around the image (src/core/lens/anamorphic.hpp)
+    "anamorphic": (2, ['squeeze', 'squeeze_focus_slope', 'squeeze_focal_slope', 'focus_distance', 'focal_length', 'kx1', 'kx2', 'ky1', 'ky2', 'cyl_x', 'cyl_y', 'axis_x', 'axis_y', 'cx', 'cy', 'kx3', 'ky3', 'ex1', 'ex2', 'ex3', 'ey1', 'ey2', 'ey3'],
+                   [1.0, 0.0, 0.0, 1000.0, 50.0] + [0.0] * 18),
 }
 RS_SAMPLES = 16  # sub-frame pose samples across the sensor readout
 FEATURE_SCENARIO_LENSES = {"zoom": "fisheye_equidistant", "rack": "brown_conrady"}
@@ -73,7 +76,27 @@ def distort_fisheye(base, params, x, y):
     return x * scale, y * scale
 
 
+def distort_anamorphic(params, x, y):
+    """The anamorphic lens, version 2, as src/core/lens/anamorphic.cpp computes it."""
+    (squeeze, s_focus, s_focal, focus, focal, kx1, kx2, ky1, ky2, cyl_x, cyl_y, axis_x, axis_y, cx, cy,
+     kx3, ky3, ex1, ex2, ex3, ey1, ey2, ey3) = params
+    s = squeeze + s_focus / focus + s_focal * (focal - 50.0)
+    qx = x - cx
+    qy = y - cy
+    qx2 = qx * qx
+    qy2 = qy * qy
+    r2 = qx2 + qy2
+    r4 = r2 * r2
+    px = 1.0 + kx1 * r2 + kx2 * r4 + kx3 * r4 * r2 + ex1 * qx2 + ex2 * r2 * qx2 + ex3 * qx2 * qx2
+    py = 1.0 + ky1 * r2 + ky2 * r4 + ky3 * r4 * r2 + ey1 * qy2 + ey2 * r2 * qy2 + ey3 * qy2 * qy2
+    dx = qx * px + cyl_x * ((qx - axis_x) ** 3 + axis_x ** 3)
+    dy = qy * py + cyl_y * ((qy - axis_y) ** 3 + axis_y ** 3)
+    return (cx + dx) / s, cy + dy
+
+
 def apply_lens(model_id, params, x, y):
+    if model_id == "anamorphic":
+        return distort_anamorphic(params, x, y)
     if model_id == "brown_conrady":
         return distort_brown_conrady(params, x, y)
     if model_id == "division":

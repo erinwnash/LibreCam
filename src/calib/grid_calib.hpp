@@ -62,7 +62,8 @@ struct GridDetection {
 [[nodiscard]] GridDetection detect_grid(const GridImage& image, const GridSpec& spec);
 
 struct GridCalibOptions {
-  std::string model_id = "brown_conrady";
+  /// The two-term Brown-Conrady lens (version 1) unless asked: what the grid gates were measured with.
+  std::string model_id = "brown_conrady@v1";
   int min_points_per_view = 8;  ///< Views with fewer points are left out.
   int max_iterations = 200;
 };

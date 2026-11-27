@@ -39,6 +39,21 @@
 //   focus_distance [m], focal_length [mm], kx1 kx2 ky1 ky2 [dimensionless],
 //   cyl_x cyl_y [dimensionless], axis_x axis_y cx cy [normalised image units].
 //
+// Version 2 adds the terms that let the bending change around the image, not only outward from the
+// centre, so one axis can bow differently along the diagonals than along the axes (the "mustache" and
+// edge fall-off of anamorphic glass). Each axis gets a full even polynomial of fourth order in the
+// desqueezed offset q, written as radial powers plus powers of the axis's own coordinate, and a sixth
+// order radial term:
+//   Px = 1 + kx1 r2 + kx2 r2^2 + kx3 r2^3 + ex1 qx^2 + ex2 r2 qx^2 + ex3 qx^4
+//   Py = 1 + ky1 r2 + ky2 r2^2 + ky3 r2^3 + ey1 qy^2 + ey2 r2 qy^2 + ey3 qy^4
+//   Dx = qx Px + cyl_x (...),   Dy = qy Py + cyl_y (...)
+// Dx stays odd in qx and even in qy (and Dy the other way round), the mirror symmetry of a lens about
+// both image axes. {r2, qx^2} span every second order term, {r2^2, r2 qx^2, qx^4} every fourth order
+// one. All new terms zero is version 1 exactly. Layout: the 15 of version 1, then
+//   kx3 ky3 ex1 ex2 ex3 ey1 ey2 ey3 [dimensionless].
+// Polynomial distortion of this kind is the general form in D. C. Brown, "Close-range camera
+// calibration" (1971), applied per axis as in the version 1 formulation.
+//
 // Validity domain: the largest disc (about the image origin) found by a radial / angular scan on
 // which the desqueezed Jacobian determinant stays above a margin, shrunk by a safety factor.
 
@@ -65,9 +80,20 @@ enum class AnamorphicParam : int {
   kAxisY,
   kCenterX,
   kCenterY,
+  // Version 2 only.
+  kKx3,
+  kKy3,
+  kEx1,
+  kEx2,
+  kEx3,
+  kEy1,
+  kEy2,
+  kEy3,
 };
 
-inline constexpr int kAnamorphicParameterCount = 15;
+inline constexpr int kAnamorphicParameterCount = 15;    ///< Version 1.
+inline constexpr int kAnamorphicV2ParameterCount = 23;  ///< Version 2.
+inline constexpr int kAnamorphicLatestVersion = 2;
 
 /// Focal length (mm) at which `squeeze_focal_slope` has no effect.
 inline constexpr double kAnamorphicReferenceFocalLengthMm = 50.0;
@@ -76,7 +102,7 @@ inline constexpr double kAnamorphicReferenceFocalLengthMm = 50.0;
 /// Does not validate bounds; returns NaN for a null pointer.
 double anamorphic_effective_squeeze(const double* params);
 
-/// Create the anamorphic lens model ("anamorphic", 15 parameters).
-std::unique_ptr<LensModel> make_anamorphic_lens_model();
+/// Create the anamorphic lens model: version 1 (15 parameters) or version 2 (23, see above).
+std::unique_ptr<LensModel> make_anamorphic_lens_model(int version = 1);
 
 }  // namespace librecam

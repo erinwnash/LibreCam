@@ -74,7 +74,7 @@ namespace librecam {
 
 Result<ProfileRefineResult> refine_lens_from_profile(const Project& solved, const ProjectLens& profile,
                                                      const ProfileRefineOptions& options) {
-  auto made = make_lens_model(profile.model);
+  auto made = make_lens_model(profile.model, profile.version);
   if (!made.ok()) {
     return made.error();
   }

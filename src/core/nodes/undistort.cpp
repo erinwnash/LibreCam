@@ -30,10 +30,6 @@ void add_undistort_node(NodeRegistry& registry) {
     if (!params.contains("lens_model") || !params["lens_model"].is_string()) {
       return fail("undistort", "params.lens_model is required");
     }
-    auto model = make_lens_model(params["lens_model"].get<std::string>());
-    if (!model.ok()) {
-      return fail("undistort", model.error().message);
-    }
     std::vector<double> lens_params;
     if (params.contains("params")) {
       if (!params["params"].is_array()) {
@@ -45,6 +41,13 @@ void add_undistort_node(NodeRegistry& registry) {
         }
         lens_params.push_back(v.get<double>());
       }
+    }
+    // An explicit lens_version, or the version the number of parameters was made with.
+    auto model = params.contains("lens_version") && params["lens_version"].is_number_integer()
+                     ? make_lens_model(params["lens_model"].get<std::string>(), params["lens_version"].get<int>())
+                     : make_lens_model_for_count(params["lens_model"].get<std::string>(), lens_params.size());
+    if (!model.ok()) {
+      return fail("undistort", model.error().message);
     }
     Intrinsics source;
     if (!intrinsics_param(params, "source", source)) {
