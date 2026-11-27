@@ -1331,6 +1331,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       what = tr("Extending tracks into the new frames");
     } else if (stage == QLatin1String("vetting")) {
       what = tr("Following new points back and checking them against themselves");
+    } else if (stage == QLatin1String("undistort cache")) {
+      what = tr("Writing the undistorted frames to the disk cache");
     } else if (stage == QLatin1String("preparing")) {
       what = tr("Preparing the band-pass and edge pictures (slow)");
     } else if (stage == QLatin1String("recovering")) {
@@ -3320,7 +3322,7 @@ void MainWindow::fillDiskCache() {
                                                              : QString::fromStdString(written.error().message)};
     }
     return {true, tr("%1 undistorted frames written to the disk cache").arg(written.value())};
-  });
+  }, true, tr("Caching undistorted frames"));  // the job holds the session: a window with Cancel says so
 }
 
 void MainWindow::clearDiskCache() {
@@ -7151,7 +7153,6 @@ void MainWindow::setBusy(bool busy) {
   if (busy && m_modalJob) {
     if (m_modalDialog == nullptr) {
       m_modalDialog = new QProgressDialog(QString(), tr("Cancel"), 0, 0, this);
-      m_modalDialog->setWindowTitle(tr("Solving"));
       m_modalDialog->setWindowModality(Qt::WindowModal);  // nothing else can be touched meanwhile
       m_modalDialog->setMinimumDuration(0);
       m_modalDialog->setAutoClose(false);
@@ -7160,12 +7161,13 @@ void MainWindow::setBusy(bool busy) {
       connect(m_modalDialog, &QProgressDialog::canceled, this, [this] {
         cancelStep();
         if (m_busy && m_modalJob) {  // the dialog hides itself on Cancel; it stays until the solve stops
-          m_modalDialog->setLabelText(tr("Cancelling... the solve stops at its next check"));
+          m_modalDialog->setLabelText(tr("Cancelling... it stops at its next check"));
           m_modalDialog->show();
         }
       });
     }
-    m_modalDialog->setLabelText(tr("Starting the solve..."));
+    m_modalDialog->setWindowTitle(m_modalTitle);
+    m_modalDialog->setLabelText(tr("Starting: %1...").arg(m_modalTitle.toLower()));
     m_modalDialog->setRange(0, 0);
     m_modalDialog->show();
   } else if (!busy && m_modalDialog != nullptr) {
@@ -7434,13 +7436,14 @@ void MainWindow::startStep(bool track, bool solve) {
   }, solve && !track);
 }
 
-void MainWindow::startJob(Work work, bool modal) {
+void MainWindow::startJob(Work work, bool modal, const QString& title) {
   if (m_busy || !m_session.has_sequence()) {
     emit stepFinished(false, tr("busy or no sequence open"));
     return;
   }
   m_cancel = false;
   m_modalJob = modal;
+  m_modalTitle = title.isEmpty() ? tr("Solving") : title;
   setBusy(true);
   note("job.start");
   const auto started = std::chrono::steady_clock::now();

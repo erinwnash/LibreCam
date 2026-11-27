@@ -284,7 +284,9 @@ class MainWindow : public QMainWindow {
   [[nodiscard]] bool confirmDelete(int count);
   void startStep(bool track, bool solve);
   /// `modal`: the window is frozen behind a progress dialog with Cancel (a solve), instead of the status bar.
-  void startJob(Work work, bool modal = false);
+  /// `modal`: a progress window with Cancel holds the whole window while the job runs; `title` names it
+  /// (empty: "Solving").
+  void startJob(Work work, bool modal = false, const QString& title = {});
   void setBusy(bool busy);
   void liveTick();  ///< While a run works: show where its trackers are, on the video.
   /// The tracking bar under the display line: tools, tracking, range, tracking image and quality.
@@ -687,6 +689,7 @@ class MainWindow : public QMainWindow {
   QMenu* m_recentMenu = nullptr;
   bool m_busy = false;
   bool m_modalJob = false;  ///< The running step froze the window behind m_modalDialog.
+  QString m_modalTitle;     ///< What m_modalDialog is waiting for ("Solving", "Caching undistorted frames").
   QProgressDialog* m_modalDialog = nullptr;
   QThread* m_worker = nullptr;
 };
