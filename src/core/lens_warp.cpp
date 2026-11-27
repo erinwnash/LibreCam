@@ -2,11 +2,12 @@
 
 #include <cstddef>
 
+#include "librecam/parallel.hpp"
 #include "nodes/node_util.hpp"
 
 namespace librecam {
 
-Result<ImageFrame> warp_with_lens(const ImageFrame& image, const LensWarp& warp) {
+Result<StmapGrid> lens_warp_map(const LensWarp& warp, int image_width, int image_height) {
   if (warp.model == nullptr) {
     return Error{"no lens model to warp with"};
   }
@@ -16,8 +17,8 @@ Result<ImageFrame> warp_with_lens(const ImageFrame& image, const LensWarp& warp)
   const Overscan& o = warp.overscan;
   const bool undistort = warp.kind == StmapKind::kUndistort;
   // The plate's size: the input when undistorting, the input less the overscan when redistorting a render.
-  const int plate_w = undistort ? image.width : image.width - o.left - o.right;
-  const int plate_h = undistort ? image.height : image.height - o.top - o.bottom;
+  const int plate_w = undistort ? image_width : image_width - o.left - o.right;
+  const int plate_h = undistort ? image_height : image_height - o.top - o.bottom;
   if (plate_w <= 0 || plate_h <= 0) {
     return Error{"the image is smaller than its overscan"};
   }
@@ -38,30 +39,37 @@ Result<ImageFrame> warp_with_lens(const ImageFrame& image, const LensWarp& warp)
   } else {
     // The plate's grid, reading the overscanned straight image (the input) through its shifted centre.
     request.output_intrinsics = overscanned(warp.output, o);
-    request.output_width = image.width;
-    request.output_height = image.height;
+    request.output_width = image_width;
+    request.output_height = image_height;
   }
-  const auto map = build_stmap(request);
-  if (!map.ok()) {
-    return map.error();
-  }
-  const StmapGrid& grid = map.value();
+  return build_stmap(request);
+}
+
+ImageFrame apply_lens_map(const ImageFrame& image, const StmapGrid& grid) {
   ImageFrame out = nodes::blank_like(image);  // keeps what the file carries (metadata, timecode)
   out.width = grid.width;
   out.height = grid.height;
   out.rgba.assign(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height) * 4U, 0.0F);
-  for (int y = 0; y < out.height; ++y) {
+  parallel_for(static_cast<std::size_t>(out.height), [&](std::size_t row) {
+    const int y = static_cast<int>(row);
     for (int x = 0; x < out.width; ++x) {
       const float* m = &grid.rgba[(static_cast<std::size_t>(y) * grid.width + x) * 4];
       if (m[3] < 0.5F) {
         continue;
       }
-      nodes::sample_bilinear(image, static_cast<double>(m[0]) * image.width,
-                             static_cast<double>(m[1]) * image.height,
+      nodes::sample_bilinear(image, static_cast<double>(m[0]) * image.width, static_cast<double>(m[1]) * image.height,
                              out.rgba.data() + 4 * (static_cast<std::size_t>(y) * out.width + x));
     }
-  }
+  });
   return out;
+}
+
+Result<ImageFrame> warp_with_lens(const ImageFrame& image, const LensWarp& warp) {
+  auto map = lens_warp_map(warp, image.width, image.height);
+  if (!map.ok()) {
+    return map.error();
+  }
+  return apply_lens_map(image, map.value());
 }
 
 }  // namespace librecam

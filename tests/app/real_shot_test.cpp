@@ -8,6 +8,7 @@
 // The figures are printed for comparing one build with the next.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +20,9 @@
 
 #include "librecam/distortion_adjust.hpp"
 #include "librecam/lens_model.hpp"
+#include "librecam/image_source.hpp"
+#include "librecam/lens_warp.hpp"
+#include "librecam/output_guard.hpp"
 #include "librecam/project.hpp"
 #include "session/session.hpp"
 // Ceres-including headers come before Catch2 so Catch's CHECK is the one that stays defined.
@@ -176,4 +180,132 @@ TEST_CASE("real shot: solve, thorough distortion, refine with the coplanar group
             << largest_move(after_refine, centres(s)) / extent << " of the path\n";
   CHECK(again.value().rms_px <= refined.value().rms_px * 1.01);
   CHECK(largest_move(after_refine, centres(s)) < 0.01 * extent);
+}
+
+TEST_CASE("real shot: how fast the undistort disk cache fills", "[.cachebench]") {
+  const char* path = std::getenv("LIBRECAM_REAL_SHOT");
+  if (path == nullptr || !std::filesystem::exists(path)) {
+    SKIP("set LIBRECAM_REAL_SHOT to a tracked project file whose lens is solved");
+  }
+  const auto saved = librecam::load_project(path);
+  REQUIRE(saved.ok());
+  const std::string plate = saved.value().provenance.value("sequence", nlohmann::json::object()).value("spec", std::string());
+  REQUIRE_FALSE(plate.empty());
+  Session s;
+  REQUIRE(s.open_sequence(plate).ok());
+  REQUIRE(s.load(path).ok());
+  REQUIRE(s.project().lens.has_value());
+  // A fresh folder each run, so no frame is already there; emptied again afterwards.
+  const std::filesystem::path folder =
+      std::filesystem::temp_directory_path() /
+      ("librecam_cache_bench_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  Session::UndistortDiskCache cache;
+  cache.folder = folder;
+  if (const char* compression = std::getenv("LIBRECAM_CACHE_COMPRESSION"); compression != nullptr) {
+    cache.compression = compression;
+  }
+  s.set_undistort_disk_cache(cache);
+  const auto began = std::chrono::steady_clock::now();
+  const auto written = s.fill_undistort_disk_cache({}, nullptr);
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+  INFO((written.ok() ? std::string() : written.error().message));
+  REQUIRE(written.ok());
+  const char* threads = std::getenv("LIBRECAM_CACHE_THREADS");
+  std::cout << "undistort cache: " << written.value() << " frames in " << seconds << " s, "
+            << (seconds > 0.0 ? written.value() / seconds : 0.0) << " frames/s (frames in flight: "
+            << (threads != nullptr ? threads : "default") << ", compression " << cache.compression << ")\n";
+  CHECK(written.value() > 0);
+  CHECK(s.undistort_cached(s.project().poses.front().frame));
+  (void)s.clear_undistort_disk_cache();
+}
+
+TEST_CASE("real shot: where an undistort cache frame's time goes", "[.cachebench]") {
+  const char* path = std::getenv("LIBRECAM_REAL_SHOT");
+  if (path == nullptr || !std::filesystem::exists(path)) {
+    SKIP("set LIBRECAM_REAL_SHOT to a tracked project file whose lens is solved");
+  }
+  const auto saved = librecam::load_project(path);
+  REQUIRE(saved.ok());
+  const std::string plate = saved.value().provenance.value("sequence", nlohmann::json::object()).value("spec", std::string());
+  Session s;
+  REQUIRE(s.open_sequence(plate).ok());
+  REQUIRE(s.load(path).ok());
+  const auto& lens = s.project().lens;
+  REQUIRE(lens.has_value());
+  using clock = std::chrono::steady_clock;
+  const auto ms = [](clock::time_point a) { return std::chrono::duration<double, std::milli>(clock::now() - a).count(); };
+
+  auto t = clock::now();
+  const auto plain = librecam::read_image_file(plate);
+  const double read_ms = ms(t);
+  REQUIRE(plain.ok());
+  t = clock::now();
+  const auto via_session = s.frame(s.project().poses.front().frame);
+  const double session_ms = ms(t);
+  REQUIRE(via_session.ok());
+
+  auto model = librecam::make_lens_model(lens->model, lens->version);
+  REQUIRE(model.ok());
+  librecam::LensWarp warp;
+  warp.model = model.value().get();
+  warp.params = lens->params;
+  warp.kind = librecam::StmapKind::kUndistort;
+  warp.source = librecam::Intrinsics{s.project().camera.fx, s.project().camera.fy, s.project().camera.cx, s.project().camera.cy};
+  warp.output = warp.source;
+  warp.overscan = s.undistort_overscan();
+  t = clock::now();
+  const auto map = librecam::lens_warp_map(warp, plain.value().width, plain.value().height);
+  const double map_ms = ms(t);
+  REQUIRE(map.ok());
+  t = clock::now();
+  const librecam::ImageFrame straight = librecam::apply_lens_map(plain.value(), map.value());
+  const double apply_ms = ms(t);
+
+  const std::filesystem::path out = std::filesystem::temp_directory_path() /
+                                    ("librecam_stage_bench_" + std::to_string(clock::now().time_since_epoch().count()) + ".exr");
+  librecam::ImageWriteOptions options;
+  options.compression = "dwaa";
+  options.float32 = false;
+  t = clock::now();
+  const auto wrote = librecam::write_tagged_image(out, straight, options);
+  const double write_ms = ms(t);
+  REQUIRE(wrote.ok());
+  options.compression = "zip";
+  const std::filesystem::path out_zip = out.string() + ".zip.exr";
+  t = clock::now();
+  REQUIRE(librecam::write_tagged_image(out_zip, straight, options).ok());
+  const double zip_ms = ms(t);
+  (void)librecam::remove_own_file(out, librecam::OutputKind::kImage);
+  (void)librecam::remove_own_file(out_zip, librecam::OutputKind::kImage);
+
+  {
+    // The fixed cost of one guarded write, with the plate's files registered as inputs: a 16 x 16 image.
+    librecam::ImageFrame tiny;
+    tiny.width = 16;
+    tiny.height = 16;
+    tiny.rgba.assign(16 * 16 * 4, 0.5F);
+    const std::filesystem::path small = std::filesystem::temp_directory_path() /
+                                        ("librecam_tiny_" + std::to_string(clock::now().time_since_epoch().count()) + ".exr");
+    librecam::ImageWriteOptions zip;
+    zip.compression = "zip";
+    t = clock::now();
+    REQUIRE(librecam::write_tagged_image(small, tiny, zip).ok());
+    const double tiny_ms = ms(t);
+    t = clock::now();
+    const auto allowed = librecam::check_output_path(small.parent_path() / "another.exr", librecam::OutputKind::kImage);
+    const double check_ms = ms(t);
+    (void)librecam::remove_own_file(small, librecam::OutputKind::kImage);
+    std::cout << "guarded write of a 16x16 EXR: " << tiny_ms << " ms; the path check alone: " << check_ms << " ms ("
+              << (allowed.ok() ? "allowed" : "refused") << ")\n";
+  }
+  const std::string bytes(reinterpret_cast<const char*>(straight.rgba.data()), straight.rgba.size() * sizeof(float) / 2);
+  t = clock::now();
+  const std::string digest = librecam::content_sha256(bytes);
+  const double hash_ms = ms(t);
+  std::cout << "SHA-256 of " << bytes.size() / (1024 * 1024) << " MB (one frame's half-float pixels): " << hash_ms
+            << " ms (" << digest.substr(0, 8) << ")\n";
+  std::cout << "one frame " << plain.value().width << "x" << plain.value().height << " -> " << straight.width << "x"
+            << straight.height << ": read " << read_ms << " ms, Session::frame (read + tracking picture) " << session_ms
+            << " ms, map " << map_ms << " ms, apply " << apply_ms << " ms, write DWAA " << write_ms << " ms, write ZIP "
+            << zip_ms << " ms\n";
 }

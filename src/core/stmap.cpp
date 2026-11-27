@@ -1,5 +1,7 @@
 #include "librecam/stmap.hpp"
 
+#include "librecam/parallel.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -142,7 +144,9 @@ Result<StmapGrid> build_stmap(const StmapRequest& rq) {
   const int h = rq.height + rq.overscan.top + rq.overscan.bottom;
   const float nan = std::numeric_limits<float>::quiet_NaN();
   std::vector<float> pixels(static_cast<std::size_t>(w) * h * 4);
-  for (int r = 0; r < h; ++r) {
+  // Every row is independent (the lens models are stateless): the rows run on every core.
+  parallel_for(static_cast<std::size_t>(h), [&](std::size_t row) {
+    const int r = static_cast<int>(row);
     for (int c = 0; c < w; ++c) {
       // Continuous pixel-centre coordinate relative to the base frame.
       const Vec2 p(c - rq.overscan.left + 0.5, r - rq.overscan.top + 0.5);
@@ -170,7 +174,7 @@ Result<StmapGrid> build_stmap(const StmapRequest& rq) {
       px[2] = 0.0F;
       px[3] = ok ? 1.0F : 0.0F;
     }
-  }
+  });
 
   return StmapGrid{.metadata = std::move(meta), .width = w, .height = h, .rgba = std::move(pixels)};
 }

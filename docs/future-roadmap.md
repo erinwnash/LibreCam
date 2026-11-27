@@ -36,6 +36,11 @@ Dated entries are the owner's direction at the time.
 
 ## Solving
 
+- **Zoom and focus breathing in the undistorted plate (0.0.4).** The undistort disk cache and the QC undistorted
+  view use one lens and one camera for the whole shot, so on a zoom or a focus pull every frame but one is
+  undistorted with the wrong map. They need a map per frame (or per distinct focal length and focus), keyed and
+  cached like the single one (`Session::undistort_frame`), the way the lens export already writes a map per frame.
+
 - **Reliable focal length for low-parallax shots.** With almost no camera translation the focal length
   cannot be recovered from the points (measured 1.5% error, and the reported uncertainty is far too
   small there). The weak-geometry warnings are raised; the estimate and its uncertainty need work

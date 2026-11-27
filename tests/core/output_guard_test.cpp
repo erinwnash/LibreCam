@@ -126,7 +126,7 @@ TEST_CASE("guard: images are tagged, and one of ours can be replaced", "[core][g
     CHECK(software.find("LibreCam") != std::string::npos);
     const std::string tag = in->spec().get_string_attribute("librecam:output");
     INFO("librecam:output reads back as: [" << tag << "]");
-    CHECK(tag.find("sha256=") != std::string::npos);
+    CHECK(tag.find("sha256b32=") != std::string::npos);  // the block fingerprint (0.0.3-r2 on)
     in->close();
   }
   REQUIRE(write_tagged_pixels(exr, 16, 8, ramp(16, 8, 0.5F)).ok());  // our own file: replaced

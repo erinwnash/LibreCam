@@ -28,4 +28,11 @@ struct LensWarp {
 /// plate plus the overscan, the output the plate. Samples with no source are transparent black.
 [[nodiscard]] Result<ImageFrame> warp_with_lens(const ImageFrame& image, const LensWarp& warp);
 
+/// The map warp_with_lens samples an image of `image_width` x `image_height` through. It depends only on the lens,
+/// the cameras and the sizes, so every frame of a shot can share one.
+[[nodiscard]] Result<StmapGrid> lens_warp_map(const LensWarp& warp, int image_width, int image_height);
+
+/// Samples `image` through a map made by lens_warp_map for an image of its size (rows on every core).
+[[nodiscard]] ImageFrame apply_lens_map(const ImageFrame& image, const StmapGrid& map);
+
 }  // namespace librecam

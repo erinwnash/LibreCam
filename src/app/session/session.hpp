@@ -1142,6 +1142,13 @@ class Session {
   std::vector<SolveVersion> versions_;
   std::optional<UndistortDiskCache> disk_cache_;
   mutable std::string disk_cache_error_;  ///< Why the last cache frame could not be written (empty: it was)
+  /// The undistort map of the current lens, camera, overscan and plate size, shared by every frame (making it is most
+  /// of an undistort). Rebuilt when any of them changes (undistort_map_key_).
+  mutable std::mutex undistort_map_mutex_;
+  mutable std::string undistort_map_key_;
+  mutable std::shared_ptr<const StmapGrid> undistort_map_;
+  /// Writes one undistorted, overscanned frame to the disk cache with what it was made with.
+  [[nodiscard]] Status write_undistort_cache_file(int frame_number, const ImageFrame& full) const;
   /// The undistorted frame made fresh (no cache), as frame_view did before there was one.
   [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> undistort_frame(int frame_number,
                                                                           const Overscan& overscan = {}) const;

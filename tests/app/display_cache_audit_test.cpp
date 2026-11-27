@@ -43,7 +43,8 @@ TEST_CASE("display cache: undistorted_for_display is called only to show picture
   INFO("the display cache is used outside the display path in:\n" << found);
   CHECK(found.empty());
 
-  // In the session, only the cache fill uses it; the tracker and the solve read frame() / load_gray().
+  // In the session nothing but its definition: the cache fill makes frames with undistort_frame and writes them with
+  // write_undistort_cache_file; the tracker and the solve read frame() / load_gray().
   std::ifstream session(root / "src/app/session/session.cpp");
   std::stringstream body;
   body << session.rdbuf();
@@ -52,5 +53,5 @@ TEST_CASE("display cache: undistorted_for_display is called only to show picture
   for (auto it = std::sregex_iterator(text.begin(), text.end(), call); it != std::sregex_iterator(); ++it) {
     ++uses;
   }
-  CHECK(uses == 2);  // its definition and the disk-cache fill
+  CHECK(uses == 1);  // its definition
 }

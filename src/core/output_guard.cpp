@@ -1,5 +1,8 @@
 #include "librecam/output_guard.hpp"
 
+#include "librecam/parallel.hpp"
+
+#include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
 #include <picosha2.h>
 
@@ -193,6 +196,30 @@ std::string hash_pixels(int width, int height, const void* bytes, std::size_t si
   return picosha2::get_hash_hex_string(hasher);
 }
 
+/// The pixels fingerprinted in blocks on every core: SHA-256 of the size header and of the SHA-256 of each block, in
+/// order. As strong as the single hash for telling a changed file (any changed byte changes its block's hash), about
+/// as many times faster as there are cores. Tags written since 0.0.3-r2 carry it as "sha256b32"; older tags keep
+/// "sha256" and are checked the old way.
+constexpr std::size_t kHashBlocks = 32;
+std::string hash_pixels_blocks(int width, int height, const void* bytes, std::size_t size) {
+  const auto* p = static_cast<const unsigned char*>(bytes);
+  const std::size_t block = (size + kHashBlocks - 1) / kHashBlocks;
+  std::vector<std::string> parts(kHashBlocks);
+  parallel_for(kHashBlocks, [&](std::size_t i) {
+    const std::size_t from = std::min(size, i * block);
+    const std::size_t to = std::min(size, from + block);
+    parts[i] = picosha2::hash256_hex_string(p + from, p + to);
+  });
+  picosha2::hash256_one_by_one hasher;
+  const std::string head = std::to_string(width) + "x" + std::to_string(height) + "x4;b" + std::to_string(kHashBlocks) + ";";
+  hasher.process(head.begin(), head.end());
+  for (const std::string& part : parts) {
+    hasher.process(part.begin(), part.end());
+  }
+  hasher.finish();
+  return picosha2::get_hash_hex_string(hasher);
+}
+
 /// Value of "key=" in a tag, up to the next space.
 std::string field(const std::string& tag, const std::string& key) {
   const std::size_t at = tag.find(key + "=");
@@ -378,7 +405,10 @@ bool is_librecam_image(const fs::path& path, std::string* why) {
   if (!read) {
     return no("its pixels cannot be read");
   }
-  if (hash_pixels(spec.width, spec.height, bytes.data(), bytes.size()) != field(tag, "sha256")) {
+  const std::string blocks = field(tag, "sha256b32");
+  const std::string made = blocks.empty() ? hash_pixels(spec.width, spec.height, bytes.data(), bytes.size())
+                                          : hash_pixels_blocks(spec.width, spec.height, bytes.data(), bytes.size());
+  if (made != (blocks.empty() ? field(tag, "sha256") : blocks)) {
     return no("its pixels have changed since LibreCam wrote it");
   }
   return true;
@@ -419,16 +449,21 @@ Status write_tagged_pixels(const fs::path& path, int width, int height, const st
     stored = converted.data();
     stored_size = converted.size();
   }
-  std::string hash = hash_pixels(width, height, stored, stored_size);
+  // The fingerprint of what the file will hold: these pixels for a lossless format, for a lossy one the pixels its
+  // encoder gives back (below).
+  const bool lossy = ext == ".exr" && is_lossy_exr_compression(options.compression);
+  std::string hash = lossy ? std::string() : hash_pixels_blocks(width, height, stored, stored_size);
   const std::string version_text(version());
   const fs::path directory = path.parent_path().empty() ? fs::path(".") : path.parent_path();
   // A lossy EXR compression gives back other values than were written, so the hash is of what the file will hold:
   // the same pixels are encoded once into a probe (the encoder is deterministic: the same input and settings give
   // the same file data whatever the header says), read back, and hashed. The real file is then checked below as
   // any other, so a lossy file is held to the same "unchanged since LibreCam wrote it" rule.
-  if (ext == ".exr" && is_lossy_exr_compression(options.compression)) {
-    const fs::path probe = directory / (".librecam-probe-" + random_hex() + ext);
-    const std::unique_ptr<OIIO::ImageOutput> trial = OIIO::ImageOutput::create(probe.string());
+  if (lossy) {
+    // The probe is encoded and read back in memory: nothing goes to disk but the real file.
+    const std::string probe = "probe" + ext;
+    OIIO::Filesystem::IOVecOutput encoded;
+    const std::unique_ptr<OIIO::ImageOutput> trial = OIIO::ImageOutput::create(probe, &encoded);
     if (!trial) {
       return Error{"cannot write '" + path.string() + "': " + OIIO::geterror()};
     }
@@ -436,11 +471,10 @@ Status write_tagged_pixels(const fs::path& path, int width, int height, const st
     probe_spec.channelnames = {"R", "G", "B", "A"};
     probe_spec.alpha_channel = 3;
     probe_spec.attribute("compression", options.compression);
-    const bool wrote = trial->open(probe.string(), probe_spec) && trial->write_image(type->type, stored);
+    const bool wrote = trial->open(probe, probe_spec) && trial->write_image(type->type, stored);
     const std::string trial_error = trial->geterror();
     trial->close();
     if (!wrote) {
-      discard(probe);
       return Error{"writing '" + path.string() + "' failed: " + trial_error};
     }
     OIIO::ImageSpec config;
@@ -448,18 +482,20 @@ Status write_tagged_pixels(const fs::path& path, int width, int height, const st
     std::vector<unsigned char> decoded(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U *
                                        type->bytes);
     bool read = false;
-    if (const std::unique_ptr<OIIO::ImageInput> in = OIIO::ImageInput::open(probe.string(), &config)) {
+    OIIO::Filesystem::IOMemReader back(encoded.buffer().data(), encoded.buffer().size());
+    void* proxy = &back;  // some readers take the proxy only through the configuration
+    config.attribute("oiio:ioproxy", OIIO::TypeDesc::PTR, &proxy);
+    if (const std::unique_ptr<OIIO::ImageInput> in = OIIO::ImageInput::open(probe, &config, &back)) {
       read = in->read_image(0, 0, 0, 4, type->type, decoded.data());
       in->close();
     }
-    discard(probe);
     if (!read) {
       return Error{"writing '" + path.string() + "' failed: the compressed pixels could not be read back"};
     }
-    hash = hash_pixels(width, height, decoded.data(), decoded.size());
+    hash = hash_pixels_blocks(width, height, decoded.data(), decoded.size());
   }
   const std::string tag = "LibreCam/" + version_text + " type=" + type->name + " size=" + std::to_string(width) + "x" +
-                          std::to_string(height) + " sha256=" + hash;
+                          std::to_string(height) + " sha256b32=" + hash;
 
   const fs::path temp = directory / (".librecam-" + random_hex() + ext);
   const std::unique_ptr<OIIO::ImageOutput> out = OIIO::ImageOutput::create(temp.string());
@@ -497,12 +533,17 @@ Status write_tagged_pixels(const fs::path& path, int width, int height, const st
     discard(temp);
     return Error{"closing '" + path.string() + "' failed: " + why};
   }
-  // The tag must have survived the format (EXR and PNG keep it; others may not, and are then never replaced).
+  // The tag must have survived the format (EXR and PNG keep it; others may not, and are then never replaced). The
+  // header says so; the pixels it vouches for are checked in full whenever the file is to be replaced.
   if (ext == ".exr" || ext == ".png") {
-    std::string why;
-    if (!is_librecam_image(temp, &why)) {
+    std::string kept;
+    if (const std::unique_ptr<OIIO::ImageInput> in = OIIO::ImageInput::open(temp.string())) {
+      kept = in->spec().get_string_attribute(kTagAttribute);
+      in->close();
+    }
+    if (kept != tag) {
       discard(temp);
-      return Error{"the tag of '" + path.string() + "' did not survive writing (" + why + "): nothing was kept"};
+      return Error{"the tag of '" + path.string() + "' did not survive writing: nothing was kept"};
     }
   }
   // The check again, right before the file goes in: it may have changed while the picture was being written.

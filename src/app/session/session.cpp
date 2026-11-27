@@ -3,6 +3,9 @@
 #include "librecam/proxy_shapes.hpp"
 
 #include "librecam/output_guard.hpp"
+#include <atomic>
+#include <cstdlib>
+#include <thread>
 #include <OpenImageIO/imageio.h>
 #include <cstdio>
 
@@ -4172,39 +4175,52 @@ Result<std::shared_ptr<const ImageFrame>> Session::undistorted_for_display(int f
   const bool full = !file.empty() || with_overscan;
   auto made = undistort_frame(frame_number, full ? margins : Overscan{});
   if (made.ok() && !file.empty()) {
-    ImageWriteOptions options;
-    options.compression = disk_cache_->compression;
-    options.float32 = false;
-    // Readable too, as LibreCam/<parameter>: the lens (model, terms), camera, overscan and plate this frame was
-    // undistorted with, so a reader (or a person with an EXR viewer) can tell which distortion solve made it.
-    options.attributes[kUndistortKeyAttr] = key;
-    options.attributes["LibreCam/lens"] = undistort_lens_text();
-    options.attributes["LibreCam/lensModel"] = project_.lens->model;
-    const auto metas = lens->model->parameters();
-    for (std::size_t i = 0; i < lens->params.size(); ++i) {
-      const std::string name = i < metas.size() ? metas[i].name : "p" + std::to_string(i);
-      options.attributes["LibreCam/" + name] = nlohmann::json(lens->params[i]).dump();
-    }
-    const Intrinsics k = camera_intrinsics(project_);
-    options.attributes["LibreCam/fx"] = nlohmann::json(k.fx).dump();
-    options.attributes["LibreCam/fy"] = nlohmann::json(k.fy).dump();
-    options.attributes["LibreCam/cx"] = nlohmann::json(k.cx + margins.left).dump();  // in this image
-    options.attributes["LibreCam/cy"] = nlohmann::json(k.cy + margins.top).dump();
-    options.attributes["LibreCam/plateWidth"] = std::to_string(plate_w);
-    options.attributes["LibreCam/plateHeight"] = std::to_string(plate_h);
-    options.attributes["LibreCam/overscanLeft"] = std::to_string(margins.left);
-    options.attributes["LibreCam/overscanTop"] = std::to_string(margins.top);
-    options.attributes["LibreCam/overscanRight"] = std::to_string(margins.right);
-    options.attributes["LibreCam/overscanBottom"] = std::to_string(margins.bottom);
-    options.attributes["LibreCam/plate"] = spec_.filename().generic_string();
     // A cache: a frame that cannot be kept is made again next time; why is kept for the fill job to say.
-    const Status kept = write_tagged_image(file, *made.value(), options);
+    const Status kept = write_undistort_cache_file(frame_number, *made.value());
     disk_cache_error_ = kept.ok() ? std::string() : kept.error().message;
   }
   if (!made.ok()) {
     return made;
   }
   return shown(made.value());
+}
+
+Status Session::write_undistort_cache_file(int frame_number, const ImageFrame& full) const {
+  const std::filesystem::path file = undistort_cache_file(frame_number);
+  const auto lens = active_lens(project_);
+  if (file.empty() || !lens) {
+    return Error{"there is no disk cache or no lens"};
+  }
+  const std::string key = undistort_key();
+  const int plate_w = static_cast<int>(project_.camera.image_width);
+  const int plate_h = static_cast<int>(project_.camera.image_height);
+  const Overscan margins = undistort_overscan();
+  ImageWriteOptions options;
+  options.compression = disk_cache_->compression;
+  options.float32 = false;
+  // Readable too, as LibreCam/<parameter>: the lens (model, terms), camera, overscan and plate this frame was
+  // undistorted with, so a reader (or a person with an EXR viewer) can tell which distortion solve made it.
+  options.attributes[kUndistortKeyAttr] = key;
+  options.attributes["LibreCam/lens"] = undistort_lens_text();
+  options.attributes["LibreCam/lensModel"] = project_.lens->model;
+  const auto metas = lens->model->parameters();
+  for (std::size_t i = 0; i < lens->params.size(); ++i) {
+    const std::string name = i < metas.size() ? metas[i].name : "p" + std::to_string(i);
+    options.attributes["LibreCam/" + name] = nlohmann::json(lens->params[i]).dump();
+  }
+  const Intrinsics k = camera_intrinsics(project_);
+  options.attributes["LibreCam/fx"] = nlohmann::json(k.fx).dump();
+  options.attributes["LibreCam/fy"] = nlohmann::json(k.fy).dump();
+  options.attributes["LibreCam/cx"] = nlohmann::json(k.cx + margins.left).dump();  // in this image
+  options.attributes["LibreCam/cy"] = nlohmann::json(k.cy + margins.top).dump();
+  options.attributes["LibreCam/plateWidth"] = std::to_string(plate_w);
+  options.attributes["LibreCam/plateHeight"] = std::to_string(plate_h);
+  options.attributes["LibreCam/overscanLeft"] = std::to_string(margins.left);
+  options.attributes["LibreCam/overscanTop"] = std::to_string(margins.top);
+  options.attributes["LibreCam/overscanRight"] = std::to_string(margins.right);
+  options.attributes["LibreCam/overscanBottom"] = std::to_string(margins.bottom);
+  options.attributes["LibreCam/plate"] = spec_.filename().generic_string();
+  return write_tagged_image(file, full, options);
 }
 
 Result<std::shared_ptr<const ImageFrame>> Session::undistort_frame(int frame_number, const Overscan& overscan) const {
@@ -4220,12 +4236,27 @@ Result<std::shared_ptr<const ImageFrame>> Session::undistort_frame(int frame_num
   warp.source = camera_intrinsics(project_);
   warp.output = warp.source;
   warp.overscan = overscan;
-  auto warped = warp_with_lens(*original.value(), warp);
-  if (!warped.ok()) {
-    return warped.error();
+  const ImageFrame& plate = *original.value();
+  // One map for every frame of the shot (zoom and focus breathing, a map per frame, are not handled yet).
+  const std::string key = undistort_key() + "|" + std::to_string(overscan.left) + "," + std::to_string(overscan.top) +
+                          "," + std::to_string(overscan.right) + "," + std::to_string(overscan.bottom) + "|" +
+                          std::to_string(plate.width) + "x" + std::to_string(plate.height);
+  std::shared_ptr<const StmapGrid> map;
+  {
+    const std::lock_guard<std::mutex> lock(undistort_map_mutex_);
+    if (undistort_map_ && undistort_map_key_ == key) {
+      map = undistort_map_;
+    } else {
+      auto built = lens_warp_map(warp, plate.width, plate.height);
+      if (!built.ok()) {
+        return built.error();
+      }
+      map = std::make_shared<const StmapGrid>(std::move(built.value()));
+      undistort_map_ = map;
+      undistort_map_key_ = key;
+    }
   }
-  return std::shared_ptr<const ImageFrame>(
-      std::make_shared<const ImageFrame>(std::move(warped.value())));
+  return std::shared_ptr<const ImageFrame>(std::make_shared<const ImageFrame>(apply_lens_map(plate, *map)));
 }
 
 std::optional<Overscan> Session::plate_overscan() const {
@@ -4380,28 +4411,63 @@ Result<int> Session::fill_undistort_disk_cache(const Progress& progress, const s
   }
   const int first = source_->first_frame();
   const int last = source_->last_frame();
-  int written = 0;
+  std::vector<int> todo;
   for (int f = first; f <= last; ++f) {
-    if (cancel != nullptr && cancel->load()) {
-      return cancelled_error();
+    if (source_->has_frame(f) && !undistort_cached(f)) {
+      todo.push_back(f);
     }
-    if (progress) {
-      progress("undistort cache", static_cast<double>(f - first) / std::max(1, last - first + 1));
-    }
-    if (!source_->has_frame(f) || undistort_cached(f)) {
-      continue;
-    }
-    const auto made = undistorted_for_display(f);  // writes the frame as it goes
-    if (!made.ok()) {
-      return made.error();
-    }
-    if (!undistort_cached(f)) {
-      return Error{"could not write the cache file " + undistort_cache_file(f).string() + ": " +
-                   (disk_cache_error_.empty() ? std::string("it was not there afterwards") : disk_cache_error_)};
-    }
-    ++written;
   }
-  return written;
+  // Several frames at once: reading the plate, warping and writing the EXR of one frame overlap with the others'
+  // (each warp also uses every core). A few in flight, so a large plate does not fill the memory.
+  std::size_t in_flight = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2, 1, 4);
+  if (const char* forced = std::getenv("LIBRECAM_CACHE_THREADS"); forced != nullptr && std::atoi(forced) > 0) {
+    in_flight = static_cast<std::size_t>(std::atoi(forced));
+  }
+  const Overscan margins = undistort_overscan();
+  std::atomic<std::size_t> next{0};
+  std::atomic<int> written{0};
+  std::atomic<std::size_t> done{0};
+  std::mutex failure_mutex;
+  std::string failure;
+  std::atomic<bool> failed{false};
+  const auto stop = [&] { return failed.load() || (cancel != nullptr && cancel->load()); };
+  const auto work = [&] {
+    for (std::size_t i = next++; i < todo.size() && !stop(); i = next++) {
+      const int f = todo[i];
+      auto made = undistort_frame(f, margins);
+      Status kept = made.ok() ? write_undistort_cache_file(f, *made.value()) : Status(made.error());
+      if (kept.ok() && !undistort_cached(f)) {
+        kept = Error{"it was not there afterwards"};
+      }
+      if (!kept.ok()) {
+        const std::lock_guard<std::mutex> lock(failure_mutex);
+        if (failure.empty()) {
+          failure = "could not write the cache file " + undistort_cache_file(f).string() + ": " + kept.error().message;
+        }
+        failed = true;
+        return;
+      }
+      ++written;
+      const std::size_t now = ++done;
+      if (progress) {
+        progress("undistort cache", static_cast<double>(now) / static_cast<double>(std::max<std::size_t>(1, todo.size())));
+      }
+    }
+  };
+  std::vector<std::thread> pool;
+  for (std::size_t t = 0; t < std::min(in_flight, todo.size()); ++t) {
+    pool.emplace_back(work);
+  }
+  for (std::thread& t : pool) {
+    t.join();
+  }
+  if (!failure.empty()) {
+    return Error{failure};
+  }
+  if (cancel != nullptr && cancel->load()) {
+    return cancelled_error();
+  }
+  return written.load();
 }
 
 std::pair<int, std::uint64_t> Session::undistort_disk_usage() const {

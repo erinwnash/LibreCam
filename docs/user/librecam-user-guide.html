@@ -770,7 +770,11 @@ cache out of date and you are asked whether to cache it again. New projects star
 <b>Edit &gt; Preferences</b>.</p>
 <p><b>Filling the undistort disk cache</b> holds the whole window: a <b>Caching undistorted frames</b> window shows how
 far along it is, and nothing else (Solve and Refine included) can run until it finishes. Press <b>Cancel</b> to stop it;
-the frames already written are kept. Refining changes the lens, so fill the cache after the last refine.</p>
+the frames already written are kept. Refining changes the lens, so fill the cache after the last refine.
+Several frames are made at once and the lens map is worked out once for the whole shot. The cache's compression
+sets the speed: <b>EXR half, ZIP</b> writes about three times faster than the default DWAA (on a 2K plate, about
+0.2 s against 0.6 s a frame) and is lossless, but the files are bigger. DWAA is slower to write because LibreCam
+reads every lossy frame back once to record exactly what it holds.</p>
 <h3>A grid or straight lines</h3>
 <p>A grid shot of the same lens is the most precise start, and straight edges in the plate are the backup. The page's
 buttons open the grid, line and handle tools; either way, run the check afterwards.</p>
