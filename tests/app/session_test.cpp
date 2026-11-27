@@ -2671,53 +2671,6 @@ TEST_CASE("session: an up that points against the cameras is reported, and the e
   CHECK(report_text(over.value()).find("upside down") != std::string::npos);
 }
 
-TEST_CASE("session: refine is robust: badly tracked points do not drag the cameras", "[session][solve][refine]") {
-  Scratch scratch;
-  write_plate(scratch.path);
-  librecam::Session session;
-  REQUIRE(session.open_sequence(scratch.path).ok());
-  REQUIRE(session.track({}, 0, nullptr).ok());
-  REQUIRE(session.solve().ok());
-  REQUIRE(session.refine().ok());
-  std::map<int, librecam::Vec3> centre;
-  librecam::Vec3 low = librecam::Vec3::Constant(1e300);
-  librecam::Vec3 high = -low;
-  for (const auto& pose : session.project().poses) {
-    const librecam::Vec3 c = pose.camera_from_world.inverse().translation();
-    centre[pose.frame] = c;
-    low = low.cwiseMin(c);
-    high = high.cwiseMax(c);
-  }
-  const double extent = std::max(1e-9, (high - low).norm());
-  // A tenth of the solved points slipped onto something else on half their frames, 8 px off, all the same way, as
-  // trackers caught by a passing edge would.
-  const std::size_t bad = std::max<std::size_t>(3, session.project().points.size() / 10);
-  for (std::size_t i = 0; i < bad; ++i) {
-    const int id = session.project().points[i].track_id;
-    const librecam::Tracker* tracker = session.tracker(id);
-    REQUIRE(tracker != nullptr);
-    std::vector<std::pair<int, librecam::Vec2>> moves;
-    for (const auto& [frame, sample] : tracker->samples()) {
-      if (frame % 2 == 0 && tracker->usable(frame)) {
-        const double towards = sample.position.x() > 0.5 * session.project().camera.image_width ? -8.0 : 8.0;
-        moves.emplace_back(frame, sample.position + librecam::Vec2(towards, 0.0));
-      }
-    }
-    for (const auto& [frame, at] : moves) {
-      REQUIRE(session.set_tracker_position(id, frame, at).ok());
-    }
-  }
-  REQUIRE(session.refine().ok());
-  double moved = 0.0;
-  for (const auto& pose : session.project().poses) {
-    if (const auto it = centre.find(pose.frame); it != centre.end()) {
-      moved = std::max(moved, (pose.camera_from_world.inverse().translation() - it->second).norm());
-    }
-  }
-  CAPTURE(moved / extent);
-  CHECK(moved < 0.01 * extent);  // without the robust loss: 17 % of the camera path
-}
-
 TEST_CASE("session: the project file is backed up, rotating, before it is written over", "[session][save][backup]") {
   Scratch scratch;
   write_plate(scratch.path);

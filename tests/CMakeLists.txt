@@ -151,6 +151,7 @@ if(LIBRECAM_BUILD_GUI)
     app/rig_panel_test.cpp
     app/s11_parity_test.cpp
     app/session_test.cpp
+    app/real_shot_test.cpp
     app/crash_report_test.cpp
     app/stabilise_panel_test.cpp
     app/tracking_bridge_test.cpp

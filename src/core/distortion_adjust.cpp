@@ -367,6 +367,11 @@ Result<DistortionAdjustResult> adjust_distortion(const Project& solved, const Di
   if (base.pixel_aspect_sigma <= 0.0) {
     base.pixel_aspect_sigma = 0.01;
   }
+  if (!options.coplanar.empty()) {
+    ConstraintSet planes;
+    planes.coplanar = options.coplanar;
+    add_constraints(base, planes);
+  }
   const bool focal_given = base.intrinsics.states.size() >= 2 && base.intrinsics.states[0].state == ParamState::kFixed;
 
   DistortionAdjustResult result;
@@ -726,11 +731,25 @@ Result<DistortionAdjustResult> adjust_distortion_thorough(const Project& solved,
       states[i] = options.states[i];
     }
   }
+  // A Fixed term at a value of its own is a given; but the Distortion page shows the last fit's values as the start
+  // (rounded), so a Fixed term still at the project's own estimated lens value is that fit, free to move again.
+  std::vector<double> previous(n, std::numeric_limits<double>::quiet_NaN());
+  if (solved.lens && solved.lens->model == options.model && solved.lens->source != ParamSource::kKnown) {
+    if (auto old = make_lens_model(solved.lens->model, solved.lens->version); old.ok()) {
+      for (int j = 0; j < old.value()->parameter_count() && static_cast<std::size_t>(j) < solved.lens->params.size(); ++j) {
+        const int i = term_index(*model, old.value()->parameter_name(j));
+        if (i >= 0) {
+          previous[static_cast<std::size_t>(i)] = solved.lens->params[static_cast<std::size_t>(j)];
+        }
+      }
+    }
+  }
   std::vector<bool> held(n, false);  // given values the adjustment must not move
   for (std::size_t i = 0; i < n; ++i) {
     const std::string_view name = model->parameter_name(static_cast<int>(i));
+    const bool from_last_fit = std::isfinite(previous[i]) && std::abs(values[i] - previous[i]) <= 1e-4;
     held[i] = states[i] == ParamPreset::kFixed &&
-              (!is_lens_distortion_term(options.model, name) || std::abs(values[i] - none[i]) > 1e-12);
+              (!is_lens_distortion_term(options.model, name) || (std::abs(values[i] - none[i]) > 1e-12 && !from_last_fit));
   }
 
   SolveProblem base = std::move(problem.value());
@@ -738,6 +757,11 @@ Result<DistortionAdjustResult> adjust_distortion_thorough(const Project& solved,
   base.intrinsics.fix(3);
   if (base.pixel_aspect_sigma <= 0.0) {
     base.pixel_aspect_sigma = 0.01;
+  }
+  if (!options.coplanar.empty()) {
+    ConstraintSet planes;
+    planes.coplanar = options.coplanar;
+    add_constraints(base, planes);
   }
   const bool focal_given = base.intrinsics.states.size() >= 2 && base.intrinsics.states[0].state == ParamState::kFixed;
   const int width = working.camera.image_width;
@@ -1051,12 +1075,32 @@ Result<DistortionAdjustResult> adjust_distortion_thorough(const Project& solved,
     }
   }
 
-  // ---- 5. The camera fitted once more with the lens held, under the caller's own loss: what the user gets.
+  // ---- 5. The camera fitted once more with the lens held, under the caller's own loss: what the user gets. The lens
+  // the project already had is scored the same way, and kept when nothing found does better: never worse than the
+  // start.
+  bool kept_current = false;
   if (!bail()) {
     auto final_fit = fit_with_lens(base, model, best.values, focal_given, kThoroughIterations, options.solver);
     if (final_fit.ok()) {
       best.output = final_fit.value();
       best.rms = final_fit.value().summary.rms_px;
+    }
+    bool have_current = false;
+    std::vector<double> current = none;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (std::isfinite(previous[i])) {
+        current[i] = previous[i];
+        have_current = true;
+      }
+    }
+    if (have_current && valid(current)) {
+      auto current_fit = fit_with_lens(base, model, current, focal_given, kThoroughIterations, options.solver);
+      if (current_fit.ok() && current_fit.value().summary.rms_px < best.rms) {
+        best.values = current;
+        best.rms = current_fit.value().summary.rms_px;
+        best.output = current_fit.value();
+        kept_current = true;
+      }
     }
   }
 
@@ -1072,6 +1116,10 @@ Result<DistortionAdjustResult> adjust_distortion_thorough(const Project& solved,
     if (freed[ii] && is_lens_distortion_term(options.model, model->parameter_name(i))) {
       terms += (terms.empty() ? "" : ", ") + std::string(model->parameter_name(i)) + " " + format_value(best.values[ii]);
     }
+  }
+  if (kept_current) {
+    result.notes.push_back("Nothing the search found fits the tracks better than the lens the project already had, so "
+                           "that lens was kept.");
   }
   result.notes.push_back("Thorough adjustment: " + std::to_string(result.attempts.size()) +
                          " solves of the whole shot; terms used: " + (terms.empty() ? std::string("none") : terms) + ".");
@@ -1095,6 +1143,75 @@ Result<DistortionAdjustResult> adjust_distortion_thorough(const Project& solved,
     result.check = check.value();
   }
   return result;
+}
+
+Result<SolveOutput> solve_with_lens_safeguards(SolveProblem problem, const SolverOptions& options, int image_width,
+                                              int image_height) {
+  if (!problem.lens.model) {
+    return solve(problem, options);
+  }
+  const std::shared_ptr<const LensModel> model = problem.lens.model;
+  const std::string id(model->id());
+  const int count = problem.lens.parameter_count();
+  const auto n = static_cast<std::size_t>(count);
+  const std::vector<double> none = model->default_parameters();
+  const std::vector<double> start = problem.lens.parameters.values;
+  const double edge_share = share_beyond(problem, image_width, image_height, kEdgeFraction);
+  const double coverage = std::clamp(edge_share / 0.25, 0.15, 1.0);
+  const auto& k0 = problem.intrinsics.values;
+  const double half_x0 = 0.5 * image_width / (k0.size() > 1 ? std::max(1.0, k0[0]) : 1.0);
+  const double half_y0 = 0.5 * image_height / (k0.size() > 1 ? std::max(1.0, k0[1]) : 1.0);
+  // A lens that already folds in the overscan is not one to keep: every distortion term may then move to repair it
+  // (still held near zero where the edges are not tracked), not only the ones in use.
+  const bool usable = map_holds(*model, start, half_x0, half_y0, kOverscanMargin);
+  for (int i = 0; i < count; ++i) {
+    const auto ii = static_cast<std::size_t>(i);
+    if (ii < problem.lens.parameters.states.size() && problem.lens.parameters.states[ii].state == ParamState::kFixed) {
+      continue;  // held by the caller (a measured lens): stays held
+    }
+    const std::string_view name = model->parameter_name(i);
+    const bool unused = ii >= start.size() || std::abs(start[ii] - none[ii]) <= 1e-12;
+    if (!is_lens_distortion_term(id, name) || (usable && unused)) {
+      problem.lens.fix(i);  // not distortion, or a term the adjustment left unused
+    } else if (name != "k1" && name != "kx1" && name != "ky1") {
+      problem.lens.set_prior(i, none[ii], model->parameter_meta(i).default_prior_sigma * coverage);
+    }
+  }
+  auto out = solve(problem, options);
+  if (!out.ok()) {
+    return out;
+  }
+  const std::vector<double>& to = out.value().problem.lens.parameters.values;
+  const auto& k = out.value().problem.intrinsics.values;
+  const double fx = k.size() > 1 ? std::max(1.0, k[0]) : 1.0;
+  const double fy = k.size() > 1 ? std::max(1.0, k[1]) : 1.0;
+  const double half_x = 0.5 * image_width / fx;
+  const double half_y = 0.5 * image_height / fy;
+  if (map_holds(*model, to, half_x, half_y, kOverscanMargin) || !map_holds(*model, start, half_x, half_y, kOverscanMargin)) {
+    return out;  // a usable lens (or the start was not one either: nothing better to fall back to)
+  }
+  // The refine bent the lens until it folds in the overscan: go back towards the start until it does not.
+  const auto refit = [&](const std::vector<double>& lens) {
+    SolveProblem held = problem;
+    held.lens.parameters.values = lens;
+    for (int i = 0; i < count; ++i) {
+      held.lens.fix(i);
+    }
+    return solve(held, options);
+  };
+  for (const double t : {0.75, 0.5, 0.25, 0.125}) {
+    std::vector<double> blend = start;
+    for (std::size_t i = 0; i < n && i < to.size(); ++i) {
+      blend[i] = start[i] + (t * (to[i] - start[i]));
+    }
+    if (map_holds(*model, blend, half_x, half_y, kOverscanMargin)) {
+      auto held = refit(blend);
+      if (held.ok()) {
+        return held;
+      }
+    }
+  }
+  return refit(start);
 }
 
 }  // namespace librecam

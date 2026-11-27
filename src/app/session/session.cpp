@@ -1574,7 +1574,10 @@ Result<SolveReport> Session::refine(const std::atomic<bool>* cancel, const Camer
   // Robust, as the solve's own final fit: a point that slipped onto something else on some frames is pulled in
   // less and less the further off it is, instead of dragging every camera towards it.
   solver_options.loss = LossConfig{LossKind::kCauchy, 2.0};
-  auto out = librecam::solve(problem.value(), solver_options);
+  // A fitted lens moves with the cameras, but only in its distortion terms in use, held near zero where the edges are
+  // not tracked, and never into a lens map that folds in the overscan: what the thorough adjustment chose stands.
+  auto out = librecam::solve_with_lens_safeguards(problem.value(), solver_options, input.camera.image_width,
+                                                  input.camera.image_height);
   if (!out.ok()) {
     return out.error();
   }
@@ -2940,6 +2943,11 @@ Result<DistortionAdjustResult> Session::fit_distortion(const std::function<void(
   DistortionAdjustOptions adjust = distortion_adjust_options(distortion_setup(), std::abs(camera_pixel_aspect(project_.camera) - 1.0) > 1e-9);
   adjust.solver.cancel = cancel;
   adjust.on_attempt = progress;
+  try {
+    adjust.coplanar = coplanar_constraints();  // the planes the user marked hold while the lens is fitted
+  } catch (const nlohmann::json::exception&) {
+    return Error{"the saved coplanar groups could not be read"};
+  }
   // Tracks switched off take no part in the fit; they keep their places afterwards.
   Project input = project_;
   std::erase_if(input.tracks, [](const Track& t) { return t.weight <= 0.0; });

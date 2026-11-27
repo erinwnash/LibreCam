@@ -361,6 +361,14 @@ they are now (points and frames switched off stay out, tracks with no solved poi
 guides the second: this is the step to take after trimming noisy frames or fixing keys, when a fresh solve would start
 over. It is robust: a few observations that are far off pull the camera much less than in a plain fit. It is quick, and
 the ground, scale and up you set stay where they are. Each refine is kept as a solve version.</p>
+<p><b>Refine and the lens.</b> A lens that was adjusted from the tracks moves with the cameras, but only in the terms the
+adjustment used: terms it left at zero stay at zero, the higher ones are held near zero where the edges are not tracked,
+and a step that would make the lens map fold back in the overscan is shortened, so what <b>Thorough adjust from tracks</b>
+chose stands. On an anamorphic lens the squeeze and the other values that are not distortion stay as they are (the
+squeeze belongs to the camera). Points marked coplanar are pulled onto their plane by Refine and by both distortion
+adjustments, so after a Thorough adjust, marking a plane and pressing Refine is enough. Run Thorough again only when the
+planes change the shot a lot: Refine never adds terms or searches again. A measured lens (from a grid or a profile you
+loaded as given) is not moved at all.</p>
 <h3>Boxes on a key</h3>
 <p>A key can carry its own pattern and search boxes, which apply from that frame until the next key that has
 some. <b>Point &gt; Curves &gt; Copy the boxes to every key</b> gives every key of the selected points the boxes in

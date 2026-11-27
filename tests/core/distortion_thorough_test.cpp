@@ -221,3 +221,57 @@ TEST_CASE("distortion thorough: which models it frees stage by stage", "[core][d
   CHECK_FALSE(thorough_adjust_supported("smooth_warp"));
   CHECK_FALSE(thorough_adjust_supported("tilt_shift"));
 }
+
+TEST_CASE("refine safeguards: only the distortion terms in use move; unused and non-distortion terms stay", "[core][distortion]") {
+  const auto model = latest("anamorphic");
+  std::vector<double> truth = model->default_parameters();
+  set(*model, truth, "kx1", -0.10);
+  set(*model, truth, "ky1", -0.05);
+  Project p = shot_through(model, truth, 61);
+  std::vector<double> fitted = model->default_parameters();
+  set(*model, fitted, "kx1", -0.08);  // a lens from an earlier adjustment, a little off
+  set(*model, fitted, "ky1", -0.04);
+  p.lens = ProjectLens{"anamorphic", model->version(), fitted, ParamSource::kEstimated};
+  auto problem = build_problem(p);
+  REQUIRE(problem.ok());
+  const auto out = solve_with_lens_safeguards(problem.value(), SolverOptions{}, p.camera.image_width, p.camera.image_height);
+  REQUIRE(out.ok());
+  const std::vector<double>& got = out.value().problem.lens.parameters.values;
+  // The terms in use moved towards the truth...
+  CHECK(std::abs(got[static_cast<std::size_t>(lens_param_index(*model, "kx1"))] + 0.10) <
+        std::abs(fitted[static_cast<std::size_t>(lens_param_index(*model, "kx1"))] + 0.10));
+  // ...and nothing else did: the squeeze and centre belong to the camera, unused terms stay unused.
+  for (const char* name : {"squeeze", "focus_distance", "focal_length", "cx", "cy", "axis_x", "kx2", "ex1", "ey3", "kx3"}) {
+    CAPTURE(name);
+    const auto i = static_cast<std::size_t>(lens_param_index(*model, name));
+    CHECK(got[i] == fitted[i]);
+  }
+}
+
+TEST_CASE("refine safeguards: a lens with no model is a plain solve", "[core][distortion]") {
+  const auto model = latest("brown_conrady");
+  std::vector<double> truth = model->default_parameters();
+  set(*model, truth, "k1", -0.05);
+  const Project p = shot_through(model, truth, 62);
+  auto problem = build_problem(p);
+  REQUIRE(problem.ok());
+  CHECK(solve_with_lens_safeguards(problem.value(), SolverOptions{}, p.camera.image_width, p.camera.image_height).ok());
+}
+
+TEST_CASE("distortion thorough: the coplanar groups the user marked take part", "[core][distortion]") {
+  const auto model = latest("brown_conrady");
+  std::vector<double> truth = model->default_parameters();
+  set(*model, truth, "k1", -0.1);
+  const Project p = shot_through(model, truth, 63);
+  DistortionAdjustOptions options;
+  CoplanarConstraint group;
+  for (int id = 0; id < 6; ++id) {
+    group.tracks.push_back(p.tracks.at(static_cast<std::size_t>(id)).id);
+  }
+  options.coplanar.push_back(group);
+  const auto fast = adjust_distortion(p, options);
+  const auto thorough = adjust_distortion_thorough(p, options);
+  REQUIRE(fast.ok());
+  REQUIRE(thorough.ok());
+  CHECK(thorough.value().rms_px < thorough.value().rms_pinhole_px);
+}

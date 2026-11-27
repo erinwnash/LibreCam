@@ -27,6 +27,7 @@ struct LensStageResult {
   double rms_px = 0.0;        ///< Reprojection RMS of the stored solve; 0 when nothing was applied.
   std::string chosen;         ///< Candidate name: "pinhole", "radial1" or "radial2".
   std::vector<CandidateScore> scores;
+  std::vector<std::string> notes;  ///< Why a fitted lens was not used, when it was not.
 };
 
 /// Fit lens distortion from the tracks of a solved project: try no lens, k1, and k1+k2 by the

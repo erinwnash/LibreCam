@@ -24,6 +24,7 @@
 #include <string_view>
 #include <vector>
 
+#include "librecam/constraints.hpp"
 #include "librecam/param_state.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
@@ -58,6 +59,9 @@ struct DistortionAdjustOptions {
   SolverOptions solver;
   /// Called after every attempt (progress: "attempt, deviation, best").
   std::function<void(const DistortionAttempt&)> on_attempt;
+  /// Points the user marked as lying on one plane: every camera fit of the adjustment pulls them onto it, as the
+  /// solve and Refine do, so fitting the lens does not loosen the planes.
+  std::vector<CoplanarConstraint> coplanar;
 };
 
 /// How the lens explains the tracks across the image.
@@ -112,6 +116,16 @@ struct DistortionAdjustResult {
 /// get the standard adjustment. Same preconditions as adjust_distortion.
 [[nodiscard]] Result<DistortionAdjustResult> adjust_distortion_thorough(const Project& solved,
                                                                         const DistortionAdjustOptions& options = {});
+
+/// Solves `problem` (a refine of a solved shot whose lens was fitted) with the lens held the way the thorough
+/// adjustment holds it: only distortion terms already in use (not at their neutral value) move, the higher ones
+/// pulled towards zero in proportion to how little of the frame edge is tracked; the anamorphic lens's squeeze,
+/// focus and focal values, cylinder axes and centre stay where they are. A result whose lens map folds anywhere in
+/// the overscan is replaced by the largest step from the starting lens that does not, the cameras refitted to it.
+/// Terms the problem already holds stay held. A starting lens that already folds in the overscan may move in every
+/// distortion term, so Refine can repair it. With no lens it is a plain solve.
+[[nodiscard]] Result<SolveOutput> solve_with_lens_safeguards(SolveProblem problem, const SolverOptions& options,
+                                                             int image_width, int image_height);
 
 /// True when the thorough adjustment frees the terms of the model `model_id` stage by stage.
 [[nodiscard]] bool thorough_adjust_supported(std::string_view model_id);

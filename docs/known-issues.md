@@ -37,6 +37,14 @@ Problems known in the current release (0.0.3), with what to do about them. Repor
 - **Lens distortion solved from the tracks is an estimate**, not a measurement, and is labelled as such. Use a lens
   grid or a known profile for work that needs it exact.
 
+## Distortion
+
+- **Right after Thorough adjust, coplanar groups can be a little less flat** than after the solve (on one shot 0.042
+  against 0.024, as a share of the group's size). The next Refine makes them flatter than before (0.0065 there), so
+  run Refine after Thorough, as the user guide says. Not yet understood.
+- **On a scene that is one flat surface the lens cannot be measured**; the solve may report an extreme first term
+  (k1 near -1). Hold the lens, or track something at another depth.
+
 ## Export
 
 - **The Nuke exports are unverified.** No scene saved by Nuke has been compared with them yet. The classic 3D

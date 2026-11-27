@@ -62,6 +62,31 @@ Result<LensStageResult> calibrate_lens(const Project& solved, const LensStageOpt
     result.chosen = "pinhole";  // not decisive: keep the plain solve
     return result;
   }
+  // A lens that ran into the end of a term's range, or whose map is not valid out to the frame corners, is the fit
+  // bending the lens to explain something else (a degenerate shot, bad tracks): keep the plain solve instead.
+  {
+    const std::vector<double>& fitted = selection.value().output.problem.lens.parameters.values;
+    bool at_bound = false;
+    for (int i = 0; i < model->parameter_count() && static_cast<std::size_t>(i) < fitted.size(); ++i) {
+      const LensParamMeta& meta = model->parameter_meta(i);
+      const double v = fitted[static_cast<std::size_t>(i)];
+      const double span = meta.max_value - meta.min_value;
+      at_bound = at_bound || v <= meta.min_value + (1e-6 * span) || v >= meta.max_value - (1e-6 * span);
+    }
+    const auto& k = selection.value().output.problem.intrinsics.values;
+    const double fx = k.size() > 1 ? std::max(1.0, k[0]) : 1.0;
+    const double fy = k.size() > 1 ? std::max(1.0, k[1]) : 1.0;
+    const double half_x = 0.5 * solved.camera.image_width / fx;
+    const double half_y = 0.5 * solved.camera.image_height / fy;
+    const ValidityDomain domain = model->validity_domain(fitted.data());
+    const bool reaches_corners = domain.contains_undistorted(Vec2(half_x, half_y));
+    if (at_bound || !reaches_corners) {
+      result.chosen = "pinhole";
+      result.notes.emplace_back(at_bound ? "the lens fit ran into the end of a term's range: not used"
+                                         : "the fitted lens is not valid out to the frame corners: not used");
+      return result;
+    }
+  }
   result.project = apply_solution(solved, selection.value().output);
   result.rms_px = selection.value().output.summary.rms_px;
   result.applied = true;
