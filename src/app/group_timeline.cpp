@@ -139,6 +139,14 @@ void GroupTimeline::showPickMenu(const QPoint& global) {
   dead->setEnabled(m_data.has_value());
   menu.addSeparator();
   QAction* clear = menu.addAction(tr("Clear the picked frames  (Esc)"));
+  menu.addSeparator();
+  QAction* untrackStart = menu.addAction(tr("Untrackable section starts here (playhead)"));
+  QAction* untrackEnd = menu.addAction(tr("Untrackable section ends here (playhead)"));
+  untrackEnd->setEnabled(m_untrackableStart.has_value());
+  QAction* untrackRemove = menu.addAction(tr("Remove the untrackable section here"));
+  untrackRemove->setEnabled(std::any_of(m_untrackable.begin(), m_untrackable.end(), [this](const auto& s) {
+    return m_current >= s.first && m_current <= s.second;
+  }));
   for (QAction* a : {del, off, on, fill, split, clear}) {
     a->setEnabled(any);
   }
@@ -170,7 +178,22 @@ void GroupTimeline::showPickMenu(const QPoint& global) {
   } else if (chosen == clear) {
     m_picked.clear();
     update();
+  } else if (chosen == untrackStart) {
+    emit untrackableStartRequested();
+  } else if (chosen == untrackEnd) {
+    emit untrackableEndRequested();
+  } else if (chosen == untrackRemove) {
+    emit untrackableRemoveRequested();
   }
+}
+
+void GroupTimeline::setUntrackable(std::vector<std::pair<int, int>> sections, std::optional<int> pendingStart) {
+  if (sections == m_untrackable && pendingStart == m_untrackableStart) {
+    return;
+  }
+  m_untrackable = std::move(sections);
+  m_untrackableStart = pendingStart;
+  update();
 }
 
 QSize GroupTimeline::sizeHint() const {
@@ -553,6 +576,29 @@ void GroupTimeline::paintEvent(QPaintEvent* /*event*/) {
     if (f >= m_first && f <= m_last) {
       p.drawRect(QRectF(x_of(f), kAxisHeight - 5, std::max(1.0, cw), 3));
     }
+  }
+  // Untrackable sections: hatched across every row, with their ends marked; the camera there is filled in.
+  for (const auto& [a0, b0] : m_untrackable) {
+    if (b0 < m_first || a0 > m_last) {
+      continue;
+    }
+    const double a = x_of(std::max(a0, m_first));
+    const double b = x_of(std::min(b0, m_last) + 1.0);
+    const QRectF band(a, kAxisHeight, b - a, height() - kAxisHeight);
+    p.fillRect(band, QColor(200, 70, 70, 45));
+    p.fillRect(band, QBrush(QColor(220, 90, 90, 110), Qt::BDiagPattern));
+    p.setPen(QPen(QColor(230, 100, 100, 220), 1.5));
+    p.drawLine(QPointF(a, kAxisHeight), QPointF(a, height()));
+    p.drawLine(QPointF(b, kAxisHeight), QPointF(b, height()));
+    if (b - a > 70) {
+      p.drawText(QRectF(a + 4, kAxisHeight + 2, b - a - 8, 14), Qt::AlignLeft | Qt::AlignVCenter, tr("untrackable"));
+    }
+  }
+  if (m_untrackableStart && *m_untrackableStart >= m_first && *m_untrackableStart <= m_last) {
+    const double a = x_of(*m_untrackableStart);
+    p.setPen(QPen(QColor(230, 100, 100, 230), 2.0, Qt::DashLine));
+    p.drawLine(QPointF(a, kAxisHeight), QPointF(a, height()));
+    p.drawLine(QPointF(a, kAxisHeight + 1), QPointF(a + 8, kAxisHeight + 1));
   }
   // The work range: outside it is dimmed, the ends are bracketed.
   if (m_work.has_value()) {

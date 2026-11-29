@@ -20,6 +20,7 @@
 #include "lens/db_browser.hpp"
 #include "sensor_catalog.hpp"
 #include "lens_window.hpp"
+#include "librecam/lens_profile.hpp"
 
 #include <librecam/version_up.hpp>
 
@@ -208,9 +209,23 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                     "this; they are read again from disk as they are next needed."));
   connect(m_clearCacheButton, &QToolButton::clicked, this, [this] { clearCacheDialog(); });
   statusBar()->addPermanentWidget(m_clearCacheButton);
+  // The undistorted plate's disk cache filling in the background: in red, with its own stop button.
+  m_diskFillLabel = new QLabel(this);
+  m_diskFillLabel->setStyleSheet(QStringLiteral("color: #e53935; font-weight: bold;"));
+  m_diskFillLabel->setVisible(false);
+  statusBar()->addPermanentWidget(m_diskFillLabel);
+  m_diskFillCancelButton = new QToolButton(this);
+  m_diskFillCancelButton->setText(tr("Stop caching"));
+  m_diskFillCancelButton->setToolTip(tr("Stop writing undistorted frames to the disk cache (the frames written stay)"));
+  m_diskFillCancelButton->setVisible(false);
+  connect(m_diskFillCancelButton, &QToolButton::clicked, this, [this] { m_diskFillCancel = true; });
+  statusBar()->addPermanentWidget(m_diskFillCancelButton);
   m_prefetch = std::make_unique<FramePrefetcher>(m_store, this);
   m_undistortPrefetch = std::make_unique<FramePrefetcher>(m_undistortStore, this);
   connect(m_undistortPrefetch.get(), &FramePrefetcher::frameReady, this, [this](int) { updateCacheLabel(); });
+  // Back to the usual colour once the caching stops.
+  connect(m_undistortPrefetch.get(), &FramePrefetcher::idle, this, [this] { updateCacheLabel(); });
+  connect(m_prefetch.get(), &FramePrefetcher::idle, this, [this] { updateCacheLabel(); });
   connect(m_prefetch.get(), &FramePrefetcher::frameReady, this, [this](int frame) {
     updateCacheLabel();
     if (frame % 6 == 0) {
@@ -356,6 +371,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_movingAction = calc->addAction(tr("Switch Off &Moving-Object Tracks"), this, [this] { findMovingObjects(); });
   m_movingAction->setToolTip(tr("Find tracks that slide against the rest of the scene and switch them off (kept, not deleted)."));
   m_movingAction->setEnabled(false);
+  {
+    QMenu* untrackable = calc->addMenu(tr("&Untrackable sections"));
+    untrackable->setToolTip(tr("Frames that cannot be tracked (a whip pan, a flash, a lens covered): left out of the "
+                               "solve, the camera filled in from the motion either side."));
+    untrackable->addAction(tr("Section &starts here (playhead)"), this, [this] { untrackableStart(); });
+    untrackable->addAction(tr("Section &ends here (playhead)"), this, [this] { untrackableEnd(); });
+    untrackable->addAction(tr("&Remove the section here"), this, [this] { untrackableRemove(); });
+    untrackable->addAction(tr("&Clear all sections"), this, [this] { untrackableClear(); });
+  }
   calc->addSeparator();
   calc->addAction(tr("&World: ground, orientation, proxy geometry..."), this, [this] { openWorldPanel(); });
   calc->addAction(tr("&Error graph and trim..."), this, [this] { openErrorPanel(); });
@@ -373,8 +397,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   calc->addAction(tr("Rough scene from the &depth pass..."), this, [this] { roughSceneFromDepth(); });
   m_depthCueAction = calc->addAction(tr("Use the depth pass as a weak cue in the solve"));
   m_depthCueAction->setCheckable(true);
-  m_depthCueAction->setToolTip(tr("Off by default. Measured to help only when the focal length is known and the tracks are weak, and to hurt "
-                                  "when the depth pass is mislabelled; the solve refuses it and says why when it cannot be trusted."));
+  m_depthCueAction->setToolTip(tr("Off by default. A weak guide to the points' relative spacing, from a depth pass of any kind (a "
+                                  "depth model's too). Needs a known focal length and an earlier solve to align the pass to; "
+                                  "the solve refuses it and says why when it cannot be trusted, and solves again without it if "
+                                  "the tracks fit worse with it."));
   connect(m_depthCueAction, &QAction::toggled, this, [this](bool on) { m_session.set_depth_cue_in_solve(on); });
   calc->addAction(tr("Lens and camera &database..."), this, [this] { databaseDialog(); });
   calc->addSeparator();
@@ -574,6 +600,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   point->addAction(tr("Mark as &coplanar (on one plane)"), this, [this] { markCoplanar(); })
       ->setToolTip(tr("The selected points lie on one plane (a wall, the floor, a table top). Solve and Refine find "
                       "that plane and pull the points onto it. Four or more points."));
+  point->addAction(tr("Take out of &their coplanar groups"), this, [this] {
+    int removed = 0;
+    const int changed = m_session.remove_from_coplanar_groups(selection(), &removed);
+    pushGroups();
+    statusLine(changed == 0 ? tr("The selected points are in no coplanar group")
+                            : tr("Taken out of %1 group(s)%2; solve or refine again")
+                                  .arg(changed)
+                                  .arg(removed > 0 ? tr(", %1 left under four points and removed").arg(removed) : QString()));
+  })->setToolTip(tr("The selected points leave every coplanar group they are in. Edit or remove groups in Calc > World."));
   point->addAction(tr("Clear coplanar groups"), this, [this] { clearCoplanar(); });
   auto* frames = point->addMenu(tr("Frames in the solve"));
   const QString frameTexts[4] = {tr("Switch this frame off"), tr("Switch off from this frame on"),
@@ -738,6 +773,63 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_watchAction->setCheckable(true);
   m_watchAction->setChecked(true);
   m_watchAction->setToolTip(tr("While tracking, show each position on the video as it is found, and follow the frame."));
+  m_groupsAction = view->addAction(tr("Show &groups"));
+  m_groupsAction->setCheckable(true);
+  m_groupsAction->setChecked(QSettings().value("view/showGroups", true).toBool());
+  m_groupsAction->setToolTip(tr("Outline each coplanar group's points with a dotted line in its own colour, in the "
+                                "plate, the QC view and the 3D view."));
+  connect(m_groupsAction, &QAction::toggled, this, [this](bool on) {
+    QSettings().setValue("view/showGroups", on);
+    pushGroups();
+  });
+  {
+    // How the outlines are drawn: kept in the settings. A long press on a Show groups button opens this.
+    QSettings s;
+    const int lineSaved = s.value("view/groupLine", 0).toInt();
+    m_groupStyle.line = lineSaved == 2 ? GroupStyle::Line::kSolid
+                        : lineSaved == 1 ? GroupStyle::Line::kDashed
+                                         : GroupStyle::Line::kDotted;
+    m_groupStyle.thick = s.value("view/groupThick", false).toBool();
+    m_groupStyle.aroundPoints = s.value("view/groupAroundPoints", false).toBool();
+    m_groupStyleMenu = new QMenu(tr("Group outline st&yle"), this);
+    auto* lines = new QActionGroup(m_groupStyleMenu);
+    const QStringList names = {tr("Dotted lines"), tr("Dashed lines"), tr("Solid lines")};
+    for (int i = 0; i < 3; ++i) {
+      QAction* a = m_groupStyleMenu->addAction(names[i]);
+      a->setCheckable(true);
+      a->setChecked(i == lineSaved);
+      lines->addAction(a);
+      connect(a, &QAction::triggered, this, [this, i] {
+        m_groupStyle.line = i == 2 ? GroupStyle::Line::kSolid : i == 1 ? GroupStyle::Line::kDashed : GroupStyle::Line::kDotted;
+        QSettings().setValue("view/groupLine", i);
+        pushGroups();
+      });
+    }
+    m_groupStyleMenu->addSeparator();
+    QAction* thick = m_groupStyleMenu->addAction(tr("Thicker lines"));
+    thick->setCheckable(true);
+    thick->setChecked(m_groupStyle.thick);
+    connect(thick, &QAction::toggled, this, [this](bool on) {
+      m_groupStyle.thick = on;
+      QSettings().setValue("view/groupThick", on);
+      pushGroups();
+    });
+    m_groupStyleMenu->addSeparator();
+    auto* shapes = new QActionGroup(m_groupStyleMenu);
+    QAction* whole = m_groupStyleMenu->addAction(tr("One outline round each group"));
+    QAction* each = m_groupStyleMenu->addAction(tr("A ring round each point"));
+    for (QAction* a : {whole, each}) {
+      a->setCheckable(true);
+      shapes->addAction(a);
+    }
+    (m_groupStyle.aroundPoints ? each : whole)->setChecked(true);
+    connect(each, &QAction::toggled, this, [this](bool on) {
+      m_groupStyle.aroundPoints = on;
+      QSettings().setValue("view/groupAroundPoints", on);
+      pushGroups();
+    });
+    view->addMenu(m_groupStyleMenu);
+  }
   m_liveTimer = new QTimer(this);
   m_liveTimer->setInterval(40);
   connect(m_liveTimer, &QTimer::timeout, this, [this] { liveTick(); });
@@ -1231,6 +1323,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     overlays->addSeparator();
     overlays->addAction(m_followAction);
     overlays->addAction(m_watchAction);
+    overlays->addAction(m_groupsAction);
+    attachGroupStyleMenu(overlays);
+    m_coplanarTrackAction = overlays->addAction(tr("Coplanar"), this, [this] { markCoplanar(); });
+    m_coplanarTrackAction->setToolTip(tr("Mark the selected points as lying on one plane (four or more). The solve, "
+                                         "the distortion adjustments and Refine all hold it."));
   }
   connect(m_view, &PlateView::patternOffsetChanged, this, [this](int id, double dx, double dy) {
     const auto done = m_session.set_pattern_offset(id, m_slider->value(), dx, dy);
@@ -1286,6 +1383,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_timeline, &GroupTimeline::fillRequested, this,
           [this](std::vector<int> frames) { editPickedFrames(frames, EditKind::kFill); });
   connect(m_timeline, &GroupTimeline::fillDeadRequested, this, [this] { fillDeadFrames(); });
+  connect(m_timeline, &GroupTimeline::untrackableStartRequested, this, [this] { untrackableStart(); });
+  connect(m_timeline, &GroupTimeline::untrackableEndRequested, this, [this] { untrackableEnd(); });
+  connect(m_timeline, &GroupTimeline::untrackableRemoveRequested, this, [this] { untrackableRemove(); });
   connect(m_timeline, &GroupTimeline::splitRequested, this,
           [this](std::vector<int> frames) { editPickedFrames(frames, EditKind::kSplit); });
   connect(m_timeline, &GroupTimeline::groupVisibilityChanged, this, [this](int group, bool visible) {
@@ -1343,7 +1443,31 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     statusLine(fraction >= 0.0 ? tr("%1: %2%").arg(what).arg(static_cast<int>(fraction * 100.0))
                                            : what + QStringLiteral("..."));
     if (m_modalDialog != nullptr && m_modalJob) {
-      m_modalDialog->setLabelText(what);
+      // How long is left, from how fast this stage has gone so far; a new stage (or one starting over) starts again.
+      const auto now = std::chrono::steady_clock::now();
+      if (stage != m_stageShown || (fraction >= 0.0 && fraction + 0.05 < m_stageFraction)) {
+        m_stageShown = stage;
+        m_stageStarted = now;
+      }
+      m_stageFraction = fraction;
+      QString label = what;
+      if (stage == QLatin1String("refining")) {
+        label = tr("Refining the cameras and points together");
+      } else if (stage == QLatin1String("checking")) {
+        label = tr("Refitting the camera with the lens, then without it");
+      }
+      if (fraction >= 0.0) {
+        label += tr("\n%1 %").arg(static_cast<int>(fraction * 100.0));
+        const double elapsed = std::chrono::duration<double>(now - m_stageStarted).count();
+        if (fraction > 0.03 && elapsed > 3.0) {
+          const int left = static_cast<int>(std::lround(elapsed * (1.0 - fraction) / fraction));
+          label += left >= 60 ? tr(", about %1 min %2 s left").arg(left / 60).arg(left % 60, 2, 10, QLatin1Char('0'))
+                              : tr(", about %1 s left").arg(std::max(1, left));
+        } else {
+          label += tr(", working out how long is left...");
+        }
+      }
+      m_modalDialog->setLabelText(label);
       m_modalDialog->setRange(0, fraction < 0.0 ? 0 : 1000);
       if (fraction >= 0.0) {
         m_modalDialog->setValue(static_cast<int>(fraction * 1000.0));
@@ -1514,6 +1638,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   connect(m_distortionPanel, &DistortionPanel::adjustThoroughRequested, this, [this] { adjustDistortion(true); });
   connect(m_distortionPanel, &DistortionPanel::checkRequested, this, [this] { checkDistortion(); });
   connect(m_distortionPanel, &DistortionPanel::solveRequested, this, [this] { solveOnly(); });
+  connect(m_distortionPanel, &DistortionPanel::refineRequested, this, [this] { refineWithLensSetup(); });
+  connect(m_distortionPanel, &DistortionPanel::saveLensRequested, this, [this] { saveLensDialog(); });
+  connect(m_distortionPanel, &DistortionPanel::loadLensRequested, this, [this] { loadLensDialog(); });
   connect(m_distortionPanel, &DistortionPanel::cancelRequested, this, [this] { cancelStep(); });
   connect(m_distortionPanel, &DistortionPanel::gridRequested, this, [this] { openLensWindow(); });
   connect(m_distortionPanel, &DistortionPanel::linesRequested, this, [this] { openLensWindow(); });
@@ -1826,6 +1953,9 @@ void MainWindow::openWorldPanel() {
   if (m_worldPanel == nullptr) {
     librecam::app::WorldPanel::Hooks hooks;
     hooks.selection = [this] { return selection(); };
+    hooks.select = [this](const std::vector<int>& ids) {
+      m_tracks->setSelection(ids, ids.empty() ? -1 : ids.front());
+    };
     hooks.changed = [this] {
       m_scene->setScene(m_session.scene());
       statusLine(tr("the world changed; the 3D view shows it"));
@@ -2618,6 +2748,7 @@ MainWindow::~MainWindow() {
     m_cancel = true;
     m_worker->wait();
   }
+  stopDiskFill();
 }
 
 QString MainWindow::title() const {
@@ -3049,6 +3180,10 @@ void MainWindow::updateCacheLabel() {
     m_cacheLabel->clear();
     return;
   }
+  // Red while frames are being cached (plate, undistorted plate or the disk cache), so it is plain that work is going
+  // on in the background; the usual colour once it has stopped.
+  const bool caching = (qcUndistortShown() ? m_undistortPrefetch->active() : m_prefetch->active()) || m_diskFillRunning;
+  m_cacheLabel->setStyleSheet(caching ? QStringLiteral("color: #e53935;") : QString());
   const std::size_t total = static_cast<std::size_t>(m_session.last_frame() - m_session.first_frame() + 1);
   constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
   if (qcUndistortShown()) {
@@ -3277,18 +3412,24 @@ void MainWindow::updateDiskCacheStatus() {
     m_distortionPanel->setDiskCacheStatus(tr("Off: QC undistorts each frame in memory (kept while there is room)."));
     return;
   }
+  // A fill writing for another lens or overscan than the one now is stopped: its frames would be out of date.
+  if (m_diskFillRunning && m_diskFillKey != m_session.undistort_key()) {
+    stopDiskFill();
+  }
   const auto [frames, bytes] = m_session.undistort_disk_usage();
   const auto state = m_session.undistort_disk_state();
   QString text = tr("%1 frames on disk, %2 GB, in %3")
                      .arg(frames)
                      .arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2)
                      .arg(QDir::toNativeSeparators(m_distortionPanel->diskCacheFolder()));
-  if (frames > 0 && !state.current) {
+  // Out of date only once the distortion has been adjusted in this project and the frames on disk are this plate's:
+  // a first look at a shot, or a folder holding another shot's frames, is not a stale cache of this project.
+  if (frames > 0 && !state.current && state.this_plate && m_session.distortion_adjusted()) {
     text = tr("OUT OF DATE: made with an earlier distortion solve. Cache every frame now to replace them (frames are "
               "also replaced one by one as they are shown). ") + text;
     // Asked once for each lens: a new solve that changes the lens asks again.
     const QString key = QString::fromStdString(m_session.undistort_key());
-    if (!m_busy && key != m_staleCachePrompted) {
+    if (!m_diskFillRunning && key != m_staleCachePrompted) {
       m_staleCachePrompted = key;
       auto* ask = new QMessageBox(QMessageBox::Warning, tr("Undistorted plate cache out of date"),
                                   tr("The undistorted frames on disk were made with an earlier distortion solve, so they "
@@ -3307,7 +3448,7 @@ void MainWindow::updateDiskCacheStatus() {
 }
 
 void MainWindow::fillDiskCache() {
-  if (m_busy || !m_session.has_sequence()) {
+  if (m_diskFillRunning || !m_session.has_sequence()) {
     return;
   }
   if (!m_session.undistort_disk_cache()) {
@@ -3316,20 +3457,92 @@ void MainWindow::fillDiskCache() {
     m_distortionDock->raise();
     return;
   }
-  startJob([this](const librecam::Session::Progress& progress) -> JobResult {
-    const auto written = m_session.fill_undistort_disk_cache(progress, &m_cancel);
-    if (!written.ok()) {
-      return {false, librecam::is_cancelled(written.error()) ? cancelledText()
-                                                             : QString::fromStdString(written.error().message)};
+  auto plan = m_session.undistort_cache_plan();
+  if (!plan.ok()) {
+    statusLine(QString::fromStdString(plan.error().message));
+    return;
+  }
+  if (m_diskFill.joinable()) {
+    m_diskFill.join();  // the last fill's thread, finished
+  }
+  // In the background: nothing waits for it, and the Camera view shows each undistorted frame as it lands.
+  m_diskFillCancel = false;
+  m_diskFillRunning = true;
+  m_diskFillKey = plan.value().key;
+  m_diskFillDone = 0;
+  m_diskFillTotal = plan.value().last - plan.value().first + 1;
+  const int run = ++m_diskFillRun;
+  m_diskFillLabel->setText(tr("Caching undistorted frames to disk..."));
+  m_diskFillLabel->setVisible(true);
+  m_diskFillCancelButton->setVisible(true);
+  updateCacheLabel();
+  note("diskcache.start", {{"frames", m_diskFillTotal}});
+  m_diskFill = std::thread([this, run, plan = std::move(plan.value())] {
+    const auto written = m_session.fill_undistort_disk_cache(
+        plan,
+        [this, run](int frame, int done, int total) {
+          QMetaObject::invokeMethod(
+              this,
+              [this, run, frame, done, total] {
+                if (run != m_diskFillRun || !m_diskFillRunning) {
+                  return;
+                }
+                m_diskFillDone = done;
+                m_diskFillTotal = total;
+                m_diskFillLabel->setText(tr("Caching undistorted frames to disk: %1 / %2 (frame %3)")
+                                             .arg(done)
+                                             .arg(total)
+                                             .arg(frame));
+                if (frame == m_slider->value() && qcUndistortShown()) {
+                  showFrame(frame);  // live: the frame on screen is the one just cached
+                }
+              },
+              Qt::QueuedConnection);
+        },
+        &m_diskFillCancel);
+    const bool ok = written.ok();
+    const QString message = ok ? tr("%1 undistorted frames written to the disk cache").arg(written.value())
+                            : librecam::is_cancelled(written.error())
+                                ? tr("Undistorted disk cache stopped; the frames written are kept")
+                                : QString::fromStdString(written.error().message);
+    QMetaObject::invokeMethod(
+        this,
+        [this, run, message] {
+          if (run != m_diskFillRun) {
+            return;
+          }
+          m_diskFillRunning = false;
+          m_diskFillLabel->setVisible(false);
+          m_diskFillCancelButton->setVisible(false);
+          statusLine(message);
+          updateDiskCacheStatus();
+          updateCacheLabel();
+        },
+        Qt::QueuedConnection);
+  });
+}
+
+void MainWindow::stopDiskFill() {
+  if (!m_diskFill.joinable()) {
+    return;
+  }
+  m_diskFillCancel = true;
+  m_diskFill.join();
+  if (m_diskFillRunning) {
+    m_diskFillRunning = false;
+    ++m_diskFillRun;  // its queued messages are for a fill that is over
+    if (m_diskFillLabel != nullptr) {
+      m_diskFillLabel->setVisible(false);
+      m_diskFillCancelButton->setVisible(false);
     }
-    return {true, tr("%1 undistorted frames written to the disk cache").arg(written.value())};
-  }, true, tr("Caching undistorted frames"));  // the job holds the session: a window with Cancel says so
+  }
 }
 
 void MainWindow::clearDiskCache() {
   if (m_busy) {
     return;
   }
+  stopDiskFill();
   std::uint64_t bytes = 0;
   const int removed = m_session.clear_undistort_disk_cache(&bytes);
   m_undistortCache.clear();
@@ -3416,10 +3629,16 @@ void MainWindow::depthPassDialog() {
     }
   });
   auto* meaning = new QComboBox(&dialog);
+  // -1: worked out from how the pass fits the solve (a depth model's output is often inverse and relative).
+  meaning->addItem(tr("Automatic: work it out from the solve (any kind, depth models too)"), -1);
   meaning->addItem(tr("Depth along the optical axis (Z)"), static_cast<int>(librecam::DepthMeaning::kZ));
   meaning->addItem(tr("Distance along each pixel's ray"), static_cast<int>(librecam::DepthMeaning::kRayDistance));
   meaning->addItem(tr("Inverse depth or disparity (bigger is nearer)"), static_cast<int>(librecam::DepthMeaning::kInverse));
   meaning->addItem(tr("Relative depth, scale and shift unknown"), static_cast<int>(librecam::DepthMeaning::kRelative));
+  meaning->setToolTip(tr("Automatic tries every kind against the solve and keeps the simplest that fits. Depth models "
+                         "(relative or inverse depth, often 0 to 1) work: only the points' relative spacing is used, "
+                         "each frame's flicker averaged with its neighbours. A pass smaller than the plate, the same "
+                         "shape, is upscaled as it is read."));
   form->addRow(tr("The numbers are"), meaning);
   auto* unit = new QComboBox(&dialog);
   unit->addItem(tr("metres"), 1.0);
@@ -3445,7 +3664,7 @@ void MainWindow::depthPassDialog() {
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   if (const auto existing = m_session.depth_pass_spec()) {  // start from what is set
     path->setText(QString::fromStdString(existing->path));
-    meaning->setCurrentIndex(std::max(0, meaning->findData(static_cast<int>(existing->meaning))));
+    meaning->setCurrentIndex(existing->detect ? 0 : std::max(0, meaning->findData(static_cast<int>(existing->meaning))));
     offset->setValue(existing->frame_offset);
     if (existing->invalid_value) {
       invalid->setText(QString::number(*existing->invalid_value));
@@ -3464,7 +3683,11 @@ void MainWindow::depthPassDialog() {
   }
   librecam::DepthPassSpec spec;
   spec.path = path->text().trimmed().toStdString();
-  spec.meaning = static_cast<librecam::DepthMeaning>(meaning->currentData().toInt());
+  if (meaning->currentData().toInt() < 0) {
+    spec.detect = true;  // spec.meaning stays Z: only the starting guess
+  } else {
+    spec.meaning = static_cast<librecam::DepthMeaning>(meaning->currentData().toInt());
+  }
   spec.unit_in_metres = unit->currentData().toDouble();
   spec.frame_offset = offset->value();
   bool ok = false;
@@ -3830,6 +4053,8 @@ void MainWindow::showFrame(int frame) {
     }
   }
   m_view->setMarkers(m_session.markers_at(frame, undistorted));
+  pushGroups();
+  pushUntrackable();
   if (m_namesAction != nullptr && m_namesAction->isChecked()) {
     std::map<int, QString> names;
     for (const librecam::Tracker& t : m_session.project().trackers) {
@@ -4863,10 +5088,99 @@ void MainWindow::markCoplanar() {
     return;
   }
   const auto groups = m_session.coplanar_groups();
+  pushGroups();
   statusLine(tr("%1 points marked as coplanar (group %2 of %3); Solve or Refine to use it")
                  .arg(groups.empty() ? 0 : static_cast<int>(groups.back().size()))
                  .arg(groups.size())
                  .arg(groups.size()));
+}
+
+void MainWindow::pushUntrackable() {
+  std::vector<std::pair<int, int>> sections;
+  for (const librecam::FrameSpan& s : m_session.untrackable_sections()) {
+    sections.emplace_back(s.first, s.last);
+  }
+  m_timeline->setUntrackable(std::move(sections), m_untrackablePending);
+}
+
+void MainWindow::untrackableStart() {
+  if (!m_session.has_sequence()) {
+    return;
+  }
+  m_untrackablePending = m_slider->value();
+  pushUntrackable();
+  statusLine(tr("Untrackable section starts on frame %1: go to its last frame and mark the end").arg(*m_untrackablePending));
+}
+
+void MainWindow::untrackableEnd() {
+  if (!m_session.has_sequence()) {
+    return;
+  }
+  if (!m_untrackablePending) {
+    statusLine(tr("Mark where the untrackable section starts first"));
+    return;
+  }
+  const int first = *m_untrackablePending;
+  const int last = m_slider->value();
+  const auto added = m_session.add_untrackable_section(first, last);
+  if (!added.ok()) {
+    statusLine(QString::fromStdString(added.error().message));
+    return;
+  }
+  m_untrackablePending.reset();
+  pushUntrackable();
+  refreshPanels();
+  statusLine(tr("Frames %1-%2 are untrackable: solve again. They are left out and the camera is filled in from either side")
+                 .arg(std::min(first, last))
+                 .arg(std::max(first, last)));
+}
+
+void MainWindow::untrackableRemove() {
+  const int frame = m_slider->value();
+  if (m_untrackablePending && *m_untrackablePending == frame) {
+    m_untrackablePending.reset();  // a start marked by mistake
+    pushUntrackable();
+    statusLine(tr("Untrackable start taken back"));
+    return;
+  }
+  if (!m_session.remove_untrackable_section_at(frame)) {
+    statusLine(tr("There is no untrackable section on frame %1").arg(frame));
+    return;
+  }
+  pushUntrackable();
+  refreshPanels();
+  statusLine(tr("Untrackable section removed: solve again to use those frames"));
+}
+
+void MainWindow::untrackableClear() {
+  m_untrackablePending.reset();
+  const int n = m_session.clear_untrackable_sections();
+  pushUntrackable();
+  refreshPanels();
+  statusLine(n > 0 ? tr("%1 untrackable sections cleared: solve again").arg(n) : tr("There are no untrackable sections"));
+}
+
+void MainWindow::attachGroupStyleMenu(QToolBar* bar) {
+  if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(m_groupsAction)); button != nullptr) {
+    button->setMenu(m_groupStyleMenu);
+    button->setPopupMode(QToolButton::DelayedPopup);  // a click toggles; press and hold for the style
+    button->setToolTip(tr("Show or hide the coplanar groups' outlines. Press and hold for the style: dotted, dashed or "
+                          "solid, thicker lines, one outline per group or a ring round each point."));
+  }
+}
+
+void MainWindow::pushGroups() {
+  const bool show = m_groupsAction != nullptr && m_groupsAction->isChecked();
+  std::vector<std::vector<int>> groups;
+  try {
+    groups = m_session.coplanar_groups();
+  } catch (const nlohmann::json::exception&) {
+    groups.clear();  // unreadable saved groups: nothing to outline
+  }
+  m_view->setGroups(groups, show, m_groupStyle);
+  if (m_scene != nullptr) {
+    m_scene->setGroups(std::move(groups), show, m_groupStyle);
+  }
 }
 
 void MainWindow::clearCoplanar() {
@@ -4874,6 +5188,7 @@ void MainWindow::clearCoplanar() {
   while (m_session.remove_coplanar_group(0)) {
     ++removed;
   }
+  pushGroups();
   statusLine(removed > 0 ? tr("%1 coplanar groups cleared; Solve or Refine again").arg(removed)
                          : tr("There are no coplanar groups"));
 }
@@ -5235,6 +5550,8 @@ void MainWindow::showPointMenu(const QPoint& global, int hit, std::optional<QPoi
     show->addAction(m_pathsAction);
     show->addAction(m_pathsAllAction);
     show->addAction(m_watchAction);
+    show->addAction(m_groupsAction);
+    show->addMenu(m_groupStyleMenu);
     show->addAction(m_followAction);
     menu.addAction(m_undoAction);
     menu.addAction(m_redoAction);
@@ -5522,6 +5839,8 @@ void MainWindow::buildQcBar() {
   m_qcBar = bar;
   bar->addAction(tr("Coplanar"), this, [this] { markCoplanar(); })
       ->setToolTip(tr("Mark the selected points as lying on one plane; Refine then pulls them onto it (Point menu)."));
+  bar->addAction(m_groupsAction);
+  attachGroupStyleMenu(bar);
   if (m_followAction != nullptr) {
     bar->addAction(m_followAction);  // through the camera: the selection held at the centre while playing
   }
@@ -6219,6 +6538,9 @@ void MainWindow::applyWorkspace(int workspace) {
   const bool refine = workspace == 3;  // QC
   if (m_qcBar != nullptr) {
     m_qcBar->setVisible(refine);
+  }
+  if (m_scene != nullptr) {
+    m_scene->setPointSizeControlVisible(refine);  // the 3D points' size, bottom right of the view
   }
   // Watching a tracking run belongs to tracking: not on Solve, Distortion or QC/Refine.
   if (m_watchAction != nullptr) {
@@ -7170,8 +7492,15 @@ void MainWindow::setBusy(bool busy) {
     m_modalDialog->setWindowTitle(m_modalTitle);
     m_modalDialog->setLabelText(tr("Starting: %1...").arg(m_modalTitle.toLower()));
     m_modalDialog->setRange(0, 0);
-    m_modalDialog->show();
+    // A step over in a moment never flashes a window; one that takes longer gets it on top.
+    const int run = ++m_jobRun;
+    QTimer::singleShot(500, this, [this, run] {
+      if (m_busy && m_modalJob && run == m_jobRun && m_modalDialog != nullptr) {
+        m_modalDialog->show();
+      }
+    });
   } else if (!busy && m_modalDialog != nullptr) {
+    ++m_jobRun;
     m_modalDialog->hide();
     m_modalJob = false;
   }
@@ -7297,15 +7626,15 @@ void MainWindow::objectGroupsDialog() {
   }
 }
 
-void MainWindow::refineSolve() {
+void MainWindow::refineSolve(bool holdLensSetup) {
   if (m_busy || !m_session.has_sequence()) {
     return;
   }
   // Refine follows the Solve panel's camera settings (lens centre, pixel aspect), as a solve does.
   const librecam::CameraStates camera = pipelineOptionsFor(m_solvePanel->choices()).camera;
-  startJob([this, camera](const librecam::Session::Progress& progress) -> JobResult {
-    progress("refining", -1.0);
-    const auto done = m_session.refine(&m_cancel, camera);
+  startJob([this, camera, holdLensSetup](const librecam::Session::Progress& progress) -> JobResult {
+    progress("refining", 0.0);
+    const auto done = m_session.refine(&m_cancel, camera, progress, holdLensSetup);
     if (!done.ok()) {
       return {false, librecam::is_cancelled(done.error()) ? cancelledText() : QString::fromStdString(done.error().message)};
     }
@@ -7313,7 +7642,7 @@ void MainWindow::refineSolve() {
                       .arg(done.value().frames)
                       .arg(done.value().points)
                       .arg(done.value().rms_px, 0, 'f', 3)};
-  });
+  }, true, holdLensSetup ? tr("Refining with this lens setup") : tr("Refining the solve"));
 }
 
 void MainWindow::trackAndSolve() {
@@ -7434,7 +7763,7 @@ void MainWindow::startStep(bool track, bool solve) {
       }
     }
     return {true, message};
-  }, solve && !track);
+  }, true, solve && track ? tr("Tracking and solving") : solve ? tr("Solving") : tr("Tracking"));
 }
 
 void MainWindow::startJob(Work work, bool modal, const QString& title) {
@@ -7443,8 +7772,14 @@ void MainWindow::startJob(Work work, bool modal, const QString& title) {
     return;
   }
   m_cancel = false;
-  m_modalJob = modal;
-  m_modalTitle = title.isEmpty() ? tr("Solving") : title;
+  // Every step runs in a window on top with its progress, how long is left and Cancel (asked for: any long-running
+  // step). A quick one never shows it (see setBusy).
+  (void)modal;
+  m_modalJob = true;
+  m_modalTitle = title.isEmpty() ? tr("Working") : title;
+  m_stageShown.clear();
+  m_stageFraction = -1.0;
+  m_stageStarted = std::chrono::steady_clock::now();
   setBusy(true);
   note("job.start");
   const auto started = std::chrono::steady_clock::now();
@@ -7780,7 +8115,14 @@ bool MainWindow::openProject(const QString& path) {
       range = std::make_pair(seq.value("first", 0), seq.value("last", 0));
     }
     if (!spec.isEmpty() && openSequence(spec, range, QString::fromStdString(seq.value("input_space", std::string())), true)) {
-      statusLine(tr("opened %1 with its footage (%2)").arg(QFileInfo(path).fileName(), QDir::toNativeSeparators(spec)));
+      // The depth pass saved with it: said, since its overlay starts hidden; or why it could not be opened.
+      QString depth;
+      if (m_session.depth_pass() != nullptr) {
+        depth = tr("; its depth pass is loaded (View > Depth pass on the plate shows it)");
+      } else if (!m_session.depth_pass_problem().empty()) {
+        depth = tr("; its depth pass could not be opened: %1").arg(QString::fromStdString(m_session.depth_pass_problem()));
+      }
+      statusLine(tr("opened %1 with its footage (%2)%3").arg(QFileInfo(path).fileName(), QDir::toNativeSeparators(spec), depth));
       markSaved();
       return true;
     }
@@ -7970,7 +8312,7 @@ void MainWindow::adjustDistortion(bool thorough) {
     const auto fitted = m_session.fit_distortion(
         [this, thorough, progress](const librecam::DistortionAttempt& a) {
           QMetaObject::invokeMethod(this, [this, a] { m_distortionPanel->addAttempt(a); }, Qt::QueuedConnection);
-          if (thorough && progress) {
+          if (progress) {
             progress(tr("Attempt %1, best deviation %2 px").arg(a.number).arg(a.best_rms_px, 0, 'f', 3).toStdString(),
                      -1.0);
           }
@@ -7987,15 +8329,16 @@ void MainWindow::adjustDistortion(bool thorough) {
                       .arg(r.rms_px, 0, 'f', 3)
                       .arg(r.rms_pinhole_px, 0, 'f', 3)
                       .arg(r.attempts.size())};
-  }, thorough, tr("Thorough distortion adjustment"));
+  }, true, thorough ? tr("Thorough distortion adjustment") : tr("Distortion adjustment"));  // on top, with Cancel
 }
 
 void MainWindow::checkDistortion() {
   if (m_busy) {
     return;
   }
-  startJob([this](const librecam::Session::Progress&) -> JobResult {
-    const auto c = m_session.distortion_check(&m_cancel);
+  startJob([this](const librecam::Session::Progress& progress) -> JobResult {
+    progress("checking", 0.0);
+    const auto c = m_session.distortion_check(&m_cancel, progress);
     QMetaObject::invokeMethod(
         this,
         [this, c] {
@@ -8010,7 +8353,98 @@ void MainWindow::checkDistortion() {
       return {false, librecam::is_cancelled(c.error()) ? cancelledText() : QString::fromStdString(c.error().message)};
     }
     return {true, tr("the lens was checked against the tracks")};
-  });
+  }, true, tr("Checking the lens against the tracks"));
+}
+
+void MainWindow::refineWithLensSetup() {
+  if (m_busy) {
+    return;
+  }
+  if (m_session.project().poses.empty() || m_session.project().points.empty()) {
+    statusLine(tr("Solve the camera first: Refine works on a solve that is there"));
+    return;
+  }
+  pushDistortionSetup();
+  refineSolve(true);
+}
+
+void MainWindow::saveLensDialog() {
+  const auto& lens = m_session.project().lens;
+  if (!lens) {
+    statusLine(tr("There is no lens to save yet: solve or adjust the distortion first"));
+    return;
+  }
+  QString path = QFileDialog::getSaveFileName(this, tr("Save lens"), {}, tr("Lens (*.json)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  if (!path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
+    path += QStringLiteral(".json");
+  }
+  pushDistortionSetup();
+  librecam::LensProfile p;
+  p.model_id = lens->model;
+  p.model_version = lens->version;
+  p.parameters = lens->params;
+  p.provenance = lens->source == librecam::ParamSource::kKnown    ? librecam::Provenance::kMeasured
+                 : lens->source == librecam::ParamSource::kSolved ? librecam::Provenance::kSolved
+                                                                  : librecam::Provenance::kEstimated;
+  const librecam::Session::DistortionSetup setup = m_session.distortion_setup();
+  if (setup.states.size() == lens->params.size()) {
+    p.extra["librecam_term_states"] = setup.states;  // 0 fixed, 1 fine adjust, 2 unknown
+  }
+  const librecam::CameraDef& cam = m_session.project().camera;
+  p.extra["librecam_plate"] = {{"width", cam.image_width}, {"height", cam.image_height}, {"fx_px", cam.fx}, {"fy_px", cam.fy}};
+  const auto saved = librecam::save_lens_profile(path.toStdString(), p);
+  statusLine(saved.ok() ? tr("lens saved to %1").arg(QDir::toNativeSeparators(path))
+                        : QString::fromStdString(saved.error().message));
+}
+
+void MainWindow::loadLensDialog() {
+  if (m_busy) {
+    return;
+  }
+  const QString path = QFileDialog::getOpenFileName(this, tr("Load lens"), {}, tr("Lens (*.json)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  const auto loaded = librecam::load_lens_profile_with_sigma(path.toStdString());
+  if (!loaded.ok()) {
+    statusLine(QString::fromStdString(loaded.error().message));
+    return;
+  }
+  const librecam::ProjectLens& lens = loaded.value().lens;
+  if (const auto used = m_session.use_lens(lens); !used.ok()) {
+    statusLine(QString::fromStdString(used.error().message));
+    return;
+  }
+  m_session.set_lens_profile(lens, loaded.value().sigma);  // a solve from scratch starts from it too
+  librecam::Session::DistortionSetup setup = m_session.distortion_setup();
+  setup.model = lens.model;
+  setup.start = lens.params;
+  std::vector<int> states;
+  if (const auto file = librecam::load_lens_profile(path.toStdString()); file.ok()) {
+    const auto it = file.value().extra.find("librecam_term_states");
+    if (it != file.value().extra.end() && it->is_array()) {
+      for (const auto& v : *it) {
+        states.push_back(v.is_number_integer() ? std::clamp(v.get<int>(), 0, 2) : 0);
+      }
+    }
+  }
+  if (states.size() != lens.params.size()) {
+    states.assign(lens.params.size(), 0);  // no states saved: the lens as it is, every term held
+  }
+  setup.states = std::move(states);
+  m_session.set_distortion_setup(setup);
+  DistortionChoices choices;
+  choices.model = QString::fromStdString(setup.model);
+  choices.start = setup.start;
+  choices.states = setup.states;
+  m_distortionPanel->setChoices(choices);
+  showFrame(m_slider->value());
+  refreshPanels();
+  statusLine(tr("lens loaded from %1: check it against the tracks, then refine with it (or solve from scratch)")
+                 .arg(QFileInfo(path).fileName()));
 }
 
 void MainWindow::refreshOverscan() {

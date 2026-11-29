@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "librecam/distortion_adjust.hpp"
+#include "librecam/global_sfm.hpp"
 #include "librecam/lens_model.hpp"
 #include "librecam/image_source.hpp"
 #include "librecam/lens_warp.hpp"
@@ -308,4 +309,103 @@ TEST_CASE("real shot: where an undistort cache frame's time goes", "[.cachebench
             << straight.height << ": read " << read_ms << " ms, Session::frame (read + tracking picture) " << session_ms
             << " ms, map " << map_ms << " ms, apply " << apply_ms << " ms, write DWAA " << write_ms << " ms, write ZIP "
             << zip_ms << " ms\n";
+}
+
+// Which strategy the automatic solve keeps on a real shot, and what each strategy alone gives. Hidden: set
+// LIBRECAM_REAL_SHOT as above and run librecam_tests "[.realsolve]".
+TEST_CASE("real shot: the global and the incremental solve on the same tracks", "[.realsolve]") {
+  const char* path = std::getenv("LIBRECAM_REAL_SHOT");
+  if (path == nullptr || !std::filesystem::exists(path)) {
+    SKIP("set LIBRECAM_REAL_SHOT to a tracked project file");
+  }
+  const auto saved = librecam::load_project(path);
+  REQUIRE(saved.ok());
+  const std::string plate = saved.value().provenance.value("sequence", nlohmann::json::object()).value("spec", std::string());
+  Session s;
+  REQUIRE(s.open_sequence(plate).ok());
+  REQUIRE(s.load(path).ok());
+  librecam::Project input = s.project();
+  std::erase_if(input.tracks, [](const librecam::Track& t) { return t.weight <= 0.0; });
+  input.poses.clear();
+  input.points.clear();
+  std::cout << "tracks on " << input.tracks.size() << "\n";
+  // LIBRECAM_REAL_SOLVE_ONLY=global runs only the global solve (the incremental one takes many minutes on a long shot).
+  const char* only = std::getenv("LIBRECAM_REAL_SOLVE_ONLY");
+  const bool global_only = only != nullptr && std::string(only) == "global";
+  for (const auto strategy : {librecam::SolveStrategy::kGlobal, librecam::SolveStrategy::kIncremental,
+                              librecam::SolveStrategy::kAuto}) {
+    if (global_only && strategy != librecam::SolveStrategy::kGlobal) {
+      continue;
+    }
+    librecam::StrategyOptions options;
+    options.strategy = strategy;
+    librecam::SolveStrategy used = librecam::SolveStrategy::kAuto;
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto r = librecam::solve_shot(input, options, &used);
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const char* name = strategy == librecam::SolveStrategy::kGlobal        ? "global"
+                       : strategy == librecam::SolveStrategy::kIncremental ? "incremental"
+                                                                           : "auto";
+    if (!r.ok()) {
+      std::cout << name << ": failed: " << r.error().message << " (" << secs << " s)\n";
+      continue;
+    }
+    std::cout << name << ": used " << (used == librecam::SolveStrategy::kGlobal ? "global" : "incremental") << ", "
+              << r.value().registered.size() << " frames, " << r.value().points << " points, rms "
+              << r.value().rms_px << " px (" << secs << " s)\n";
+    int shown = 0;
+    for (const auto& d : r.value().diagnostics) {
+      if (shown++ < 6) {
+        std::cout << "   " << d.code << ": " << d.message << "\n";
+      }
+    }
+  }
+  if (global_only) {
+    return;
+  }
+  const auto solved = s.solve();
+  if (solved.ok()) {
+    std::cout << "session solve: " << solved.value().registered_frames << "/" << solved.value().frames << " frames, "
+              << solved.value().points << " points, rms " << solved.value().rms_px << ", lens " << solved.value().lens
+              << ", label " << (s.solve_versions().empty() ? "" : s.solve_versions().back().label) << "\n";
+    for (const auto& n : solved.value().notes) {
+      std::cout << "   " << n << "\n";
+    }
+  } else {
+    std::cout << "session solve failed: " << solved.error().message << "\n";
+  }
+}
+
+// What a reopened project keeps: hidden, LIBRECAM_REAL_SHOT as above, librecam_tests "[.realload]".
+TEST_CASE("real shot: a saved solve comes back when the project is opened", "[.realload]") {
+  const char* path = std::getenv("LIBRECAM_REAL_SHOT");
+  if (path == nullptr || !std::filesystem::exists(path)) {
+    SKIP("set LIBRECAM_REAL_SHOT to a tracked project file");
+  }
+  const auto saved = librecam::load_project(path);
+  REQUIRE(saved.ok());
+  std::cout << "in the file: " << saved.value().poses.size() << " poses, " << saved.value().points.size() << " points\n";
+  const std::string plate = saved.value().provenance.value("sequence", nlohmann::json::object()).value("spec", std::string());
+  Session s;
+  REQUIRE(s.open_sequence(plate).ok());
+  const auto loaded = s.load(path);
+  std::cout << "load: " << (loaded.ok() ? std::string("ok") : loaded.error().message) << "\n";
+  std::cout << "after load: " << s.project().poses.size() << " poses, " << s.project().points.size() << " points, health "
+            << (s.health().has_value() ? "yes" : "no") << ", edited " << s.edited_since_solve() << ", versions "
+            << s.solve_versions().size() << ", depth problem '" << s.depth_pass_problem() << "'\n";
+  // As the application opens it: the project first (no plate yet), then its footage attached.
+  Session app;
+  const auto loaded2 = app.load(path);
+  std::cout << "app order, load: " << (loaded2.ok() ? std::string("ok") : loaded2.error().message) << ", "
+            << app.project().poses.size() << " poses, " << app.project().points.size() << " points, depth "
+            << (app.depth_pass() != nullptr ? "loaded" : "none") << " '" << app.depth_pass_problem() << "'\n";
+  const auto& seq = saved.value().provenance.at("sequence");
+  std::optional<std::pair<int, int>> range;
+  if (seq.contains("first") && seq.contains("last")) {
+    range = std::make_pair(seq.value("first", 0), seq.value("last", 0));
+  }
+  const auto attached = app.attach_sequence(plate, range);
+  std::cout << "attach: " << (attached.ok() ? std::string("ok") : attached.error().message) << ", "
+            << app.project().poses.size() << " poses, " << app.project().points.size() << " points, depth "
+            << (app.depth_pass() != nullptr ? "loaded" : "none") << "\n";
 }

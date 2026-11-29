@@ -7,7 +7,9 @@
 
 #pragma once
 
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -42,8 +44,39 @@ struct DepthTermOptions {
                                                                        int plate_width, int plate_height,
                                                                        double edge_jump = 0.12);
 
-/// Whether the term may be used with this pass, and why not. Needs a proportional meaning, a trustworthy alignment (no
-/// likely mislabel, at least 3 fitted frames, a typical mismatch under 15 %) and a scale that does not wander.
+/// One frame's line from the pass to the solve (value = scale * model + shift, as in DepthFit).
+struct DepthFrameLine {
+  double scale = 0.0;
+  double shift = 0.0;
+};
+
+/// Each frame's fit averaged with its neighbours' (`window` frames either side, the frames whose scale jumps left
+/// out), for every frame from the alignment's first to its last: a pass that flickers from frame to frame (a depth
+/// model run frame by frame) follows the average instead. Frames with no good fit near them are left out.
+[[nodiscard]] std::map<int, DepthFrameLine> smoothed_depth_lines(const DepthAlignment& alignment, int window = 5);
+
+/// A pass value made proportional to depth (along the axis, or the ray for a ray-distance pass) through a frame's
+/// line: Z and ray distance value / scale, relative (value - shift) / scale, inverse scale / (value - shift). None when
+/// that is not a positive depth.
+[[nodiscard]] std::optional<double> depth_like_value(DepthMeaning meaning, const DepthFrameLine& line, double value);
+
+/// The observations of a pass of any meaning made proportional to depth, frame by frame through the smoothed lines.
+/// The term then works on them as on a Z (or ray distance) pass: only the ratios of depth count, its scale is fitted
+/// again, so the pass guides the points' relative spacing and never says where anything is.
+[[nodiscard]] std::vector<DepthObservation> depth_like_observations(const std::vector<DepthObservation>& raw,
+                                                                    const DepthAlignment& alignment, int window = 5);
+
+/// collect_depth_observations for a pass of any meaning: every tracked point's sample made depth-like through the
+/// alignment's smoothed lines, and left out on a depth edge (judged on the depth-like values).
+[[nodiscard]] std::vector<DepthObservation> collect_depth_like_observations(const Project& project,
+                                                                            const DepthPass& pass, int plate_width,
+                                                                            int plate_height,
+                                                                            const DepthAlignment& alignment,
+                                                                            int window = 5, double edge_jump = 0.12);
+
+/// Whether the term may be used with this pass, and why not: a trustworthy alignment (no likely mislabel, at least 3
+/// fitted frames, a typical mismatch under 15 %). Any meaning: the observations go through depth_like_observations,
+/// which follows a scale that wanders over the shot frame by frame.
 struct DepthTermCheck {
   bool allowed = false;
   std::string reason;

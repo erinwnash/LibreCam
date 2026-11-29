@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <chrono>
+#include <condition_variable>
 #include <optional>
 #include <set>
 #include <string>
@@ -28,6 +29,8 @@
 #include "librecam/proxy_mesh.hpp"
 #include "librecam/image_source.hpp"
 #include "librecam/lens_stage.hpp"
+#include "librecam/lens_warp.hpp"
+#include "librecam/output_guard.hpp"
 #include "librecam/object_group.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/proxy.hpp"
@@ -35,6 +38,7 @@
 #include "librecam/result.hpp"
 #include "librecam/stmap.hpp"
 #include "librecam/track_export.hpp"
+#include "librecam/untrackable.hpp"
 #include "librecam/track/autotrack.hpp"
 #include "librecam/track/driver.hpp"
 
@@ -500,7 +504,10 @@ class Session {
       const std::function<void(const DistortionAttempt&)>& progress, const std::atomic<bool>* cancel,
       bool thorough = false);
   /// Checks whatever lens the project carries against its tracks (from any source), without changing it.
-  [[nodiscard]] Result<DistortionCheck> distortion_check(const std::atomic<bool>* cancel = nullptr) const;
+  [[nodiscard]] Result<DistortionCheck> distortion_check(const std::atomic<bool>* cancel = nullptr,
+                                                         const Progress& progress = {}) const;
+  /// Makes `lens` the project's lens (a lens file loaded on the Distortion page). The solve is then out of date.
+  [[nodiscard]] Status use_lens(const ProjectLens& lens);
   /// The last adjustment made on this session (not saved with the project).
   [[nodiscard]] const std::optional<DistortionAdjustResult>& last_distortion() const noexcept {
     return distortion_last_;
@@ -535,6 +542,7 @@ class Session {
   struct UndistortDiskState {
     int frames = 0;
     bool current = true;  ///< False: made with an earlier distortion solve (or another camera or plate)
+    bool this_plate = false;  ///< The frames on disk were made from this project's plate
   };
   [[nodiscard]] UndistortDiskState undistort_disk_state() const;
   /// The undistorted frame for showing only: read back from the disk cache when it holds the frame (half float,
@@ -581,6 +589,40 @@ class Session {
   [[nodiscard]] std::shared_ptr<const ImageFrame> undistort_cache_read(int frame) const;
   /// Writes every frame of the sequence that the disk cache does not hold for this lens. Returns how many it wrote.
   [[nodiscard]] Result<int> fill_undistort_disk_cache(const Progress& progress, const std::atomic<bool>* cancel);
+  /// What a background fill of the disk cache writes, taken from the project when it starts: the fill then never
+  /// reads the project, so the user can go on working (and change the lens: the frames written are then out of date).
+  struct UndistortCachePlan {
+    int first = 0;
+    int last = -1;
+    std::string key;
+    std::filesystem::path folder;
+    std::shared_ptr<const LensModel> model;  ///< Owns warp.model
+    LensWarp warp;
+    ImageWriteOptions options;
+  };
+  [[nodiscard]] Result<UndistortCachePlan> undistort_cache_plan() const;
+  /// Writes the plan's frames that are not on disk for its lens, a few at once; `on_frame(frame, done, total)` after
+  /// each (from a worker thread). Safe to run on a thread of its own while the session is used: it reads only the
+  /// plate. Opening another sequence, changing the frame range or the disk cache stops it first (and waits).
+  [[nodiscard]] Result<int> fill_undistort_disk_cache(const UndistortCachePlan& plan,
+                                                      const std::function<void(int, int, int)>& on_frame,
+                                                      const std::atomic<bool>* cancel) const;
+  /// Whether the distortion has been adjusted from the tracks in this project (kept with it).
+  [[nodiscard]] bool distortion_adjusted() const;
+
+  /// Untrackable sections, kept with the project: stretches of frames the user marked as impossible to track. Their
+  /// observations take no part in the solve, Refine, the distortion adjustments or the error figures; the camera is
+  /// solved on the frames either side and filled in across each section from the motion on both sides (see
+  /// untrackable.hpp). Sorted, never overlapping.
+  [[nodiscard]] std::vector<FrameSpan> untrackable_sections() const;
+  /// Marks frames `first` to `last` untrackable (joined with any section they overlap or touch). Solve again to use it.
+  Status add_untrackable_section(int first, int last);
+  /// Removes the section that holds `frame`; false when none does.
+  bool remove_untrackable_section_at(int frame);
+  /// Removes every section; how many there were.
+  int clear_untrackable_sections();
+  /// Whether the camera on this frame was filled in (the frame is in an untrackable section and has a pose).
+  [[nodiscard]] bool camera_interpolated(int frame) const;
   /// Removes the disk cache's frames (only files LibreCam wrote there). Returns how many; the bytes they took.
   int clear_undistort_disk_cache(std::uint64_t* bytes = nullptr);
   /// Frames and bytes in the disk cache folder now.
@@ -743,7 +785,8 @@ class Session {
   [[nodiscard]] Result<int> reestimate();
   /// `camera` says what Refine may change about the camera, as the Solve panel does for a solve: by default the
   /// pixel aspect and the lens centre are held as entered (a focal length the user gave is always held).
-  [[nodiscard]] Result<SolveReport> refine(const std::atomic<bool>* cancel = nullptr, const CameraStates& camera = {});
+  [[nodiscard]] Result<SolveReport> refine(const std::atomic<bool>* cancel = nullptr, const CameraStates& camera = {},
+                                           const Progress& progress = {}, bool hold_fixed_lens_terms = false);
   // ----- The world: where the solved camera and points sit, and proxy geometry in it -----
 
   /// x' = scale * R * x + t, with R from rotations about X, Y, then Z (degrees, applied in that order).
@@ -791,6 +834,11 @@ class Session {
   [[nodiscard]] std::vector<std::vector<int>> coplanar_groups() const;
   /// Removes group `index` (as listed by coplanar_groups); false when there is none.
   bool remove_coplanar_group(int index);
+  /// Replaces group `index`'s points (four or more, as when it was marked).
+  Status set_coplanar_group(int index, const std::vector<int>& tracks);
+  /// Takes the tracks out of every group that holds them; a group left with fewer than four points is removed (three
+  /// points always lie on a plane). Returns how many groups changed; `removed`, when given, how many of them went.
+  int remove_from_coplanar_groups(const std::vector<int>& tracks, int* removed = nullptr);
   /// The coplanar groups as constraints for a solve (points not in it are left out when it runs).
   [[nodiscard]] std::vector<CoplanarConstraint> coplanar_constraints() const;
 
@@ -1149,6 +1197,30 @@ class Session {
   mutable std::shared_ptr<const StmapGrid> undistort_map_;
   /// Writes one undistorted, overscanned frame to the disk cache with what it was made with.
   [[nodiscard]] Status write_undistort_cache_file(int frame_number, const ImageFrame& full) const;
+  /// The depth pass as a weak cue for a solve or a refine, or null when it may not be used (why goes in `notes`); `used`
+  /// says what was used when it is returned.
+  [[nodiscard]] std::shared_ptr<DepthTerm> depth_cue(std::vector<std::string>& notes, std::string& used) const;
+  /// The project as the solve sees it: the observations and the filled cameras of the untrackable sections taken out.
+  [[nodiscard]] Project solvable(const Project& project) const;
+  /// Fills the camera across every untrackable section of `project` (its poses) from the solved frames either side.
+  /// Returns the frames filled.
+  std::vector<int> fill_untrackable(Project& project) const;
+  /// What a solve says about the untrackable sections: how many frames were filled, and a side that could not be
+  /// placed with the rest.
+  void note_untrackable(const Project& solved, const std::vector<int>& filled, std::vector<std::string>& notes) const;
+  /// The disk cache file's options for the lens as it is now: compression and what the frame was made with.
+  [[nodiscard]] ImageWriteOptions undistort_write_options() const;
+  /// One writer per cache frame at a time (the viewer and a background fill): false when another holds it.
+  [[nodiscard]] bool claim_disk_frame(int frame) const;
+  void release_disk_frame(int frame) const;
+  mutable std::mutex disk_claim_mutex_;
+  mutable std::set<int> disk_claimed_;
+  /// Background fills running now; stop_disk_fills asks them to stop and waits (before the plate source changes).
+  mutable std::mutex disk_fill_mutex_;
+  mutable std::condition_variable disk_fill_idle_;
+  mutable int disk_fills_ = 0;
+  mutable std::atomic<bool> disk_fill_stop_{false};
+  void stop_disk_fills();
   /// The undistorted frame made fresh (no cache), as frame_view did before there was one.
   [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> undistort_frame(int frame_number,
                                                                           const Overscan& overscan = {}) const;

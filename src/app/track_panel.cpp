@@ -1,5 +1,9 @@
 #include "track_panel.hpp"
 
+#include <QSignalBlocker>
+#include <algorithm>
+#include <cmath>
+
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
@@ -209,8 +213,25 @@ TrackPanel::TrackPanel(QWidget* parent) : QWidget(parent) {
   });
   connect(m_name, &QLineEdit::editingFinished, this, [this] { emitSettings(); });
   connect(m_mode, &QComboBox::activated, this, [this] { emitSettings(); });
-  connect(m_pattern, &QSpinBox::editingFinished, this, [this] { emitSettings(); });
-  connect(m_search, &QSpinBox::editingFinished, this, [this] { emitSettings(); });
+  connect(m_pattern, &QSpinBox::editingFinished, this, [this] {
+    // The search box follows a pattern change in proportion (1.5 times the pattern: 10 px more pattern is 15 px more
+    // search); set the search afterwards to change it on its own.
+    const int p = m_pattern->value();
+    if (m_patternWas > 0 && p != m_patternWas) {
+      const double ratio = static_cast<double>(m_searchWas) / static_cast<double>(m_patternWas);
+      const int search = std::max(p + 1, static_cast<int>(std::lround(m_searchWas + (p - m_patternWas) * ratio)));
+      const QSignalBlocker quiet(m_search);
+      m_search->setValue(search);
+    }
+    m_patternWas = p;
+    m_searchWas = m_search->value();
+    emitSettings();
+  });
+  connect(m_search, &QSpinBox::editingFinished, this, [this] {
+    m_search->setValue(std::max(m_search->value(), m_pattern->value() + 1));
+    m_searchWas = m_search->value();
+    emitSettings();
+  });
   connect(m_retrack, &QPushButton::clicked, this, [this] {
     if (selectedId() >= 0) {
       emit retrackRequested(selectedId());
@@ -405,6 +426,8 @@ void TrackPanel::showDetails(int id) {
   m_mode->setCurrentIndex(static_cast<int>(found->mode));
   m_pattern->setValue(static_cast<int>(found->pattern_half));
   m_search->setValue(static_cast<int>(found->search_half));
+  m_patternWas = m_pattern->value();
+  m_searchWas = m_search->value();
   m_mode->setEnabled(found->has_tracker && m_trackingEnabled);
   m_pattern->setEnabled(found->has_tracker && m_trackingEnabled);
   m_search->setEnabled(found->has_tracker && m_trackingEnabled);

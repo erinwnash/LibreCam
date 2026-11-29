@@ -2069,6 +2069,31 @@ TEST_CASE("session: the distortion setup is kept, fits from the tracks, and feed
   CHECK(reopened.distortion_setup().states == std::vector<int>({0, 0, 0, 0, 0}));
 }
 
+TEST_CASE("session: a track switched off after the solve keeps its point and stays out of the lens fit and refine",
+          "[session][distortion][refine]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  REQUIRE(session.solve().ok());
+  REQUIRE_FALSE(session.project().points.empty());
+  // Switched off once it has a solved point: the point stays, the track drops out of the fits.
+  const int off = session.project().points.front().track_id;
+  REQUIRE(session.set_track_weight(off, 0.0).ok());
+  const auto has_point = [&] {
+    return std::any_of(session.project().points.begin(), session.project().points.end(),
+                       [&](const librecam::PointEntry& p) { return p.track_id == off; });
+  };
+  REQUIRE(session.fit_distortion({}, nullptr).ok());  // was: "point refers to unknown track id"
+  CHECK(has_point());
+  REQUIRE(session.fit_distortion({}, nullptr, /*thorough=*/true).ok());
+  CHECK(has_point());
+  REQUIRE(session.distortion_check().ok());
+  REQUIRE(session.refine().ok());
+  CHECK(has_point());
+}
+
 TEST_CASE("session: an anamorphic plate says so at ingest and the squeeze is part of the camera",
           "[session][anamorphic]") {
   Scratch scratch;
@@ -2208,6 +2233,82 @@ TEST_CASE("session: a solve always leaves the project a lens, an estimate when n
   CHECK(session.project().lens->model == "brown_conrady");
   CHECK(session.project().lens->source != librecam::ParamSource::kKnown);
   CHECK_FALSE(session.project().lens->params.empty());
+}
+
+TEST_CASE("session: coplanar groups can be edited, and points taken out of them", "[session][coplanar]") {
+  librecam::Session session;
+  REQUIRE(session.add_coplanar_group({1, 2, 3, 4, 5}).ok());
+  REQUIRE(session.add_coplanar_group({10, 11, 12, 13}).ok());
+  // Points added to and taken out of a group; under four is refused.
+  REQUIRE(session.set_coplanar_group(0, {1, 2, 3, 4, 5, 6}).ok());
+  CHECK(session.coplanar_groups()[0].size() == 6);
+  CHECK_FALSE(session.set_coplanar_group(0, {1, 2, 3}).ok());
+  CHECK_FALSE(session.set_coplanar_group(5, {1, 2, 3, 4}).ok());  // no such group
+  // Taking a point out of every group: the second group drops under four and goes.
+  int removed = 0;
+  CHECK(session.remove_from_coplanar_groups({6, 13}, &removed) == 2);
+  CHECK(removed == 1);
+  REQUIRE(session.coplanar_groups().size() == 1);
+  CHECK(session.coplanar_groups()[0] == std::vector<int>({1, 2, 3, 4, 5}));
+  CHECK(session.remove_from_coplanar_groups({99}) == 0);  // in no group
+}
+
+TEST_CASE("session: an untrackable section is left out of the solve and the camera filled in across it",
+          "[session][solve][untrackable]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const int first = session.first_frame();
+  const int last = session.last_frame();
+  REQUIRE(last - first >= 7);
+  // Two sections in one shot: one in the middle (marked end first, which works either way round), one at the end.
+  const int a = first + 3;
+  REQUIRE(session.add_untrackable_section(a + 1, a).ok());
+  REQUIRE(session.add_untrackable_section(last, last).ok());
+  CHECK_FALSE(session.add_untrackable_section(first, last).ok());  // not the whole shot
+  REQUIRE(session.untrackable_sections().size() == 2);
+  CHECK(session.untrackable_sections()[0].first == a);
+  CHECK(session.untrackable_sections()[0].last == a + 1);
+  std::size_t observations = 0;
+  for (const librecam::Track& t : session.project().tracks) {
+    observations += t.observations.size();
+  }
+
+  const auto solved = session.solve();
+  REQUIRE(solved.ok());
+  // Every frame of each section has a camera, filled in, and the solve says so.
+  for (const librecam::FrameSpan& s : session.untrackable_sections()) {
+    for (int f = s.first; f <= s.last; ++f) {
+      CHECK(session.camera_interpolated(f));
+    }
+  }
+  CHECK_FALSE(session.camera_interpolated(first));
+  bool noted = false;
+  for (const std::string& n : solved.value().notes) {
+    noted = noted || n.find("untrackable") != std::string::npos;
+  }
+  CHECK(noted);
+  // The tracks are kept as tracked, sections included.
+  std::size_t after = 0;
+  for (const librecam::Track& t : session.project().tracks) {
+    after += t.observations.size();
+  }
+  CHECK(after == observations);
+  // Refine keeps the sections filled; kept with the project; removed again.
+  REQUIRE(session.refine().ok());
+  CHECK(session.camera_interpolated(a));
+  const std::filesystem::path saved = scratch.path / "untrackable.json";
+  REQUIRE(session.save(saved).ok());
+  librecam::Session again;
+  REQUIRE(again.open_sequence(scratch.path).ok());
+  REQUIRE(again.load(saved).ok());
+  CHECK(again.untrackable_sections().size() == 2);
+  CHECK(again.remove_untrackable_section_at(a + 1));
+  CHECK(again.untrackable_sections().size() == 1);
+  CHECK(again.clear_untrackable_sections() == 1);
+  CHECK(again.untrackable_sections().empty());
 }
 
 TEST_CASE("session: refine starts from the solution and keeps the world", "[session][solve][refine]") {

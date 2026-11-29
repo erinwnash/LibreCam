@@ -46,6 +46,7 @@ add_executable(librecam_tests
   core/lens_bundle_test.cpp
   core/lens_stage_test.cpp
   core/distortion_adjust_test.cpp
+  core/untrackable_test.cpp
   core/distortion_thorough_test.cpp
   core/output_guard_test.cpp
   core/output_audit_test.cpp

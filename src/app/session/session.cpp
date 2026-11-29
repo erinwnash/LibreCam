@@ -138,6 +138,7 @@ std::optional<double> frame_rate_from_metadata(const nlohmann::json& metadata) {
 
 Status Session::open_sequence(const std::filesystem::path& spec,
                               std::optional<std::pair<int, int>> frame_range) {
+  stop_disk_fills();  // a background cache fill reads the plate: it stops before the plate changes
   ImageSourceOptions options;
   options.frame_range = frame_range;
   auto opened = open_image_source(spec, options);
@@ -191,6 +192,7 @@ Status Session::open_sequence(const std::filesystem::path& spec,
 }
 
 Status Session::attach_sequence(const std::filesystem::path& spec, std::optional<std::pair<int, int>> frame_range) {
+  stop_disk_fills();
   ImageSourceOptions options;
   options.frame_range = frame_range;
   auto opened = open_image_source(spec, options);
@@ -237,6 +239,7 @@ Status Session::set_frame_range(int first, int last) {
   if (!source_) {
     return no_sequence();
   }
+  stop_disk_fills();
   ImageSourceOptions options;
   options.frame_range = std::make_pair(first, last);
   auto opened = open_image_source(spec_, options);
@@ -371,7 +374,7 @@ Result<SolveReport> Session::extend_solve(const std::atomic<bool>* cancel) {
   }
   // The same input a solve uses: tracks weighted 0 stay out, and on a plate with a lens the
   // observations are moved onto the ideal plate (the earlier poses were fitted to that).
-  Project input = project_;
+  Project input = solvable(project_);
   std::erase_if(input.tracks, [](const Track& t) { return t.weight <= 0.0; });
   if (project_.lens.has_value()) {  // undistort_point leaves a point alone when the lens is unusable
     for (Track& t : input.tracks) {
@@ -404,7 +407,8 @@ Result<SolveReport> Session::extend_solve(const std::atomic<bool>* cancel) {
   health.rms_px = e.rms_px;
   health.notes.push_back("extended from the earlier solve: " + std::to_string(e.added.size()) +
                          " frames added");
-  if (const auto measured = measure_tracks(working); measured.ok()) {
+  const std::vector<int> extend_filled = fill_untrackable(working);
+  if (const auto measured = measure_tracks(solvable(working)); measured.ok()) {
     health.track_stats = measured.value();
     health.bad_tracks.clear();
     for (const TrackVerdict& v : measured.value()) {
@@ -437,6 +441,7 @@ Result<SolveReport> Session::extend_solve(const std::atomic<bool>* cancel) {
       report.notes.push_back(d.message);
     }
   }
+  note_untrackable(working, extend_filled, report.notes);
   project_ = std::move(working);
   health_ = std::move(health);
   edited_ = false;
@@ -1150,8 +1155,8 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   if (project_.tracks.empty()) {
     return Error{"nothing is tracked yet"};
   }
-  // Tracks the user weighted 0 stay in the project but take no part in the solve.
-  Project input = project_;
+  // Tracks the user weighted 0 stay in the project but take no part in the solve; nor do the untrackable sections.
+  Project input = solvable(project_);
   std::vector<Track> left_out;
   // Points in an object group are not part of the camera's static scene: they are kept out of the camera solve and
   // solved afterwards as rigid bodies against the solved camera.
@@ -1246,42 +1251,33 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
       return Error{"the saved constraints could not be read"};
     }
   }
+  std::shared_ptr<DepthTerm> depth_term;
+  std::string depth_note;
+  const double previous_rms = health_ ? health_->rms_px : 0.0;  // the solve the pass is aligned to
   if (depth_cue_in_solve()) {
-    // Opt-in, and only where it was measured to help (docs/future/depth-passes.md): say why when it is not used.
-    const auto refuse = [&](const std::string& why) {
-      constraint_notes.push_back("the depth pass was not used as a cue in this solve: " + why);
-    };
-    if (!depth_) {
-      refuse("no depth pass is loaded");
-    } else if (project_.camera.source != ParamSource::kKnown) {
-      refuse("it was only measured to help when the focal length is known; enter it first");
-    } else if (project_.points.empty() || project_.poses.empty()) {
-      refuse("it is aligned to an earlier solution: solve once without it, then solve again");
-    } else {
-      const auto aligned = align_depth_pass();
-      if (!aligned.ok()) {
-        refuse(aligned.error().message);
-      } else if (const DepthTermCheck check = depth_term_allowed(aligned.value()); !check.allowed) {
-        refuse(check.reason);
-      } else {
-        DepthTermOptions term_options;
-        term_options.meaning = aligned.value().meaning;
-        auto observations = collect_depth_observations(project_, *depth_, project_.camera.image_width,
-                                                       project_.camera.image_height);
-        const std::size_t count = observations.size();
-        auto term = std::make_shared<DepthTerm>(std::move(observations), term_options);
-        if (count < 6) {
-          refuse("too few tracked points fall on usable pixels of the pass");
-        } else {
-          pipeline_options.extra_terms.push_back(term);
-          constraint_notes.push_back("the depth pass was used as a weak cue (" + std::to_string(count) +
-                                     " samples, about " + std::to_string(static_cast<int>(term_options.sigma_log * 100.0)) +
-                                     " % sigma in log depth, an estimate); it only helped in tests where the tracks were weak");
-        }
-      }
+    depth_term = depth_cue(constraint_notes, depth_note);
+    if (depth_term) {
+      pipeline_options.extra_terms.push_back(depth_term);
     }
   }
   auto solved = solve_pipeline(input, pipeline_options);
+  // The cue is kept only when it does no harm: if the tracks fit clearly worse with it than the solve it was aligned
+  // to, the shot is solved again without it.
+  if (depth_term && solved.ok() && previous_rms > 0.0 &&
+      solved.value().health.rms_px > std::max(1.10 * previous_rms, previous_rms + 0.05)) {
+    const double with = solved.value().health.rms_px;
+    std::erase(pipeline_options.extra_terms, std::static_pointer_cast<const SolveTerm>(depth_term));
+    solved = solve_pipeline(input, pipeline_options);
+    char text[200];
+    std::snprintf(text, sizeof(text),
+                  "the depth pass was tried as a cue but the tracks fit worse with it (%.3f px against %.3f px "
+                  "before), so the shot was solved without it",
+                  with, previous_rms);
+    depth_note = text;
+  }
+  if (!depth_note.empty()) {
+    constraint_notes.push_back(depth_note);
+  }
   if (!solved.ok()) {
     return solved.error();
   }
@@ -1420,6 +1416,10 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
   }
   std::sort(working.tracks.begin(), working.tracks.end(),
             [](const Track& a, const Track& b) { return a.id < b.id; });
+  // The untrackable sections: their observations back (as tracked), and the camera filled in across them.
+  restore_span_observations(working, project_, untrackable_sections());
+  const std::vector<int> filled = fill_untrackable(working);
+  note_untrackable(working, filled, report.notes);
   project_ = std::move(working);
   if (found_squeeze) {
     project_.extra["squeeze"] = {{"source", "detected"}, {"confidence", found_squeeze->confidence}};
@@ -1481,12 +1481,13 @@ Result<int> Session::reestimate() {
     solved_ids.insert(p.track_id);
   }
   std::vector<Track> again;
-  for (const Track& t : project_.tracks) {
+  const Project basis = solvable(project_);  // the untrackable sections play no part
+  for (const Track& t : basis.tracks) {
     if (solved_ids.count(t.id) != 0 && t.weight > 0.0) {
       again.push_back(t);
     }
   }
-  const PassiveResult result = triangulate_passive(project_, again);
+  const PassiveResult result = triangulate_passive(basis, again);
   int moved = 0;
   for (const PassivePoint& moved_to : result.points) {
     for (PointEntry& p : project_.points) {
@@ -1498,7 +1499,7 @@ Result<int> Session::reestimate() {
       }
     }
   }
-  if (const auto measured = measure_tracks(project_); measured.ok()) {
+  if (const auto measured = measure_tracks(solvable(project_)); measured.ok()) {
     health_->track_stats = measured.value();
     health_->bad_tracks.clear();
     for (const TrackVerdict& v : measured.value()) {
@@ -1517,7 +1518,8 @@ Result<int> Session::reestimate() {
   return moved;
 }
 
-Result<SolveReport> Session::refine(const std::atomic<bool>* cancel, const CameraStates& camera) {
+Result<SolveReport> Session::refine(const std::atomic<bool>* cancel, const CameraStates& camera,
+                                    const Progress& progress, bool hold_fixed_lens_terms) {
   if (!source_) {
     return no_sequence();
   }
@@ -1528,12 +1530,20 @@ Result<SolveReport> Session::refine(const std::atomic<bool>* cancel, const Camer
   for (const PointEntry& p : project_.points) {
     solved_ids.insert(p.track_id);
   }
-  Project input = project_;
+  Project input = solvable(project_);
   input.tracks.erase(std::remove_if(input.tracks.begin(), input.tracks.end(),
                                     [&](const Track& t) { return t.weight <= 0.0 || solved_ids.count(t.id) == 0; }),
                      input.tracks.end());
   if (input.tracks.empty()) {
     return Error{"no solved track is switched on"};
+  }
+  // A track switched off after the solve keeps its point for proxies, but the point stays out of the refine.
+  {
+    std::set<int> on_ids;
+    for (const Track& t : input.tracks) {
+      on_ids.insert(t.id);
+    }
+    std::erase_if(input.points, [&](const PointEntry& p) { return !on_ids.contains(p.track_id); });
   }
   ProblemOptions problem_options;
   problem_options.ignore_unplaced_frames = true;
@@ -1572,11 +1582,40 @@ Result<SolveReport> Session::refine(const std::atomic<bool>* cancel, const Camer
       problem.value().lens.fix(i);
     }
   }
+  // Refine with the Distortion page's setup: the terms it marks Fixed stay exactly where they are.
+  if (hold_fixed_lens_terms && problem.value().lens.model) {
+    const DistortionSetup setup = distortion_setup();
+    const int count = problem.value().lens.parameter_count();
+    if (static_cast<int>(setup.states.size()) == count) {
+      for (int i = 0; i < count; ++i) {
+        if (setup.states[static_cast<std::size_t>(i)] == 0) {
+          problem.value().lens.fix(i);
+        }
+      }
+    }
+  }
   SolverOptions solver_options;
   solver_options.cancel = cancel;
+  if (progress) {
+    // How far along, from the iterations (it often settles before the last, and then jumps to the end).
+    solver_options.on_iteration = [&progress](int iteration, int most) {
+      progress("refining", std::clamp(static_cast<double>(iteration) / std::max(1, most), 0.0, 0.99));
+    };
+  }
   // Robust, as the solve's own final fit: a point that slipped onto something else on some frames is pulled in
   // less and less the further off it is, instead of dragging every camera towards it.
   solver_options.loss = LossConfig{LossKind::kCauchy, 2.0};
+  // The depth pass as a weak cue, when it is switched on (Calc menu): the same checks and the same term as the solve.
+  std::vector<std::string> depth_notes;
+  std::string depth_note;
+  std::shared_ptr<DepthTerm> depth_term;
+  const SolveProblem without_depth = problem.value();
+  if (depth_cue_in_solve()) {
+    depth_term = depth_cue(depth_notes, depth_note);
+    if (depth_term) {
+      problem.value().terms.push_back(depth_term);
+    }
+  }
   // A fitted lens moves with the cameras, but only in its distortion terms in use, held near zero where the edges are
   // not tracked, and never into a lens map that folds in the overscan: what the thorough adjustment chose stands.
   auto out = librecam::solve_with_lens_safeguards(problem.value(), solver_options, input.camera.image_width,
@@ -1584,7 +1623,26 @@ Result<SolveReport> Session::refine(const std::atomic<bool>* cancel, const Camer
   if (!out.ok()) {
     return out.error();
   }
+  // Kept only when it does no harm: tracks fitting clearly worse with the cue than before refine again without it.
+  const double previous_rms = health_ ? health_->rms_px : 0.0;
+  if (depth_term && previous_rms > 0.0 &&
+      out.value().summary.rms_px > std::max(1.10 * previous_rms, previous_rms + 0.05)) {
+    const double with = out.value().summary.rms_px;
+    auto plain = librecam::solve_with_lens_safeguards(without_depth, solver_options, input.camera.image_width,
+                                                      input.camera.image_height);
+    if (!plain.ok()) {
+      return plain.error();
+    }
+    out = std::move(plain);
+    char text[200];
+    std::snprintf(text, sizeof(text),
+                  "the depth pass was tried as a cue but the tracks fit worse with it (%.3f px against %.3f px "
+                  "before), so the refine was run without it",
+                  with, previous_rms);
+    depth_note = text;
+  }
   Project working = apply_solution(project_, out.value());
+  (void)fill_untrackable(working);  // the sections follow the refined cameras either side
   // Points the refine did not touch (switched-off tracks placed as passive points) keep their places.
   for (const PointEntry& old : project_.points) {
     const bool kept = std::any_of(working.points.begin(), working.points.end(),
@@ -1601,6 +1659,12 @@ Result<SolveReport> Session::refine(const std::atomic<bool>* cancel, const Camer
   SolveReport report{static_cast<int>(out.value().problem.frames.size()), static_cast<int>(out.value().problem.frames.size()),
                      static_cast<int>(out.value().problem.points.size()), out.value().summary.rms_px, {}};
   report.notes.push_back("refined from the current solution");
+  for (const std::string& n : depth_notes) {
+    report.notes.push_back(n);
+  }
+  if (!depth_note.empty()) {
+    report.notes.push_back(depth_note);
+  }
   record_version(report);
   return report;
 }
@@ -1651,6 +1715,7 @@ Status Session::remove_tracker(int id) {
   std::erase_if(project_.trackers, has_id);
   std::erase_if(project_.tracks, has_id);
   std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == id; });
+  (void)remove_from_coplanar_groups({id});  // a deleted point leaves its coplanar group
   edited_ = true;  // a solve made with it is out of date
   return ok_status();
 }
@@ -2094,6 +2159,7 @@ Result<int> Session::merge_tracks(const std::vector<int>& ids) {
     std::erase_if(project_.tracks, [&](const Track& t) { return t.id == gone; });
     std::erase_if(project_.points, [&](const PointEntry& p) { return p.track_id == gone; });
     forget_off(gone);
+    (void)remove_from_coplanar_groups({gone});  // merged into the first: only that one stays in a group
   }
   Tracker* kept = ensure_tracker(ids.front());
   *kept = std::move(merged).value();
@@ -2780,19 +2846,40 @@ Status Session::set_depth_pass(const DepthPassSpec& spec) {
   if (!opened.ok()) {
     return opened.error();  // the pass in place, if any, stays
   }
+  // Any resolution, upscaled as it is read, but the plate's shape: a pass of another shape does not line up.
+  const int plate_w = static_cast<int>(project_.camera.image_width);
+  const int plate_h = static_cast<int>(project_.camera.image_height);
+  if (plate_w > 0 && plate_h > 0) {
+    const DepthPass& pass = *opened.value();
+    for (int f = pass.first_plate_frame(); f <= pass.last_plate_frame(); ++f) {
+      if (!pass.has_frame(f)) {
+        continue;
+      }
+      const auto first = pass.frame(f);
+      if (first.ok() && first.value()->width > 0 && first.value()->height > 0) {
+        const double pass_aspect = static_cast<double>(first.value()->width) / first.value()->height;
+        const double plate_aspect = static_cast<double>(plate_w) / plate_h;
+        if (std::abs(pass_aspect / plate_aspect - 1.0) > 0.01) {
+          return Error{"the depth pass is " + std::to_string(first.value()->width) + " x " +
+                       std::to_string(first.value()->height) + ", not the plate's shape (" + std::to_string(plate_w) +
+                       " x " + std::to_string(plate_h) + "): it would not line up. A smaller pass of the same shape is "
+                       "fine; it is upscaled as it is read"};
+        }
+      }
+      break;
+    }
+  }
   depth_ = std::shared_ptr<DepthPass>(std::move(opened.value()));
   depth_problem_.clear();
   project_.extra["depth_pass"] = depth_spec_to_json(spec);
-  edited_ = true;
+  // The solve that exists is not changed by a pass beside it: it stays current (only the next solve can use it).
   return ok_status();
 }
 
 void Session::clear_depth_pass() {
   depth_.reset();  // lets go of the files
   depth_problem_.clear();
-  if (project_.extra.erase("depth_pass") > 0) {
-    edited_ = true;
-  }
+  project_.extra.erase("depth_pass");  // the solve that exists stays current
 }
 
 std::optional<DepthPassSpec> Session::depth_pass_spec() const {
@@ -2951,8 +3038,8 @@ Result<DistortionAdjustResult> Session::fit_distortion(const std::function<void(
   } catch (const nlohmann::json::exception&) {
     return Error{"the saved coplanar groups could not be read"};
   }
-  // Tracks switched off take no part in the fit; they keep their places afterwards.
-  Project input = project_;
+  // Tracks switched off take no part in the fit; they keep their places afterwards. Nor do the untrackable sections.
+  Project input = solvable(project_);
   std::erase_if(input.tracks, [](const Track& t) { return t.weight <= 0.0; });
   auto fitted = thorough ? librecam::adjust_distortion_thorough(input, adjust) : librecam::adjust_distortion(input, adjust);
   if (!fitted.ok()) {
@@ -2961,6 +3048,7 @@ Result<DistortionAdjustResult> Session::fit_distortion(const std::function<void(
   DistortionAdjustResult result = std::move(fitted.value());
   Project working = std::move(result.project);
   working.tracks = project_.tracks;
+  (void)fill_untrackable(working);  // the sections follow the cameras refitted either side
   for (const PointEntry& old : project_.points) {
     const bool kept = std::any_of(working.points.begin(), working.points.end(),
                                   [&](const PointEntry& p) { return p.track_id == old.track_id; });
@@ -2982,18 +3070,38 @@ Result<DistortionAdjustResult> Session::fit_distortion(const std::function<void(
   record_version(report);
   result.project = Project{};  // the session holds the current one; keep only the figures
   distortion_last_ = result;
+  project_.extra["distortion_adjusted"] = true;  // kept with the project: the cache warnings wait for it
   return result;
 }
 
-Result<DistortionCheck> Session::distortion_check(const std::atomic<bool>* cancel) const {
+Result<DistortionCheck> Session::distortion_check(const std::atomic<bool>* cancel, const Progress& progress) const {
   if (project_.poses.empty() || project_.points.empty()) {
     return Error{"solve first: the lens is checked against the solved tracks"};
   }
-  Project input = project_;
+  Project input = solvable(project_);
   std::erase_if(input.tracks, [](const Track& t) { return t.weight <= 0.0; });
   SolverOptions solver;
   solver.cancel = cancel;
+  if (progress) {
+    solver.on_iteration = [&progress](int iteration, int most) {
+      progress("checking", std::clamp(static_cast<double>(iteration) / std::max(1, most), 0.0, 0.99));
+    };
+  }
   return librecam::check_distortion(input, solver);
+}
+
+Status Session::use_lens(const ProjectLens& lens) {
+  auto made = make_lens_model(lens.model, lens.version);
+  if (!made.ok()) {
+    return made.error();
+  }
+  if (made.value()->parameter_count() != static_cast<int>(lens.params.size()) ||
+      !std::all_of(lens.params.begin(), lens.params.end(), [](double v) { return std::isfinite(v); })) {
+    return Error{"the lens file's terms do not fit its lens model"};
+  }
+  project_.lens = lens;
+  edited_ = true;  // the solve was made with another lens
+  return ok_status();
 }
 
 Status Session::set_track_weight(int id, double weight) {
@@ -3894,7 +4002,7 @@ void Session::restore_session_state(const nlohmann::json& s) {
     report.tracks_removed = h.value("tracks_removed", 0);
     report.notes = h.value("notes", std::vector<std::string>());
     // The error of every track is read off the solution again rather than written twice.
-    if (const auto measured = measure_tracks(project_); measured.ok()) {
+    if (const auto measured = measure_tracks(solvable(project_)); measured.ok()) {
       report.track_stats = measured.value();
       for (const TrackVerdict& v : measured.value()) {
         if (v.bad) {
@@ -4174,9 +4282,11 @@ Result<std::shared_ptr<const ImageFrame>> Session::undistorted_for_display(int f
   // Made at the full overscanned size only when it is wanted or kept; else the plate's size is enough.
   const bool full = !file.empty() || with_overscan;
   auto made = undistort_frame(frame_number, full ? margins : Overscan{});
-  if (made.ok() && !file.empty()) {
-    // A cache: a frame that cannot be kept is made again next time; why is kept for the fill job to say.
+  if (made.ok() && !file.empty() && claim_disk_frame(frame_number)) {
+    // A cache: a frame that cannot be kept is made again next time; why is kept for the fill job to say. A frame a
+    // background fill is writing now is left to it.
     const Status kept = write_undistort_cache_file(frame_number, *made.value());
+    release_disk_frame(frame_number);
     disk_cache_error_ = kept.ok() ? std::string() : kept.error().message;
   }
   if (!made.ok()) {
@@ -4187,15 +4297,22 @@ Result<std::shared_ptr<const ImageFrame>> Session::undistorted_for_display(int f
 
 Status Session::write_undistort_cache_file(int frame_number, const ImageFrame& full) const {
   const std::filesystem::path file = undistort_cache_file(frame_number);
-  const auto lens = active_lens(project_);
-  if (file.empty() || !lens) {
+  if (file.empty() || !active_lens(project_)) {
     return Error{"there is no disk cache or no lens"};
+  }
+  return write_tagged_image(file, full, undistort_write_options());
+}
+
+ImageWriteOptions Session::undistort_write_options() const {
+  const auto lens = active_lens(project_);
+  ImageWriteOptions options;
+  if (!lens || !disk_cache_) {
+    return options;
   }
   const std::string key = undistort_key();
   const int plate_w = static_cast<int>(project_.camera.image_width);
   const int plate_h = static_cast<int>(project_.camera.image_height);
   const Overscan margins = undistort_overscan();
-  ImageWriteOptions options;
   options.compression = disk_cache_->compression;
   options.float32 = false;
   // Readable too, as LibreCam/<parameter>: the lens (model, terms), camera, overscan and plate this frame was
@@ -4220,7 +4337,7 @@ Status Session::write_undistort_cache_file(int frame_number, const ImageFrame& f
   options.attributes["LibreCam/overscanRight"] = std::to_string(margins.right);
   options.attributes["LibreCam/overscanBottom"] = std::to_string(margins.bottom);
   options.attributes["LibreCam/plate"] = spec_.filename().generic_string();
-  return write_tagged_image(file, full, options);
+  return options;
 }
 
 Result<std::shared_ptr<const ImageFrame>> Session::undistort_frame(int frame_number, const Overscan& overscan) const {
@@ -4300,6 +4417,7 @@ bool Session::distorted_pixel(double x, double y, double& source_x, double& sour
 }
 
 void Session::set_undistort_disk_cache(std::optional<UndistortDiskCache> cache) {
+  stop_disk_fills();  // a fill writes to the folder it started with
   if (cache && cache->folder.empty()) {
     cache.reset();
   }
@@ -4336,6 +4454,10 @@ Session::UndistortDiskState Session::undistort_disk_state() const {
     std::error_code ec;
     if (std::filesystem::exists(undistort_cache_file(f), ec)) {
       state.current = undistort_cached(f);
+      if (std::unique_ptr<OIIO::ImageInput> in = OIIO::ImageInput::open(undistort_cache_file(f).string())) {
+        state.this_plate = in->spec().get_string_attribute("LibreCam/plate", "") == spec_.filename().generic_string();
+        in->close();
+      }
       break;
     }
   }
@@ -4400,57 +4522,159 @@ std::shared_ptr<const ImageFrame> Session::undistort_cache_read(int frame_number
 }
 
 Result<int> Session::fill_undistort_disk_cache(const Progress& progress, const std::atomic<bool>* cancel) {
+  auto plan = undistort_cache_plan();
+  if (!plan.ok()) {
+    return plan.error();
+  }
+  return fill_undistort_disk_cache(
+      plan.value(),
+      [&progress](int, int done, int total) {
+        if (progress) {
+          progress("undistort cache", static_cast<double>(done) / static_cast<double>(std::max(1, total)));
+        }
+      },
+      cancel);
+}
+
+Result<Session::UndistortCachePlan> Session::undistort_cache_plan() const {
   if (!source_) {
     return no_sequence();
   }
   if (!disk_cache_) {
     return Error{"choose a folder for the disk cache first"};
   }
-  if (!active_lens(project_)) {
+  const auto lens = active_lens(project_);
+  if (!lens) {
     return Error{"there is no lens to undistort with: adjust or solve one first"};
   }
-  const int first = source_->first_frame();
-  const int last = source_->last_frame();
+  UndistortCachePlan plan;
+  plan.first = source_->first_frame();
+  plan.last = source_->last_frame();
+  plan.key = undistort_key();
+  plan.folder = disk_cache_->folder;
+  plan.model = lens->model;
+  plan.warp.model = plan.model.get();
+  plan.warp.params = lens->params;
+  plan.warp.kind = StmapKind::kUndistort;
+  plan.warp.source = camera_intrinsics(project_);
+  plan.warp.output = plan.warp.source;
+  plan.warp.overscan = undistort_overscan();
+  plan.options = undistort_write_options();
+  return plan;
+}
+
+namespace {
+
+/// Whether a cache file was made for `key` (its header only).
+bool cache_file_has_key(const std::filesystem::path& file, const std::string& key) {
+  std::error_code ec;
+  if (!std::filesystem::exists(file, ec)) {
+    return false;
+  }
+  std::unique_ptr<OIIO::ImageInput> in = OIIO::ImageInput::open(file.string());
+  if (!in) {
+    return false;
+  }
+  const bool same = in->spec().get_string_attribute(kUndistortKeyAttr, "") == key;
+  in->close();
+  return same;
+}
+
+}  // namespace
+
+Result<int> Session::fill_undistort_disk_cache(const UndistortCachePlan& plan,
+                                               const std::function<void(int, int, int)>& on_frame,
+                                               const std::atomic<bool>* cancel) const {
+  {
+    const std::lock_guard<std::mutex> lock(disk_fill_mutex_);
+    if (disk_fill_stop_.load() || !source_) {
+      return cancelled_error();
+    }
+    ++disk_fills_;
+  }
+  struct Leave {
+    const Session& s;
+    ~Leave() {
+      const std::lock_guard<std::mutex> lock(s.disk_fill_mutex_);
+      --s.disk_fills_;
+      s.disk_fill_idle_.notify_all();
+    }
+  } leave{*this};
+  const auto file_of = [&plan](int frame) {
+    char name[32];
+    std::snprintf(name, sizeof(name), "undistort.%06d.exr", frame);
+    return plan.folder / name;
+  };
   std::vector<int> todo;
-  for (int f = first; f <= last; ++f) {
-    if (source_->has_frame(f) && !undistort_cached(f)) {
+  for (int f = plan.first; f <= plan.last; ++f) {
+    if (source_->has_frame(f)) {
       todo.push_back(f);
     }
   }
+  const int total = static_cast<int>(todo.size());
   // Several frames at once: reading the plate, warping and writing the EXR of one frame overlap with the others'
   // (each warp also uses every core). A few in flight, so a large plate does not fill the memory.
   std::size_t in_flight = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 2, 1, 4);
   if (const char* forced = std::getenv("LIBRECAM_CACHE_THREADS"); forced != nullptr && std::atoi(forced) > 0) {
     in_flight = static_cast<std::size_t>(std::atoi(forced));
   }
-  const Overscan margins = undistort_overscan();
+  std::mutex map_mutex;
+  std::shared_ptr<const StmapGrid> map;  // one map for the shot, made from the first plate frame's size
   std::atomic<std::size_t> next{0};
   std::atomic<int> written{0};
-  std::atomic<std::size_t> done{0};
+  std::atomic<int> done{0};
   std::mutex failure_mutex;
   std::string failure;
   std::atomic<bool> failed{false};
-  const auto stop = [&] { return failed.load() || (cancel != nullptr && cancel->load()); };
+  const auto stop = [&] { return failed.load() || disk_fill_stop_.load() || (cancel != nullptr && cancel->load()); };
   const auto work = [&] {
     for (std::size_t i = next++; i < todo.size() && !stop(); i = next++) {
       const int f = todo[i];
-      auto made = undistort_frame(f, margins);
-      Status kept = made.ok() ? write_undistort_cache_file(f, *made.value()) : Status(made.error());
-      if (kept.ok() && !undistort_cached(f)) {
-        kept = Error{"it was not there afterwards"};
+      const std::filesystem::path file = file_of(f);
+      Status kept = ok_status();
+      bool wrote = false;
+      if (!cache_file_has_key(file, plan.key) && claim_disk_frame(f)) {
+        auto plate = frame(f);
+        if (!plate.ok()) {
+          kept = Status(plate.error());
+        } else {
+          std::shared_ptr<const StmapGrid> use;
+          {
+            const std::lock_guard<std::mutex> lock(map_mutex);
+            if (!map) {
+              auto built = lens_warp_map(plan.warp, plate.value()->width, plate.value()->height);
+              if (built.ok()) {
+                map = std::make_shared<const StmapGrid>(std::move(built.value()));
+              } else {
+                kept = Status(built.error());
+              }
+            }
+            use = map;
+          }
+          if (use) {
+            kept = write_tagged_image(file, apply_lens_map(*plate.value(), *use), plan.options);
+            if (kept.ok() && !cache_file_has_key(file, plan.key)) {
+              kept = Error{"it was not there afterwards"};
+            }
+            wrote = kept.ok();
+          }
+        }
+        release_disk_frame(f);
       }
       if (!kept.ok()) {
         const std::lock_guard<std::mutex> lock(failure_mutex);
         if (failure.empty()) {
-          failure = "could not write the cache file " + undistort_cache_file(f).string() + ": " + kept.error().message;
+          failure = "could not write the cache file " + file.string() + ": " + kept.error().message;
         }
         failed = true;
         return;
       }
-      ++written;
-      const std::size_t now = ++done;
-      if (progress) {
-        progress("undistort cache", static_cast<double>(now) / static_cast<double>(std::max<std::size_t>(1, todo.size())));
+      if (wrote) {
+        ++written;
+      }
+      const int now = ++done;
+      if (on_frame) {
+        on_frame(f, now, total);
       }
     }
   };
@@ -4464,10 +4688,215 @@ Result<int> Session::fill_undistort_disk_cache(const Progress& progress, const s
   if (!failure.empty()) {
     return Error{failure};
   }
-  if (cancel != nullptr && cancel->load()) {
+  if (disk_fill_stop_.load() || (cancel != nullptr && cancel->load())) {
     return cancelled_error();
   }
   return written.load();
+}
+
+bool Session::claim_disk_frame(int frame) const {
+  const std::lock_guard<std::mutex> lock(disk_claim_mutex_);
+  return disk_claimed_.insert(frame).second;
+}
+
+void Session::release_disk_frame(int frame) const {
+  const std::lock_guard<std::mutex> lock(disk_claim_mutex_);
+  disk_claimed_.erase(frame);
+}
+
+void Session::stop_disk_fills() {
+  std::unique_lock<std::mutex> lock(disk_fill_mutex_);
+  disk_fill_stop_ = true;
+  disk_fill_idle_.wait(lock, [this] { return disk_fills_ == 0; });
+  disk_fill_stop_ = false;
+}
+
+std::vector<FrameSpan> Session::untrackable_sections() const {
+  std::vector<FrameSpan> out;
+  const auto it = project_.extra.find("untrackable");
+  if (it == project_.extra.end() || !it->is_array()) {
+    return out;
+  }
+  for (const nlohmann::json& s : *it) {
+    if (s.is_array() && s.size() == 2 && s[0].is_number_integer() && s[1].is_number_integer()) {
+      out.push_back(FrameSpan{s[0].get<int>(), s[1].get<int>()});
+    }
+  }
+  return normalised_spans(std::move(out));
+}
+
+namespace {
+
+nlohmann::json spans_json(const std::vector<FrameSpan>& spans) {
+  nlohmann::json out = nlohmann::json::array();
+  for (const FrameSpan& s : spans) {
+    out.push_back({s.first, s.last});
+  }
+  return out;
+}
+
+}  // namespace
+
+Status Session::add_untrackable_section(int first, int last) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (first > last) {
+    std::swap(first, last);
+  }
+  first = std::max(first, source_->first_frame());
+  last = std::min(last, source_->last_frame());
+  if (first > last) {
+    return Error{"that section is outside the shot"};
+  }
+  if (first == source_->first_frame() && last == source_->last_frame()) {
+    return Error{"the whole shot cannot be untrackable: the camera is solved on the frames around a section"};
+  }
+  std::vector<FrameSpan> spans = untrackable_sections();
+  spans.push_back(FrameSpan{first, last});
+  project_.extra["untrackable"] = spans_json(normalised_spans(std::move(spans)));
+  edited_ = true;
+  return ok_status();
+}
+
+bool Session::remove_untrackable_section_at(int frame) {
+  std::vector<FrameSpan> spans = untrackable_sections();
+  const auto before = spans.size();
+  std::erase_if(spans, [frame](const FrameSpan& s) { return s.contains(frame); });
+  if (spans.size() == before) {
+    return false;
+  }
+  if (spans.empty()) {
+    project_.extra.erase("untrackable");
+  } else {
+    project_.extra["untrackable"] = spans_json(spans);
+  }
+  edited_ = true;
+  return true;
+}
+
+int Session::clear_untrackable_sections() {
+  const int n = static_cast<int>(untrackable_sections().size());
+  if (n > 0) {
+    project_.extra.erase("untrackable");
+    edited_ = true;
+  }
+  return n;
+}
+
+bool Session::camera_interpolated(int frame) const {
+  if (!in_spans(untrackable_sections(), frame)) {
+    return false;
+  }
+  return std::any_of(project_.poses.begin(), project_.poses.end(), [frame](const FramePose& p) { return p.frame == frame; });
+}
+
+Project Session::solvable(const Project& project) const {
+  return without_spans(project, untrackable_sections());
+}
+
+std::vector<int> Session::fill_untrackable(Project& project) const {
+  const std::vector<FrameSpan> spans = untrackable_sections();
+  if (spans.empty() || project.poses.empty()) {
+    return {};
+  }
+  return interpolate_span_poses(project.poses, spans);
+}
+
+void Session::note_untrackable(const Project& solved, const std::vector<int>& filled,
+                               std::vector<std::string>& notes) const {
+  const std::vector<FrameSpan> spans = untrackable_sections();
+  if (spans.empty()) {
+    return;
+  }
+  std::set<int> posed;
+  for (const FramePose& p : solved.poses) {
+    if (!in_spans(spans, p.frame)) {
+      posed.insert(p.frame);
+    }
+  }
+  if (!filled.empty()) {
+    notes.push_back(std::to_string(filled.size()) + " frames in " + std::to_string(spans.size()) +
+                    " untrackable section(s) were left out of the solve; the camera there is filled in from the motion "
+                    "either side (an estimate)");
+  }
+  // A side with tracked frames but no solved camera next to the section: the two sides did not connect.
+  const int first = source_ ? source_->first_frame() : 0;
+  const int last = source_ ? source_->last_frame() : -1;
+  for (const FrameSpan& s : spans) {
+    const bool before_shot = s.first > first;
+    const bool after_shot = s.last < last;
+    const bool before_ok = !before_shot || posed.count(s.first - 1) != 0;
+    const bool after_ok = !after_shot || posed.count(s.last + 1) != 0;
+    if (!before_ok || !after_ok) {
+      notes.push_back("the frames " + std::string(!before_ok ? "before" : "after") + " the untrackable section " +
+                      std::to_string(s.first) + "-" + std::to_string(s.last) +
+                      " could not be placed with the rest: the two sides share too few tracks. Track a few points "
+                      "into both sides (they may be lost inside the section) and solve again");
+    }
+  }
+}
+
+std::shared_ptr<DepthTerm> Session::depth_cue(std::vector<std::string>& notes, std::string& used) const {
+  // Opt-in, and only where it was measured to help (docs/future/depth-passes.md): say why when it is not used.
+  const auto refuse = [&](const std::string& why) -> std::shared_ptr<DepthTerm> {
+    notes.push_back("the depth pass was not used as a cue: " + why);
+    return nullptr;
+  };
+  if (!depth_) {
+    return refuse("no depth pass is loaded");
+  }
+  if (project_.camera.source != ParamSource::kKnown) {
+    return refuse("it was only measured to help when the focal length is known; enter it first");
+  }
+  if (project_.points.empty() || project_.poses.empty()) {
+    return refuse("it is aligned to an earlier solution: solve once without it, then solve or refine again");
+  }
+  auto aligned = align_depth_pass();
+  if (aligned.ok() && aligned.value().likely_meaning) {
+    // Set up as one meaning, it fits much better as another: use what it is (and say so).
+    const DepthMeaning likely = *aligned.value().likely_meaning;
+    DepthPassSpec as = depth_->spec();
+    as.detect = true;
+    auto relabelled = DepthPass::open(as);
+    if (relabelled.ok()) {
+      DepthAlignment again = detect_depth_meaning(solvable(project_), *relabelled.value(), project_.camera.image_width,
+                                                  project_.camera.image_height);
+      if (again.meaning == likely) {
+        notes.push_back(std::string("the depth pass fits as ") + depth_meaning_name(likely) +
+                        " much better than as it was set up; it was used as that");
+        aligned = std::move(again);
+      }
+    }
+  }
+  if (!aligned.ok()) {
+    return refuse(aligned.error().message);
+  }
+  if (const DepthTermCheck check = depth_term_allowed(aligned.value()); !check.allowed) {
+    return refuse(check.reason);
+  }
+  // Any meaning (a depth model's inverse or relative output too): each frame's fit to the earlier solve, averaged over
+  // its neighbours so flicker is ignored, makes the values proportional to depth. The term then compares only ratios
+  // of depth, so it guides the points' relative spacing and never where anything is.
+  const DepthAlignment& a = aligned.value();
+  DepthTermOptions term_options;
+  term_options.meaning = a.meaning == DepthMeaning::kRayDistance ? DepthMeaning::kRayDistance : DepthMeaning::kZ;
+  auto observations = collect_depth_like_observations(solvable(project_), *depth_, project_.camera.image_width,
+                                                      project_.camera.image_height, a);
+  const std::size_t count = observations.size();
+  if (count < 6) {
+    return refuse("too few tracked points fall on usable pixels of the pass");
+  }
+  used = "the depth pass (" + std::string(depth_meaning_name(a.meaning)) + (depth_->spec().detect ? ", detected" : "") +
+         ") was used as a weak cue on the points' relative depth (" + std::to_string(count) + " samples, about " +
+         std::to_string(static_cast<int>(term_options.sigma_log * 100.0)) +
+         " % sigma in log depth, its flicker averaged over 11 frames; an estimate)";
+  return std::make_shared<DepthTerm>(std::move(observations), term_options);
+}
+
+bool Session::distortion_adjusted() const {
+  const auto it = project_.extra.find("distortion_adjusted");
+  return distortion_last_.has_value() || (it != project_.extra.end() && it->is_boolean() && it->get<bool>());
 }
 
 std::pair<int, std::uint64_t> Session::undistort_disk_usage() const {
@@ -4487,6 +4916,7 @@ std::pair<int, std::uint64_t> Session::undistort_disk_usage() const {
 }
 
 int Session::clear_undistort_disk_cache(std::uint64_t* bytes) {
+  stop_disk_fills();
   int removed = 0;
   std::uint64_t freed = 0;
   if (!disk_cache_) {
@@ -4701,6 +5131,19 @@ void Session::set_constraints(nlohmann::json constraints) {
   edited_ = true;
 }
 
+namespace {
+
+/// Runs `change` and leaves the "edited since the solve" flag as it was: for changes that only guide the next solve
+/// or refine (coplanar groups) and do not make the solve that exists out of date.
+template <typename Change>
+void keep_flag(bool& flag, Change&& change) {
+  const bool was = flag;
+  change();
+  flag = was;
+}
+
+}  // namespace
+
 Status Session::add_coplanar_group(const std::vector<int>& tracks) {
   std::vector<int> ids = tracks;
   std::sort(ids.begin(), ids.end());
@@ -4710,7 +5153,7 @@ Status Session::add_coplanar_group(const std::vector<int>& tracks) {
   }
   nlohmann::json c = constraints();
   c["coplanar"].push_back({{"tracks", ids}, {"sigma_relative", 0.01}});
-  set_constraints(std::move(c));
+  keep_flag(edited_, [&] { set_constraints(std::move(c)); });
   return ok_status();
 }
 
@@ -4731,8 +5174,65 @@ bool Session::remove_coplanar_group(int index) {
     return false;
   }
   c["coplanar"].erase(c["coplanar"].begin() + index);
-  set_constraints(std::move(c));
+  keep_flag(edited_, [&] { set_constraints(std::move(c)); });
   return true;
+}
+
+Status Session::set_coplanar_group(int index, const std::vector<int>& tracks) {
+  std::vector<int> ids = tracks;
+  std::sort(ids.begin(), ids.end());
+  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  if (ids.size() < 4) {
+    return Error{"a coplanar group needs four or more points (three always lie on a plane); remove the group instead"};
+  }
+  nlohmann::json c = constraints();
+  if (!c.contains("coplanar") || !c.at("coplanar").is_array() || index < 0 ||
+      index >= static_cast<int>(c.at("coplanar").size())) {
+    return Error{"there is no such coplanar group"};
+  }
+  c["coplanar"][static_cast<std::size_t>(index)]["tracks"] = ids;
+  keep_flag(edited_, [&] { set_constraints(std::move(c)); });
+  return ok_status();
+}
+
+int Session::remove_from_coplanar_groups(const std::vector<int>& tracks, int* removed) {
+  nlohmann::json c = constraints();
+  if (removed != nullptr) {
+    *removed = 0;
+  }
+  if (!c.contains("coplanar") || !c.at("coplanar").is_array() || tracks.empty()) {
+    return 0;
+  }
+  const std::set<int> out(tracks.begin(), tracks.end());
+  int changed = 0;
+  nlohmann::json kept = nlohmann::json::array();
+  for (nlohmann::json g : c.at("coplanar")) {
+    if (!g.is_object() || !g.contains("tracks") || !g.at("tracks").is_array()) {
+      kept.push_back(g);
+      continue;
+    }
+    std::vector<int> ids = g.at("tracks").get<std::vector<int>>();
+    const auto before = ids.size();
+    std::erase_if(ids, [&](int id) { return out.contains(id); });
+    if (ids.size() == before) {
+      kept.push_back(g);
+      continue;
+    }
+    ++changed;
+    if (ids.size() < 4) {
+      if (removed != nullptr) {
+        ++*removed;
+      }
+      continue;
+    }
+    g["tracks"] = ids;
+    kept.push_back(g);
+  }
+  if (changed > 0) {
+    c["coplanar"] = kept;
+    keep_flag(edited_, [&] { set_constraints(std::move(c)); });
+  }
+  return changed;
 }
 
 std::vector<CoplanarConstraint> Session::coplanar_constraints() const {
@@ -6120,9 +6620,7 @@ void Session::set_depth_cue_in_solve(bool on) {
   } else {
     project_.extra.erase("depth_cue_in_solve");
   }
-  if (was != on) {
-    edited_ = true;
-  }
+  (void)was;  // a choice for the next solve or refine: the solve that exists stays current
 }
 
 bool Session::depth_cue_in_solve() const {

@@ -76,6 +76,7 @@ add_library(librecam_core STATIC
   lens_residual.cpp
   lens_stage.cpp
   distortion_adjust.cpp
+  untrackable.cpp
   output_guard.cpp
   line_constraint.cpp
   lens/focus_breathing.cpp

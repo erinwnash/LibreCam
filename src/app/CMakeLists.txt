@@ -118,6 +118,8 @@ add_executable(librecam_gui
   value_undo.cpp
   value_undo.hpp
   plate_view.cpp
+  group_outline.cpp
+  group_outline.hpp
   quality_strip.cpp
   quality_strip.hpp
   plate_view.hpp
@@ -274,6 +276,9 @@ endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
               "${PROJECT_SOURCE_DIR}/docs/user/librecam-user-guide.html"
         DESTINATION share/doc/librecam)
+# The sensor and lens database: the program finds share/librecam/sensors (and lenses beside it) next to bin.
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/data/sensors" "${PROJECT_SOURCE_DIR}/data/lenses"
+        DESTINATION share/librecam)
 # Help > User Guide opens the installed copy; a build that is not installed falls back to the source tree's.
 target_compile_definitions(librecam_gui PRIVATE LIBRECAM_GUIDE_SOURCE="${PROJECT_SOURCE_DIR}/docs/user/librecam-user-guide.html")
 

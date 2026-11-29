@@ -439,7 +439,72 @@ std::vector<DepthSample> depth_samples_for_frame(const Project& project, int fra
   return samples_from(it->second, map, plate_width, plate_height);
 }
 
+std::optional<DepthMeaning> pick_depth_meaning(const std::vector<DepthAlignment>& candidates) {
+  constexpr double kTwoParameterBetterBy = 0.7;
+  const auto residual = [](const DepthAlignment& a) {
+    if (a.frames.empty() || a.frames_ok * 2 < static_cast<int>(a.frames.size()) || a.frames_ok < 3) {
+      return std::numeric_limits<double>::infinity();
+    }
+    return median_residual(a);
+  };
+  std::optional<DepthMeaning> one;
+  double one_r = std::numeric_limits<double>::infinity();
+  std::optional<DepthMeaning> two;
+  double two_r = std::numeric_limits<double>::infinity();
+  for (const DepthAlignment& a : candidates) {
+    const double r = residual(a);
+    if (!std::isfinite(r)) {
+      continue;
+    }
+    if (two_parameters(a.meaning)) {
+      if (r < two_r) {
+        two_r = r;
+        two = a.meaning;
+      }
+    } else if (r < one_r) {
+      one_r = r;
+      one = a.meaning;
+    }
+  }
+  // Mismatches under 1 % are all as good as a pass gets (its own noise): the simpler meaning is kept then.
+  constexpr double kFloor = 0.01;
+  if (two && (!one || std::max(two_r, kFloor) < kTwoParameterBetterBy * std::max(one_r, kFloor))) {
+    return two;
+  }
+  return one;
+}
+
+DepthAlignment detect_depth_meaning(const Project& project, const DepthPass& pass, int plate_width, int plate_height) {
+  const auto raw = observations_by_frame(project);
+  std::vector<DepthAlignment> all;
+  for (const DepthMeaning m :
+       {DepthMeaning::kZ, DepthMeaning::kRayDistance, DepthMeaning::kInverse, DepthMeaning::kRelative}) {
+    all.push_back(align_with(m, pass, plate_width, plate_height, raw));
+  }
+  const auto chosen = pick_depth_meaning(all);
+  if (!chosen) {
+    for (DepthAlignment& a : all) {
+      if (a.meaning == pass.spec().meaning) {
+        a.findings.push_back("The pass's meaning could not be worked out: it fits the solve under none of them.");
+        return a;
+      }
+    }
+    return all.front();
+  }
+  for (DepthAlignment& a : all) {
+    if (a.meaning == *chosen) {
+      a.findings.insert(a.findings.begin(), std::string("Detected: the pass holds ") + meaning_words(*chosen) + " (" +
+                                                percent(median_residual(a)) + " typical mismatch with the solve).");
+      return a;
+    }
+  }
+  return all.front();
+}
+
 DepthAlignment align_depth_pass(const Project& project, const DepthPass& pass, int plate_width, int plate_height) {
+  if (pass.spec().detect) {
+    return detect_depth_meaning(project, pass, plate_width, plate_height);
+  }
   const auto raw = observations_by_frame(project);
   DepthAlignment declared = align_with(pass.spec().meaning, pass, plate_width, plate_height, raw);
   if (declared.frames.empty()) {

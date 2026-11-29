@@ -13,10 +13,13 @@
 #include <set>
 #include <vector>
 
+#include "group_outline.hpp"
 #include "session/session.hpp"
 
 class QPainter;
 class QToolButton;
+
+class QSpinBox;
 
 namespace LibreCam {
 
@@ -101,6 +104,22 @@ class SceneView : public QWidget {
   }
   /// Tracks selected elsewhere (the track list, the plate): their points are highlighted here.
   void setSelectedTracks(const std::set<int>& ids);
+  /// The "Point size" box in the bottom right corner (1 to 5, 1 as the points always were), shown on QC/Refine.
+  void setPointSizeControlVisible(bool visible);
+  [[nodiscard]] int pointSize() const noexcept {
+    return m_pointSize;
+  }
+  /// What the size step draws points at: 1 is as they always were (100 %), 5 is 250 %, in even steps between.
+  [[nodiscard]] double pointScale() const noexcept {
+    return 1.0 + 0.375 * (m_pointSize - 1);
+  }
+  /// Groups of points (coplanar groups, as track ids) outlined with a dotted line in each group's colour, when shown.
+  void setGroups(std::vector<std::vector<int>> groups, bool show, const GroupStyle& style = {}) {
+    m_groups = std::move(groups);
+    m_showGroups = show;
+    m_groupStyle = style;
+    update();
+  }
   /// Tracks the point filter or a closed group leaves out: their points are not drawn.
   void setHiddenTracks(std::set<int> ids) {
     m_hiddenTracks = std::move(ids);
@@ -217,6 +236,12 @@ class SceneView : public QWidget {
   PixelDistortion m_distort;
   QRectF m_cameraFrame;  ///< The plate's frame in the background's pixels; empty when they are the same
   std::set<int> m_hiddenTracks;
+  int m_pointSize = 1;
+  QSpinBox* m_pointSizeBox = nullptr;
+  void placePointSizeBox();
+  std::vector<std::vector<int>> m_groups;
+  bool m_showGroups = false;
+  GroupStyle m_groupStyle;  ///< How the group outlines are drawn.
   QString m_selectedProxy;
   std::vector<PlatePath> m_platePaths;
   QPolygonF m_plateOutline;  ///< The plate's edge through the lens, in the background's pixels

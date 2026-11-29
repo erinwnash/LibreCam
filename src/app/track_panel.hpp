@@ -72,6 +72,8 @@ class TrackPanel : public QWidget {
   QComboBox* m_mode = nullptr;
   QSpinBox* m_pattern = nullptr;
   QSpinBox* m_search = nullptr;
+  int m_patternWas = 0;  ///< The sizes as filled in: a pattern change carries the search with it in proportion
+  int m_searchWas = 0;
   QLabel* m_details = nullptr;
   QPushButton* m_retrack = nullptr;
   QPushButton* m_delete = nullptr;

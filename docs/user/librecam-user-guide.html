@@ -158,6 +158,9 @@ not throw the cached plate away: the other look is cached on top of it,
 in whatever memory is left under the limit, and gives way first when memory runs short. To free the memory, click
 the bin icon beside the cache use in the status bar (<b>Clear the frame cache</b>); it asks first, says how much it
 frees, and the frames are read again from disk as they are next needed.</p>
+<p>Caching runs in the background and never holds the window: the plate, the undistorted plate (in memory and on disk)
+and the pictures the tracker reads. The cache readout is <b>red</b> while frames are being cached and turns back to the
+usual colour when it stops.</p>
 <p>The QC Camera view's <b>undistorted plate</b> has a memory cache of its own beside the plate's. While Undistort is on
 it is filled ahead of the play head, from the undistort disk cache where that holds the frame and otherwise by taking the
 lens out of the cached plate frames, and playback waits for it as it does for the plate. Turning Undistort off keeps
@@ -192,6 +195,8 @@ None of this changes what the tracker reads; for that, see <a href="#timage">The
 <tr><td>Motion paths</td><td><kbd>Shift+P</kbd>: where the selected points have been (blue) and are going (pink). Path length in the Overlays toolbar (0 = whole shot). "Paths of all points" draws every point's path.</td></tr>
 <tr><td>Loupe</td><td>View &gt; Loupe: a magnifier at the top right showing the pixels around the selected point with a cross at the exact sub-pixel position. Drag its title bar to move it.</td></tr>
 <tr><td>Live tracking</td><td>View &gt; Watch tracking live (Track and Export workspaces): while tracking, positions appear as they are found and the frame follows.</td></tr>
+<tr><td>3D point size</td><td>On QC/Refine, the <b>Point size</b> box in the bottom right of the 3D view draws the points bigger in small steps, 1 (as they always were) to 5 (two and a half times the size), in every view including Camera; the setting is remembered.</td></tr>
+<tr><td>Coplanar groups</td><td><b>Coplanar</b> on the Overlays bar (or Point &gt; Mark as coplanar) marks the selected points (four or more) as lying on one plane, while tracking, before any solve. The solve, both distortion adjustments and Refine hold every group. <b>Show groups</b>, beside Watch tracking live (also on the QC bar and in the right-click Show menu), outlines each group's points with a thin dotted line in its own colour, the colours cycling from group to group; the same outlines show in the QC view and the 3D view. A click on Show groups shows or hides them; <b>press and hold</b> it (or use <b>View &gt; Group outline style</b>, or the right-click Show menu) for the style: <b>dotted</b>, <b>dashed</b> or <b>solid</b> lines, <b>thicker lines</b>, and <b>one outline round each group</b> or <b>a ring round each point</b>. The style is remembered. <b>Calc &gt; World</b> lists the groups in their colours: <b>Select its points</b> (or double-click), <b>Add the selected points</b>, <b>Take out the selected points</b> and <b>Remove</b>; <b>Point &gt; Take out of their coplanar groups</b> does it from the selection. A group left with fewer than four points is removed, and a deleted point leaves its group.</td></tr>
 <tr><td>Undistorted view</td><td>View &gt; Undistorted: the plate and markers with the solved lens removed (after a solve). Editing is off in this view.</td></tr>
 <tr><td>Show filter</td><td>Overlays toolbar <b>Show</b>: All points, Active, Switched off, Rejected by the check, Moving objects, Bad in the solve, Placed by hand. Applies to the plate and the lists.</td></tr>
 <tr><td>Isolate</td><td><kbd>I</kbd>: show only the selected points.</td></tr>
@@ -318,6 +323,9 @@ you can take one over and repair it by hand: grab it, then track it on from ther
 <p>The inner box is the pattern being followed; the outer box is where to look for it on the next
 frame. Drag any edge or corner of either box on the plate to resize it, or type the half sizes in the
 Point inspector. The new sizes are used the next time the point is tracked.</p>
+<p>The search box follows the pattern: resizing the pattern resizes the search box in the same proportion (with the
+search box 1.5 times the pattern, moving a pattern edge 10 px moves the search edge 15 px), by dragging or by typing the
+pattern size. Set the search box last: changing it changes only the search box.</p>
 <p>Hold <kbd>Ctrl</kbd> while dragging an edge or corner to move only that side: the box changes size and its
 centre shifts, so either box can be any rectangle, not only one centred on the point.</p>
 <h3>Offsetting the pattern</h3>
@@ -553,6 +561,51 @@ rather than stopping it.</p>
 <tr><td>Load Lens Profile...</td><td></td><td>Start the solve from a measured lens (<a href="#lens">Lens distortion</a>).</td></tr>
 </table>
 
+<h3>Untrackable sections</h3>
+<p>Some stretches of a shot cannot be tracked at all: a whip pan, a flash, something passing right over the lens.
+Mark each one as <b>untrackable</b> and the camera is solved on the frames either side, then filled in across it.</p>
+<ol>
+<li>Go to the first frame of the stretch and choose <b>Calc &gt; Untrackable sections &gt; Section starts here</b>
+(or right-click the timeline). A dashed red line marks the start.</li>
+<li>Go to its last frame and choose <b>Section ends here</b>. The section is drawn hatched red across the timeline.</li>
+<li>Mark as many sections as the shot needs, then solve.</li>
+</ol>
+<p>What is tracked inside a section is kept but takes no part in the solve, Refine, the distortion adjustments or the
+error figures. The camera inside each section follows a smooth curve that leaves the frames before it and arrives at the
+frames after it with the camera's own speed and turn; a section at the very start or end of the shot carries on the
+nearest motion at a steady speed. The filled-in camera is an estimate and the solve's notes say how many frames it
+covers. Refine and the distortion adjustments fill the sections again from the cameras they move.</p>
+<p>For the two sides to be one scene they need tracks in common: points tracked on both sides of the section (they can be
+lost inside it). If they share too few, the solve's notes say so and the far side is not placed; track a few points
+through to both sides and solve again. <b>Remove the section here</b> (with the playhead inside it) and <b>Clear all
+sections</b> undo the marks; a start marked by mistake is taken back by Remove on that frame.</p>
+
+<h3>A depth pass as a guide</h3>
+<p>A depth pass beside the plate can give the solve a weak extra guide to how far the points are from the camera
+relative to each other. It helps most on shots with little parallax, where the tracks alone cannot tell depth from
+focal length. It never says where anything is: only the points' relative spacing is used.</p>
+<ol>
+<li><b>File &gt; Load Depth Pass Beside the Plate...</b>: pick a file of the pass (EXR, TIFF, PNG and the other image
+formats). Leave <b>The numbers are</b> on <b>Automatic</b> unless you know: LibreCam tries every kind against the
+solve (depth along the camera axis, distance along the ray, inverse depth or disparity, relative depth with an unknown
+scale and offset) and keeps the simplest one that fits. The output of a depth model works, a metric one (true depth) or
+a relative one such as inverse depth scaled 0 to 1. A pass smaller than the plate is fine if it has the plate's shape:
+it is upscaled as it is read, never blending across a depth edge. A pass of another shape is refused.</li>
+<li>Solve once without it (the pass is lined up against a solve), with the focal length entered as known.</li>
+<li>Turn on <b>Calc &gt; Use the depth pass as a weak cue in the solve</b>, then press <b>Refine</b> (quick: it starts
+from the solve you have) or solve again. Both use it.</li>
+</ol>
+<p>The pass is saved with the project and reopened with it. To use another, load it again (the dialog starts from the
+current one); <b>File &gt; Remove the Depth Pass</b> takes it away. The files are never changed.</p>
+<p>Each frame of the pass is fitted to the solve on its own and the fit is averaged with the five frames either side,
+so a pass whose scale flickers from frame to frame (a depth model run one frame at a time) follows the average. The
+pass's values are then turned into depth ratios and the solve leans on them gently: a wide error allowance, and values
+far off count less and less. The solve's notes say whether it was used, as what kind, and on how many samples.</p>
+<p>It is kept only if it helps. The solve refuses the pass, and says why, when the focal length is not known, when
+there is no earlier solve, when the pass and the solve disagree strongly, or when too few tracked points land on it. If
+the tracks fit clearly worse with the pass than the solve before (over 10 % worse), the shot is solved again without it
+and the notes say so.</p>
+
 <!-- ================================================================== -->
 <h2 id="result">15. Reading the result</h2>
 <h3>Solve health</h3>
@@ -733,8 +786,12 @@ tracked points agree with best, then adjusts everything together. Each attempt a
 its deviation in pixels and the best so far. Cancel keeps the best attempt. A long shot is scanned on a sample of its
 frames and tracks and the winner is refitted on all of it. If you gave the focal length, it is held throughout; if not,
 it is solved too, and it can trade against the distortion, so hold it when you know it.</p>
-<p><b>Thorough adjust from tracks (Slow)</b>, below it, takes minutes instead of seconds and goes further. It runs in a
-window with Cancel (which keeps the best lens so far) that holds the rest of the window.</p>
+<p>Both adjustments run in a progress window on top, with Cancel (which keeps the best lens so far); the rest of the
+window waits until they finish. So does every other step that greys out the buttons while it runs (tracking, solving,
+Refine, the lens check, writing plates): a window on top with Cancel, a percentage where the step can tell how far it
+is, and once it has run a few seconds an estimate of the time left, which settles as it goes. A step over in under
+half a second never shows the window.</p>
+<p><b>Thorough adjust from tracks (Slow)</b>, below it, takes minutes instead of seconds and goes further.</p>
 <ul>
 <li>Every candidate is solved on the <b>whole shot</b>, every frame and track, until the solve settles; if the best
 lens lies at the end of the range, the search widens that way and runs again.</li>
@@ -759,7 +816,21 @@ older two-term version keeps it.</p>
 last word. <b>Check the lens against the tracks</b> refits the camera with the lens and without it and shows the verdict
 (supported, not shown either way, or contradicted), the deviation with and without, a table of rings out from the centre
 (distortion grows towards the edges, so that is where a lens should help), and notes: tracks that do not reach the
-edges, or a lens map that folds back before the corners.</p>
+edges, or a lens map that folds back before the corners. It runs in the progress window with a percentage: the
+first half is the refit with the lens, the second half without.</p>
+<h3>Saving and loading a lens</h3>
+<p><b>Save lens...</b> writes the lens now to a lens file (JSON): its model, its terms, and the Fixed / Fine adjust /
+Unknown state of each term on this page, with the plate size and focal length in pixels it was found on.
+<b>Load lens...</b> makes a saved lens (or any lens profile) the lens now and its terms the setup on this page, with the
+states it was saved with (a profile without states loads with every term Fixed). The solve is then out of date: check the
+lens against the tracks, then refine with it. A solve from scratch also starts from the loaded lens.</p>
+<h3>Using the lens: refine or solve from scratch</h3>
+<p>Once the lens is confirmed, <b>Refine with this lens setup (keeps the ground)</b> is usually the next step: it refines
+the solve that is there with the lens on this page, the cameras and points moving only as far as the lens asks, while the
+ground, the scale and the orientation stay where you set them. Terms marked Fixed are held exactly; the others are
+refined with the same safeguards as Refine. <b>Solve from scratch with this lens setup</b>, below it, runs the whole solve
+again with its lens step starting from this setup; the world is set up again, so the ground and orientation may need
+setting again.</p>
 <h3>Overscan</h3>
 <p>How much bigger the undistorted plate is than the plate, set once for the project here: the undistort disk cache, the
 QC undistorted plate, the undistorted plates and the STMaps in Export all use it. <b>Automatic</b> is the least that keeps
@@ -768,9 +839,15 @@ size</b>. The setting is <b>locked</b>: press <b>Change...</b> to unlock it and 
 then <b>Lock</b> to apply. Only a setting that differs from the one the project had is applied, and only then is the disk
 cache out of date and you are asked whether to cache it again. New projects start with the overscan set in
 <b>Edit &gt; Preferences</b>.</p>
-<p><b>Filling the undistort disk cache</b> holds the whole window: a <b>Caching undistorted frames</b> window shows how
-far along it is, and nothing else (Solve and Refine included) can run until it finishes. Press <b>Cancel</b> to stop it;
-the frames already written are kept. Refining changes the lens, so fill the cache after the last refine.
+<p><b>Filling the undistort disk cache</b> runs in the background: you go on working meanwhile. The status bar says
+how far along it is in red, and <b>Stop caching</b> beside it stops it (the frames already written are kept). With the
+QC Camera view undistorted, each frame shows as soon as it has been cached. If the lens or the overscan changes while it
+runs (a Refine, a distortion adjustment), it stops, since its frames would be out of date; fill the cache after the
+last refine. Opening another sequence or changing the frame range also stops it.</p>
+<p>The cache is called <b>out of date</b> (with an offer to cache it again) only once the distortion has been adjusted
+from the tracks in this project and the folder already holds frames made from this project's plate. A first look at a
+shot, or a folder holding another shot's frames, gives no warning.</p>
+<p>
 Several frames are made at once and the lens map is worked out once for the whole shot. The cache's compression
 sets the speed: <b>EXR half, ZIP</b> writes about three times faster than the default DWAA (on a 2K plate, about
 0.2 s against 0.6 s a frame) and is lossless, but the files are bigger. DWAA is slower to write because LibreCam
@@ -1148,6 +1225,7 @@ with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
 <tr><td>Zoom in / Zoom out / Fit plate / 100%</td><td>wheel, <kbd>Ctrl +</kbd>, <kbd>Ctrl -</kbd>, <kbd>Ctrl+0</kbd>, <kbd>Ctrl+1</kbd></td></tr>
 <tr><td>Follow selected track when zoomed</td><td><kbd>Shift+F</kbd></td></tr>
 <tr><td>Watch tracking live</td><td></td></tr>
+<tr><td>Show groups (coplanar group outlines)</td><td></td></tr>
 <tr><td>Motion paths</td><td><kbd>Shift+P</kbd></td></tr>
 <tr><td>Paths of all points</td><td></td></tr>
 <tr><td>Where the solve puts each point</td><td></td></tr>

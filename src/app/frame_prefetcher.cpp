@@ -65,6 +65,9 @@ void FramePrefetcher::run() {
       wanted = store_.next_wanted(current_, first_, last_);
     }
     if (!wanted.has_value()) {
+      if (working_) {
+        QMetaObject::invokeMethod(this, [this] { emit idle(); }, Qt::QueuedConnection);
+      }
       working_ = false;
       idle_.notify_all();
       wake_.wait(lock);
@@ -92,6 +95,11 @@ void FramePrefetcher::run() {
   }
   working_ = false;
   idle_.notify_all();
+}
+
+bool FramePrefetcher::active() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return working_;
 }
 
 }  // namespace LibreCam

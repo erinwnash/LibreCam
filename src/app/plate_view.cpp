@@ -1,5 +1,7 @@
 #include "plate_view.hpp"
 
+#include "group_outline.hpp"
+
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -476,6 +478,10 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
       m_boxDragging = true;
       m_boxIsSearch = onSearch;
       m_boxHandle = handle;
+      m_dragStartPattern = m_regions.pattern;
+      m_dragStartSearch = m_regions.search;
+      m_dragStartPatternOffset = m_regions.patternOffset;
+      m_dragStartSearchOffset = m_regions.searchOffset;
       return;
     }
   }
@@ -600,17 +606,24 @@ void PlateView::mouseMoveEvent(QMouseEvent* event) {
           m_boxHandle, {centre->x() + offset.x(), centre->y() + offset.y()}, half, {q.x(), q.y()}, 2.0);
       half = shape.half;
       offset = QPointF(shape.centre.x - centre->x(), shape.centre.y - centre->y());
-      update();
-      return;
+    } else {
+      half = resized_half(m_boxHandle, {centre->x() + offset.x(), centre->y() + offset.y()}, {q.x(), q.y()}, half, 2.0);
     }
-    half = resized_half(m_boxHandle, {centre->x() + offset.x(), centre->y() + offset.y()}, {q.x(), q.y()}, half, 2.0);
-    // The pattern stays inside the search box: dragging one pushes against the other's size.
     if (m_boxIsSearch) {
+      // The search box is set on its own, last; it still holds the pattern.
       half.width = std::max(half.width, m_regions.pattern.width + 1.0);
       half.height = std::max(half.height, m_regions.pattern.height + 1.0);
     } else {
-      half.width = std::min(half.width, m_regions.search.width - 1.0);
-      half.height = std::min(half.height, m_regions.search.height - 1.0);
+      // Resizing the pattern carries the search box with it in proportion: with the search 1.5 times the pattern,
+      // an edge of the pattern moved 10 px moves the search box's edge 15 px. Measured from where the drag began,
+      // so a search box set by hand keeps its own proportion.
+      const double rx = m_dragStartPattern.width > 0.0 ? m_dragStartSearch.width / m_dragStartPattern.width : 1.0;
+      const double ry = m_dragStartPattern.height > 0.0 ? m_dragStartSearch.height / m_dragStartPattern.height : 1.0;
+      m_regions.search.width = std::max(half.width + 1.0, m_dragStartSearch.width + (half.width - m_dragStartPattern.width) * rx);
+      m_regions.search.height =
+          std::max(half.height + 1.0, m_dragStartSearch.height + (half.height - m_dragStartPattern.height) * ry);
+      const QPointF shift = m_regions.patternOffset - m_dragStartPatternOffset;  // a one-sided (Ctrl) drag
+      m_regions.searchOffset = m_dragStartSearchOffset + QPointF(shift.x() * rx, shift.y() * ry);
     }
     update();
     return;
@@ -969,6 +982,24 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
       painter.drawLine(QPointF(target.left() + (a.x() + 0.5) * scale, target.top() + (a.y() + 0.5) * scale),
                        QPointF(target.left() + (b.x() + 0.5) * scale, target.top() + (b.y() + 0.5) * scale));
     }
+  }
+  // Coplanar groups: a subtle dotted outline round each group's points on this frame, behind the markers.
+  if (m_showGroups && !m_groups.empty()) {
+    std::map<int, QPointF> where;
+    for (const librecam::Marker& m : m_markers) {
+      if (m_hidden.count(m.track_id) == 0) {
+        where[m.track_id] = QPointF(target.left() + (m.x + 0.5) * scale, target.top() + (m.y + 0.5) * scale);
+      }
+    }
+    std::vector<std::vector<QPointF>> outlines(m_groups.size());
+    for (std::size_t g = 0; g < m_groups.size(); ++g) {
+      for (const int id : m_groups[g]) {
+        if (const auto it = where.find(id); it != where.end()) {
+          outlines[g].push_back(it->second);
+        }
+      }
+    }
+    drawGroupOutlines(painter, outlines, 14.0, m_groupStyle);
   }
   for (const librecam::Marker& m : m_markers) {
     if (m_isolate && m.track_id != m_selected && m_selectedSet.count(m.track_id) == 0) {

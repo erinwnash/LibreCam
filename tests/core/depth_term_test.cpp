@@ -7,6 +7,7 @@
 #include <Eigen/Geometry>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <map>
 #include <cstdio>
 #include <random>
 #include <string>
@@ -280,18 +281,19 @@ TEST_CASE("depth_term: a pass with the wrong meaning does real damage, which is 
 TEST_CASE("depth_term: the guard refuses a pass that should not be trusted", "[depth_term]") {
   CHECK(depth_term_allowed(good_alignment()).allowed);
 
+  // Any meaning is allowed now: inverse and relative passes are made depth-like frame by frame first.
   DepthAlignment relative = good_alignment();
   relative.meaning = DepthMeaning::kRelative;
-  CHECK_FALSE(depth_term_allowed(relative).allowed);
-  CHECK_FALSE(depth_term_allowed(relative).reason.empty());
+  CHECK(depth_term_allowed(relative).allowed);
 
   DepthAlignment mislabelled = good_alignment();
   mislabelled.likely_meaning = DepthMeaning::kInverse;
   CHECK_FALSE(depth_term_allowed(mislabelled).allowed);
 
+  // A wandering scale is followed frame by frame (the smoothed lines), so it is no reason to refuse.
   DepthAlignment wandering = good_alignment();
   wandering.scale_wanders = true;
-  CHECK_FALSE(depth_term_allowed(wandering).allowed);
+  CHECK(depth_term_allowed(wandering).allowed);
 
   DepthAlignment poor = good_alignment();
   for (auto& f : poor.frames) {
@@ -355,4 +357,113 @@ TEST_CASE("depth_term: the pipeline uses it only in the final fit, and names it"
   }
   // On a shot whose tracks are good the cue does not make the reprojection error worse.
   CHECK(aided.value().health.rms_px < plain.value().health.rms_px * 1.2 + 0.05);
+}
+
+namespace {
+
+// What a depth model gives at every tracked point: relative inverse depth, value = a_f / z + b_f, with a scale and a
+// shift that flicker from frame to frame, and log-normal noise.
+std::vector<DepthObservation> model_pass(const Scene& scene, double noise, unsigned seed) {
+  std::mt19937 rng = scene_rng(seed + 2000);
+  std::normal_distribution<double> n(0.0, 1.0);
+  std::vector<DepthObservation> out;
+  for (const Track& t : scene.project.tracks) {
+    const Vec3& x = scene.truth.points.at(t.id);
+    for (const Observation& o : t.observations) {
+      const double z = (scene.truth.poses.at(o.frame) * x).z();
+      const double a = 3.0 * (1.0 + 0.15 * std::sin(2.3 * o.frame));  // flicker
+      const double b = 0.05 * std::cos(1.7 * o.frame);
+      out.push_back({o.frame, t.id, (a / z + b) * std::exp(noise * n(rng))});
+    }
+  }
+  return out;
+}
+
+// The alignment of such a pass to a solve, frame by frame, as the session makes it.
+DepthAlignment align_to(const SolveProblem& solved, const std::vector<DepthObservation>& pass, DepthMeaning meaning) {
+  std::map<int, int> camera_of;
+  for (std::size_t i = 0; i < solved.frames.size(); ++i) {
+    camera_of[solved.frames[i]] = static_cast<int>(i);
+  }
+  std::map<int, int> point_of;
+  for (std::size_t j = 0; j < solved.track_ids.size(); ++j) {
+    point_of[solved.track_ids[j]] = static_cast<int>(j);
+  }
+  std::map<int, std::vector<DepthSample>> by_frame;
+  for (const auto& o : pass) {
+    const Vec3 cam = solved.cameras[static_cast<std::size_t>(camera_of.at(o.frame))] *
+                     solved.points[static_cast<std::size_t>(point_of.at(o.track))];
+    DepthSample s;
+    s.z = cam.z();
+    s.ray = cam.norm();
+    s.value = o.value;
+    s.track_id = o.track;
+    by_frame[o.frame].push_back(s);
+  }
+  std::vector<DepthFrameReport> frames;
+  for (const auto& [frame, samples] : by_frame) {
+    DepthFrameReport r;
+    r.frame = frame;
+    r.fit = fit_depth_frame(meaning, samples);
+    frames.push_back(r);
+  }
+  return summarise_depth_fits(meaning, std::move(frames));
+}
+
+}  // namespace
+
+TEST_CASE("depth_term: a frame's averaged fit turns an inverse pass into depth ratios", "[depth_term]") {
+  DepthAlignment a;
+  a.meaning = DepthMeaning::kInverse;
+  for (int f = 1; f <= 9; ++f) {
+    DepthFrameReport r;
+    r.frame = f;
+    r.fit.ok = true;
+    r.fit.scale = f == 5 ? 9.0 : 2.0;  // one flickering frame among steady ones
+    r.fit.shift = 0.1;
+    a.frames.push_back(r);
+  }
+  const auto lines = smoothed_depth_lines(a, 5);
+  REQUIRE(lines.count(5) == 1);
+  CHECK(lines.at(5).scale < 3.0);  // the flicker is averaged away
+  // value = scale / z + shift: back to z through the line.
+  const auto z = depth_like_value(DepthMeaning::kInverse, DepthFrameLine{2.0, 0.1}, 2.0 / 4.0 + 0.1);
+  REQUIRE(z.has_value());
+  CHECK(std::abs(*z - 4.0) < 1e-9);
+  CHECK_FALSE(depth_like_value(DepthMeaning::kInverse, DepthFrameLine{2.0, 0.1}, 0.05).has_value());  // behind
+  const auto rel = depth_like_value(DepthMeaning::kRelative, DepthFrameLine{0.5, 1.0}, 3.0);
+  REQUIRE(rel.has_value());
+  CHECK(std::abs(*rel - 4.0) < 1e-9);
+}
+
+TEST_CASE("depth_term: a depth model's flickering inverse pass helps where the tracks are weak", "[depth_term]") {
+  SolverOptions options;
+  options.loss = LossConfig{LossKind::kCauchy, 3.0};
+  options.max_iterations = 60;
+  int wins = 0;
+  double ratio = 0.0;
+  constexpr int kSeeds = 8;
+  for (int s = 1; s <= kSeeds; ++s) {
+    const Scene scene = low_parallax(static_cast<unsigned>(s), 0.05, 2.0);
+    SolveProblem start = start_from(scene, 0.0, static_cast<unsigned>(s));
+    start.intrinsics.fix(0);
+    start.intrinsics.fix(1);
+    const auto plain = solve(start, options);
+    REQUIRE(plain.ok());
+    // Aligned to the tracks-only solve, as the session aligns the pass to the solve before.
+    const auto pass = model_pass(scene, 0.05, static_cast<unsigned>(s));
+    const DepthAlignment a = align_to(plain.value().problem, pass, DepthMeaning::kInverse);
+    REQUIRE(depth_term_allowed(a).allowed);
+    SolveProblem aided = plain.value().problem;
+    REQUIRE(add_depth_cue(aided, depth_like_observations(pass, a)) != nullptr);
+    const auto with = solve(aided, options);
+    REQUIRE(with.ok());
+    const double e0 = errors_of(scene, plain.value().problem).shape;
+    const double e1 = errors_of(scene, with.value().problem).shape;
+    wins += e1 < e0 ? 1 : 0;
+    ratio += (e1 / e0) / kSeeds;
+  }
+  std::printf("  depth model pass: better in %d of %d, mean shape error ratio %.3f\n", wins, kSeeds, ratio);
+  INFO("better in " << wins << " of " << kSeeds << ", mean ratio " << ratio);
+  CHECK(ratio < 1.0);
 }

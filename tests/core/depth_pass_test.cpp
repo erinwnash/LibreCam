@@ -132,6 +132,39 @@ TEST_CASE("depth_pass: a pass of another size answers at plate pixels, nearest a
   CHECK_FALSE(map.value()->sample(10.0, 1080.5, 1920, 1080, v));
 }
 
+TEST_CASE("depth_pass: a smaller pass of the plate's shape is upscaled smoothly, but never across an edge",
+          "[core][depth]") {
+  ScratchDir dir("upscale");
+  // 2 x 1 with nearly the same depth: between the two pixel centres the answer is blended.
+  write_depth(dir.path / "d.0001.exr", 2, 1, {4.0F, 4.1F});
+  DepthPassSpec spec;
+  spec.path = (dir.path / "d.0001.exr").string();
+  auto pass = DepthPass::open(spec);
+  REQUIRE(pass.ok());
+  const auto map = pass.value()->frame(1);
+  REQUIRE(map.ok());
+  float v = 0.0F;
+  REQUIRE(map.value()->sample(960.0, 540.0, 1920, 1080, v));  // half way between the centres
+  CHECK(std::abs(v - 4.05F) < 1e-4F);
+  REQUIRE(map.value()->sample(240.0, 540.0, 1920, 1080, v));  // on the left pixel's centre
+  CHECK(std::abs(v - 4.0F) < 1e-4F);
+}
+
+TEST_CASE("depth_pass: a pass set to work out its meaning keeps that through json", "[core][depth]") {
+  DepthPassSpec spec;
+  spec.path = "shots/model.####.png";
+  spec.detect = true;
+  const nlohmann::json j = depth_spec_to_json(spec);
+  CHECK(j.at("meaning") == "auto");
+  const auto back = depth_spec_from_json(j);
+  REQUIRE(back.ok());
+  CHECK(back.value().detect);
+  spec.detect = false;
+  const auto plain = depth_spec_from_json(depth_spec_to_json(spec));
+  REQUIRE(plain.ok());
+  CHECK_FALSE(plain.value().detect);
+}
+
 TEST_CASE("depth_pass: the setup round trips through json, and a bad one is refused", "[core][depth]") {
   DepthPassSpec spec;
   spec.path = "shots/d.####.exr";

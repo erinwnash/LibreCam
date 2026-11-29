@@ -175,8 +175,29 @@ DistortionPanel::DistortionPanel(QWidget* parent) : QWidget(parent) {
   ways->addWidget(lines);
   layout->addLayout(ways);
 
-  m_solve = new QPushButton(tr("Solve again with this lens setup"), page);
-  m_solve->setToolTip(tr("Runs the solve; its lens step starts from the setup above."));
+  // ---- Save or load a lens ----
+  auto* files = new QHBoxLayout();
+  auto* saveLens = new QPushButton(tr("Save lens..."), page);
+  saveLens->setToolTip(tr("Write the lens (its model, its terms and their Fixed / Fine adjust / Unknown states) to a "
+                          "file, to use on another shot from the same lens."));
+  auto* loadLens = new QPushButton(tr("Load lens..."), page);
+  loadLens->setToolTip(tr("Make a saved lens (or a lens profile) the lens now, and its terms the setup above. Check it "
+                          "against the tracks, then refine with it."));
+  files->addWidget(saveLens);
+  files->addWidget(loadLens);
+  layout->addLayout(files);
+  connect(saveLens, &QPushButton::clicked, this, [this] { emit saveLensRequested(); });
+  connect(loadLens, &QPushButton::clicked, this, [this] { emit loadLensRequested(); });
+
+  // ---- Use the lens in the solve ----
+  m_refine = new QPushButton(tr("Refine with this lens setup (keeps the ground)"), page);
+  m_refine->setToolTip(tr("Refines the solve that is there with the lens above: the cameras and points move only as far "
+                          "as the lens asks, the ground, the scale and the world stay where they are, and terms marked "
+                          "Fixed are held. The usual next step once the lens is confirmed."));
+  layout->addWidget(m_refine);
+  m_solve = new QPushButton(tr("Solve from scratch with this lens setup"), page);
+  m_solve->setToolTip(tr("Runs the whole solve again, its lens step starting from the setup above. The world is set "
+                         "up again, so the ground and the orientation may need setting again."));
   layout->addWidget(m_solve);
 
   // ---- Overscan: how much bigger the undistorted plate is than the plate ----
@@ -343,6 +364,7 @@ DistortionPanel::DistortionPanel(QWidget* parent) : QWidget(parent) {
   connect(m_cancel, &QPushButton::clicked, this, [this] { emit cancelRequested(); });
   connect(m_check, &QPushButton::clicked, this, [this] { emit checkRequested(); });
   connect(m_solve, &QPushButton::clicked, this, [this] { emit solveRequested(); });
+  connect(m_refine, &QPushButton::clicked, this, [this] { emit refineRequested(); });
   connect(grid, &QPushButton::clicked, this, [this] { emit gridRequested(); });
   connect(lines, &QPushButton::clicked, this, [this] { emit linesRequested(); });
 }
@@ -477,6 +499,7 @@ void DistortionPanel::setBusy(bool busy) {
   m_adjustThorough->setEnabled(!busy);
   m_check->setEnabled(!busy);
   m_solve->setEnabled(!busy);
+  m_refine->setEnabled(!busy);
   m_cancel->setEnabled(busy);
 }
 

@@ -66,6 +66,9 @@ class GroupTimeline : public QWidget {
     return {m_picked.begin(), m_picked.end()};
   }
   void setPickedFrames(std::set<int> frames);
+  /// Untrackable sections (frames, both ends included), drawn hatched across the whole timeline, and the start of one
+  /// being marked (drawn as a bracket until its end is marked).
+  void setUntrackable(std::vector<std::pair<int, int>> sections, std::optional<int> pendingStart);
 
  signals:
   void frameRequested(int frame);
@@ -79,6 +82,10 @@ class GroupTimeline : public QWidget {
   void fillRequested(std::vector<int> frames);
   /// Mend the selected points' frames left dead between good ones (matched again from both sides).
   void fillDeadRequested();
+  /// Untrackable sections, at the playhead: a section starts here, ends here, or the one here is removed.
+  void untrackableStartRequested();
+  void untrackableEndRequested();
+  void untrackableRemoveRequested();
   void groupVisibilityChanged(int groupId, bool visible);
   /// A group's name was clicked: select its tracks (Shift adds them to the selection).
   void groupClicked(int groupId, bool additive);
@@ -135,6 +142,8 @@ class GroupTimeline : public QWidget {
   std::optional<std::pair<int, int>> m_work;
   std::vector<int> m_cached;
   std::vector<int> m_thin;
+  std::vector<std::pair<int, int>> m_untrackable;
+  std::optional<int> m_untrackableStart;
   std::vector<TimelineGroup> m_groups;
   std::vector<RowRef> m_rows;
   std::set<int> m_folded;  ///< groups shown as one row; the others list their tracks

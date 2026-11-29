@@ -75,8 +75,20 @@ struct DepthAlignment {
 [[nodiscard]] std::vector<DepthSample> depth_samples_for_frame(const Project& project, int frame, const DepthMap& map,
                                                                int plate_width, int plate_height);
 
+/// The meaning a set of alignments (one per meaning, the same pass) points to: the simplest that fits. Z and ray
+/// distance (a scale only) are preferred to inverse and relative depth (a scale and a shift, which fit anything a
+/// little better), unless one of those fits clearly better (under 0.7 of the mismatch). A meaning has to fit at least
+/// half its frames, and 3 or more, to count. None when nothing fits.
+[[nodiscard]] std::optional<DepthMeaning> pick_depth_meaning(const std::vector<DepthAlignment>& candidates);
+
+/// Every meaning tried on the pass, and the alignment under the one pick_depth_meaning chooses (with a finding saying
+/// so). With nothing fitting, the alignment under the pass's declared meaning, which then says why.
+[[nodiscard]] DepthAlignment detect_depth_meaning(const Project& project, const DepthPass& pass, int plate_width,
+                                                  int plate_height);
+
 /// The whole shot: fits every frame the pass and the solve both cover, and tries the other meanings to catch a
-/// wrongly labelled pass. Frames the pass lacks, or with no solved points, are left out of the report.
+/// wrongly labelled pass. Frames the pass lacks, or with no solved points, are left out of the report. A pass set to
+/// detect its meaning is handed to detect_depth_meaning.
 [[nodiscard]] DepthAlignment align_depth_pass(const Project& project, const DepthPass& pass, int plate_width,
                                               int plate_height);
 // ---- Step 3: cues per track (no change to the solve) -------------------------------------------------------------

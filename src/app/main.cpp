@@ -243,6 +243,35 @@ int main(int argc, char* argv[]) {
     std::cerr << "could not read lens profile " << parser.value(lensOpt).toStdString() << "\n";
     return parser.isSet(autoOpt) ? 1 : app.exec();
   }
+  if (parser.isSet(shotOpt) && !parser.isSet(autoOpt)) {
+    // A look without changing anything: what is open, on a workspace, saved as a picture after a few seconds (the
+    // frames load meanwhile), then exit. Nothing is tracked, solved or saved.
+    QTimer::singleShot(4000, &window, [&app, &window, &parser, shotOpt, workspaceOpt] {
+      if (parser.isSet(workspaceOpt)) {
+        window.showWorkspace(parser.value(workspaceOpt).toInt());
+      }
+      QTimer::singleShot(3000, &window, [&app, &window, &parser, shotOpt] {
+        QApplication::processEvents();
+        const QImage shot = window.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+        std::vector<float> pixels(static_cast<std::size_t>(shot.width()) * static_cast<std::size_t>(shot.height()) * 4U);
+        for (int y = 0; y < shot.height(); ++y) {
+          const uchar* line = shot.constScanLine(y);
+          for (int i = 0; i < shot.width() * 4; ++i) {
+            pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(shot.width()) * 4U) + static_cast<std::size_t>(i)] =
+                static_cast<float>(line[i]) / 255.0F;
+          }
+        }
+        const auto written = librecam::write_tagged_pixels(std::filesystem::path(parser.value(shotOpt).toStdWString()),
+                                                           shot.width(), shot.height(), pixels);
+        std::cout << "status: " << window.statusText().toStdString() << "\n";
+        if (!written.ok()) {
+          std::cerr << "librecam: " << written.error().message << "\n";
+        }
+        app.exit(0);
+      });
+    });
+    return app.exec();
+  }
   if (parser.isSet(autoOpt)) {
     // After the first step: the instant edits, then any further background steps one by one, then
     // the screenshot and the exit.

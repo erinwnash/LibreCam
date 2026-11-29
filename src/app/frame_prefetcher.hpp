@@ -34,10 +34,14 @@ class FramePrefetcher : public QObject {
   /// Stops work and waits for the frame in flight, so the session can be changed safely. Frames already
   /// held stay; one still in flight is refused.
   void stop();
+  /// Whether it is still rendering frames (there are frames it wants and can make).
+  [[nodiscard]] bool active();
 
  signals:
   /// A frame was stored.
   void frameReady(int frame);
+  /// Nothing left to render for now (every wanted frame is held, or the budget is full).
+  void idle();
 
  private:
   void run();

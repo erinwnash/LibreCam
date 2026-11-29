@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace librecam {
@@ -32,7 +33,7 @@ std::optional<DepthMeaning> depth_meaning_from_name(const std::string& name) {
 
 nlohmann::json depth_spec_to_json(const DepthPassSpec& spec) {
   nlohmann::json j = {{"path", spec.path},
-                      {"meaning", depth_meaning_name(spec.meaning)},
+                      {"meaning", spec.detect ? "auto" : depth_meaning_name(spec.meaning)},
                       {"unit_in_metres", spec.unit_in_metres},
                       {"frame_offset", spec.frame_offset}};
   if (spec.invalid_value) {
@@ -50,7 +51,9 @@ Result<DepthPassSpec> depth_spec_from_json(const nlohmann::json& j) {
   }
   DepthPassSpec spec;
   spec.path = j["path"].get<std::string>();
-  if (j.contains("meaning")) {
+  if (j.contains("meaning") && j["meaning"].is_string() && j["meaning"].get<std::string>() == "auto") {
+    spec.detect = true;
+  } else if (j.contains("meaning")) {
     const auto m = j["meaning"].is_string() ? depth_meaning_from_name(j["meaning"].get<std::string>()) : std::nullopt;
     if (!m) {
       return Error{"the depth pass says what its numbers mean in a way that is not known"};
@@ -87,6 +90,37 @@ bool DepthMap::sample(double plate_x, double plate_y, int plate_width, int plate
     return false;
   }
   out = value[i];
+  if (width >= plate_width && height >= plate_height) {
+    return true;  // at the plate's size (or larger): the pixel itself
+  }
+  // Upscaling: blend the four pixels around the position (pixel centres) when they all carry a depth and agree.
+  const double fx = std::clamp(plate_x / plate_width * width - 0.5, 0.0, static_cast<double>(width - 1));
+  const double fy = std::clamp(plate_y / plate_height * height - 0.5, 0.0, static_cast<double>(height - 1));
+  const int x0 = static_cast<int>(fx);
+  const int y0 = static_cast<int>(fy);
+  const int x1 = std::min(width - 1, x0 + 1);
+  const int y1 = std::min(height - 1, y0 + 1);
+  const auto at = [&](int px, int py) {
+    return static_cast<std::size_t>(py) * static_cast<std::size_t>(width) + static_cast<std::size_t>(px);
+  };
+  const std::size_t c[4] = {at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1)};
+  double low = std::numeric_limits<double>::infinity();
+  double high = -low;
+  for (const std::size_t k : c) {
+    if (valid[k] == 0) {
+      return true;  // a missing neighbour: the nearest pixel
+    }
+    low = std::min(low, static_cast<double>(value[k]));
+    high = std::max(high, static_cast<double>(value[k]));
+  }
+  if (high - low > 0.05 * std::max(std::abs(high), std::abs(low))) {
+    return true;  // a depth edge between them: the nearest pixel, never a value from neither side
+  }
+  const double ax = fx - x0;
+  const double ay = fy - y0;
+  const double top = value[c[0]] * (1.0 - ax) + value[c[1]] * ax;
+  const double bottom = value[c[2]] * (1.0 - ax) + value[c[3]] * ax;
+  out = static_cast<float>(top * (1.0 - ay) + bottom * ay);
   return true;
 }
 
@@ -131,8 +165,9 @@ Result<std::shared_ptr<const DepthMap>> DepthPass::frame(int plate_frame) const 
   const std::size_t n = static_cast<std::size_t>(img.width) * static_cast<std::size_t>(img.height);
   map->value.assign(n, 0.0F);
   map->valid.assign(n, 0);
-  const bool absolute = spec_.meaning == DepthMeaning::kZ || spec_.meaning == DepthMeaning::kRayDistance;
-  const bool zero_means_none = spec_.meaning != DepthMeaning::kRelative;
+  // Detecting the meaning: the values as stored (any scale is fitted later), zero as "no depth".
+  const bool absolute = !spec_.detect && (spec_.meaning == DepthMeaning::kZ || spec_.meaning == DepthMeaning::kRayDistance);
+  const bool zero_means_none = spec_.detect || spec_.meaning != DepthMeaning::kRelative;
   for (std::size_t i = 0; i < n; ++i) {
     const double raw = static_cast<double>(img.rgba[i * 4]);  // the value is in the first channel
     if (!std::isfinite(raw) || (zero_means_none && raw == 0.0) || (absolute && raw < 0.0) ||

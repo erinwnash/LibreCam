@@ -374,14 +374,20 @@ Result<SolveOutput> solve(const SolveProblem& given, const SolverOptions& option
   }
 
   struct CancelCallback : ceres::IterationCallback {
-    explicit CancelCallback(const std::atomic<bool>* flag) : flag_(flag) {}
-    ceres::CallbackReturnType operator()(const ceres::IterationSummary& /*summary*/) override {
-      return flag_->load() ? ceres::SOLVER_ABORT : ceres::SOLVER_CONTINUE;
+    CancelCallback(const std::atomic<bool>* flag, const std::function<void(int, int)>& progress, int most)
+        : flag_(flag), progress_(progress), most_(most) {}
+    ceres::CallbackReturnType operator()(const ceres::IterationSummary& summary) override {
+      if (progress_) {
+        progress_(summary.iteration, most_);
+      }
+      return flag_ != nullptr && flag_->load() ? ceres::SOLVER_ABORT : ceres::SOLVER_CONTINUE;
     }
     const std::atomic<bool>* flag_;
+    const std::function<void(int, int)>& progress_;
+    int most_;
   };
-  CancelCallback cancel_callback(options.cancel);
-  if (options.cancel != nullptr) {
+  CancelCallback cancel_callback(options.cancel, options.on_iteration, options.max_iterations);
+  if (options.cancel != nullptr || options.on_iteration) {
     so.callbacks.push_back(&cancel_callback);
   }
 

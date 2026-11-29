@@ -196,7 +196,10 @@ Result<PipelineResult> solve_pipeline(const Project& tracks, const PipelineOptio
     if (!trial.ok() && is_cancelled(trial.error())) {
       return trial.error();
     }
-    if (trial.ok() && trial.value().rms_px < 0.7 * solved.value().rms_px) {
+    // Better only on as many points: a trial that drops most of them can fit the few left to almost nothing.
+    if (trial.ok() && trial.value().rms_px < 0.7 * solved.value().rms_px && trial.value().rms_px > 0.0 &&
+        10 * trial.value().points >= 8 * solved.value().points &&
+        trial.value().registered.size() >= solved.value().registered.size()) {
       health.notes.push_back("a free focal length explained the tracks clearly better (" +
                              std::to_string(trial.value().rms_px) + " px against " +
                              std::to_string(solved.value().rms_px) + " px); kept it");

@@ -1,5 +1,9 @@
 #include "scene_view.hpp"
 
+#include "group_outline.hpp"
+
+#include <map>
+
 #include "librecam/proxy_shapes.hpp"
 
 #include <QAction>
@@ -12,6 +16,7 @@
 #include <QPainterPath>
 #include <QResizeEvent>
 #include <QSettings>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QWheelEvent>
 #include <algorithm>
@@ -33,6 +38,21 @@ librecam::Vec3 world_up() {
 SceneView::SceneView(QWidget* parent) : QWidget(parent) {
   setMinimumSize(240, 200);
   setFocusPolicy(Qt::StrongFocus);
+  // How big the 3D points are drawn: 1 as they always were, up to 5 times that. Kept in the settings.
+  m_pointSize = std::clamp(QSettings().value("view3d/pointSize", 1).toInt(), 1, 5);
+  m_pointSizeBox = new QSpinBox(this);
+  m_pointSizeBox->setRange(1, 5);
+  m_pointSizeBox->setValue(m_pointSize);
+  m_pointSizeBox->setPrefix(tr("Point size "));
+  m_pointSizeBox->setToolTip(tr("How big the 3D points are drawn: 1 as they always were, each step a little bigger, "
+                                "5 two and a half times the size"));
+  m_pointSizeBox->setFocusPolicy(Qt::ClickFocus);
+  m_pointSizeBox->setVisible(false);
+  connect(m_pointSizeBox, &QSpinBox::valueChanged, this, [this](int v) {
+    m_pointSize = v;
+    QSettings().setValue("view3d/pointSize", v);
+    update();
+  });
   addButton(tr("Front"), tr("Front view (numpad 1)"), [this] { setView(View::kFront); });
   addButton(tr("Back"), tr("Back view (Ctrl numpad 1)"), [this] { setView(View::kBack); });
   addButton(tr("Left"), tr("Left view (Ctrl numpad 3)"), [this] { setView(View::kLeft); });
@@ -208,6 +228,24 @@ void SceneView::layoutButtons() {
 void SceneView::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
   layoutButtons();
+  placePointSizeBox();
+}
+
+void SceneView::placePointSizeBox() {
+  if (m_pointSizeBox == nullptr) {
+    return;
+  }
+  m_pointSizeBox->adjustSize();
+  const QSize s = m_pointSizeBox->sizeHint();
+  m_pointSizeBox->setGeometry(width() - s.width() - 8, height() - s.height() - 8, s.width(), s.height());
+  m_pointSizeBox->raise();
+}
+
+void SceneView::setPointSizeControlVisible(bool visible) {
+  if (m_pointSizeBox != nullptr) {
+    m_pointSizeBox->setVisible(visible);
+    placePointSizeBox();
+  }
 }
 
 void SceneView::setScene(librecam::SceneData scene) {
@@ -768,6 +806,25 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     }
   }
 
+  // Coplanar groups: a subtle dotted outline round each group's solved points, behind them.
+  if (m_showGroups && !m_groups.empty()) {
+    std::map<int, QPointF> where;
+    for (std::size_t i = 0; i < m_scene.points.size() && i < m_scene.point_track.size(); ++i) {
+      QPointF s;
+      if (m_hiddenTracks.count(m_scene.point_track[i]) == 0 && toScreen(m_scene.points[i], s)) {
+        where[m_scene.point_track[i]] = s;
+      }
+    }
+    std::vector<std::vector<QPointF>> outlines(m_groups.size());
+    for (std::size_t g = 0; g < m_groups.size(); ++g) {
+      for (const int id : m_groups[g]) {
+        if (const auto it = where.find(id); it != where.end()) {
+          outlines[g].push_back(it->second);
+        }
+      }
+    }
+    drawGroupOutlines(painter, outlines, 10.0, m_groupStyle);
+  }
   for (std::size_t i = 0; i < m_scene.points.size(); ++i) {
     if (i < m_scene.point_track.size() && m_hiddenTracks.count(m_scene.point_track[i]) != 0) {
       continue;  // left out by the point filter or a closed group
@@ -778,7 +835,7 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     const bool chosen = m_selected.count(static_cast<int>(i)) != 0;
     const bool bad = i < m_scene.point_bad.size() && m_scene.point_bad[i];
     painter.setPen(QPen(chosen ? QColor(255, 160, 40) : bad ? QColor(230, 80, 80) : QColor(90, 200, 130),
-                        chosen ? 5.0 : 3.0, Qt::SolidLine, Qt::RoundCap));
+                        (chosen ? 5.0 : 3.0) * pointScale(), Qt::SolidLine, Qt::RoundCap));
     painter.drawPoint(a);
   }
 
@@ -825,7 +882,7 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
       if (at == nullptr) {
         continue;
       }
-      painter.setPen(QPen(colour, 4.0, Qt::SolidLine, Qt::RoundCap));
+      painter.setPen(QPen(colour, 4.0 * pointScale(), Qt::SolidLine, Qt::RoundCap));
       bool named = false;
       for (const librecam::Vec3& local : object.points) {
         if (toScreen(at->second * local, a)) {

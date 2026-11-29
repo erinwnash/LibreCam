@@ -8,10 +8,14 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QIcon>
+#include <QPixmap>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include <algorithm>
 
+#include "group_outline.hpp"
 #include "view3d/alignment_tools.hpp"
 
 namespace librecam::app {
@@ -207,10 +211,107 @@ WorldPanel::WorldPanel(librecam::Session& session, Hooks hooks, QWidget* parent)
   connect(addConstraintButton, &QPushButton::clicked, this, [this] { addConstraint(); });
   connect(removeConstraintButton, &QPushButton::clicked, this, [this] { removeConstraint(); });
 
+  // The coplanar groups, each in its outline colour: see one's points, change them, or remove it.
+  auto* groups = new QGroupBox(tr("Coplanar groups"), this);
+  auto* groupsLayout = new QVBoxLayout(groups);
+  m_groups = new QListWidget(groups);
+  m_groups->setMaximumHeight(120);
+  m_groups->setToolTip(tr("Double-click a group to select its points."));
+  groupsLayout->addWidget(m_groups);
+  auto* groupRow = new QHBoxLayout();
+  auto* selectGroup = new QPushButton(tr("Select its points"), groups);
+  auto* addToGroup = new QPushButton(tr("Add the selected points"), groups);
+  auto* takeFromGroup = new QPushButton(tr("Take out the selected points"), groups);
+  auto* removeGroup = new QPushButton(tr("Remove"), groups);
+  for (QPushButton* b : {selectGroup, addToGroup, takeFromGroup, removeGroup}) {
+    groupRow->addWidget(b);
+  }
+  groupsLayout->addLayout(groupRow);
+  root->addWidget(groups);
+  const auto selectChosen = [this] {
+    const int g = chosenGroup();
+    const auto all = m_session.coplanar_groups();
+    if (g < 0 || g >= static_cast<int>(all.size())) {
+      say(tr("Choose a group in the list first."));
+      return;
+    }
+    if (m_hooks.select) {
+      m_hooks.select(all[static_cast<std::size_t>(g)]);
+    }
+    say(tr("group %1: %2 points selected").arg(g + 1).arg(all[static_cast<std::size_t>(g)].size()));
+  };
+  connect(selectGroup, &QPushButton::clicked, this, selectChosen);
+  connect(m_groups, &QListWidget::itemDoubleClicked, this, selectChosen);
+  connect(addToGroup, &QPushButton::clicked, this, [this] { editGroup(true); });
+  connect(takeFromGroup, &QPushButton::clicked, this, [this] { editGroup(false); });
+  connect(removeGroup, &QPushButton::clicked, this, [this] {
+    const int g = chosenGroup();
+    if (g < 0) {
+      say(tr("Choose a group in the list first."));
+      return;
+    }
+    m_session.remove_coplanar_group(g);
+    say(tr("group removed; solve or refine again"));
+    loadConstraints();
+    loadGroups();
+    if (m_hooks.changed) {
+      m_hooks.changed();
+    }
+  });
+
   m_status = new QLabel(this);
   m_status->setWordWrap(true);
   root->addWidget(m_status);
   reload();
+}
+
+void WorldPanel::loadGroups() {
+  if (m_groups == nullptr) {
+    return;
+  }
+  const int was = m_groups->currentRow();
+  m_groups->clear();
+  const auto all = m_session.coplanar_groups();
+  for (std::size_t i = 0; i < all.size(); ++i) {
+    QPixmap swatch(14, 14);
+    swatch.fill(::LibreCam::groupColour(static_cast<int>(i)));
+    m_groups->addItem(new QListWidgetItem(QIcon(swatch), tr("Group %1: %2 points").arg(i + 1).arg(all[i].size())));
+  }
+  if (was >= 0 && was < m_groups->count()) {
+    m_groups->setCurrentRow(was);
+  }
+}
+
+int WorldPanel::chosenGroup() const {
+  return m_groups != nullptr ? m_groups->currentRow() : -1;
+}
+
+void WorldPanel::editGroup(bool add) {
+  const int g = chosenGroup();
+  const auto all = m_session.coplanar_groups();
+  if (g < 0 || g >= static_cast<int>(all.size())) {
+    say(tr("Choose a group in the list first."));
+    return;
+  }
+  const std::vector<int> picked = m_hooks.selection ? m_hooks.selection() : std::vector<int>{};
+  if (picked.empty()) {
+    say(tr("Select the points first (plate, list or 3D view)."));
+    return;
+  }
+  std::vector<int> ids = all[static_cast<std::size_t>(g)];
+  if (add) {
+    ids.insert(ids.end(), picked.begin(), picked.end());
+  } else {
+    std::erase_if(ids, [&](int id) { return std::find(picked.begin(), picked.end(), id) != picked.end(); });
+  }
+  const auto done = m_session.set_coplanar_group(g, ids);
+  say(done.ok() ? tr("group %1 now has %2 points; solve or refine again").arg(g + 1).arg(m_session.coplanar_groups()[static_cast<std::size_t>(g)].size())
+                : QString::fromStdString(done.error().message));
+  loadConstraints();
+  loadGroups();
+  if (done.ok() && m_hooks.changed) {
+    m_hooks.changed();
+  }
 }
 
 void WorldPanel::loadConstraints() {
@@ -236,6 +337,7 @@ void WorldPanel::loadConstraints() {
   for (const nlohmann::json& g : c.value("coplanar", nlohmann::json::array())) {
     m_constraints->addItem(tr("coplanar: %1 points on one plane").arg(g.value("tracks", std::vector<int>{}).size()));
   }
+  loadGroups();  // the coplanar groups' own list follows
 }
 
 void WorldPanel::addConstraint() {

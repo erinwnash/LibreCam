@@ -11,6 +11,7 @@
 #include <set>
 #include <vector>
 
+#include "group_outline.hpp"
 #include "session/session.hpp"
 #include "viewer/view_transform.hpp"
 
@@ -118,6 +119,13 @@ class PlateView : public QWidget {
   void setPointCapture(bool on) {
     m_capture = on;
     setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+  }
+  /// Groups of points (coplanar groups, as track ids) outlined with a dotted line in each group's colour, when shown.
+  void setGroups(std::vector<std::vector<int>> groups, bool show, const GroupStyle& style = {}) {
+    m_groups = std::move(groups);
+    m_showGroups = show;
+    m_groupStyle = style;
+    update();
   }
   /// Point names drawn beside the markers, when shown.
   void setNames(std::map<int, QString> names, bool show) {
@@ -326,6 +334,11 @@ class PlateView : public QWidget {
   QPointF m_offsetStart;
   bool m_boxDragging = false;
   bool m_boxIsSearch = false;
+  /// The boxes as the drag started: a pattern drag grows or shrinks the search box in the same proportion.
+  HalfSize m_dragStartPattern;
+  HalfSize m_dragStartSearch;
+  QPointF m_dragStartPatternOffset;
+  QPointF m_dragStartSearchOffset;
   BoxHandle m_boxHandle = BoxHandle::kNone;
 
   QImage m_image;
@@ -334,6 +347,9 @@ class PlateView : public QWidget {
   bool m_editable = true;
   bool m_loupeOn = true;
   std::vector<librecam::Marker> m_markers;
+  std::vector<std::vector<int>> m_groups;
+  bool m_showGroups = false;
+  GroupStyle m_groupStyle;  ///< How the group outlines are drawn.
   Loupe* m_loupe = nullptr;
 
   // A drag in progress.

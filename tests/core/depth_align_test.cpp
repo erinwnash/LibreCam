@@ -233,6 +233,50 @@ TEST_CASE("depth_align: an inverse pass labelled as Z is recognised", "[core][de
   CHECK_FALSE(a.findings.empty());
 }
 
+TEST_CASE("depth_align: a pass set to Automatic is recognised as what it holds", "[core][depth]") {
+  for (const bool inverse : {false, true}) {
+    ScratchDir dir(inverse ? "detect_inverse" : "detect_z");
+    write_wall_pass(dir.path, 4, steady, inverse);
+    DepthPassSpec spec;
+    spec.path = (dir.path / "d.####.exr").string();
+    spec.detect = true;
+    auto pass = DepthPass::open(spec);
+    REQUIRE(pass.ok());
+    const DepthAlignment a = align_depth_pass(wall_project(4), *pass.value(), kW, kH);
+    INFO((inverse ? "inverse pass" : "Z pass"));
+    CHECK(a.meaning == (inverse ? DepthMeaning::kInverse : DepthMeaning::kZ));
+    CHECK(a.frames_ok == 4);
+    CHECK_FALSE(a.likely_meaning.has_value());
+    REQUIRE_FALSE(a.findings.empty());
+    CHECK(a.findings.front().find("Detected") != std::string::npos);
+  }
+}
+
+TEST_CASE("depth_align: the simplest meaning that fits is picked", "[core][depth]") {
+  const auto with = [](DepthMeaning m, double residual) {
+    DepthAlignment a;
+    a.meaning = m;
+    a.frames_ok = 4;
+    for (int f = 1; f <= 4; ++f) {
+      DepthFrameReport r;
+      r.frame = f;
+      r.fit.ok = true;
+      r.fit.relative_residual = residual;
+      a.frames.push_back(r);
+    }
+    return a;
+  };
+  // Relative fits a little better (it has a shift to spend): Z, the simpler one, is kept.
+  CHECK(pick_depth_meaning({with(DepthMeaning::kZ, 0.04), with(DepthMeaning::kRelative, 0.035)}) == DepthMeaning::kZ);
+  // Inverse fits clearly better: it is what the pass holds.
+  CHECK(pick_depth_meaning({with(DepthMeaning::kZ, 0.20), with(DepthMeaning::kInverse, 0.03)}) ==
+        DepthMeaning::kInverse);
+  // Nothing fits enough frames: no answer.
+  DepthAlignment poor = with(DepthMeaning::kZ, 0.02);
+  poor.frames_ok = 1;
+  CHECK_FALSE(pick_depth_meaning({poor}).has_value());
+}
+
 TEST_CASE("depth_align: frames the pass lacks, or with no solved points, are left out", "[core][depth]") {
   ScratchDir dir("gaps");
   write_wall_pass(dir.path, 3, steady, false);

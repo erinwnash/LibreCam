@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,8 @@ struct SolverOptions {
   bool verbose = false;
   /// Polled between iterations; when it turns true the solve stops and returns a cancelled error.
   const std::atomic<bool>* cancel = nullptr;
+  /// Called after each iteration with its number and max_iterations, for progress. Changes nothing in the solve.
+  std::function<void(int, int)> on_iteration;
 };
 
 enum class SolveStatus { kConverged, kNoConvergence, kFailed };

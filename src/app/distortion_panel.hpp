@@ -92,7 +92,10 @@ class DistortionPanel : public QWidget {
   void adjustRequested();  ///< Adjust from the tracks.
   void adjustThoroughRequested();  ///< Thorough adjust from the tracks (slow).
   void checkRequested();   ///< Check the lens against the tracks.
-  void solveRequested();   ///< Solve again with this setup.
+  void solveRequested();   ///< Solve from scratch with this setup.
+  void refineRequested();  ///< Refine with this setup, keeping the ground (the world) where it is.
+  void saveLensRequested();  ///< Save the lens to a file.
+  void loadLensRequested();  ///< Load a lens from a file.
   void cancelRequested();
   void gridRequested();    ///< Open the grid tools (a grid image, virtual grid, handles).
   void linesRequested();   ///< Open the straight-line tools.
@@ -128,6 +131,7 @@ class DistortionPanel : public QWidget {
   QPushButton* m_cancel = nullptr;
   QPushButton* m_check = nullptr;
   QPushButton* m_solve = nullptr;
+  QPushButton* m_refine = nullptr;
   QLabel* m_progress = nullptr;
   QListWidget* m_attempts = nullptr;
   QLabel* m_verdict = nullptr;

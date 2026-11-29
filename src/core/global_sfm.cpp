@@ -358,7 +358,18 @@ Result<SfmResult> solve_shot(const Project& project, const StrategyOptions& opti
     // under half the frames, is checked against the incremental solve, and the one placing more frames is kept (the
     // lower error on a tie). A short placement is otherwise final when too few points come out for the later steps
     // to place the rest: a real shot went from all its frames to two on a change of a few observations.
-    const bool most = solved.ok() && 2 * solved.value().registered.size() >= frames.size();
+    // Most of the frames, and points for a fair share of the tracks: a real shot's global solve once placed every frame
+    // on 15 points of about 270 tracks (an exact 0 px error), which the later steps cannot build on. A thin result like
+    // that, or one with no error at all, is checked against the incremental solve like a short one.
+    std::size_t usable_tracks = 0;
+    for (const Track& t : project.tracks) {
+      if (t.observations.size() >= 3) {
+        ++usable_tracks;
+      }
+    }
+    const bool most = solved.ok() && 2 * solved.value().registered.size() >= frames.size() &&
+                      3 * static_cast<std::size_t>(solved.value().points) >= usable_tracks &&
+                      solved.value().rms_px > 0.0;
     if (most) {
       if (used != nullptr) {
         *used = SolveStrategy::kGlobal;
@@ -369,10 +380,17 @@ Result<SfmResult> solve_shot(const Project& project, const StrategyOptions& opti
       return solved.ok() ? solved : solved.error();
     }
     auto incremental = solve_from_tracks(project, options.sfm);
-    if (solved.ok() && (!incremental.ok() ||
-                        solved.value().registered.size() > incremental.value().registered.size() ||
-                        (solved.value().registered.size() == incremental.value().registered.size() &&
-                         solved.value().rms_px <= incremental.value().rms_px))) {
+    // The one placing more frames, unless it has far fewer points (a few points fit any cameras); on a tie the one with
+    // more points, then the lower error.
+    const auto thin = [](const SfmResult& a, const SfmResult& b) { return 2 * a.points < b.points; };
+    if (solved.ok() &&
+        (!incremental.ok() ||
+         (solved.value().registered.size() > incremental.value().registered.size() &&
+          !thin(solved.value(), incremental.value())) ||
+         (solved.value().registered.size() == incremental.value().registered.size() &&
+          !thin(solved.value(), incremental.value()) &&
+          (solved.value().points > incremental.value().points ||
+           (solved.value().points == incremental.value().points && solved.value().rms_px <= incremental.value().rms_px))))) {
       if (used != nullptr) {
         *used = SolveStrategy::kGlobal;
       }

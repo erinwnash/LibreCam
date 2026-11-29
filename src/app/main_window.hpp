@@ -12,12 +12,15 @@
 #include <QSlider>
 #include <QString>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <librecam/version.hpp>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <string>
+#include <thread>
 
 #include "error_panel.hpp"
 #include "librecam/report/flight_recorder.hpp"
@@ -109,7 +112,7 @@ class MainWindow : public QMainWindow {
   void trackAndSolve();
   void trackOnly();
   void solveOnly();
-  void refineSolve();
+  void refineSolve(bool holdLensSetup = false);
   void objectGroupsDialog();
   void quickLook();
   /// Tracks the selected track again between its keys.
@@ -354,6 +357,10 @@ class MainWindow : public QMainWindow {
   /// `thorough`: the slow adjustment, in a window with Cancel that holds the rest of the window.
   void adjustDistortion(bool thorough = false);
   void checkDistortion();
+  /// Refine with the Distortion page's lens setup: the world stays, Fixed terms are held.
+  void refineWithLensSetup();
+  void saveLensDialog();
+  void loadLensDialog();
   void refreshDistortion();
   /// The session has work that is not in the project file (or there is no file yet).
   [[nodiscard]] bool hasUnsavedWork();
@@ -500,6 +507,8 @@ class MainWindow : public QMainWindow {
   void updateDiskCacheStatus();
   void fillDiskCache();
   void clearDiskCache();
+  /// Stops a background disk cache fill and waits for its frames in flight (a second or so).
+  void stopDiskFill();
   std::unique_ptr<FramePrefetcher> m_prefetch;
   std::unique_ptr<FramePrefetcher> m_undistortPrefetch;  ///< Fills m_undistortStore
   QLabel* m_cacheLabel = nullptr;
@@ -661,12 +670,37 @@ class MainWindow : public QMainWindow {
   QAction* m_followAction = nullptr;
   QAction* m_qcUndistortAction = nullptr;  ///< QC bar: the Camera view's plate undistorted (on) or as shot
   QString m_staleCachePrompted;  ///< The lens key the out-of-date cache prompt was shown for
+  // The undistorted plate's disk cache, filled in the background: the rest of the program goes on meanwhile.
+  std::thread m_diskFill;
+  std::atomic<bool> m_diskFillCancel{false};
+  bool m_diskFillRunning = false;
+  int m_diskFillRun = 0;           ///< Which fill the queued progress belongs to
+  std::string m_diskFillKey;       ///< The lens key it writes for
+  int m_diskFillDone = 0;
+  int m_diskFillTotal = 0;
+  QLabel* m_diskFillLabel = nullptr;
+  QToolButton* m_diskFillCancelButton = nullptr;
   librecam::app::ShortcutSettings m_shortcuts;
   librecam::app::WorldPanel* m_worldPanel = nullptr;
   librecam::app::ErrorPanel* m_errorPanel = nullptr;
   QAction* m_stepFwdAction = nullptr;
   QAction* m_stepBackAction = nullptr;
   QAction* m_watchAction = nullptr;  ///< Show a tracking run as it happens.
+  QAction* m_groupsAction = nullptr;  ///< Show the coplanar groups' outlines (plate, QC and 3D views).
+  QMenu* m_groupStyleMenu = nullptr;  ///< How they are drawn: a long press on Show groups, or the View menu.
+  GroupStyle m_groupStyle;
+  /// Gives a toolbar's Show groups button the style menu on a long press (a click still toggles them).
+  void attachGroupStyleMenu(QToolBar* bar);
+  QAction* m_coplanarTrackAction = nullptr;  ///< Mark the selection coplanar, on the tracking bar
+  /// The coplanar groups to the plate and 3D views, drawn when Show groups is on.
+  void pushGroups();
+  /// Untrackable sections: start and end at the playhead, remove the one here, clear them all.
+  void untrackableStart();
+  void untrackableEnd();
+  void untrackableRemove();
+  void untrackableClear();
+  void pushUntrackable();
+  std::optional<int> m_untrackablePending;  ///< A section's start, marked, its end not yet
   QTimer* m_liveTimer = nullptr;
   QAction* m_pathsAction = nullptr;
   QAction* m_pathsAllAction = nullptr;
@@ -691,6 +725,11 @@ class MainWindow : public QMainWindow {
   bool m_busy = false;
   bool m_modalJob = false;  ///< The running step froze the window behind m_modalDialog.
   QString m_modalTitle;     ///< What m_modalDialog is waiting for ("Solving", "Caching undistorted frames").
+  int m_jobRun = 0;         ///< Which job the window and its delayed showing belong to
+  /// When the stage shown began, and the last fraction: how long is left is worked out from them.
+  std::chrono::steady_clock::time_point m_stageStarted;
+  QString m_stageShown;
+  double m_stageFraction = -1.0;
   QProgressDialog* m_modalDialog = nullptr;
   QThread* m_worker = nullptr;
 };

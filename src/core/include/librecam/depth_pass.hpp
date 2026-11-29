@@ -33,6 +33,10 @@ struct DepthPassSpec {
   /// Anything `open_image_source` takes: a folder, a pattern (`d.####.exr`), one file of a run.
   std::string path;
   DepthMeaning meaning = DepthMeaning::kZ;
+  /// Work out what the numbers mean from how they fit the solve ("auto" in a project file): every meaning is tried and
+  /// the simplest one that fits is used (see detect_depth_meaning). `meaning` is then only the starting guess. The
+  /// values are kept as stored (a scale is fitted anyway), and zero counts as "no depth".
+  bool detect = false;
   /// How many metres one unit of the file is (1 for metres, 0.01 for centimetres). Applied to the absolute
   /// meanings (Z, ray distance); inverse and relative values are kept as stored.
   double unit_in_metres = 1.0;
@@ -55,8 +59,10 @@ struct DepthMap {
   std::vector<std::uint8_t> valid;   ///< 1 where the pixel carries a depth.
   std::size_t valid_count = 0;
 
-  /// The pass's pixel under a plate position (nearest, never blended across depth edges). False when the position is
-  /// off the picture or the pixel is invalid.
+  /// The pass's value under a plate position. A pass smaller than the plate (the same shape, lower resolution) is
+  /// upscaled as it is read: the four nearest pixels are blended where they agree (within 5 %), and the nearest one is
+  /// taken across a depth edge, so the edge is never smeared. A pass at the plate's size gives its pixel. False when
+  /// the position is off the picture or the pixel is invalid.
   [[nodiscard]] bool sample(double plate_x, double plate_y, int plate_width, int plate_height, float& out) const;
 };
 

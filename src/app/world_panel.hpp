@@ -26,6 +26,7 @@ class WorldPanel : public QDialog {
   struct Hooks {
     std::function<std::vector<int>()> selection;  ///< Track ids selected in the plate, list or 3D view.
     std::function<void()> changed;                ///< Called after the world or the proxies changed.
+    std::function<void(const std::vector<int>&)> select;  ///< Select these tracks in the plate, list and 3D view.
   };
   WorldPanel(librecam::Session& session, Hooks hooks, QWidget* parent = nullptr);
 
@@ -49,8 +50,13 @@ class WorldPanel : public QDialog {
   void addConstraint();
   void removeConstraint();
   void loadConstraints();
+  void loadGroups();
+  /// The coplanar group chosen in the list, or -1.
+  [[nodiscard]] int chosenGroup() const;
+  void editGroup(bool add);
 
   librecam::Session& m_session;
+  QListWidget* m_groups = nullptr;
   Hooks m_hooks;
   QCheckBox* m_originFirst = nullptr;
   QCheckBox* m_axisToSecond = nullptr;

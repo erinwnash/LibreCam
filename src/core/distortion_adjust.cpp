@@ -36,7 +36,8 @@ Result<std::shared_ptr<const LensModel>> model_for(const std::string& id) {
   return std::shared_ptr<const LensModel>(std::move(made.value()));
 }
 
-/// The tracks that have a solved point; the others cannot enter the problem and stay out of the fit.
+/// The tracks that have a solved point, and the points whose track takes part; the others stay out of the fit. A
+/// track the caller left out (switched off after the solve) keeps its point in the caller's project, for proxies.
 Project placed_only(const Project& p) {
   Project working = p;
   std::set<int> have_point;
@@ -44,6 +45,11 @@ Project placed_only(const Project& p) {
     have_point.insert(point.track_id);
   }
   std::erase_if(working.tracks, [&](const Track& t) { return !have_point.contains(t.id); });
+  std::set<int> have_track;
+  for (const Track& t : working.tracks) {
+    have_track.insert(t.id);
+  }
+  std::erase_if(working.points, [&](const PointEntry& point) { return !have_track.contains(point.track_id); });
   return working;
 }
 
@@ -221,11 +227,18 @@ Result<DistortionCheck> check_distortion(const Project& solved, const SolverOpti
         "Lower the higher-order term.");
     return folded;
   }
-  auto with = fit_with_lens(base, model.value(), given, hold_focal, 100, options);
+  // Two refits, with the lens and without: the first half of the progress and the second.
+  SolverOptions first = options;
+  SolverOptions second = options;
+  if (options.on_iteration) {
+    first.on_iteration = [&options](int i, int most) { options.on_iteration(i, 2 * most); };
+    second.on_iteration = [&options](int i, int most) { options.on_iteration(most + i, 2 * most); };
+  }
+  auto with = fit_with_lens(base, model.value(), given, hold_focal, 100, first);
   if (!with.ok()) {
     return with.error();
   }
-  auto without = fit_with_lens(base, model.value(), none, hold_focal, 100, options);
+  auto without = fit_with_lens(base, model.value(), none, hold_focal, 100, second);
   if (!without.ok()) {
     return without.error();
   }

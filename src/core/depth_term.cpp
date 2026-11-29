@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 
 namespace librecam {
@@ -87,12 +88,133 @@ std::vector<DepthObservation> collect_depth_observations(const Project& project,
   return out;
 }
 
+std::map<int, DepthFrameLine> smoothed_depth_lines(const DepthAlignment& a, int window) {
+  std::map<int, DepthFrameLine> good;
+  int first = std::numeric_limits<int>::max();
+  int last = std::numeric_limits<int>::min();
+  for (const auto& f : a.frames) {
+    first = std::min(first, f.frame);
+    last = std::max(last, f.frame);
+    if (f.fit.ok && !f.scale_jump && std::isfinite(f.fit.scale) && f.fit.scale != 0.0) {
+      good[f.frame] = DepthFrameLine{f.fit.scale, f.fit.shift};
+    }
+  }
+  std::map<int, DepthFrameLine> out;
+  if (good.empty()) {
+    return out;
+  }
+  for (int frame = first; frame <= last; ++frame) {
+    double scale = 0.0;
+    double shift = 0.0;
+    int n = 0;
+    for (auto it = good.lower_bound(frame - window); it != good.end() && it->first <= frame + window; ++it) {
+      scale += it->second.scale;
+      shift += it->second.shift;
+      ++n;
+    }
+    if (n > 0) {
+      out[frame] = DepthFrameLine{scale / n, shift / n};
+    }
+  }
+  return out;
+}
+
+std::optional<double> depth_like_value(DepthMeaning meaning, const DepthFrameLine& line, double value) {
+  if (!std::isfinite(value) || line.scale == 0.0) {
+    return std::nullopt;
+  }
+  double depth = 0.0;
+  switch (meaning) {
+    case DepthMeaning::kZ:
+    case DepthMeaning::kRayDistance:
+      depth = value / line.scale;
+      break;
+    case DepthMeaning::kRelative:
+      depth = (value - line.shift) / line.scale;
+      break;
+    case DepthMeaning::kInverse:
+      depth = value - line.shift != 0.0 ? line.scale / (value - line.shift) : 0.0;
+      break;
+  }
+  if (!(depth > 0.0) || !std::isfinite(depth)) {
+    return std::nullopt;
+  }
+  return depth;
+}
+
+std::vector<DepthObservation> depth_like_observations(const std::vector<DepthObservation>& raw, const DepthAlignment& a,
+                                                      int window) {
+  const auto lines = smoothed_depth_lines(a, window);
+  std::vector<DepthObservation> out;
+  for (const auto& o : raw) {
+    const auto line = lines.find(o.frame);
+    if (line == lines.end()) {
+      continue;
+    }
+    if (const auto d = depth_like_value(a.meaning, line->second, o.value)) {
+      out.push_back({o.frame, o.track, *d});
+    }
+  }
+  return out;
+}
+
+std::vector<DepthObservation> collect_depth_like_observations(const Project& project, const DepthPass& pass,
+                                                              int plate_width, int plate_height,
+                                                              const DepthAlignment& a, int window, double edge_jump) {
+  const auto lines = smoothed_depth_lines(a, window);
+  std::vector<DepthObservation> out;
+  std::map<int, std::vector<std::pair<int, Vec2>>> by_frame;  // frame -> (track, uv)
+  for (const auto& t : project.tracks) {
+    if (!(t.weight > 0.0)) {
+      continue;
+    }
+    for (const auto& o : t.observations) {
+      by_frame[o.frame].push_back({t.id, o.uv});
+    }
+  }
+  for (const auto& [frame, list] : by_frame) {
+    const auto line = lines.find(frame);
+    if (line == lines.end() || !pass.has_frame(frame)) {
+      continue;
+    }
+    auto frame_map = pass.frame(frame);
+    if (!frame_map.ok()) {
+      continue;
+    }
+    const DepthMap& map = *frame_map.value();
+    const auto depth_at = [&](double x, double y) -> std::optional<double> {
+      float v = 0.0F;
+      if (!map.sample(x, y, plate_width, plate_height, v)) {
+        return std::nullopt;
+      }
+      return depth_like_value(a.meaning, line->second, static_cast<double>(v));
+    };
+    const double sx = static_cast<double>(plate_width) / std::max(1, map.width);
+    const double sy = static_cast<double>(plate_height) / std::max(1, map.height);
+    for (const auto& [track, uv] : list) {
+      const auto d = depth_at(uv.x(), uv.y());
+      if (!d) {
+        continue;
+      }
+      // A depth edge two pass pixels away: the sample may belong to the other side of it.
+      bool edge = false;
+      const double dx[4] = {2.0 * sx, -2.0 * sx, 0.0, 0.0};
+      const double dy[4] = {0.0, 0.0, 2.0 * sy, -2.0 * sy};
+      for (int k = 0; k < 4 && !edge; ++k) {
+        if (const auto n = depth_at(uv.x() + dx[k], uv.y() + dy[k]); n && std::abs(*n - *d) > edge_jump * *d) {
+          edge = true;
+        }
+      }
+      if (!edge) {
+        out.push_back({frame, track, *d});
+      }
+    }
+  }
+  return out;
+}
+
 DepthTermCheck depth_term_allowed(const DepthAlignment& a) {
   DepthTermCheck c;
-  if (a.meaning != DepthMeaning::kZ && a.meaning != DepthMeaning::kRayDistance) {
-    c.reason = "only a pass proportional to depth (Z or ray distance) can be used as a solve term so far";
-    return c;
-  }
   if (a.likely_meaning.has_value()) {
     c.reason = "the pass fits the solve better under another meaning: it may be mislabelled";
     return c;
@@ -109,10 +231,6 @@ DepthTermCheck depth_term_allowed(const DepthAlignment& a) {
   }
   if (median_of(residuals) > 0.15) {
     c.reason = "the pass and the solve disagree strongly, so the pass would pull the solve the wrong way";
-    return c;
-  }
-  if (a.scale_wanders) {
-    c.reason = "the pass's scale wanders over the shot, which a single shared scale cannot follow";
     return c;
   }
   c.allowed = true;
