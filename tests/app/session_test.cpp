@@ -3021,3 +3021,85 @@ TEST_CASE("session: coplanar groups are kept with the project and used by refine
   CHECK(again.coplanar_groups().empty());
   CHECK_FALSE(again.remove_coplanar_group(0));
 }
+
+TEST_CASE("session: a dense matcher's tracks join the project, cut to the plate and the work range", "[session][dense]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  session.set_track_range(librecam::FrameRange{2, 7});
+
+  int seen_first = -1;
+  int seen_last = -1;
+  bool frames_read = true;
+  const librecam::Session::DenseMatcher matcher =
+      [&](std::span<const librecam::track::GrayImage> frames, int first, int last,
+          const librecam::Session::Progress& progress,
+          const std::atomic<bool>*) -> librecam::Result<std::vector<librecam::track::DenseTrack>> {
+    seen_first = first;
+    seen_last = last;
+    for (int f = first; f <= last; ++f) {
+      frames_read = frames_read && frames[static_cast<std::size_t>(f)].width == kW;
+    }
+    progress("tracking", 0.5);
+    std::vector<librecam::track::DenseTrack> out(3);
+    for (int f = 1; f <= 8; ++f) {  // starts before the range and runs past it
+      out[0].points.push_back({f, librecam::Vec2(50.0 + f, 60.0), 0.9});
+      out[2].points.push_back({f, librecam::Vec2(100.0, 40.0 + 0.5 * f), 0.8});
+    }
+    for (int f = 2; f <= 7; ++f) {  // leaves the plate on frame 5
+      out[1].points.push_back({f, librecam::Vec2(kW - 4.0 + f, 30.0), 0.9});
+    }
+    return out;
+  };
+  std::vector<double> fractions;
+  const auto done = session.track_dense(matcher, 3, [&](const std::string&, double f) { fractions.push_back(f); });
+  REQUIRE(done.ok());
+  CHECK(seen_first == 2);
+  CHECK(seen_last == 7);
+  CHECK(frames_read);
+  CHECK(std::any_of(fractions.begin(), fractions.end(), [](double f) { return std::abs(f - 0.6) < 1e-9; }));  // 0.2 + 0.8 * 0.5
+  REQUIRE(session.project().trackers.size() == 2);  // the one leaving the plate is too short once cut
+  CHECK(done.value().discarded_short == 1);
+  for (const librecam::Tracker& t : session.project().trackers) {
+    CHECK(t.samples().begin()->first == 2);
+    CHECK(t.samples().rbegin()->first == 7);
+  }
+  const int first_ids = session.project().trackers.front().id;
+
+  // A second run keeps what is there and numbers the new ones after it.
+  REQUIRE(session.track_dense(matcher, 3, nullptr).ok());
+  REQUIRE(session.project().trackers.size() == 4);
+  CHECK(session.project().trackers[2].id > session.project().trackers[1].id);
+  CHECK(session.project().trackers.front().id == first_ids);
+}
+
+TEST_CASE("session: a failed or cancelled dense matcher leaves the session as it was", "[session][dense]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  const auto failing = [](std::span<const librecam::track::GrayImage>, int, int, const librecam::Session::Progress&,
+                          const std::atomic<bool>*) -> librecam::Result<std::vector<librecam::track::DenseTrack>> {
+    return librecam::Error{"RoMaV2 is not installed"};
+  };
+  const auto failed = session.track_dense(failing, 2, nullptr);
+  REQUIRE_FALSE(failed.ok());
+  CHECK(failed.error().message == "RoMaV2 is not installed");
+  CHECK(session.project().trackers.empty());
+
+  std::atomic<bool> cancel{false};
+  const auto stopping = [&](std::span<const librecam::track::GrayImage>, int first, int,
+                            const librecam::Session::Progress&,
+                            const std::atomic<bool>*) -> librecam::Result<std::vector<librecam::track::DenseTrack>> {
+    cancel = true;
+    std::vector<librecam::track::DenseTrack> out(1);
+    out[0].points = {{first, librecam::Vec2(10, 10), 1.0}, {first + 1, librecam::Vec2(11, 10), 1.0}};
+    return out;
+  };
+  const auto stopped = session.track_dense(stopping, 2, nullptr, &cancel);
+  REQUIRE_FALSE(stopped.ok());
+  CHECK(librecam::is_cancelled(stopped.error()));
+  CHECK(session.project().trackers.empty());
+  CHECK_FALSE(session.track_dense(nullptr, 2, nullptr).ok());
+}

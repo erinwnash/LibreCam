@@ -44,6 +44,7 @@
 #include "librecam/track_export.hpp"
 #include "librecam/untrackable.hpp"
 #include "librecam/track/autotrack.hpp"
+#include "librecam/track/dense_tracks.hpp"
 #include "librecam/track/driver.hpp"
 
 namespace librecam {
@@ -361,6 +362,18 @@ class Session {
   [[nodiscard]] Result<TrackSummary> track(const track::AutotrackSettings& settings, unsigned seed,
                                            const Progress& progress,
                                            const std::atomic<bool>* cancel = nullptr);
+  /// An external dense matcher (RoMaV2): given the grey frames indexed by frame number (only
+  /// `first`..`last` are read), it returns tracks in plate pixels.
+  using DenseMatcher = std::function<Result<std::vector<track::DenseTrack>>(
+      std::span<const track::GrayImage> frames, int first, int last, const Progress& progress,
+      const std::atomic<bool>* cancel)>;
+  /// Auto-track the whole work range with a dense matcher instead of the built-in tracker. The trackers
+  /// already in the project are kept as they are; the matcher's tracks are added after them, cut to the
+  /// work range and the plate, in the first region's point group. A track under `min_track_length`
+  /// frames is dropped. Cancelling (or a matcher error) leaves the session as it was.
+  [[nodiscard]] Result<TrackSummary> track_dense(const DenseMatcher& matcher, int min_track_length,
+                                                 const Progress& progress,
+                                                 const std::atomic<bool>* cancel = nullptr);
   /// Solve camera and points from the tracks alone. Bad tracks are reported, never removed.
   /// With `fit_lens` the distortion is estimated after the initial solve and kept only when it
   /// earns its place (see lens_stage.hpp); it is stored on the project as an estimate. Setting

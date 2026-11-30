@@ -997,6 +997,98 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
                       moving, report.cancelled};
 }
 
+Result<TrackSummary> Session::track_dense(const DenseMatcher& matcher, int min_track_length,
+                                          const Progress& progress, const std::atomic<bool>* cancel) {
+  if (!source_) {
+    return no_sequence();
+  }
+  if (!matcher) {
+    return Error{"no dense matcher"};
+  }
+  int first = source_->first_frame();
+  int last = source_->last_frame();
+  if (track_range_.has_value()) {
+    first = std::max(first, track_range_->first);
+    last = std::min(last, track_range_->last);
+    if (last < first) {
+      return Error{"the work range does not overlap the sequence"};
+    }
+  }
+  if (auto read = load_gray(first, last, progress, 0.0, 0.2, cancel); !read.ok()) {
+    return read.error();
+  }
+  const std::span<const track::GrayImage> frames =
+      std::span<const track::GrayImage>(gray_).first(static_cast<std::size_t>(last) + 1);
+  const Progress scaled = [&](const std::string& stage, double f) {
+    if (progress) {
+      progress(stage, f < 0.0 ? f : 0.2 + 0.8 * std::clamp(f, 0.0, 1.0));
+    }
+  };
+  auto found = matcher(frames, first, last, scaled, cancel);
+  if (!found.ok()) {
+    return found.error();
+  }
+  if (cancel != nullptr && cancel->load()) {
+    return cancelled_error();
+  }
+  // Only what lies in the work range and on the plate; a point outside ends the track there.
+  const double w = project_.camera.image_width;
+  const double h = project_.camera.image_height;
+  std::vector<track::DenseTrack> kept;
+  for (const track::DenseTrack& t : found.value()) {
+    track::DenseTrack cut;
+    for (const track::DensePoint& p : t.points) {
+      if (p.frame < first) {
+        continue;
+      }
+      const bool inside = p.frame <= last && p.position.x() >= 0.0 && p.position.y() >= 0.0 &&
+                          p.position.x() <= w - 1.0 && p.position.y() <= h - 1.0;
+      if (!inside) {
+        break;
+      }
+      cut.points.push_back(p);
+    }
+    kept.push_back(std::move(cut));
+  }
+  int first_id = 1;
+  for (const Tracker& t : project_.trackers) {
+    first_id = std::max(first_id, t.id + 1);
+  }
+  for (const Track& t : project_.tracks) {
+    first_id = std::max(first_id, t.id + 1);
+  }
+  std::vector<Tracker> made = track::dense_trackers(kept, first_id, min_track_length, region_group(0));
+  for (const Tracker& tracker : made) {
+    Track track = to_track(tracker);
+    if (track.observations.size() >= 2) {
+      project_.tracks.push_back(std::move(track));
+    }
+  }
+  std::sort(project_.tracks.begin(), project_.tracks.end(),
+            [](const Track& a, const Track& b) { return a.id < b.id; });
+  const int created = static_cast<int>(made.size());
+  const int short_ones = static_cast<int>(found.value().size()) - created;
+  for (Tracker& t : made) {
+    project_.trackers.push_back(std::move(t));
+  }
+  health_.reset();
+  edited_ = !project_.poses.empty();
+  clear_undo();
+  moving_judged_.clear();
+  int moving = 0;
+  if (tracking_options_.moving_check) {
+    if (const auto judged = deactivate_moving_tracks(cancel); judged.ok()) {
+      moving = judged.value().whole + judged.value().partial;
+    }
+    edited_ = false;
+  }
+  TrackSummary summary;
+  summary.tracks = static_cast<int>(project_.tracks.size());
+  summary.discarded_short = short_ones;
+  summary.moving = moving;
+  return summary;
+}
+
 Result<MovingReport> Session::deactivate_moving_tracks(const std::atomic<bool>* cancel) {
   if (!source_) {
     return no_sequence();
