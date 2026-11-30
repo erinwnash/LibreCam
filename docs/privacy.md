@@ -37,6 +37,7 @@ them before you share them.
 |---|---|---|---|
 | **Database downloader** (lens and sensor records) | only when you run it | the request for the files, as any download does (your address is visible to the server) and nothing else: no project data, no identifiers, no usage | the database files |
 | **Live connection** (Scripts > Live Connection) | only while you have it turned on | nothing leaves the computer: it listens on 127.0.0.1 for scripts and AI assistants on this computer (`docs/live/README.md`), each of which must present a token kept in a file only your account can read | the calls those programs make; they can read and change the open project as the menus can |
+| **Track with RoMaV2** (optional; RoMaV2 is your own install, not part of LibreCam) | the first time RoMaV2 runs in your Python, by RoMaV2 and PyTorch, not by LibreCam | download requests to GitHub for the RoMaV2 weights and the DINOv3 model code, as any download does; your frames never leave the machine (LibreCam hands them to the local Python process over a pipe) | the weights and code, kept in your PyTorch cache |
 
 A developer tool, `tools/data/fetch_zip_members.py`, downloads parts of a research data archive over
 https when a developer runs it by hand to prepare test data. It is not part of the program and is not

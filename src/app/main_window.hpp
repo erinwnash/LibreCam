@@ -35,6 +35,7 @@
 #include "frame_prefetcher.hpp"
 #include "group_timeline.hpp"
 #include "plate_view.hpp"
+#include "romav2_bridge.hpp"
 #include "quality_strip.hpp"
 #include "solve_panel.hpp"
 #include "workflow_panel.hpp"
@@ -112,6 +113,9 @@ class MainWindow : public QMainWindow {
   /// Tracks, then solves. `finished` carries the outcome when both are done.
   void trackAndSolve();
   void trackOnly();
+  /// Track (and solve) from the menu, T or the Track button: with no marquee or lasso region drawn, first asks
+  /// whether to track with the built-in tracker or with RoMaV2. Scripted runs call trackOnly / trackAndSolve.
+  void chooseAndTrack(bool solve);
   void solveOnly();
   void refineSolve(bool holdLensSetup = false);
   void objectGroupsDialog();
@@ -286,7 +290,8 @@ class MainWindow : public QMainWindow {
   void deleteTracker(int id);
   /// After a solve, deleting points needs a yes: the camera was solved with them. True to go on.
   [[nodiscard]] bool confirmDelete(int count);
-  void startStep(bool track, bool solve);
+  /// `roma`: track with RoMaV2 (Session::track_dense) instead of the built-in tracker.
+  void startStep(bool track, bool solve, std::optional<RomaV2Options> roma = std::nullopt);
   /// `modal`: the window is frozen behind a progress dialog with Cancel (a solve), instead of the status bar.
   /// `modal`: a progress window with Cancel holds the whole window while the job runs; `title` names it
   /// (empty: "Solving").

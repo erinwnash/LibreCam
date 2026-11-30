@@ -335,7 +335,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   addAction(m_deselectAction);
 
   auto* calc = menuBar()->addMenu(tr("&Calc"));
-  m_trackAction = calc->addAction(tr("&Track"), QKeySequence(Qt::Key_T), this, [this] { trackOnly(); });
+  m_trackAction = calc->addAction(tr("&Track"), QKeySequence(Qt::Key_T), this, [this] { chooseAndTrack(false); });
   m_solveAction = calc->addAction(tr("&Solve"), QKeySequence(Qt::Key_S), this, [this] { solveOnly(); });
   calc->addAction(tr("&Frame rate..."), this, [this] {
     bool accepted = false;
@@ -358,7 +358,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   m_refineAction->setToolTip(tr("Solve again starting from the current solve (after trimming frames or keys): the first "
                                 "solve guides the second, and the world stays where it is."));
   m_runAction = calc->addAction(tr("Track and Solve  (Ctrl+R)"), QKeySequence(Qt::CTRL | Qt::Key_R), this,
-                                [this] { trackAndSolve(); });
+                                [this] { chooseAndTrack(true); });
   m_retrackAction = calc->addAction(tr("Track Selected Points &Both Ways  (Shift+T)"), QKeySequence(Qt::SHIFT | Qt::Key_T), this,
                                     [this] { retrackSelected(); });
   m_fillDeadAction = calc->addAction(tr("&Fill Dead Frames of Selected Points"), this, [this] { fillDeadFrames(); });
@@ -1443,6 +1443,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
       what = tr("Looking for lost frames where the camera says the points are");
     } else if (stage == QLatin1String("moving")) {
       what = tr("Looking for tracks that move by themselves");
+    } else if (stage == QLatin1String("loading RoMaV2")) {
+      what = tr("Starting RoMaV2 (the first run downloads its model weights)");
+    } else if (stage == QLatin1String("RoMaV2 tracking")) {
+      what = tr("Tracking with RoMaV2 (dense matching, frame to frame)");
     }
     statusLine(fraction >= 0.0 ? tr("%1: %2%").arg(what).arg(static_cast<int>(fraction * 100.0))
                                            : what + QStringLiteral("..."));
@@ -1499,7 +1503,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
        : step == WorkflowPanel::kReview     ? 3
                                             : 4);
   });
-  connect(m_workflow, &WorkflowPanel::autotrackRequested, this, [this] { trackOnly(); });
+  connect(m_workflow, &WorkflowPanel::autotrackRequested, this, [this] { chooseAndTrack(false); });
   connect(m_workflow, &WorkflowPanel::autotrackSettingsChanged, this, [this](int target, double sensitivity) {
     m_target = target;
     m_sensitivity = sensitivity;
@@ -7829,7 +7833,75 @@ void MainWindow::trackAndSolve() {
   startStep(true, true);
 }
 
-void MainWindow::startStep(bool track, bool solve) {
+void MainWindow::chooseAndTrack(bool solve) {
+  if (m_busy || !m_session.has_sequence()) {
+    startStep(true, solve);  // reports why nothing happens, as before
+    return;
+  }
+  // A marquee or lasso region is tracked the built-in way only: RoMaV2 is offered for whole-plate autotracking.
+  if (m_session.autotrack_region().size() >= 3) {
+    startStep(true, solve);
+    return;
+  }
+  QDialog dialog(this);
+  dialog.setWindowTitle(solve ? tr("Track and Solve") : tr("Track"));
+  auto* layout = new QVBoxLayout(&dialog);
+  layout->addWidget(new QLabel(tr("Autotrack the plate with LibreCam's own tracker, or with RoMaV2 (a dense neural matcher, "
+                                  "run in your own Python; best on a CUDA GPU)."), &dialog));
+  auto* form = new QFormLayout();
+  QSettings saved;
+  auto* python = new QLineEdit(romaV2Python(), &dialog);
+  python->setToolTip(tr("The Python that can import romav2 and torch. See docs/user/romav2.md to install it."));
+  form->addRow(tr("RoMaV2 Python:"), python);
+  auto* quality = new QComboBox(&dialog);
+  quality->addItem(tr("Precise (two passes, checked both ways)"), "precise");
+  quality->addItem(tr("Base"), "base");
+  quality->addItem(tr("Fast"), "fast");
+  quality->addItem(tr("Turbo (coarse)"), "turbo");
+  quality->setCurrentIndex(std::max(0, quality->findData(saved.value("romav2/setting", "precise").toString())));
+  form->addRow(tr("RoMaV2 quality:"), quality);
+  layout->addLayout(form);
+  const QString script = findRomaV2Script();
+  if (script.isEmpty()) {
+    layout->addWidget(new QLabel(tr("The RoMaV2 bridge (librecam_romav2.py) was not found next to LibreCam."), &dialog));
+  }
+  auto* buttons = new QDialogButtonBox(&dialog);
+  QPushButton* builtIn = buttons->addButton(solve ? tr("Track and Solve") : tr("Track"), QDialogButtonBox::AcceptRole);
+  QPushButton* roma = buttons->addButton(solve ? tr("Track with RoMaV2 and Solve") : tr("Track with RoMaV2"),
+                                         QDialogButtonBox::AcceptRole);
+  buttons->addButton(QDialogButtonBox::Cancel);
+  roma->setEnabled(!script.isEmpty());
+  builtIn->setDefault(true);
+  QPushButton* chosen = nullptr;
+  connect(buttons, &QDialogButtonBox::clicked, &dialog, [&](QAbstractButton* b) {
+    chosen = qobject_cast<QPushButton*>(b);
+    if (chosen == builtIn || chosen == roma) {
+      dialog.accept();
+    } else {
+      dialog.reject();
+    }
+  });
+  layout->addWidget(buttons);
+  if (dialog.exec() != QDialog::Accepted || chosen == nullptr) {
+    return;
+  }
+  if (chosen == builtIn) {
+    startStep(true, solve);
+    return;
+  }
+  saved.setValue("romav2/python", python->text().trimmed());
+  saved.setValue("romav2/setting", quality->currentData().toString());
+  RomaV2Options options;
+  options.python = python->text().trimmed();
+  options.script = script;
+  options.setting = quality->currentData().toString().toStdString();
+  options.target = m_settings.max_active;
+  options.min_distance_px = m_settings.min_distance_px;
+  options.min_track_length = m_settings.min_track_length;
+  startStep(true, solve, std::move(options));
+}
+
+void MainWindow::startStep(bool track, bool solve, std::optional<RomaV2Options> roma) {
   // How to solve is read from the Solve panel when the step starts.
   const SolveChoices choices = m_solvePanel->choices();
   if (!m_busy) {
@@ -7853,10 +7925,11 @@ void MainWindow::startStep(bool track, bool solve) {
       m_session.set_known_focal(choices.known_focal_px);  // 0 (unknown) releases a focal length typed earlier
     }
   }
-  startJob([this, track, solve, choices](const librecam::Session::Progress& progress) -> JobResult {
+  startJob([this, track, solve, choices, roma](const librecam::Session::Progress& progress) -> JobResult {
     QString message;
     if (track) {
-      const auto tracked = m_session.track(m_settings, 0, progress, &m_cancel);
+      const auto tracked = roma ? m_session.track_dense(romaV2Matcher(*roma), roma->min_track_length, progress, &m_cancel)
+                                : m_session.track(m_settings, 0, progress, &m_cancel);
       if (!tracked.ok()) {
         return {false, librecam::is_cancelled(tracked.error()) ? cancelledText()
                                                                 : QString::fromStdString(tracked.error().message)};
@@ -7866,7 +7939,7 @@ void MainWindow::startStep(bool track, bool solve) {
         return {true, tr("stopped: %1 tracks kept (the checks after the forward run were skipped)")
                           .arg(tracked.value().tracks)};
       }
-      message = tr("%1 tracks").arg(tracked.value().tracks);
+      message = roma ? tr("%1 tracks (RoMaV2)").arg(tracked.value().tracks) : tr("%1 tracks").arg(tracked.value().tracks);
       if (tracked.value().discarded_trial > 0) {
         message += tr(" (%1 candidates dropped in the short trial)").arg(tracked.value().discarded_trial);
       }
@@ -7943,7 +8016,8 @@ void MainWindow::startStep(bool track, bool solve) {
       }
     }
     return {true, message};
-  }, true, solve && track ? tr("Tracking and solving") : solve ? tr("Solving") : tr("Tracking"));
+  }, true, roma ? (solve ? tr("Tracking with RoMaV2 and solving") : tr("Tracking with RoMaV2"))
+              : solve && track ? tr("Tracking and solving") : solve ? tr("Solving") : tr("Tracking"));
 }
 
 void MainWindow::startJob(Work work, bool modal, const QString& title) {

@@ -152,6 +152,8 @@ add_executable(librecam_gui
   lens_window.hpp
   script_console.cpp
   script_console.hpp
+  romav2_bridge.cpp
+  romav2_bridge.hpp
   extra_tools.cpp
   extra_tools.hpp
   export_panel.cpp
@@ -230,6 +232,9 @@ target_link_libraries(librecam_gui PRIVATE
   Qt6::Network
 )
 
+# A developer build finds tools/romav2/librecam_romav2.py in the source tree; a package has it in bin/romav2.
+target_compile_definitions(librecam_gui PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+
 # Qt adds GCC-only compile flags that clang-tidy rejects; the Qt-free libraries above stay checked.
 set_target_properties(librecam_gui PROPERTIES CXX_CLANG_TIDY "" AUTOMOC ON)
 
@@ -253,6 +258,8 @@ endif()
 # packaging/windows/installer.nsi and packaging/linux/appimage.sh turn into an installer or an AppImage.
 include(GNUInstallDirs)
 install(TARGETS librecam_gui RUNTIME DESTINATION bin)
+# The RoMaV2 bridge script only: RoMaV2, torch and the weights are the user's own install (docs/user/romav2.md).
+install(FILES "${PROJECT_SOURCE_DIR}/tools/romav2/librecam_romav2.py" DESTINATION bin/romav2)
 if(NOT WIN32)
   set_target_properties(librecam_gui PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
 endif()
