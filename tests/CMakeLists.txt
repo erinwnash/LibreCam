@@ -113,6 +113,7 @@ add_executable(librecam_tests
   core/zoom_test.cpp
   validate/solvers_test.cpp
   track/autotrack_test.cpp
+  track/dense_tracks_test.cpp
   track/driver_test.cpp
   track/klt_test.cpp
   track/error_gate_test.cpp
