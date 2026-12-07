@@ -994,6 +994,12 @@ class Session {
   [[nodiscard]] Status assign_point_group(const std::vector<int>& tracker_ids, int group);
   /// A known size for an object: the distance between two of its points, in world units.
   [[nodiscard]] Status set_group_scale(int group, int track_a, int track_b, double distance);
+  /// Known positions of object points in their object's own frame (a survey, a CAD or scan of the part), by tracker
+  /// id. They fix the object's scale and frame, are held while it is refined, and place a hard surface whose tracks
+  /// alone cannot be solved (four or more seen on a frame). Saved with the project.
+  [[nodiscard]] std::map<int, Vec3> object_known_points() const;
+  /// Sets (or, with nothing, clears) a point's known position in its object's frame.
+  [[nodiscard]] Status set_object_known_point(int track, const std::optional<Vec3>& position);
   /// Points that auto-track creates inside region `region` (0 is the first outline, 1.. the further ones) go
   /// to this group. Kept with the project.
   [[nodiscard]] Status set_region_group(std::size_t region, int group);

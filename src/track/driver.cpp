@@ -284,8 +284,8 @@ class Pass {
         break;
       }
       // Picked up again only inside the (enlarged) search box, on the last good position, or with extreme motion on
-      // the prediction.
-      const Vec2 centre = box_centre(frame);
+      // the prediction; or, given a predictor (a rigid object's solved motion), on what it predicts.
+      const Vec2 centre = reacquire_centre(frame);
       if (options_.before_frame) {
         options_.before_frame(frame);
       }
@@ -297,13 +297,13 @@ class Pass {
         // A match against the edge of the box is the best of what the box shows, not the feature (its peak is
         // further out): only one inside it, a pixel clear of the edge, is taken.
         if (match.found && match.score >= options_.reacquire_min_correlation &&
-            inside_box(frame, match.position - pattern, scale, 1.0)) {
+            inside_box_at(centre, match.position - pattern, scale, 1.0)) {
           return Anchor{.frame = frame, .position = match.position - pattern};
         }
       } else {
         const FeatureLocation found =
             locate_feature(tracker_, image_at(frames_, frame), centre - sequence_.search_offset);
-        if (found.found && inside_box(frame, found.position, scale, 1.0)) {
+        if (found.found && inside_box_at(centre, found.position, scale, 1.0)) {
           return Anchor{.frame = frame, .position = found.position};
         }
       }
@@ -357,8 +357,22 @@ class Pass {
                                                     std::abs(velocity_.y()) > 0.5 * search_half_.y());
     return (extreme ? Vec2(last_good_.position + velocity_ * gap) : last_good_.position) + sequence_.search_offset;
   }
+  // The centre of the box a lost feature is looked for in on `frame`: the predictor's answer when there is one (a
+  // rigid object's motion knows where the feature went while it was covered), else the usual box.
+  [[nodiscard]] Vec2 reacquire_centre(int frame) const {
+    if (options_.predict) {
+      if (const std::optional<Vec2> predicted = options_.predict(tracker_.id, frame);
+          predicted && predicted->allFinite()) {
+        return *predicted + sequence_.search_offset;
+      }
+    }
+    return box_centre(frame);
+  }
   [[nodiscard]] bool inside_box(int frame, const Vec2& position, double scale = 1.0, double margin = 0.0) const {
-    const Vec2 centre = box_centre(frame);
+    return inside_box_at(box_centre(frame), position, scale, margin);
+  }
+  [[nodiscard]] bool inside_box_at(const Vec2& centre, const Vec2& position, double scale = 1.0,
+                                   double margin = 0.0) const {
     return std::abs(position.x() - centre.x()) <= scale * search_half_.x() - margin &&
            std::abs(position.y() - centre.y()) <= scale * search_half_.y() - margin;
   }

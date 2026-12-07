@@ -2399,6 +2399,32 @@ Result<int> Session::retrack(int id, const Progress& progress, const std::atomic
     }
   };
   watch(driver);
+  // A tracker on a solved rigid object (a hard surface in an object group): a feature lost behind something is looked
+  // for where the object's solved motion carries its point, not where it was last seen.
+  if (driver.reacquire && !project_.poses.empty()) {
+    for (const ObjectSolution& object : object_solutions()) {
+      const auto point = std::ranges::find(object.points, id, &PointEntry::track_id);
+      if (point == object.points.end()) {
+        continue;
+      }
+      std::map<int, Sophus::SE3d> motion;
+      for (const ObjectMotionFrame& m : object.motion) {
+        motion[m.frame] = m.world_from_object;
+      }
+      std::map<int, Sophus::SE3d> camera;
+      for (const FramePose& p : project_.poses) {
+        camera[p.frame] = p.camera_from_world;
+      }
+      driver.predict = [motion = std::move(motion), camera = std::move(camera), at = point->position,
+                        k = project_.camera, id](int tracker, int f) -> std::optional<Vec2> {
+        if (tracker != id) {
+          return std::nullopt;
+        }
+        return predict_object_track(motion, at, k, camera, f);
+      };
+      break;
+    }
+  }
   auto run = track::run_tracker(
       work, std::span<const track::GrayImage>(gray_).first(static_cast<std::size_t>(last) + 1), driver);
   if (read_failed.has_value()) {
@@ -3307,6 +3333,51 @@ Status Session::set_group_scale(int group, int track_a, int track_b, double dist
   return ok_status();
 }
 
+std::map<int, Vec3> Session::object_known_points() const {
+  std::map<int, Vec3> out;
+  const auto it = project_.extra.find("object_known_points");
+  if (it == project_.extra.end() || !it->is_object()) {
+    return out;
+  }
+  for (const auto& [key, value] : it->items()) {
+    if (!value.is_array() || value.size() != 3 || !value[0].is_number() || !value[1].is_number() ||
+        !value[2].is_number()) {
+      continue;
+    }
+    try {
+      out[std::stoi(key)] = Vec3(value[0].get<double>(), value[1].get<double>(), value[2].get<double>());
+    } catch (const std::exception&) {
+      continue;  // not a track id: left as it is in the file
+    }
+  }
+  return out;
+}
+
+Status Session::set_object_known_point(int track, const std::optional<Vec3>& position) {
+  if (track <= 0) {
+    return Error{"no point " + std::to_string(track)};
+  }
+  if (position && !position->allFinite()) {
+    return Error{"a known position is three finite numbers"};
+  }
+  nlohmann::json list = project_.extra.value("object_known_points", nlohmann::json::object());
+  if (!list.is_object()) {
+    list = nlohmann::json::object();
+  }
+  if (position) {
+    list[std::to_string(track)] = {position->x(), position->y(), position->z()};
+  } else {
+    list.erase(std::to_string(track));
+  }
+  if (list.empty()) {
+    project_.extra.erase("object_known_points");
+  } else {
+    project_.extra["object_known_points"] = list;
+  }
+  edited_ = true;
+  return ok_status();
+}
+
 Status Session::set_region_group(std::size_t region, int group) {
   if (group != 0) {
     const auto groups = point_groups();
@@ -3365,6 +3436,11 @@ const std::vector<ObjectSolution>& Session::object_solutions() const {
       track_groups.push_back(std::move(tg));
     }
   }
+  const std::map<int, Vec3> known = object_known_points();
+  for (const auto& [track, p] : known) {
+    sig += "|k" + std::to_string(track) + ":" + std::to_string(p.x()) + "," + std::to_string(p.y()) + "," +
+           std::to_string(p.z());
+  }
   if (sig == objects_sig_) {
     return objects_;
   }
@@ -3376,6 +3452,7 @@ const std::vector<ObjectSolution>& Session::object_solutions() const {
   }
   ObjectOptions options;
   options.scales = std::move(scales);
+  options.rigid.known_points = known;
   auto solved = solve_objects(project_, track_groups, options);
   if (solved.ok()) {
     objects_ = std::move(solved.value());

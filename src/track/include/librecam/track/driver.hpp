@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <functional>
+#include <optional>
 
 #include <span>
 #include <vector>
@@ -41,6 +42,11 @@ struct DriverOptions {
   /// last known velocity, and carry on from the first frame where the feature is seen again.
   bool reacquire = false;
   int reacquire_max_gap = 40;              ///< Frames searched after a stop before giving up.
+  /// Where the feature should be on `frame` from something that knows more than the track itself: a rigid object's
+  /// solved motion carrying the tracker's object point (predict_object_track). When set and it answers, a feature
+  /// lost behind something is looked for around the prediction instead of around its last good position, with the
+  /// same search box. Unset (the default) or answering nothing leaves re-acquisition as it was.
+  std::function<std::optional<Vec2>(int tracker, int frame)> predict;
   double reacquire_min_correlation = 0.9;  ///< Pattern mode: score needed to pick the track up.
   /// Called with each position the moment it is found: tracker id, frame, position. It may be
   /// called from several threads at once, so it must be thread safe. Only for watching progress.
