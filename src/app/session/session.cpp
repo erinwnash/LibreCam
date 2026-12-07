@@ -3370,6 +3370,26 @@ ZoomCurve Session::zoom_curve() const {
   return out;
 }
 
+PipelineSettings Session::pipeline_settings() const {
+  return project_pipeline_settings(project_);
+}
+
+Status Session::set_pipeline_settings(const PipelineSettings& settings) {
+  if (const auto name = pipeline_export_name(settings); !name.ok()) {
+    return Error{"the name template: " + name.error().message};
+  }
+  if (const auto folder = pipeline_export_folder(settings); !folder.ok()) {
+    return Error{"the export folder: " + folder.error().message};
+  }
+  if (!settings.save_folder.empty()) {
+    if (const auto save = expand_name_template(settings.save_folder, settings.fields); !save.ok()) {
+      return Error{"the save folder: " + save.error().message};
+    }
+  }
+  set_project_pipeline_settings(project_, settings);  // the solve is untouched: no edited_
+  return ok_status();
+}
+
 Intrinsics Session::intrinsics_at(int frame) const {
   Intrinsics k = camera_intrinsics(project_);
   const ZoomCurve zoom = zoom_curve();
@@ -3422,8 +3442,7 @@ Status Session::set_object_known_point(int track, const std::optional<Vec3>& pos
   } else {
     project_.extra["object_known_points"] = list;
   }
-  edited_ = true;
-  return ok_status();
+  return ok_status();  // the camera's solve is untouched; the objects are solved again from the new signature
 }
 
 Status Session::set_region_group(std::size_t region, int group) {

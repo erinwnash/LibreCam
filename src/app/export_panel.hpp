@@ -84,6 +84,10 @@ class ExportPanel : public QWidget {
   [[nodiscard]] std::string exportName() const;
   /// The project's name, used when no name is typed. A different project clears a typed name.
   void setDefaultName(const QString& name);
+  /// The project's pipeline settings: their export folder (filled in) replaces the folder, and the folder and the
+  /// name say they came from `source`. `problem` (a template field with no value) is shown instead. Empty folder and
+  /// problem: no pipeline; the folder goes back to the one last chosen here.
+  void setPipelineDefaults(const QString& folder, const QString& source, const QString& problem);
   [[nodiscard]] bool lensSingleFrame() const;
   /// The overscan as asked for: pixels, a share of the plate, or the final size of the straight image. It
   /// widens the undistort map and the undistorted plate; redistort maps and redistorted renders are always
@@ -113,6 +117,7 @@ class ExportPanel : public QWidget {
   QLineEdit* m_folder = nullptr;
   QLineEdit* m_name = nullptr;
   QString m_defaultName;
+  QString m_pipelineFolder;  ///< The folder the pipeline settings gave, while it is shown.
   QGroupBox* m_camera = nullptr;
   QGroupBox* m_tracks = nullptr;
   QGroupBox* m_lens = nullptr;

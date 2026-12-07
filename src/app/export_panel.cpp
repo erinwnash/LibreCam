@@ -305,7 +305,9 @@ QString ExportPanel::folder() {
 
 void ExportPanel::saveChoices() {
   QSettings saved;
-  saved.setValue("export/folder", m_folder->text());
+  if (m_pipelineFolder.isEmpty() || m_folder->text() != m_pipelineFolder) {  // the pipeline's is the project's own
+    saved.setValue("export/folder", m_folder->text());
+  }
   saved.setValue("export/format", m_format->currentData().toString());
   saved.setValue("export/fps", m_fps->value());
   saved.setValue("export/frameOffset", m_offset->value());
@@ -495,6 +497,27 @@ void ExportPanel::setDefaultName(const QString& name) {
   m_defaultName = name;
   m_name->clear();
   m_name->setPlaceholderText(name);
+}
+
+void ExportPanel::setPipelineDefaults(const QString& folder, const QString& source, const QString& problem) {
+  if (!problem.isEmpty()) {
+    m_name->setToolTip(tr("The pipeline settings could not name this export: %1").arg(problem));
+    return;
+  }
+  if (folder.isEmpty()) {
+    if (!m_pipelineFolder.isEmpty() && m_folder->text() == m_pipelineFolder) {
+      m_folder->setText(QSettings().value("export/folder").toString());
+    }
+    m_pipelineFolder.clear();
+    m_folder->setToolTip(QString());
+    return;
+  }
+  if (folder != m_pipelineFolder) {
+    m_pipelineFolder = folder;
+    m_folder->setText(folder);
+  }
+  m_folder->setToolTip(tr("From %1.").arg(source));
+  m_name->setToolTip(tr("Empty: the name from %1 (%2).").arg(source, m_defaultName));
 }
 
 std::string ExportPanel::exportName() const {

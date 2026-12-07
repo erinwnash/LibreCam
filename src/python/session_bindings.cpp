@@ -356,5 +356,75 @@ void bind_session(nb::module_& m) {
             return paths;
           },
           nb::arg("exporter_id"), nb::arg("directory"), nb::arg("settings_json") = "{}",
-          "Write the shot with an exporter (see exporters()). Returns the files written.");
+          "Write the shot with an exporter (see exporters()). Returns the files written.")
+      .def(
+          "pipeline_settings",
+          [](const Session& s) { return librecam::pipeline_settings_to_json(s.pipeline_settings()).dump(); },
+          "The project's pipeline settings as JSON: save_folder, export_folder, name_template, fields, source.")
+      .def(
+          "set_pipeline_settings",
+          [](Session& s, const std::string& settings_json) {
+            check(s.set_pipeline_settings(take(librecam::pipeline_settings_from_json(nlohmann::json::parse(settings_json)))));
+          },
+          nb::arg("settings_json"),
+          "Set the project's pipeline settings from JSON (\"{}\" removes them). A name template whose fields have no "
+          "value is refused.")
+      .def(
+          "pipeline_export_name",
+          [](const Session& s) { return take(librecam::pipeline_export_name(s.pipeline_settings())); },
+          "The export name the pipeline settings give (empty with no template).")
+      .def(
+          "set_object_known_point",
+          [](Session& s, int track, std::optional<std::array<double, 3>> position) {
+            std::optional<librecam::Vec3> p;
+            if (position) {
+              p = librecam::Vec3((*position)[0], (*position)[1], (*position)[2]);
+            }
+            check(s.set_object_known_point(track, p));
+          },
+          nb::arg("track"), nb::arg("position").none(),
+          "Set (or with None clear) a point's known position in its object's own frame (a survey, CAD or scan of a "
+          "hard surface).")
+      .def(
+          "zoom_curve",
+          [](const Session& s) {
+            const librecam::ZoomCurve z = s.zoom_curve();
+            return std::make_pair(z.frames, z.focal);
+          },
+          "The focal length per frame (frames, focal in pixels) of the last zoom solve; empty lists for a fixed lens.")
+      .def(
+          "objects",
+          [](const Session& s) {
+            nb::list out;
+            for (const librecam::ObjectSolution& o : s.object_solutions()) {
+              nb::dict d;
+              d["name"] = o.name;
+              d["rms_px"] = o.rms_px;
+              d["scale_known"] = o.scale_known;
+              d["refined"] = o.refined;
+              d["refine_note"] = o.refine_note;
+              std::vector<int> frames;
+              for (const auto& m : o.motion) {
+                frames.push_back(m.frame);
+              }
+              d["frames"] = frames;
+              d["placed_by_pnp"] = o.rigid.placed_by_pnp;
+              d["unplaced"] = o.rigid.unplaced;
+              d["used_known_geometry"] = o.rigid.used_known_geometry;
+              nb::list gates;
+              for (const auto& g : o.rigid.gate_proposals) {
+                nb::dict gd;
+                gd["track"] = g.track;
+                gd["first"] = g.first;
+                gd["last"] = g.last;
+                gd["worst_px"] = g.worst_px;
+                gates.append(gd);
+              }
+              d["gate_proposals"] = gates;
+              out.append(d);
+            }
+            return out;
+          },
+          "The object groups solved as rigid hard surfaces: name, rms_px, frames, what the refinement placed and "
+          "proposed.");
 }

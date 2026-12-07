@@ -15,6 +15,7 @@
 #include "extra_tools.hpp"
 #include "librecam/depth_fusion.hpp"
 #include "librecam/output_guard.hpp"
+#include "librecam/pipeline_settings.hpp"
 #include "script_console.hpp"
 #include "value_undo.hpp"
 #include "lens/db_browser.hpp"
@@ -6707,7 +6708,21 @@ void MainWindow::updateWorkflow() {
     if (name.isEmpty() && open) {
       name = QFileInfo(QString::fromStdWString(m_session.sequence_spec().wstring())).completeBaseName().section(QLatin1Char('.'), 0, 0);
     }
+    // A pipeline's settings (set by a plugin or by hand) come first: its name template and export folder.
+    const PipelineSettings pipeline = project_pipeline_settings(project);
+    const auto templated = pipeline_export_name(pipeline);
+    const auto folder = pipeline_export_folder(pipeline);
+    const QString source = QString::fromStdString(pipeline.source.empty() ? std::string("the pipeline settings")
+                                                                          : pipeline.source);
+    if (templated.ok() && !templated.value().empty()) {
+      name = QString::fromStdString(templated.value());
+    }
     m_exportPanel->setDefaultName(name);
+    m_exportPanel->setPipelineDefaults(
+        folder.ok() ? QString::fromStdString(folder.value()) : QString(), source,
+        templated.ok() && folder.ok() ? QString()
+                                      : QString::fromStdString(!templated.ok() ? templated.error().message
+                                                                                : folder.error().message));
   }
   m_movingAction->setEnabled(!m_busy && open && !project.tracks.empty());
   m_workflow->setMatteActive(m_session.has_exclusion_matte());

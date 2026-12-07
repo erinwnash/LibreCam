@@ -33,6 +33,7 @@
 #include "librecam/output_guard.hpp"
 #include "librecam/object_group.hpp"
 #include "librecam/pipeline.hpp"
+#include "librecam/pipeline_settings.hpp"
 #include "librecam/proxy.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
@@ -1003,6 +1004,10 @@ class Session {
   /// The focal length per frame from the last solve with a changing focal length (a zoom, or focus breathing), kept
   /// with the project; empty for a fixed focal length. Exports and the undistorted plate use it.
   [[nodiscard]] ZoomCurve zoom_curve() const;
+  /// Where the shot's files go and what they are called, set by a pipeline plugin or by hand (pipeline_settings.hpp).
+  [[nodiscard]] PipelineSettings pipeline_settings() const;
+  /// Sets them (empty settings remove them). A template that cannot be filled in is refused, naming the field.
+  [[nodiscard]] Status set_pipeline_settings(const PipelineSettings& settings);
   /// The camera's intrinsics on `frame`: the project's, with the focal length of the zoom curve when there is one.
   [[nodiscard]] Intrinsics intrinsics_at(int frame) const;
   /// Sets (or, with nothing, clears) a point's known position in its object's frame.

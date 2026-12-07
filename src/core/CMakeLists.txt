@@ -87,6 +87,7 @@ add_library(librecam_core STATIC
   metrics.cpp
   model_select.cpp
   pipeline.cpp
+  pipeline_settings.cpp
   path_check.cpp
   version_up.cpp
   colour_config.cpp
