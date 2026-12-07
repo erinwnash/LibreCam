@@ -186,6 +186,7 @@ Status Session::open_sequence(const std::filesystem::path& spec,
   region_frame_ = -1;
   matte_.clear();
   matte_spec_.clear();
+  scan_.reset();  // read again from the new project's record when asked
   versions_.clear();
   moving_judged_.clear();
   edited_ = false;
@@ -5401,6 +5402,114 @@ Status Session::transform_world(const Similarity& requested) {
   set_dummies(project_, moved);
   edited_ = true;
   return ok_status();
+}
+
+Status Session::load_scan(const std::filesystem::path& file, const ScanReadOptions& options, double voxel_m) {
+  auto read = read_scan(file, options);
+  if (!read.ok()) {
+    return read.error();
+  }
+  ScanCloud thin = thin_scan(read.value(), voxel_m);
+  std::error_code ec;
+  const std::filesystem::path absolute = std::filesystem::absolute(file, ec);
+  project_.extra["scan"] = {{"file", (ec ? file : absolute).generic_string()},
+                            {"units", options.units},
+                            {"up", std::string(1, options.up)},
+                            {"voxel_m", voxel_m},
+                            {"points", thin.size()}};
+  scan_ = std::move(thin);
+  return ok_status();  // the solve is untouched until the world is aligned to it
+}
+
+void Session::clear_scan() {
+  scan_.reset();
+  project_.extra.erase("scan");
+}
+
+const ScanCloud* Session::scan() const {
+  if (scan_) {
+    return &*scan_;
+  }
+  const auto it = project_.extra.find("scan");
+  if (it == project_.extra.end() || !it->is_object() || !it->contains("file")) {
+    return nullptr;
+  }
+  ScanReadOptions options;
+  options.units = it->value("units", std::string("m"));
+  const std::string up = it->value("up", std::string("z"));
+  options.up = up.empty() ? 'z' : up[0];
+  auto read = read_scan(std::filesystem::path(it->value("file", std::string())), options);
+  if (!read.ok()) {
+    return nullptr;  // the scan file is gone; the project keeps its record
+  }
+  scan_ = thin_scan(read.value(), it->value("voxel_m", 0.02));
+  return &*scan_;
+}
+
+Result<ScanAlignment> Session::align_to_scan(const std::vector<std::pair<int, Vec3>>& pairs, bool refine) {
+  const ScanCloud* cloud = scan();
+  if (cloud == nullptr) {
+    return Error{"no scan is loaded (or its file can no longer be read)"};
+  }
+  if (project_.points.empty()) {
+    return Error{"nothing is solved yet: solve the shot first"};
+  }
+  std::map<int, Vec3> solved;
+  for (const PointEntry& p : project_.points) {
+    solved[p.track_id] = p.position;
+  }
+  nlohmann::json record = project_.extra.value("scan", nlohmann::json::object());
+  ScanAlignment result;
+  if (!pairs.empty()) {
+    std::vector<Vec3> world;
+    std::vector<Vec3> at;
+    for (const auto& [track, point] : pairs) {
+      const auto it = solved.find(track);
+      if (it == solved.end()) {
+        return Error{"point " + std::to_string(track) + " has no solved position"};
+      }
+      world.push_back(it->second);
+      at.push_back(point);
+    }
+    auto aligned = align_scan_pairs(world, at);
+    if (!aligned.ok()) {
+      return aligned.error();
+    }
+    result = aligned.value();
+  } else if (record.value("aligned", false)) {
+    // Aligned before: the world is the scan's, about its origin.
+    result.scan_from_world.translation = cloud->origin;
+  } else {
+    return Error{"mark three or more pairs first: registration needs a start"};
+  }
+  if (refine) {
+    std::vector<Vec3> world;
+    for (const auto& [track, p] : solved) {
+      world.push_back(p);
+    }
+    auto registered = register_to_scan(world, *cloud, result.scan_from_world);
+    if (!registered.ok()) {
+      return registered.error();
+    }
+    const std::vector<double> residuals = result.pair_residuals;
+    result = registered.value();
+    result.pair_residuals = residuals;
+  }
+  // The world becomes the scan's, about the scan's own origin so the numbers stay small.
+  Similarity move = result.scan_from_world;
+  move.translation -= cloud->origin;
+  if (const Status moved = transform_world(move); !moved.ok()) {
+    return moved.error();
+  }
+  store_up(Vec3::UnitZ());
+  (void)set_units("m", /*convert=*/false);
+  record["aligned"] = true;
+  record["origin_m"] = {cloud->origin.x(), cloud->origin.y(), cloud->origin.z()};
+  record["rms_m"] = result.rms_m;
+  record["matches"] = result.matches;
+  record["provenance"] = refine ? "measured" : "estimated";
+  project_.extra["scan"] = record;
+  return result;
 }
 
 Status Session::set_camera_poses(const std::vector<FramePose>& poses) {

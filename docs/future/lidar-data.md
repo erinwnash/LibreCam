@@ -1,6 +1,6 @@
 # LIDAR and scan data: alignment and use in the solve
 
-Status: discussion, not scheduled (2026-11-21, owner's request). Nothing here is built.
+Status: phase 1 coded on the FRM branch (2026-12-08, not yet built): PLY/XYZ/PTS reading (src/core/scan.cpp), thinning, marked-pair alignment with per-pair residuals, scaled trimmed ICP, Calc > Align world to a set scan, and the Python calls load_scan / align_to_scan. E57, LAS, the viewer, solve terms and the QC overlay are still to do.
 
 ## Why it is worth having
 

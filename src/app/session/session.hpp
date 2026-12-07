@@ -36,6 +36,7 @@
 #include "librecam/pipeline_settings.hpp"
 #include "librecam/ml_plugin.hpp"
 #include "librecam/planar_group.hpp"
+#include "librecam/scan.hpp"
 #include "librecam/proxy.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
@@ -799,6 +800,19 @@ class Session {
   /// Moves the camera, the points and the proxy geometry together by `move`. The picture is unchanged:
   /// every point still lands where it was seen. Undoable (`undo_world`). Needs a solve.
   [[nodiscard]] Status transform_world(const Similarity& move);
+  /// A scan of the set (scan.hpp): read, thinned to one point per `voxel_m`, and kept with the project (its file, units
+  /// and up; the file is read again when needed). Read-only: nothing is ever written to it.
+  [[nodiscard]] Status load_scan(const std::filesystem::path& file, const ScanReadOptions& options = {},
+                                 double voxel_m = 0.02);
+  void clear_scan();
+  /// The scan as loaded (thinned), read again from its file after a project is opened; null when there is none.
+  [[nodiscard]] const ScanCloud* scan() const;
+  /// Aligns the solved world to the scan, so the world, up and scale are the set's (metres, Z up, about the scan's
+  /// own origin, which is kept with the project for the report). `pairs`: a solved point's tracker id and the same
+  /// place in the scan (absolute metres, as scan() gives them); three or more, or none to refine an alignment made
+  /// before. With `refine`, scaled registration of every solved point to the scan follows. Undoable with the world
+  /// undo. A pairs-only alignment is estimated; a registered one is measured, its rms the uncertainty.
+  [[nodiscard]] Result<ScanAlignment> align_to_scan(const std::vector<std::pair<int, Vec3>>& pairs, bool refine);
   /// Aligns the world to the ground, origin, axis and scale a spec names (three or more ground points
   /// make z = 0), and makes +Z, the side the cameras are on, up. Undoable. An error leaves everything as it was.
   [[nodiscard]] Status align_world(const AlignmentSpec& spec);
@@ -1291,6 +1305,7 @@ class Session {
   mutable std::string objects_sig_ = "-";
   mutable std::string objects_note_;
   mutable std::vector<PlanarSolution> planar_;
+  mutable std::optional<ScanCloud> scan_;
   mutable std::string planar_sig_ = "-";
   mutable std::string planar_note_;
   std::optional<DistortionAdjustResult> distortion_last_;

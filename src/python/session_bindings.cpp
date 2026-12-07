@@ -427,6 +427,39 @@ void bind_session(nb::module_& m) {
           },
           "The object groups solved as rigid hard surfaces: name, rms_px, frames, what the refinement placed and "
           "proposed.")
+      .def(
+          "load_scan",
+          [](Session& s, const std::string& file, const std::string& units, const std::string& up, double voxel_m) {
+            ScanReadOptions o;
+            o.units = units;
+            o.up = up.empty() ? 'z' : up[0];
+            check(s.load_scan(std::filesystem::path(file), o, voxel_m));
+          },
+          nb::arg("file"), nb::arg("units") = "m", nb::arg("up") = "z", nb::arg("voxel_m") = 0.02,
+          "Load a set scan (PLY, XYZ, PTS, TXT), thinned to one point per voxel. Read-only.")
+      .def("clear_scan", &Session::clear_scan, "Forget the set scan.")
+      .def(
+          "align_to_scan",
+          [](Session& s, const std::vector<std::pair<int, std::array<double, 3>>>& pairs, bool refine) {
+            std::vector<std::pair<int, Vec3>> in;
+            for (const auto& [id, p] : pairs) {
+              in.emplace_back(id, Vec3(p[0], p[1], p[2]));
+            }
+            auto r = s.align_to_scan(in, refine);
+            if (!r.ok()) {
+              throw std::runtime_error(r.error().message);
+            }
+            nb::dict d;
+            d["scale"] = r.value().scan_from_world.scale;
+            d["rms_m"] = r.value().rms_m;
+            d["matches"] = r.value().matches;
+            d["iterations"] = r.value().iterations;
+            d["pair_residuals"] = r.value().pair_residuals;
+            return d;
+          },
+          nb::arg("pairs"), nb::arg("refine") = true,
+          "Align the solved world to the scan: pairs of (tracker id, (x, y, z) in the scan, metres), three or more, "
+          "or none to refine an earlier alignment. Undoable with the world undo.")
       .def("planar_groups", &Session::planar_groups, "The object groups marked planar (flat surfaces solved in 2D).")
       .def(
           "set_group_planar", [](Session& s, int group, bool planar) { check(s.set_group_planar(group, planar)); },

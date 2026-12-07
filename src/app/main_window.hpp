@@ -617,6 +617,8 @@ class MainWindow : public QMainWindow {
   void registerLiveMethods();  ///< main_window_live.cpp
   /// Scripts > ML Plugins (main_window_ml.cpp): run an installed landmarks plugin, take its points in as a proposal.
   void mlPluginsDialog();
+  /// Calc > Align world to a set scan (main_window_scan.cpp).
+  void scanAlignDialog();
   [[nodiscard]] static QString mlPluginsDirectory();
   /// Every menu command with its path ("File > Save"), menus that fill when opened filled first.
   [[nodiscard]] std::vector<std::pair<QString, QAction*>> liveMenuActions() const;

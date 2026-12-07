@@ -119,6 +119,7 @@ add_executable(librecam_gui
   live/live_server.hpp
   main_window_live.cpp
   main_window_ml.cpp
+  main_window_scan.cpp
   frame_prefetcher.cpp
   frame_prefetcher.hpp
   main_window.cpp

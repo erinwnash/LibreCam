@@ -397,6 +397,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                              : tr("The lens centre is already in the middle"));
   });
   calc->addAction(tr("Where the &scale could come from..."), this, [this] { scaleSourcesDialog(); });
+  calc->addAction(tr("Align world to a set scan (LIDAR, PLY)..."), this, [this] { scanAlignDialog(); });
   calc->addAction(tr("Rough scene from the &depth pass..."), this, [this] { roughSceneFromDepth(); });
   m_depthCueAction = calc->addAction(tr("Use the depth pass as a weak cue in the solve"));
   m_depthCueAction->setCheckable(true);

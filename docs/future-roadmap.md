@@ -170,7 +170,7 @@ changes vetted against the old code on the owner's real plate before it ships.
 - **Transform manipulator.** Move, rotate and scale handles on proxies in the 3D view, in world, local or view
   space, with snapping; Q, W, E and R as in the 3D packages.
 
-Still open from the list: COLMAP masks, Nuke Tracker nodes (syntax unverified without a golden scene), movie decoding,
+Also built: COLMAP masks from the exclusion matte; set-scan alignment, phase 1 (docs/future/lidar-data.md). Still open from the list: Nuke Tracker nodes (syntax unverified without a golden scene), movie decoding,
 LIDAR alignment, the solver research items, more ML plugin kinds (mattes, correspondences).
 
 ## Open questions
