@@ -80,6 +80,48 @@ std::string emit_blender(const DccCamera& cam, const std::string& header,
   t += "    empty.empty_display_size = 0.05\n";
   t += "    empty.location = location\n";
   t += "    bpy.context.collection.objects.link(empty)\n";
+  // Moving objects: a keyed empty per object, its points as empties parented to it (in its own frame).
+  if (!cam.objects.empty()) {
+    t += "\n# Moving objects: (name, [(frame, location, rotation in degrees)], [(track id, location in the object)])\n";
+    t += "OBJECTS = [\n";
+    for (const DccMovingObject& obj : cam.objects) {
+      t += "    (\"" + obj.name + "\", [\n";
+      for (const DccFrame& f : obj.frames) {
+        const Eigen::Vector3d r = dcc_rotation_xyz(f, cam.app);
+        t += "        (" + std::to_string(f.frame) + ", (" + num(f.position[0]) + ", " + num(f.position[1]) + ", " +
+             num(f.position[2]) + "), (" + num(r[0]) + ", " + num(r[1]) + ", " + num(r[2]) + ")),\n";
+      }
+      t += "    ], [\n";
+      for (const auto& [id, p] : obj.points) {
+        t += "        (" + std::to_string(id) + ", (" + num(p[0]) + ", " + num(p[1]) + ", " + num(p[2]) + ")),\n";
+      }
+      t += "    ]),\n";
+    }
+    t += "]\n";
+    if (cam.linear_keys) {
+      t += "_prefs.keyframe_new_interpolation_type = 'LINEAR'\n";
+    }
+    t += "for name, keys, points in OBJECTS:\n";
+    t += "    holder = bpy.data.objects.new(\"object_\" + name, None)\n";
+    t += "    holder.empty_display_type = 'ARROWS'\n";
+    t += "    holder.rotation_mode = 'XYZ'\n";
+    t += "    bpy.context.collection.objects.link(holder)\n";
+    t += "    for frame, location, rotation in keys:\n";
+    t += "        holder.location = location\n";
+    t += "        holder.rotation_euler = tuple(math.radians(a) for a in rotation)\n";
+    t += "        holder.keyframe_insert(\"location\", frame=frame)\n";
+    t += "        holder.keyframe_insert(\"rotation_euler\", frame=frame)\n";
+    t += "    for track_id, location in points:\n";
+    t += "        empty = bpy.data.objects.new(\"%s_track_%d\" % (name, track_id), None)\n";
+    t += "        empty.empty_display_type = 'PLAIN_AXES'\n";
+    t += "        empty.empty_display_size = 0.05\n";
+    t += "        empty.parent = holder\n";
+    t += "        empty.location = location\n";
+    t += "        bpy.context.collection.objects.link(empty)\n";
+    if (cam.linear_keys) {
+      t += "_prefs.keyframe_new_interpolation_type = _interpolation\n";
+    }
+  }
   return t;
 }
 

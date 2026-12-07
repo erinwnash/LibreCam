@@ -406,3 +406,49 @@ TEST_CASE("dcc: camera keys are linear by default and the package's spline on re
   CHECK_FALSE(reg.find("maya")->run(input_for(p), json{{"keys", "bezier"}}).ok());
   CHECK_FALSE(reg.find("maya")->run(input_for(p), json{{"keys", 1}}).ok());
 }
+
+TEST_CASE("dcc: a moving object is keyed so its points land where the solve puts them", "[dcc]") {
+  const Project p = make_project();
+  ExportInput in = input_for(p);
+  ExportMovingObject m;
+  m.name = "door";
+  for (int f = 10; f <= 12; ++f) {
+    const Eigen::Matrix3d r =
+        (Eigen::AngleAxisd(0.3 * (f - 10), Vec3::UnitY()) * Eigen::AngleAxisd(0.1, Vec3::UnitX())).toRotationMatrix();
+    Eigen::Matrix4d w = Eigen::Matrix4d::Identity();
+    w.topLeftCorner<3, 3>() = r;
+    w.topRightCorner<3, 1>() = Vec3(0.5 * (f - 10), 0.2, 7.0);
+    m.world_from_object[f] = w;
+  }
+  m.world_from_object[40] = Eigen::Matrix4d::Identity();  // outside the frames exported: left out
+  m.points.emplace_back(3, Vec3(0.4, -0.3, 0.1));
+  in.moving_objects.push_back(m);
+  for (const DccApp app : {DccApp::kMaya, DccApp::kBlender, DccApp::kHoudini}) {
+    INFO(to_string(app));
+    const auto cam = bake_dcc_camera(in, app, json{{"scale", 2.0}});
+    REQUIRE(cam.ok());
+    REQUIRE(cam.value().objects.size() == 1);
+    const DccMovingObject& obj = cam.value().objects[0];
+    REQUIRE(obj.frames.size() == 3);
+    for (const DccFrame& f : obj.frames) {
+      const Eigen::Matrix3d r = rotation_from_euler(f.rotation_deg, dcc_rotation_order(app)).value();
+      const Vec3 in_package = r * obj.points[0].second + f.position;
+      const Eigen::Matrix4d& w = m.world_from_object.at(f.frame);
+      const Vec3 native = w.topLeftCorner<3, 3>() * Vec3(0.4, -0.3, 0.1) + w.topRightCorner<3, 1>();
+      CHECK((in_package - 2.0 * (dcc_world_from_native(app) * native)).norm() < 1e-9);
+    }
+  }
+  // The scripts carry it.
+  ExporterRegistry reg;
+  REQUIRE(register_dcc_exporters(reg).ok());
+  for (const char* id : {"blender", "maya", "houdini"}) {
+    INFO(id);
+    const auto made = reg.find(id)->run(in, json::object());
+    REQUIRE(made.ok());
+    const std::string& text = made.value().files.at(0).bytes;
+    CHECK(text.find("door") != std::string::npos);
+    CHECK(text.find("_track_") != std::string::npos);
+  }
+  CHECK(reg.find("maya")->run(in, json::object()).value().files.at(0).bytes.find("parent -relative") !=
+        std::string::npos);
+}

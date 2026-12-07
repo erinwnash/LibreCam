@@ -66,6 +66,40 @@ std::string emit_houdini(const DccCamera& cam, const std::string& header,
   t += "    null = obj.createNode(\"null\", \"track_%d\" % track_id)\n";
   t += "    null.parmTuple(\"t\").set((x, y, z))\n";
   t += "    null.setDisplayFlag(True)\n";
+  // Moving objects: a keyed null per object, its points as nulls parented to it (in its own frame).
+  if (!cam.objects.empty()) {
+    t += "\n# Moving objects: (name, [(frame, tx, ty, tz, rx, ry, rz)], [(track id, x, y, z in the object)])\n";
+    t += "OBJECTS = [\n";
+    for (const DccMovingObject& obj : cam.objects) {
+      t += "    (\"" + obj.name + "\", [\n";
+      for (const DccFrame& f : obj.frames) {
+        const Eigen::Vector3d r = dcc_rotation_xyz(f, cam.app);
+        t += "        (" + std::to_string(f.frame) + ", " + num(f.position[0]) + ", " + num(f.position[1]) + ", " +
+             num(f.position[2]) + ", " + num(r[0]) + ", " + num(r[1]) + ", " + num(r[2]) + "),\n";
+      }
+      t += "    ], [\n";
+      for (const auto& [id, p] : obj.points) {
+        t += "        (" + std::to_string(id) + ", " + num(p[0]) + ", " + num(p[1]) + ", " + num(p[2]) + "),\n";
+      }
+      t += "    ]),\n";
+    }
+    t += "]\n";
+    t += "for name, keys, points in OBJECTS:\n";
+    t += "    holder = obj.createNode(\"null\", \"object_\" + name)\n";
+    t += "    for frame, *values in keys:\n";
+    t += "        for parm, value in zip((\"tx\", \"ty\", \"tz\", \"rx\", \"ry\", \"rz\"), values):\n";
+    t += "            key = hou.Keyframe()\n";
+    t += "            key.setFrame(frame)\n";
+    t += "            key.setValue(value)\n";
+    if (cam.linear_keys) {
+      t += "            key.setExpression(\"linear()\", hou.exprLanguage.Hscript)\n";
+    }
+    t += "            holder.parm(parm).setKeyframe(key)\n";
+    t += "    for track_id, x, y, z in points:\n";
+    t += "        child = obj.createNode(\"null\", \"%s_track_%d\" % (name, track_id))\n";
+    t += "        child.setFirstInput(holder)\n";
+    t += "        child.parmTuple(\"t\").set((x, y, z))\n";
+  }
   return t;
 }
 

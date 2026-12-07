@@ -47,6 +47,14 @@ struct DccFrame {
   double focal_mm = 0.0;
 };
 
+/// A moving object (ExportInput::moving_objects) in the package's axes: a transform keyed per frame (position and
+/// angles as for the camera, focal_mm unused) with the object's points under it, in its own frame, scaled.
+struct DccMovingObject {
+  std::string name;
+  std::vector<DccFrame> frames;
+  std::vector<std::pair<int, Eigen::Vector3d>> points;
+};
+
 struct DccCamera {
   DccApp app = DccApp::kBlender;
   int width = 0;
@@ -65,6 +73,7 @@ struct DccCamera {
   double scale = 1.0;
   /// Key the camera with linear interpolation (the "keys" setting); false leaves the package's default spline.
   bool linear_keys = true;
+  std::vector<DccMovingObject> objects;
 };
 
 /// The transform of an object (ExportGeometry::world_from_local) in the package's axes and scale, so it lands on the

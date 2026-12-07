@@ -6806,6 +6806,40 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   if (with_geometry) {
     input.geometry = export_geometry(level.rotation, with_ground, ground_scale, ground_lines);
   }
+  // The solved moving objects (hard surfaces in object groups) go with the camera, turned and renumbered as it is.
+  {
+    const int offset = y_up.poses.empty() || project_.poses.empty()
+                           ? 0
+                           : y_up.poses.front().frame - project_.poses.front().frame;
+    std::set<std::string> names;
+    for (const ObjectSolution& o : object_solutions()) {
+      ExportMovingObject m;
+      for (const char ch : o.name) {
+        const bool plain = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
+        m.name += plain ? ch : '_';
+      }
+      if (m.name.empty()) {
+        m.name = "object";
+      }
+      const std::string base = m.name;
+      for (int n = 2; names.contains(m.name); ++n) {
+        m.name = base + "_" + std::to_string(n);
+      }
+      names.insert(m.name);
+      for (const ObjectMotionFrame& f : o.motion) {
+        Eigen::Matrix4d w = Eigen::Matrix4d::Identity();
+        w.topLeftCorner<3, 3>() = level.rotation * f.world_from_object.rotationMatrix();
+        w.topRightCorner<3, 1>() = level.rotation * f.world_from_object.translation();
+        m.world_from_object[f.frame + offset] = w;
+      }
+      for (const PointEntry& p : o.points) {
+        m.points.emplace_back(p.track_id, p.position);
+      }
+      if (!m.world_from_object.empty()) {
+        input.moving_objects.push_back(std::move(m));
+      }
+    }
+  }
   if (const auto against = up_against_cameras_degrees(); against.has_value() && *against > 90.0) {
     input.notes.push_back("The chosen up points " + std::to_string(static_cast<int>(std::lround(*against))) +
                           " degrees away from the way the camera is held, so the camera comes out upside down. If the "

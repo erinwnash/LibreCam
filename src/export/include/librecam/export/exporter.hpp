@@ -42,6 +42,16 @@ struct ExportGeometry {
   std::vector<std::array<int, 3>> triangles;
 };
 
+/// A rigid object that moves by itself (an object group solved against the camera, object_group.hpp): its path in the
+/// world `ExportInput::project` is in, frame by frame, and its points in its own frame. The exporters that write a 3D
+/// scene key a transform with the points under it, so whatever is attached to it in the package follows the object.
+struct ExportMovingObject {
+  std::string name;  ///< Unique among the moving objects, letters, digits and _ only.
+  /// Rotation and translation by (exported) frame number.
+  std::map<int, Eigen::Matrix4d> world_from_object;
+  std::vector<std::pair<int, Eigen::Vector3d>> points;  ///< Track id, position in the object's frame.
+};
+
 /// What an exporter may use. The project holds the camera path, points and trackers; the lens and
 /// the filmback are given separately because the project does not carry their provenance.
 struct ExportInput {
@@ -67,6 +77,8 @@ struct ExportInput {
   char up_axis = 'y';
   /// The ground and the proxies, for the exporters that write geometry (USD and Alembic). Empty: none.
   std::vector<ExportGeometry> geometry;
+  /// The solved moving objects, for the exporters that write a 3D scene (Maya, Blender, Houdini, Nuke). Empty: none.
+  std::vector<ExportMovingObject> moving_objects;
   /// The name every file of the export starts with ("astro_v004" gives astro_v004.nk, astro_v004_undistort.exr):
   /// letters, digits, '.', '-' and '_' only. Empty: the fixed names (scene.nk, stmap_undistort.exr, camera.usda).
   std::string file_stem;

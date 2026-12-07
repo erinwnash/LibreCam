@@ -53,6 +53,27 @@ std::string emit_maya(const DccCamera& cam, const std::string& header,
     t += "spaceLocator -name \"track_" + std::to_string(id) + "\" -position " + num(p[0]) + " " +
          num(p[1]) + " " + num(p[2]) + ";\n";
   }
+  // Moving objects: a keyed group per object, its points as locators under it (relative, so they ride along).
+  for (const DccMovingObject& obj : cam.objects) {
+    t += "{\n";  // a block per object, so its variables are its own
+    t += "string $obj = `group -empty -name \"object_" + obj.name + "\"`;\n";
+    t += "string $loc[];\n";
+    t += "setAttr ($obj + \".rotateOrder\") 0;\n";
+    for (const DccFrame& f : obj.frames) {
+      for (int i = 0; i < 6; ++i) {
+        const double v = i < 3 ? f.position[i] : dcc_rotation_xyz(f, cam.app)[i - 3];
+        t += "setKeyframe -time " + std::to_string(f.frame) + " -attribute \"" + kNames[static_cast<std::size_t>(i)] +
+             "\" -value " + num(v) + (cam.linear_keys ? " -inTangentType linear -outTangentType linear" : "") +
+             " $obj;\n";
+      }
+    }
+    for (const auto& [id, p] : obj.points) {
+      t += "$loc = `spaceLocator -name \"" + obj.name + "_track_" + std::to_string(id) + "\" -position " +
+           num(p[0]) + " " + num(p[1]) + " " + num(p[2]) + "`;\n";
+      t += "parent -relative $loc[0] $obj;\n";
+    }
+    t += "}\n";
+  }
   t += "}\n";
   return t;
 }

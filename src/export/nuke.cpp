@@ -381,6 +381,22 @@ class NukeExporter final : public Exporter {
       t += render_camera_node("Camera2", c, o, -200, -100);
       t += "set N_render_cam [stack 0]\n";
     }
+    // Moving objects: an Axis per object, keyed as the camera is, for cards and geometry to be parented to.
+    for (std::size_t i = 0; i < c.objects.size(); ++i) {
+      DccCamera path = c;
+      path.frames = c.objects[i].frames;
+      auto keys = nuke_curves(path);
+      if (!keys.ok()) {
+        return keys.error();
+      }
+      t += "Axis2 {\n inputs 0\n rot_order " + std::string(kRotationOrder) + "\n";
+      t += " translate " + triple(keys.value().frames, keys.value().position, c.linear_keys) + "\n";
+      t += " rotate " + triple(keys.value().frames, keys.value().rotation, c.linear_keys) + "\n";
+      t += " name " + nuke_node_name("object_" + c.objects[i].name) + "\n";
+      t += " label \"LibreCam moving object: " + std::to_string(c.objects[i].points.size()) + " points\"\n";
+      t += at(-400 - 120 * static_cast<int>(i), -200) + "}\n";
+      t += "set N_object_" + std::to_string(i) + " [stack 0]\n";
+    }
 
     // The locators: one shape (a sphere, a cube, a cylinder or a card, picked on the group) moved to every point by a
     // TransformGeo, all in one group, so there are no axes in the viewer and one knob sizes them all.

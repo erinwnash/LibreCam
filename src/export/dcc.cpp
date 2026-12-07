@@ -15,6 +15,27 @@ namespace {
 
 constexpr double kFullTurn = 360.0;
 constexpr double kHalfTurn = 180.0;
+
+/// Two sets of angles give the same rotation; the one nearest the previous frame's, with each angle unwrapped so
+/// interpolation takes the short way.
+Eigen::Vector3d nearest_angles(const Eigen::Vector3d& first, const Eigen::Vector3d& prev) {
+  const Eigen::Vector3d second(first[0] + kHalfTurn, (first[1] >= 0.0 ? kHalfTurn : -kHalfTurn) - first[1],
+                               first[2] + kHalfTurn);
+  const auto unwrapped = [&](Eigen::Vector3d v) {
+    for (int a = 0; a < 3; ++a) {
+      while (v[a] - prev[a] > kHalfTurn) {
+        v[a] -= kFullTurn;
+      }
+      while (v[a] - prev[a] < -kHalfTurn) {
+        v[a] += kFullTurn;
+      }
+    }
+    return v;
+  };
+  const Eigen::Vector3d u1 = unwrapped(first);
+  const Eigen::Vector3d u2 = unwrapped(second);
+  return (u1 - prev).norm() <= (u2 - prev).norm() ? u1 : u2;
+}
 constexpr double kCentreTolerancePx = 1e-6;
 
 const char* target_of(DccApp app) {
@@ -232,27 +253,7 @@ Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
                .focal_mm = input.zoom.frames.empty() ? cam.focal_mm
                                                      : input.zoom.at(fp.frame) * cam.sensor_width_mm / cam.width};
     if (!cam.frames.empty()) {
-      // Two sets of angles give the same rotation; take the one nearest the previous frame, with
-      // each angle unwrapped so interpolation takes the short way.
-      const Eigen::Vector3d& prev = cam.frames.back().rotation_deg;
-      const Eigen::Vector3d first = angles.value();
-      const Eigen::Vector3d second(first[0] + kHalfTurn,
-                                   (first[1] >= 0.0 ? kHalfTurn : -kHalfTurn) - first[1],
-                                   first[2] + kHalfTurn);
-      const auto unwrapped = [&](Eigen::Vector3d v) {
-        for (int a = 0; a < 3; ++a) {
-          while (v[a] - prev[a] > kHalfTurn) {
-            v[a] -= kFullTurn;
-          }
-          while (v[a] - prev[a] < -kHalfTurn) {
-            v[a] += kFullTurn;
-          }
-        }
-        return v;
-      };
-      const Eigen::Vector3d u1 = unwrapped(first);
-      const Eigen::Vector3d u2 = unwrapped(second);
-      f.rotation_deg = (u1 - prev).norm() <= (u2 - prev).norm() ? u1 : u2;
+      f.rotation_deg = nearest_angles(angles.value(), cam.frames.back().rotation_deg);
     }
     cam.frames.push_back(f);
   }
@@ -266,6 +267,39 @@ Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
   for (const PointEntry& e : p.points) {
     if (wanted.empty() || wanted.contains(e.track_id)) {
       cam.points.emplace_back(e.track_id, scale * (world * e.position));
+    }
+  }
+  // Moving objects: a package point is scale * world * (R x + t), so the node turns by world * R and moves to
+  // scale * world * t, and the points under it are scale * x (the scale is in the points, the node is unscaled).
+  std::set<int> frames_kept;
+  for (const DccFrame& f : cam.frames) {
+    frames_kept.insert(f.frame);
+  }
+  for (const ExportMovingObject& m : input.moving_objects) {
+    DccMovingObject obj;
+    obj.name = m.name;
+    for (const auto& [frame, wfo] : m.world_from_object) {
+      if (!frames_kept.contains(frame)) {
+        continue;  // outside the frames exported
+      }
+      const Eigen::Matrix3d r = world * wfo.topLeftCorner<3, 3>();
+      auto angles = euler_degrees(r, order);
+      if (!angles.ok()) {
+        return Error{angles.error().message};
+      }
+      DccFrame f{.frame = frame,
+                 .position = scale * (world * Eigen::Vector3d(wfo.topRightCorner<3, 1>())),
+                 .rotation_deg = angles.value()};
+      if (!obj.frames.empty()) {
+        f.rotation_deg = nearest_angles(angles.value(), obj.frames.back().rotation_deg);
+      }
+      obj.frames.push_back(f);
+    }
+    for (const auto& [id, x] : m.points) {
+      obj.points.emplace_back(id, scale * x);
+    }
+    if (!obj.frames.empty()) {
+      cam.objects.push_back(std::move(obj));
     }
   }
   return cam;
