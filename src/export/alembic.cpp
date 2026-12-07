@@ -125,10 +125,13 @@ class AlembicExporter final : public Exporter {
       cs.setFarClippingPlane(kFarClip);
 
       Geom::OXformSchema& xs = xform.getSchema();
-      for (const Eigen::Matrix4d& m : matrices) {
+      for (std::size_t i = 0; i < matrices.size(); ++i) {
         Geom::XformSample sample;
-        sample.setMatrix(to_imath(m));
+        sample.setMatrix(to_imath(matrices[i]));
         xs.set(sample);
+        if (i < c.frames.size() && c.frames[i].focal_mm > 0.0) {
+          cs.setFocalLength(c.frames[i].focal_mm);  // the frame's own on a zoom
+        }
         camera.getSchema().set(cs);
       }
 

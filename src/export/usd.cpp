@@ -138,6 +138,13 @@ class UsdExporter final : public Exporter {
     t += "    def Camera \"camera\"\n    {\n";
     t += "        token projection = \"perspective\"\n";
     t += "        float focalLength = " + num(c.focal_mm) + "\n";
+    if (dcc_focal_animated(c)) {  // a zoom: the frame's own focal length, the default above for readers that want one
+      t += "        float focalLength.timeSamples = {\n";
+      for (const DccFrame& f : c.frames) {
+        t += "            " + std::to_string(f.frame) + ": " + num(f.focal_mm) + ",\n";
+      }
+      t += "        }\n";
+    }
     t += "        float horizontalAperture = " + num(c.sensor_width_mm) + "\n";
     t += "        float verticalAperture = " + num(c.sensor_height_mm) + "\n";
     // The aperture offsets move the frame, so the optical axis meets the image on the other side.
@@ -345,7 +352,7 @@ Result<UsdScene> read_usda(std::string_view text) {
       scene.up_axis = string_value(line);
     } else if (line.starts_with("metersPerUnit")) {
       scene.meters_per_unit = numbers_in(value_after_eq()).at(0);
-    } else if (line.starts_with("float focalLength")) {
+    } else if (line.starts_with("float focalLength =")) {  // the default; a zoom's time samples are not read back
       scene.focal_length_mm = numbers_in(value_after_eq()).at(0);
     } else if (line.starts_with("float horizontalAperture =")) {
       scene.horizontal_aperture_mm = numbers_in(value_after_eq()).at(0);

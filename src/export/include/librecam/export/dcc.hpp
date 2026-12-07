@@ -25,6 +25,8 @@
 // between them; "spline" leaves the package's default interpolation, which can overshoot slightly.
 
 #include <Eigen/Core>
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -41,6 +43,8 @@ struct DccFrame {
   int frame = 0;
   Eigen::Vector3d position = Eigen::Vector3d::Zero();
   Eigen::Vector3d rotation_deg = Eigen::Vector3d::Zero();  ///< In the package's order, see below.
+  /// The focal length on this frame in mm: the camera's, or the zoom curve's (ExportInput::zoom) on a zoom.
+  double focal_mm = 0.0;
 };
 
 struct DccCamera {
@@ -66,6 +70,16 @@ struct DccCamera {
 /// The transform of an object (ExportGeometry::world_from_local) in the package's axes and scale, so it lands on the
 /// camera and points as they were baked.
 [[nodiscard]] Eigen::Matrix4d dcc_object_matrix(const DccCamera& camera, const Eigen::Matrix4d& world_from_local);
+
+/// True when the focal length changes over the frames (a zoom): the scripts then key it.
+[[nodiscard]] inline bool dcc_focal_animated(const DccCamera& camera) {
+  for (const DccFrame& f : camera.frames) {
+    if (std::abs(f.focal_mm - camera.focal_mm) > 1e-9 * std::max(1.0, camera.focal_mm)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// The rotation order the package's Euler angles use, as for `euler_degrees`: R = Ra*Rb*Rc.
 [[nodiscard]] const char* dcc_rotation_order(DccApp app);

@@ -364,6 +364,32 @@ TEST_CASE("dcc: the MEL script is structurally sound", "[dcc]") {
   }
 }
 
+TEST_CASE("dcc: a zoom keys the focal length in every package; a fixed lens does not", "[dcc]") {
+  const Project p = make_project();
+  ExportInput in = input_for(p);
+  in.zoom.frames = {10, 12};
+  in.zoom.focal = {1500.0, 1800.0};
+  const auto baked = bake_dcc_camera(in, DccApp::kMaya, json::object());
+  REQUIRE(baked.ok());
+  REQUIRE(baked.value().frames.size() == 3);
+  CHECK(dcc_focal_animated(baked.value()));
+  CHECK(baked.value().frames[1].focal_mm == Approx(1650.0 * 36.0 / kW));
+  ExporterRegistry reg;
+  REQUIRE(register_dcc_exporters(reg).ok());
+  const auto maya = reg.find("maya")->run(in, json::object());
+  REQUIRE(maya.ok());
+  CHECK(maya.value().files.at(0).bytes.find("-attribute \"focalLength\"") != std::string::npos);
+  const auto blender = reg.find("blender")->run(in, json::object());
+  REQUIRE(blender.ok());
+  CHECK(blender.value().files.at(0).bytes.find("keyframe_insert(\"lens\"") != std::string::npos);
+  const auto houdini = reg.find("houdini")->run(in, json::object());
+  REQUIRE(houdini.ok());
+  CHECK(houdini.value().files.at(0).bytes.find("cam.parm(\"focal\").setKeyframe") != std::string::npos);
+
+  CHECK_FALSE(dcc_focal_animated(bake_dcc_camera(input_for(p), DccApp::kMaya, json::object()).value()));
+  CHECK(run_text("maya", p).find("focalLength\" -value") == std::string::npos);
+}
+
 TEST_CASE("dcc: camera keys are linear by default and the package's spline on request", "[dcc]") {
   const Project p = make_project();
   CHECK(run_text("maya", p).find("-inTangentType linear -outTangentType linear") != std::string::npos);

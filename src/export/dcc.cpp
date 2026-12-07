@@ -226,8 +226,11 @@ Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
     if (!angles.ok()) {
       return Error{angles.error().message};
     }
-    DccFrame f{
-        .frame = fp.frame, .position = scale * (world * pos), .rotation_deg = angles.value()};
+    DccFrame f{.frame = fp.frame,
+               .position = scale * (world * pos),
+               .rotation_deg = angles.value(),
+               .focal_mm = input.zoom.frames.empty() ? cam.focal_mm
+                                                     : input.zoom.at(fp.frame) * cam.sensor_width_mm / cam.width};
     if (!cam.frames.empty()) {
       // Two sets of angles give the same rotation; take the one nearest the previous frame, with
       // each angle unwrapped so interpolation takes the short way.

@@ -149,7 +149,16 @@ std::string camera_node(const std::string& node_class, const DccCamera& c, const
   t += " rot_order " + std::string(kRotationOrder) + "\n";
   t += " translate " + triple(k.frames, k.position, c.linear_keys) + "\n";
   t += " rotate " + triple(k.frames, k.rotation, c.linear_keys) + "\n";
-  t += " focal " + num(c.focal_mm) + "\n";
+  if (dcc_focal_animated(c)) {  // a zoom: the focal length is a curve too
+    std::vector<double> focal;
+    focal.reserve(c.frames.size());
+    for (const DccFrame& f : c.frames) {
+      focal.push_back(f.focal_mm);
+    }
+    t += " focal {" + curve(k.frames, focal, c.linear_keys) + "}\n";
+  } else {
+    t += " focal " + num(c.focal_mm) + "\n";
+  }
   t += " haperture " + num(c.sensor_width_mm) + "\n";
   t += " vaperture " + num(c.sensor_height_mm) + "\n";
   t += " win_translate " + win_translate(c, c.width, c.height, 0.0, 0.0) + "\n";

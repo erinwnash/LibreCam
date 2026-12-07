@@ -598,6 +598,8 @@ class Session {
     std::filesystem::path folder;
     std::shared_ptr<const LensModel> model;  ///< Owns warp.model
     LensWarp warp;
+    /// The focal length per frame on a zoom (warp.source's focal length is then the frame's); empty: fixed.
+    ZoomCurve zoom;
     ImageWriteOptions options;
   };
   [[nodiscard]] Result<UndistortCachePlan> undistort_cache_plan() const;
@@ -998,6 +1000,11 @@ class Session {
   /// id. They fix the object's scale and frame, are held while it is refined, and place a hard surface whose tracks
   /// alone cannot be solved (four or more seen on a frame). Saved with the project.
   [[nodiscard]] std::map<int, Vec3> object_known_points() const;
+  /// The focal length per frame from the last solve with a changing focal length (a zoom, or focus breathing), kept
+  /// with the project; empty for a fixed focal length. Exports and the undistorted plate use it.
+  [[nodiscard]] ZoomCurve zoom_curve() const;
+  /// The camera's intrinsics on `frame`: the project's, with the focal length of the zoom curve when there is one.
+  [[nodiscard]] Intrinsics intrinsics_at(int frame) const;
   /// Sets (or, with nothing, clears) a point's known position in its object's frame.
   [[nodiscard]] Status set_object_known_point(int track, const std::optional<Vec3>& position);
   /// Points that auto-track creates inside region `region` (0 is the first outline, 1.. the further ones) go
@@ -1196,11 +1203,10 @@ class Session {
   std::vector<SolveVersion> versions_;
   std::optional<UndistortDiskCache> disk_cache_;
   mutable std::string disk_cache_error_;  ///< Why the last cache frame could not be written (empty: it was)
-  /// The undistort map of the current lens, camera, overscan and plate size, shared by every frame (making it is most
-  /// of an undistort). Rebuilt when any of them changes (undistort_map_key_).
+  /// Undistort maps by lens, camera (the frame's focal length on a zoom), overscan and plate size, shared by every
+  /// frame they fit (making one is most of an undistort). A few are kept.
   mutable std::mutex undistort_map_mutex_;
-  mutable std::string undistort_map_key_;
-  mutable std::shared_ptr<const StmapGrid> undistort_map_;
+  mutable std::map<std::string, std::shared_ptr<const StmapGrid>> undistort_maps_;
   /// Writes one undistorted, overscanned frame to the disk cache with what it was made with.
   [[nodiscard]] Status write_undistort_cache_file(int frame_number, const ImageFrame& full) const;
   /// The depth pass as a weak cue for a solve or a refine, or null when it may not be used (why goes in `notes`); `used`
@@ -1230,6 +1236,8 @@ class Session {
   /// The undistorted frame made fresh (no cache), as frame_view did before there was one.
   [[nodiscard]] Result<std::shared_ptr<const ImageFrame>> undistort_frame(int frame_number,
                                                                           const Overscan& overscan = {}) const;
+  /// Writes the zoom curve of the health report into the project (or removes it after a fixed-focal solve).
+  void keep_zoom();
   TrackingOptions tracking_options_;
   void watch(track::DriverOptions& driver);  ///< Make a run report its positions as live marks.
   mutable std::mutex live_mutex_;

@@ -20,7 +20,15 @@ std::string emit_blender(const DccCamera& cam, const std::string& header,
          num(f.position[1]) + ", " + num(f.position[2]) + "), (" + num(dcc_rotation_xyz(f, cam.app)[0]) + ", " +
          num(dcc_rotation_xyz(f, cam.app)[1]) + ", " + num(dcc_rotation_xyz(f, cam.app)[2]) + ")),\n";
   }
-  t += "]\n# (track id, location)\nPOINTS = [\n";
+  t += "]\n";
+  if (dcc_focal_animated(cam)) {
+    t += "# frame -> focal length in mm (a zoom)\nFOCAL = {";
+    for (std::size_t i = 0; i < cam.frames.size(); ++i) {
+      t += (i == 0 ? "" : ", ") + std::to_string(cam.frames[i].frame) + ": " + num(cam.frames[i].focal_mm);
+    }
+    t += "}\n";
+  }
+  t += "# (track id, location)\nPOINTS = [\n";
   for (const auto& [id, p] : cam.points) {
     t += "    (" + std::to_string(id) + ", (" + num(p[0]) + ", " + num(p[1]) + ", " + num(p[2]) +
          ")),\n";
@@ -53,6 +61,10 @@ std::string emit_blender(const DccCamera& cam, const std::string& header,
   t += "    cam.rotation_euler = tuple(math.radians(a) for a in rotation)\n";
   t += "    cam.keyframe_insert(\"location\", frame=frame)\n";
   t += "    cam.keyframe_insert(\"rotation_euler\", frame=frame)\n";
+  if (dcc_focal_animated(cam)) {  // a zoom: the lens is keyed too
+    t += "    cam_data.lens = FOCAL[frame]\n";
+    t += "    cam_data.keyframe_insert(\"lens\", frame=frame)\n";
+  }
   if (cam.linear_keys) {
     t += "_prefs.keyframe_new_interpolation_type = _interpolation\n";
   }

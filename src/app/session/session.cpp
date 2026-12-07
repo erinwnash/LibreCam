@@ -445,6 +445,7 @@ Result<SolveReport> Session::extend_solve(const std::atomic<bool>* cancel) {
   note_untrackable(working, extend_filled, report.notes);
   project_ = std::move(working);
   health_ = std::move(health);
+  keep_zoom();
   edited_ = false;
   record_version(report);
   return report;
@@ -1426,6 +1427,7 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
     project_.extra["squeeze"] = {{"source", "detected"}, {"confidence", found_squeeze->confidence}};
   }
   health_ = std::move(working_health);
+  keep_zoom();
   edited_ = false;
   // A fresh solve has no idea which way is up. Put the world right now, before anything is built on it: Z is up
   // by the way the cameras are held (X and Y lie in the ground). It is not a step the user took, so it is not on
@@ -2824,6 +2826,7 @@ Status Session::restore_solve_version(int index) {
   project_.lens = v.project_lens;
   project_.camera = v.camera;
   health_ = v.health;
+  keep_zoom();
   edited_ = true;  // the tracks may have changed since it was made
   return ok_status();
 }
@@ -3331,6 +3334,51 @@ Status Session::set_group_scale(int group, int track_a, int track_b, double dist
   project_.extra["point_groups"] = groups_json(groups);
   edited_ = true;
   return ok_status();
+}
+
+void Session::keep_zoom() {
+  if (!health_) {
+    return;
+  }
+  const ZoomCurve& z = health_->zoom;
+  if (z.frames.empty() || z.frames.size() != z.focal.size()) {
+    project_.extra.erase("zoom");
+    return;
+  }
+  project_.extra["zoom"] = {{"frames", z.frames}, {"focal", z.focal}};
+}
+
+ZoomCurve Session::zoom_curve() const {
+  ZoomCurve out;
+  const auto it = project_.extra.find("zoom");
+  if (it == project_.extra.end() || !it->is_object()) {
+    return out;
+  }
+  const nlohmann::json frames = it->value("frames", nlohmann::json::array());
+  const nlohmann::json focal = it->value("focal", nlohmann::json::array());
+  if (!frames.is_array() || !focal.is_array() || frames.size() != focal.size()) {
+    return out;
+  }
+  for (std::size_t i = 0; i < frames.size(); ++i) {
+    if (!frames[i].is_number_integer() || !focal[i].is_number() || !(focal[i].get<double>() > 0.0) ||
+        (!out.frames.empty() && frames[i].get<int>() <= out.frames.back())) {
+      return {};  // not a curve this build understands: as if there were none
+    }
+    out.frames.push_back(frames[i].get<int>());
+    out.focal.push_back(focal[i].get<double>());
+  }
+  return out;
+}
+
+Intrinsics Session::intrinsics_at(int frame) const {
+  Intrinsics k = camera_intrinsics(project_);
+  const ZoomCurve zoom = zoom_curve();
+  if (!zoom.frames.empty() && k.fx > 0.0) {
+    const double aspect = k.fy / k.fx;
+    k.fx = zoom.at(frame);
+    k.fy = k.fx * aspect;
+  }
+  return k;
 }
 
 std::map<int, Vec3> Session::object_known_points() const {
@@ -4428,27 +4476,33 @@ Result<std::shared_ptr<const ImageFrame>> Session::undistort_frame(int frame_num
   warp.model = lens->model.get();
   warp.params = lens->params;
   warp.kind = StmapKind::kUndistort;
-  warp.source = camera_intrinsics(project_);
+  // The frame's own focal length on a zoom (or focus breathing): each focal length has its map.
+  warp.source = intrinsics_at(frame_number);
   warp.output = warp.source;
   warp.overscan = overscan;
   const ImageFrame& plate = *original.value();
-  // One map for every frame of the shot (zoom and focus breathing, a map per frame, are not handled yet).
+  char focal[48];
+  std::snprintf(focal, sizeof(focal), "%.6f,%.6f", warp.source.fx, warp.source.fy);
   const std::string key = undistort_key() + "|" + std::to_string(overscan.left) + "," + std::to_string(overscan.top) +
                           "," + std::to_string(overscan.right) + "," + std::to_string(overscan.bottom) + "|" +
-                          std::to_string(plate.width) + "x" + std::to_string(plate.height);
+                          std::to_string(plate.width) + "x" + std::to_string(plate.height) + "|" + focal;
   std::shared_ptr<const StmapGrid> map;
   {
     const std::lock_guard<std::mutex> lock(undistort_map_mutex_);
-    if (undistort_map_ && undistort_map_key_ == key) {
-      map = undistort_map_;
+    if (const auto it = undistort_maps_.find(key); it != undistort_maps_.end()) {
+      map = it->second;
     } else {
       auto built = lens_warp_map(warp, plate.width, plate.height);
       if (!built.ok()) {
         return built.error();
       }
       map = std::make_shared<const StmapGrid>(std::move(built.value()));
-      undistort_map_ = map;
-      undistort_map_key_ = key;
+      // A few maps are kept (a fixed lens needs one; a zoom played back and forth reuses the nearby ones).
+      constexpr std::size_t kKeptMaps = 12;
+      if (undistort_maps_.size() >= kKeptMaps) {
+        undistort_maps_.erase(undistort_maps_.begin());
+      }
+      undistort_maps_[key] = map;
     }
   }
   return std::shared_ptr<const ImageFrame>(std::make_shared<const ImageFrame>(apply_lens_map(plate, *map)));
@@ -4508,12 +4562,17 @@ std::string Session::undistort_lens_text() const {
   }
   const Intrinsics k = camera_intrinsics(project_);
   const Overscan o = undistort_overscan();
-  const nlohmann::json j = {{"model", project_.lens->model},
-                            {"params", project_.lens->params},
-                            {"k", {k.fx, k.fy, k.cx, k.cy}},
-                            {"size", {project_.camera.image_width, project_.camera.image_height}},
-                            {"overscan", {o.left, o.top, o.right, o.bottom}},
-                            {"plate", spec_.filename().generic_string()}};
+  nlohmann::json j = {{"model", project_.lens->model},
+                      {"params", project_.lens->params},
+                      {"k", {k.fx, k.fy, k.cx, k.cy}},
+                      {"size", {project_.camera.image_width, project_.camera.image_height}},
+                      {"overscan", {o.left, o.top, o.right, o.bottom}},
+                      {"plate", spec_.filename().generic_string()}};
+  // A zoom undistorts every frame with its own focal length, so the curve is part of what the frames were made with
+  // (a fixed lens leaves it out, so the frames cached before there were zoom curves stay current).
+  if (const ZoomCurve zoom = zoom_curve(); !zoom.frames.empty()) {
+    j["zoom"] = {{"frames", zoom.frames}, {"focal", zoom.focal}};
+  }
   return j.dump();
 }
 
@@ -4637,6 +4696,7 @@ Result<Session::UndistortCachePlan> Session::undistort_cache_plan() const {
   plan.warp.source = camera_intrinsics(project_);
   plan.warp.output = plan.warp.source;
   plan.warp.overscan = undistort_overscan();
+  plan.zoom = zoom_curve();
   plan.options = undistort_write_options();
   return plan;
 }
@@ -4697,7 +4757,11 @@ Result<int> Session::fill_undistort_disk_cache(const UndistortCachePlan& plan,
     in_flight = static_cast<std::size_t>(std::atoi(forced));
   }
   std::mutex map_mutex;
-  std::shared_ptr<const StmapGrid> map;  // one map for the shot, made from the first plate frame's size
+  // One map for the shot (made from the first plate frame's size); on a zoom, one per focal length.
+  std::map<long long, std::shared_ptr<const StmapGrid>> maps;
+  const auto focal_key = [&plan](int f) {
+    return plan.zoom.frames.empty() ? 0LL : std::llround(plan.zoom.at(f) * 1e4);
+  };
   std::atomic<std::size_t> next{0};
   std::atomic<int> written{0};
   std::atomic<int> done{0};
@@ -4719,8 +4783,16 @@ Result<int> Session::fill_undistort_disk_cache(const UndistortCachePlan& plan,
           std::shared_ptr<const StmapGrid> use;
           {
             const std::lock_guard<std::mutex> lock(map_mutex);
+            std::shared_ptr<const StmapGrid>& map = maps[focal_key(f)];
             if (!map) {
-              auto built = lens_warp_map(plan.warp, plate.value()->width, plate.value()->height);
+              LensWarp warp = plan.warp;
+              if (!plan.zoom.frames.empty() && warp.source.fx > 0.0) {
+                const double aspect = warp.source.fy / warp.source.fx;
+                warp.source.fx = plan.zoom.at(f);
+                warp.source.fy = warp.source.fx * aspect;
+                warp.output = warp.source;
+              }
+              auto built = lens_warp_map(warp, plate.value()->width, plate.value()->height);
               if (built.ok()) {
                 map = std::make_shared<const StmapGrid>(std::move(built.value()));
               } else {
@@ -4728,6 +4800,11 @@ Result<int> Session::fill_undistort_disk_cache(const UndistortCachePlan& plan,
               }
             }
             use = map;
+            // A zoom makes many maps; the ones done with are let go so a long shot does not fill the memory.
+            constexpr std::size_t kKeptMaps = 16;
+            while (maps.size() > kKeptMaps) {
+              maps.erase(maps.begin() == maps.find(focal_key(f)) ? std::next(maps.begin()) : maps.begin());
+            }
           }
           if (use) {
             kept = write_tagged_image(file, apply_lens_map(*plate.value(), *use), plan.options);
@@ -6565,6 +6642,17 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   input.project = &y_up;
   input.up_axis = keep_z_up ? 'z' : 'y';
   input.file_stem = file_stem;
+  // A zoom (or focus breathing): the focal length of every frame, in the exported frame numbers and picture.
+  if (ZoomCurve zoom = zoom_curve(); !zoom.frames.empty()) {
+    const int offset = y_up.poses.empty() || project_.poses.empty()
+                           ? 0
+                           : y_up.poses.front().frame - project_.poses.front().frame;
+    for (std::size_t i = 0; i < zoom.frames.size(); ++i) {
+      zoom.frames[i] += offset;
+      zoom.focal[i] *= applied_squeeze;  // fx of the stretched picture
+    }
+    input.zoom = std::move(zoom);
+  }
   if (with_geometry) {
     input.geometry = export_geometry(level.rotation, with_ground, ground_scale, ground_lines);
   }

@@ -41,6 +41,12 @@ std::string emit_maya(const DccCamera& cam, const std::string& header,
            (cam.linear_keys ? " -inTangentType linear -outTangentType linear" : "") + " $cam[0];\n";
     }
   }
+  if (dcc_focal_animated(cam)) {  // a zoom: the focal length is keyed on the shape
+    for (const DccFrame& f : cam.frames) {
+      t += "setKeyframe -time " + std::to_string(f.frame) + " -attribute \"focalLength\" -value " + num(f.focal_mm) +
+           (cam.linear_keys ? " -inTangentType linear -outTangentType linear" : "") + " $shape[0];\n";
+    }
+  }
   t += "playbackOptions -minTime " + std::to_string(cam.frames.front().frame) + " -maxTime " +
        std::to_string(cam.frames.back().frame) + ";\n";
   for (const auto& [id, p] : cam.points) {

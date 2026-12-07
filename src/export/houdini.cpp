@@ -47,6 +47,21 @@ std::string emit_houdini(const DccCamera& cam, const std::string& header,
     t += "        key.setExpression(\"linear()\", hou.exprLanguage.Hscript)\n";
   }
   t += "        cam.parm(name).setKeyframe(key)\n\n";
+  if (dcc_focal_animated(cam)) {  // a zoom: the focal length is keyed too
+    t += "# (frame, focal length in mm)\nFOCAL = [";
+    for (std::size_t i = 0; i < cam.frames.size(); ++i) {
+      t += (i == 0 ? "(" : ", (") + std::to_string(cam.frames[i].frame) + ", " + num(cam.frames[i].focal_mm) + ")";
+    }
+    t += "]\n";
+    t += "for frame, value in FOCAL:\n";
+    t += "    key = hou.Keyframe()\n";
+    t += "    key.setFrame(frame)\n";
+    t += "    key.setValue(value)\n";
+    if (cam.linear_keys) {
+      t += "    key.setExpression(\"linear()\", hou.exprLanguage.Hscript)\n";
+    }
+    t += "    cam.parm(\"focal\").setKeyframe(key)\n\n";
+  }
   t += "for track_id, x, y, z in POINTS:\n";
   t += "    null = obj.createNode(\"null\", \"track_%d\" % track_id)\n";
   t += "    null.parmTuple(\"t\").set((x, y, z))\n";
