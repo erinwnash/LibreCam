@@ -37,6 +37,14 @@ camera aperture, standard 16 mm and Regular 8 (ARRI or Panavision film camera ma
 Every camera here and the maker's pages its figures came from are listed in `docs/data/camera-sources.md` (and
 `.csv`), made from these files by `python -I tools/db/list_sources.py`: run it again after adding records.
 
+## Importing an outside camera table
+
+`python -I tools/db/import_camera_table.py table.csv --licence <SPDX> --source https://... --out <file>.yaml` turns
+an outside camera database's CSV into records for your own records folder (shown in the app's database browser).
+The licence must be permissive: non-commercial, no-derivatives, research-only and unknown licences are refused before
+anything is written. Every imported figure is marked estimated, and each record names the table and its licence. Such
+records stay in your own folder: a dataset added to `data/sensors` also needs a notice entry, as above.
+
 ## A custom filmback is always allowed
 
 The database is a convenience, never a gate. A body or mode that is missing here does not block a
