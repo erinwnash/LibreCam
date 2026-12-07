@@ -5814,7 +5814,7 @@ void MainWindow::importProxy() {
     return;
   }
   const QString path = QFileDialog::getOpenFileName(this, tr("Import proxy geometry"), {},
-                                                    tr("Geometry (*.obj *.fbx *.abc);;All files (*)"));
+                                                    tr("Geometry (*.obj *.ply *.fbx *.abc);;All files (*)"));
   if (path.isEmpty()) {
     return;
   }

@@ -5,8 +5,11 @@
 #include <Alembic/AbcGeom/All.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <sstream>
@@ -141,7 +144,264 @@ std::string read_file(const std::filesystem::path& path, bool& ok) {
   return buffer.str();
 }
 
+// ----- PLY ---------------------------------------------------------------------------------------
+
+enum class PlyFormat { kAscii, kLittle, kBig };
+
+struct PlyProperty {
+  std::string name;
+  std::string type;        ///< Scalar type, or the item type of a list.
+  std::string count_type;  ///< Non-empty for a list.
+};
+
+struct PlyElement {
+  std::string name;
+  std::size_t count = 0;
+  std::vector<PlyProperty> properties;
+};
+
+int ply_type_size(const std::string& t) {
+  if (t == "char" || t == "uchar" || t == "int8" || t == "uint8") {
+    return 1;
+  }
+  if (t == "short" || t == "ushort" || t == "int16" || t == "uint16") {
+    return 2;
+  }
+  if (t == "int" || t == "uint" || t == "float" || t == "int32" || t == "uint32" || t == "float32") {
+    return 4;
+  }
+  if (t == "double" || t == "float64") {
+    return 8;
+  }
+  return 0;
+}
+
+/// Reads PLY values from the body: ASCII words or binary in either byte order.
+class PlyReader {
+ public:
+  PlyReader(const std::string& bytes, std::size_t at, PlyFormat format) : bytes_(bytes), at_(at), format_(format) {}
+
+  bool read(const std::string& type, double& out) {
+    if (format_ == PlyFormat::kAscii) {
+      while (at_ < bytes_.size() && std::isspace(static_cast<unsigned char>(bytes_[at_])) != 0) {
+        ++at_;
+      }
+      if (at_ >= bytes_.size()) {
+        return false;
+      }
+      const char* start = bytes_.c_str() + at_;
+      char* end = nullptr;
+      out = std::strtod(start, &end);
+      if (end == start) {
+        return false;
+      }
+      at_ += static_cast<std::size_t>(end - start);
+      return true;
+    }
+    const int size = ply_type_size(type);
+    if (size == 0 || at_ + static_cast<std::size_t>(size) > bytes_.size()) {
+      return false;
+    }
+    std::array<unsigned char, 8> raw{};
+    for (int i = 0; i < size; ++i) {
+      raw[static_cast<std::size_t>(i)] = static_cast<unsigned char>(bytes_[at_ + static_cast<std::size_t>(i)]);
+    }
+    at_ += static_cast<std::size_t>(size);
+    if (format_ == PlyFormat::kBig) {
+      std::reverse(raw.begin(), raw.begin() + size);
+    }
+    // Little-endian bytes into a value, independent of the machine's own order.
+    std::uint64_t bits = 0;
+    for (int i = size - 1; i >= 0; --i) {
+      bits = (bits << 8U) | raw[static_cast<std::size_t>(i)];
+    }
+    if (type == "float" || type == "float32") {
+      const auto b32 = static_cast<std::uint32_t>(bits);
+      float f = 0.0F;
+      std::memcpy(&f, &b32, sizeof f);
+      out = f;
+    } else if (type == "double" || type == "float64") {
+      double d = 0.0;
+      std::memcpy(&d, &bits, sizeof d);
+      out = d;
+    } else if (type == "char" || type == "int8") {
+      out = static_cast<std::int8_t>(bits);
+    } else if (type == "short" || type == "int16") {
+      out = static_cast<std::int16_t>(bits);
+    } else if (type == "int" || type == "int32") {
+      out = static_cast<std::int32_t>(bits);
+    } else {
+      out = static_cast<double>(bits);  // unsigned
+    }
+    return true;
+  }
+
+ private:
+  const std::string& bytes_;
+  std::size_t at_;
+  PlyFormat format_;
+};
+
 }  // namespace
+
+Result<ProxyMesh> parse_ply(const std::string& bytes) {
+  // Header: text lines up to "end_header".
+  std::size_t at = 0;
+  const auto next_line = [&](std::string& line) {
+    if (at >= bytes.size()) {
+      return false;
+    }
+    const std::size_t end = bytes.find('\n', at);
+    line = bytes.substr(at, end == std::string::npos ? std::string::npos : end - at);
+    at = end == std::string::npos ? bytes.size() : end + 1;
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    return true;
+  };
+  std::string line;
+  if (!next_line(line) || line != "ply") {
+    return Error{"This is not a PLY file (it does not start with \"ply\")."};
+  }
+  PlyFormat format = PlyFormat::kAscii;
+  bool have_format = false;
+  std::vector<PlyElement> elements;
+  bool ended = false;
+  while (next_line(line)) {
+    std::istringstream words(line);
+    std::string tag;
+    words >> tag;
+    if (tag == "format") {
+      std::string kind;
+      words >> kind;
+      if (kind == "ascii") {
+        format = PlyFormat::kAscii;
+      } else if (kind == "binary_little_endian") {
+        format = PlyFormat::kLittle;
+      } else if (kind == "binary_big_endian") {
+        format = PlyFormat::kBig;
+      } else {
+        return Error{"The PLY format \"" + kind + "\" is not known."};
+      }
+      have_format = true;
+    } else if (tag == "element") {
+      PlyElement e;
+      long long count = -1;
+      words >> e.name >> count;
+      if (count < 0) {
+        return Error{"A PLY element has no count."};
+      }
+      e.count = static_cast<std::size_t>(count);
+      elements.push_back(std::move(e));
+    } else if (tag == "property") {
+      if (elements.empty()) {
+        return Error{"A PLY property comes before any element."};
+      }
+      PlyProperty p;
+      std::string type;
+      words >> type;
+      if (type == "list") {
+        words >> p.count_type >> p.type >> p.name;
+        if (ply_type_size(p.count_type) == 0 || ply_type_size(p.type) == 0) {
+          return Error{"A PLY list property has an unknown type."};
+        }
+      } else {
+        p.type = type;
+        words >> p.name;
+        if (ply_type_size(p.type) == 0) {
+          return Error{"The PLY property type \"" + type + "\" is not known."};
+        }
+      }
+      elements.back().properties.push_back(std::move(p));
+    } else if (tag == "end_header") {
+      ended = true;
+      break;
+    }
+    // "comment" and "obj_info" lines are skipped.
+  }
+  if (!ended || !have_format) {
+    return Error{"The PLY header is incomplete."};
+  }
+
+  ProxyMesh mesh;
+  PlyReader reader(bytes, at, format);
+  // A file can list far more than it holds; never reserve on its word alone.
+  constexpr std::size_t kMaxItems = 50'000'000;
+  for (const PlyElement& e : elements) {
+    if (e.count > kMaxItems) {
+      return Error{"The PLY file lists more " + e.name + " entries than LibreCam reads."};
+    }
+    const bool vertex = e.name == "vertex";
+    const bool face = e.name == "face";
+    int ix = -1;
+    int iy = -1;
+    int iz = -1;
+    int indices = -1;
+    for (std::size_t i = 0; i < e.properties.size(); ++i) {
+      const PlyProperty& p = e.properties[i];
+      const int k = static_cast<int>(i);
+      if (vertex && p.count_type.empty()) {
+        ix = p.name == "x" ? k : ix;
+        iy = p.name == "y" ? k : iy;
+        iz = p.name == "z" ? k : iz;
+      }
+      if (face && !p.count_type.empty() && (p.name == "vertex_indices" || p.name == "vertex_index")) {
+        indices = k;
+      }
+    }
+    if (vertex && (ix < 0 || iy < 0 || iz < 0)) {
+      return Error{"The PLY vertices have no x, y and z."};
+    }
+    for (std::size_t n = 0; n < e.count; ++n) {
+      Vec3 v = Vec3::Zero();
+      for (std::size_t i = 0; i < e.properties.size(); ++i) {
+        const PlyProperty& p = e.properties[i];
+        const int k = static_cast<int>(i);
+        if (p.count_type.empty()) {
+          double value = 0.0;
+          if (!reader.read(p.type, value)) {
+            return Error{"The PLY file ends early, in the " + e.name + " entries."};
+          }
+          if (vertex && (k == ix || k == iy || k == iz)) {
+            v[k == ix ? 0 : k == iy ? 1 : 2] = value;
+          }
+          continue;
+        }
+        double count = 0.0;
+        if (!reader.read(p.count_type, count) || count < 0.0 || count > 1e6) {
+          return Error{"The PLY file has a bad list in the " + e.name + " entries."};
+        }
+        std::vector<int> polygon;
+        for (int c = 0; c < static_cast<int>(count); ++c) {
+          double value = 0.0;
+          if (!reader.read(p.type, value)) {
+            return Error{"The PLY file ends early, in the " + e.name + " entries."};
+          }
+          polygon.push_back(static_cast<int>(value));
+        }
+        if (face && k == indices) {
+          for (std::size_t t = 1; t + 1 < polygon.size(); ++t) {
+            mesh.triangles.push_back({polygon[0], polygon[t], polygon[t + 1]});
+          }
+        }
+      }
+      if (vertex) {
+        mesh.vertices.push_back(v);
+      }
+    }
+  }
+  for (const auto& t : mesh.triangles) {
+    for (const int i : t) {
+      if (i < 0 || i >= static_cast<int>(mesh.vertices.size())) {
+        return Error{"The PLY file refers to a vertex that does not exist."};
+      }
+    }
+  }
+  if (mesh.triangles.empty()) {
+    return Error{"The PLY file holds no faces (a point cloud cannot be a proxy)."};
+  }
+  return mesh;
+}
 
 Result<ProxyMesh> parse_obj(const std::string& text) {
   ProxyMesh mesh;
@@ -206,8 +466,16 @@ ProxyMesh with_base_origin(ProxyMesh mesh) {
 
 Result<ProxyMesh> load_proxy_mesh(const std::filesystem::path& path) {
   const std::string extension = lower(path.extension().string());
-  Result<ProxyMesh> mesh = Error{"unsupported geometry file: " + path.string() + " (OBJ, FBX and Alembic are read)"};
-  if (extension == ".obj") {
+  Result<ProxyMesh> mesh =
+      Error{"unsupported geometry file: " + path.string() + " (OBJ, PLY, FBX and Alembic are read)"};
+  if (extension == ".ply") {
+    bool ok = false;
+    const std::string bytes = read_file(path, ok);
+    if (!ok) {
+      return Error{"The PLY file could not be opened: " + path.string()};
+    }
+    mesh = parse_ply(bytes);
+  } else if (extension == ".obj") {
     bool ok = false;
     const std::string text = read_file(path, ok);
     if (!ok) {
