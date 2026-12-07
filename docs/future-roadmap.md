@@ -32,7 +32,8 @@ Dated entries are the owner's direction at the time.
 - **Linear keys in the package scripts** (2026-11-24, owner's direction). The Maya, Blender and Nuke exports key the
   camera every frame with the package's default spline interpolation, which can overshoot slightly between frames;
   motion blur samples between frames, so linear keys (or an option for them) would follow the solved path exactly.
-  USD and Alembic are unaffected (one sample per frame, interpolated linearly by the reader).
+  USD and Alembic are unaffected (one sample per frame, interpolated linearly by the reader). **Done on the FRM branch (2026-12-08):**
+  linear keys by default in Maya, Blender, Houdini and Nuke, `"keys": "spline"` for the old behaviour.
 
 ## Solving
 
@@ -40,6 +41,8 @@ Dated entries are the owner's direction at the time.
   view use one lens and one camera for the whole shot, so on a zoom or a focus pull every frame but one is
   undistorted with the wrong map. They need a map per frame (or per distinct focal length and focus), keyed and
   cached like the single one (`Session::undistort_frame`), the way the lens export already writes a map per frame.
+  **Done on the FRM branch (2026-12-08):** the zoom curve is kept with the project after a solve; the undistorted
+  view and the disk cache use a map per focal length; every exporter keys the focal length on a zoom.
 
 - **Reliable focal length for low-parallax shots.** With almost no camera translation the focal length
   cannot be recovered from the points (measured 1.5% error, and the reported uncertainty is far too
@@ -60,7 +63,7 @@ Dated entries are the owner's direction at the time.
   each frame's partners by measured parallax instead (look further ahead until about a degree), as keyframe-based
   global solvers do. Until then `solve_shot` (auto) checks a global solve that places under half the shot against
   the incremental one and keeps the better, so such shots still solve. Vet on that plate: frames placed by the
-  first pass, final rms, and the camera against the incremental solve.
+  first pass, final rms, and the camera against the incremental solve. **Coded on the FRM branch (2026-12-08), not yet vetted on that plate.**
 - **LIDAR and scan data: alignment and use in the solve** (2026-11-21, owner's request). A scan of the set
   carries real scale and geometry, which the plate alone cannot give. First use: align the solved scene to
   the scan (marked point pairs in closed form, then registration) so the world, up and scale come from the
@@ -136,6 +139,39 @@ the open window. To make a real pipeline plugin possible (2026-11-26):
 - Most use will be in the GUI, so the CLI stays small and lightly tested (owner direction, 2026-11-11).
 - Everything the GUI does stays scriptable from Python; the export functions and profiles need
   their bindings as the UI grows.
+
+## Built on the FRM branch (2026-12-08; coded and unit-tested in source, not yet built or run)
+
+The owner asked for the roadmap and a feature list to be built in the FRM worktree, as LibreCam's
+own work, code first with no build. Everything below needs the build pass, the tests run, and the tracking and solver
+changes vetted against the old code on the owner's real plate before it ships.
+
+- **Hard-surface tracking.** Rigid objects are refined after the structure-from-motion: frames placed by PnP, a
+  robust bundle adjustment with outliers set aside and gate proposals, known object points (a survey or CAD of the
+  part) that fix scale and place a part its tracks alone cannot, and lost trackers looked for where the object's
+  motion carries them (`rigid_object.hpp`). Flat surfaces (a screen, a sign, a wall) are solved as a plane in 2D
+  with no camera solve: per-frame homographies carried through tracks that come and go, refined together, a corner
+  pin out to Nuke (`planar_group.hpp`). Solved moving objects now export with the camera to Maya, Blender, Houdini
+  (keyed transform, points parented) and Nuke (an Axis per object).
+- **Live connection and MCP.** Scripts > Live Connection: a localhost-only JSON-RPC socket with a token, off by
+  default, driving the open window (status, project, track, solve, export, pipeline settings, objects, planes, every
+  menu command by path, a window grab). `tools/live/librecam_live.py` (client) and `tools/live/librecam_mcp.py`
+  (MCP server with an opt-in persistent Python session). `docs/live/README.md`; listed in `docs/privacy.md`.
+  This covers pipeline item 3 in part (the open project, not a copy; undo only where the menus have it).
+- **Pipeline settings** (pipeline item 2): save and export folders and a name template kept with the project, the
+  Export panel's defaults, settable from Python and the live connection.
+- **COLMAP export** (cameras, images, points3D text, undistorted when a lens is solved) and **PLY proxy meshes**.
+- **ML plugin boundary and head tracking.** Scripts > ML Plugins runs an installed landmarks plugin (a separate
+  process; no model or weights shipped). Plugins whose code or weights licence is not permissive are refused before
+  listing. Landmarks come in as estimated trackers in their own object group, with the plugin's template as known
+  points, so the rigid solve tracks a head (`docs/ml/plugins.md`).
+- **Camera tables.** `tools/db/import_camera_table.py` imports an outside camera database behind the same licence
+  gate, every figure estimated.
+- **Transform manipulator.** Move, rotate and scale handles on proxies in the 3D view, in world, local or view
+  space, with snapping; Q, W, E and R as in the 3D packages.
+
+Still open from the list: COLMAP masks, Nuke Tracker nodes (syntax unverified without a golden scene), movie decoding,
+LIDAR alignment, the solver research items, more ML plugin kinds (mattes, correspondences).
 
 ## Open questions
 
