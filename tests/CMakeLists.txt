@@ -189,6 +189,7 @@ if(LIBRECAM_BUILD_GUI)
     app/uncertainty_overlay_test.cpp
     app/undo_test.cpp
     app/view3d_test.cpp
+    app/manipulator_test.cpp
     app/preview_test.cpp
     app/viewer_test.cpp
     app/workspaces_test.cpp

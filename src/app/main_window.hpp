@@ -429,6 +429,10 @@ class MainWindow : public QMainWindow {
   void addProxy(const QString& kind);
   void importProxy();
   void refreshProxyList();
+  /// The selected proxy as the 3D view's manipulator handles it (base, turn, size); nothing when none is selected.
+  [[nodiscard]] std::optional<librecam::ManipState> proxyManipState() const;
+  /// A manipulator drag applied to the selected proxy (only the drawing follows until `finished`).
+  void applyManipulator(const librecam::ManipState& state, librecam::ManipMode mode, bool finished);
   /// The proxy picked in the QC bar's list; empty for None.
   [[nodiscard]] QString selectedProxy() const;
   /// The QC Camera view's motion paths, from the tracks, in the plate behind it.

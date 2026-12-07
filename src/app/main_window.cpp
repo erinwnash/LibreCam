@@ -26,6 +26,7 @@
 
 #include <librecam/version_up.hpp>
 
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <limits>
@@ -5750,6 +5751,54 @@ QString MainWindow::selectedProxy() const {
   return m_proxyCombo != nullptr && m_proxyCombo->currentIndex() > 0 ? m_proxyCombo->currentText() : QString();
 }
 
+std::optional<librecam::ManipState> MainWindow::proxyManipState() const {
+  const std::string name = selectedProxy().toStdString();
+  if (name.empty()) {
+    return std::nullopt;
+  }
+  const auto base = m_session.proxy_base(name);
+  const auto turn = m_session.proxy_rotation_degrees(name);
+  if (!base || !turn) {
+    return std::nullopt;
+  }
+  librecam::ManipState state{.origin = *base, .rotation = librecam::manip_rotation_from_xyz(*turn)};
+  for (const librecam::Dummy& d : m_session.dummies()) {
+    if (d.name == name) {
+      state.size = d.size;
+    }
+  }
+  return state;
+}
+
+void MainWindow::applyManipulator(const librecam::ManipState& state, librecam::ManipMode mode, bool finished) {
+  const std::string name = selectedProxy().toStdString();
+  if (name.empty() || m_busy) {
+    return;
+  }
+  librecam::Status done = librecam::ok_status();
+  switch (mode) {
+    case librecam::ManipMode::kMove:
+      done = m_session.move_proxy(name, state.origin);
+      break;
+    case librecam::ManipMode::kRotate:
+      done = m_session.set_proxy_rotation(name, librecam::manip_xyz_degrees(state.rotation));
+      break;
+    case librecam::ManipMode::kScale:
+      done = m_session.set_proxy_size(name, state.size);
+      break;
+  }
+  if (!done.ok()) {
+    statusLine(QString::fromStdString(done.error().message));
+    return;
+  }
+  // While dragging only the drawing follows; the lists and the plate overlay catch up on the release.
+  m_scene->setScene(m_session.scene());
+  if (finished) {
+    refresh3D();
+    showFrame(m_slider->value());
+  }
+}
+
 void MainWindow::refreshProxyList() {
   if (m_proxyCombo == nullptr) {
     return;
@@ -5765,6 +5814,7 @@ void MainWindow::refreshProxyList() {
   m_proxyCombo->setCurrentIndex(at > 0 ? at : 0);
   if (m_scene != nullptr) {
     m_scene->setSelectedProxy(selectedProxy());
+    m_scene->setManipTarget(proxyManipState());
   }
   // The size shown is the selected proxy's height (a mesh's overall scale).
   double shown = 1.0;
@@ -6068,6 +6118,69 @@ void MainWindow::buildQcBar() {
       placeMenu->close();
     });
     bar->addWidget(place);
+  }
+  {
+    // The transform manipulator on the selected proxy (in the view: Q off, W move, E rotate, R scale).
+    auto* modes = new QActionGroup(bar);
+    modes->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);
+    std::array<QAction*, 3> modeActions{};
+    const std::array<std::pair<QString, QString>, 3> names = {
+        std::pair{tr("Move"), tr("Drag the selected proxy along an axis or in the screen's plane (W in the view)")},
+        std::pair{tr("Rotate"), tr("Turn the selected proxy about an axis or the line of sight (E in the view)")},
+        std::pair{tr("Scale"), tr("Size the selected proxy along its own axes, or all together from the centre (R in "
+                                  "the view)")}};
+    for (int i = 0; i < 3; ++i) {
+      QAction* a = bar->addAction(names[i].first);
+      a->setCheckable(true);
+      a->setToolTip(names[i].second);
+      modes->addAction(a);
+      modeActions[i] = a;
+      connect(a, &QAction::toggled, this, [this, i, a](bool on) {
+        if (on) {
+          m_scene->setManipMode(static_cast<librecam::ManipMode>(i));
+        } else if (m_scene->manipMode() == static_cast<librecam::ManipMode>(i)) {
+          m_scene->setManipMode(std::nullopt);
+        }
+        (void)a;
+      });
+    }
+    connect(m_scene, &SceneView::manipModeChanged, this, [modeActions](int mode) {
+      for (int i = 0; i < 3; ++i) {
+        const QSignalBlocker quiet(modeActions[i]);
+        modeActions[i]->setChecked(i == mode);
+      }
+    });
+    auto* space = new QComboBox(bar);
+    space->addItem(tr("World"), static_cast<int>(librecam::ManipSpace::kWorld));
+    space->addItem(tr("Local"), static_cast<int>(librecam::ManipSpace::kLocal));
+    space->addItem(tr("View"), static_cast<int>(librecam::ManipSpace::kView));
+    space->setToolTip(tr("The axes the handles move and turn along: the world's, the proxy's own, or the view's "
+                         "(scale is always along the proxy's own axes)"));
+    space->setCurrentIndex(std::clamp(QSettings().value("qc/manipSpace", 0).toInt(), 0, 2));
+    m_scene->setManipSpace(static_cast<librecam::ManipSpace>(space->currentData().toInt()));
+    connect(space, &QComboBox::currentIndexChanged, this, [this, space](int) {
+      m_scene->setManipSpace(static_cast<librecam::ManipSpace>(space->currentData().toInt()));
+      QSettings().setValue("qc/manipSpace", space->currentIndex());
+    });
+    bar->addWidget(space);
+    auto* snap = new QCheckBox(tr("Snap"), bar);
+    snap->setToolTip(tr("Move in steps of a tenth of a scene unit, turn in 15 degree steps, scale in steps of 0.1 "
+                        "(Ctrl while dragging does the opposite)"));
+    snap->setChecked(QSettings().value("qc/manipSnap", false).toBool());
+    const auto snapSteps = [this] {
+      const double step = std::max(1e-6, 0.5 * m_session.suggested_proxy_size());
+      return librecam::ManipSnap{.move = std::pow(10.0, std::round(std::log10(step))), .degrees = 15.0, .scale = 0.1};
+    };
+    m_scene->setManipSnap(snapSteps(), snap->isChecked());
+    connect(snap, &QCheckBox::toggled, this, [this, snapSteps](bool on) {
+      m_scene->setManipSnap(snapSteps(), on);
+      QSettings().setValue("qc/manipSnap", on);
+    });
+    bar->addWidget(snap);
+    connect(m_scene, &SceneView::manipulated, this,
+            [this](const librecam::ManipState& state, librecam::ManipMode mode, bool finished) {
+              applyManipulator(state, mode, finished);
+            });
   }
   bar->addAction(tr("Delete"), this, [this] {
     if (!selectedProxy().isEmpty()) {

@@ -904,6 +904,7 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     }
   }
   drawProxies(painter);
+  drawManipulator(painter);
 
   painter.setPen(QPen(QColor(110, 150, 230), 1.5));
   for (std::size_t i = 1; m_showPath && i < m_scene.cameras.size(); ++i) {
@@ -1029,13 +1030,47 @@ void SceneView::mousePressEvent(QMouseEvent* event) {
   m_last = m_press = event->pos();
   m_dragging = false;
   m_boxing = false;
+  if (event->button() == Qt::LeftButton && m_manipMode && m_manipTarget &&
+      (event->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) == 0) {
+    const librecam::ManipHandle h =
+        librecam::pick_manip_handle(*m_manipMode, m_manipSpace, *m_manipTarget, manipView(), manipLength(),
+                                    librecam::Vec2(event->position().x(), event->position().y()));
+    if (h != librecam::ManipHandle::kNone) {
+      m_manipHandle = h;
+      m_manipStart = *m_manipTarget;
+      m_drag = Drag::kManip;
+      m_noMenu = false;
+      return;
+    }
+  }
   m_drag = dragFor(event->button(), event->modifiers());
   // A right button that navigates gives no menu when it is let go.
   m_noMenu = event->button() == Qt::RightButton && m_drag != Drag::kNone;
 }
 
 void SceneView::mouseMoveEvent(QMouseEvent* event) {
+  const librecam::Vec2 mouse(event->position().x(), event->position().y());
+  if (m_drag == Drag::kManip && m_manipMode) {
+    librecam::ManipSnap snap = m_manipSnap;
+    const bool snapping = m_manipSnapOn != ((event->modifiers() & Qt::ControlModifier) != 0);
+    if (!snapping) {
+      snap = librecam::ManipSnap{};
+    }
+    m_manipTarget = librecam::manip_drag(*m_manipMode, m_manipSpace, m_manipHandle, m_manipStart, manipView(),
+                                         manipLength(), librecam::Vec2(m_press.x(), m_press.y()), mouse, snap);
+    emit manipulated(*m_manipTarget, *m_manipMode, false);
+    update();
+    return;
+  }
   if (m_drag == Drag::kNone) {
+    if (m_manipMode && m_manipTarget) {
+      const librecam::ManipHandle hover =
+          librecam::pick_manip_handle(*m_manipMode, m_manipSpace, *m_manipTarget, manipView(), manipLength(), mouse);
+      if (hover != m_manipHover) {
+        m_manipHover = hover;
+        update();
+      }
+    }
     return;
   }
   const QPoint delta = event->pos() - m_last;
@@ -1073,6 +1108,15 @@ void SceneView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void SceneView::mouseReleaseEvent(QMouseEvent* event) {
+  if (m_drag == Drag::kManip) {
+    if (m_manipMode && m_manipTarget) {
+      emit manipulated(*m_manipTarget, *m_manipMode, true);
+    }
+    m_drag = Drag::kNone;
+    m_manipHandle = librecam::ManipHandle::kNone;
+    update();
+    return;
+  }
   if ((m_drag == Drag::kSelect || m_drag == Drag::kMaybeOrbit) && event->button() == Qt::LeftButton) {
     if (m_boxing) {
       m_boxing = false;
@@ -1130,6 +1174,31 @@ bool SceneView::event(QEvent* e) {
 
 void SceneView::keyPressEvent(QKeyEvent* event) {
   const bool ctrl = (event->modifiers() & Qt::ControlModifier) != 0;
+  // The manipulator, as in the 3D packages: Q off, W move, E rotate, R scale.
+  if (!ctrl && (event->modifiers() & Qt::AltModifier) == 0) {
+    std::optional<std::optional<librecam::ManipMode>> chosen;
+    switch (event->key()) {
+      case Qt::Key_Q:
+        chosen = std::optional<librecam::ManipMode>();
+        break;
+      case Qt::Key_W:
+        chosen = librecam::ManipMode::kMove;
+        break;
+      case Qt::Key_E:
+        chosen = librecam::ManipMode::kRotate;
+        break;
+      case Qt::Key_R:
+        chosen = librecam::ManipMode::kScale;
+        break;
+      default:
+        break;
+    }
+    if (chosen) {
+      setManipMode(*chosen);
+      emit manipModeChanged(*chosen ? static_cast<int>(**chosen) : -1);
+      return;
+    }
+  }
   switch (event->key()) {
     case Qt::Key_1:
       setView(ctrl ? View::kBack : View::kFront);
@@ -1431,6 +1500,121 @@ void SceneView::contextMenuEvent(QContextMenuEvent* event) {
   connect(off, &QAction::triggered, this, [this, ids] { emit switchOffRequested(ids); });
   connect(del, &QAction::triggered, this, [this, ids] { emit deleteRequested(ids); });
   menu.exec(event->globalPos());
+}
+
+void SceneView::setManipMode(std::optional<librecam::ManipMode> mode) {
+  m_manipMode = mode;
+  m_manipHover = librecam::ManipHandle::kNone;
+  setMouseTracking(mode.has_value());  // the handle under the mouse lights up
+  update();
+}
+
+void SceneView::setManipSpace(librecam::ManipSpace space) {
+  m_manipSpace = space;
+  update();
+}
+
+void SceneView::setManipSnap(const librecam::ManipSnap& snap, bool on) {
+  m_manipSnap = snap;
+  m_manipSnapOn = on;
+}
+
+void SceneView::setManipTarget(std::optional<librecam::ManipState> state) {
+  if (m_drag == Drag::kManip) {
+    return;  // the drag owns it until the release
+  }
+  m_manipTarget = std::move(state);
+  update();
+}
+
+librecam::ManipView SceneView::manipView() const {
+  librecam::ManipView v;
+  v.project = [this](const librecam::Vec3& p) -> std::optional<librecam::Vec2> {
+    QPointF at;
+    if (!toScreen(p, at)) {
+      return std::nullopt;
+    }
+    return librecam::Vec2(at.x(), at.y());
+  };
+  v.right = m_rot.row(0).transpose();
+  v.down = m_rot.row(1).transpose();
+  v.forward = m_rot.row(2).transpose();
+  return v;
+}
+
+double SceneView::manipLength() const {
+  return m_manipTarget ? librecam::manip_length(*m_manipTarget, manipView(), 90.0) : 1.0;
+}
+
+void SceneView::drawManipulator(QPainter& painter) {
+  if (!m_manipMode || !m_manipTarget) {
+    return;
+  }
+  const librecam::ManipView view = manipView();
+  const auto o = view.project(m_manipTarget->origin);
+  if (!o) {
+    return;
+  }
+  const double length = manipLength();
+  const librecam::ManipState& s = (m_drag == Drag::kManip) ? m_manipStart : *m_manipTarget;
+  const Eigen::Matrix3d axes = librecam::manip_axes(*m_manipMode, m_manipSpace, s, view);
+  const std::array<QColor, 3> colours = {QColor(230, 80, 80), QColor(110, 200, 90), QColor(80, 140, 240)};
+  const QColor freeColour(235, 215, 90);
+  const librecam::ManipHandle lit = m_drag == Drag::kManip ? m_manipHandle : m_manipHover;
+  const auto pen_for = [&](librecam::ManipHandle h, const QColor& c) {
+    return QPen(h == lit ? c.lighter(150) : c, h == lit ? 3.0 : 2.0);
+  };
+  const QPointF centre(o->x(), o->y());
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  if (*m_manipMode == librecam::ManipMode::kRotate) {
+    const auto ring = [&](const std::vector<librecam::Vec2>& pts, const QPen& pen) {
+      QPolygonF poly;
+      for (const librecam::Vec2& p : pts) {
+        poly << QPointF(p.x(), p.y());
+      }
+      painter.setPen(pen);
+      painter.setBrush(Qt::NoBrush);
+      painter.drawPolygon(poly);
+    };
+    for (int k = 0; k < 3; ++k) {
+      const auto h = static_cast<librecam::ManipHandle>(k + 1);
+      ring(librecam::manip_ring(m_manipTarget->origin, axes.col(k), length, view), pen_for(h, colours[k]));
+    }
+    ring(librecam::manip_ring(m_manipTarget->origin, view.forward, 1.25 * length, view),
+         pen_for(librecam::ManipHandle::kFree, freeColour));
+  } else {
+    for (int k = 0; k < 3; ++k) {
+      const auto tip = view.project(m_manipTarget->origin + length * axes.col(k));
+      if (!tip) {
+        continue;
+      }
+      const auto h = static_cast<librecam::ManipHandle>(k + 1);
+      painter.setPen(pen_for(h, colours[k]));
+      const QPointF end(tip->x(), tip->y());
+      painter.drawLine(centre, end);
+      painter.setBrush(h == lit ? colours[k].lighter(150) : colours[k]);
+      if (*m_manipMode == librecam::ManipMode::kScale) {
+        painter.drawRect(QRectF(end - QPointF(4, 4), QSizeF(8, 8)));  // a block: scale
+      } else {
+        // An arrowhead: move.
+        const QPointF d = end - centre;
+        const double n = std::hypot(d.x(), d.y());
+        if (n > 1e-6) {
+          const QPointF u = d / n;
+          const QPointF side(-u.y(), u.x());
+          painter.drawPolygon(QPolygonF{end + 8.0 * u, end - 4.0 * u + 5.0 * side, end - 4.0 * u - 5.0 * side});
+        }
+      }
+    }
+    painter.setPen(pen_for(librecam::ManipHandle::kFree, freeColour));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRect(QRectF(centre - QPointF(7, 7), QSizeF(14, 14)));
+  }
+  // Which space, in the corner of the handles.
+  painter.setPen(QColor(220, 220, 220));
+  painter.drawText(centre + QPointF(12, -12), QString::fromLatin1(librecam::to_string(m_manipSpace)));
+  painter.restore();
 }
 
 }  // namespace LibreCam

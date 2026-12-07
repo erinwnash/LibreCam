@@ -10,11 +10,13 @@
 #include <QWidget>
 #include <Eigen/Dense>
 #include <functional>
+#include <optional>
 #include <set>
 #include <vector>
 
 #include "group_outline.hpp"
 #include "session/session.hpp"
+#include "view3d/manipulator.hpp"
 
 class QPainter;
 class QToolButton;
@@ -126,6 +128,16 @@ class SceneView : public QWidget {
     update();
   }
   /// The proxy being edited (in the QC bar): drawn green and dashed. Empty: none.
+  /// The transform manipulator on the selected proxy (Q off, W move, E rotate, R scale in the view). Nothing: off.
+  void setManipMode(std::optional<librecam::ManipMode> mode);
+  [[nodiscard]] std::optional<librecam::ManipMode> manipMode() const {
+    return m_manipMode;
+  }
+  void setManipSpace(librecam::ManipSpace space);
+  /// Snapping steps, and whether they apply (Ctrl held during a drag does the opposite).
+  void setManipSnap(const librecam::ManipSnap& snap, bool on);
+  /// What the handles sit on: the selected proxy's base, turn and size. Nothing hides them.
+  void setManipTarget(std::optional<librecam::ManipState> state);
   void setSelectedProxy(const QString& name) {
     m_selectedProxy = name;
     update();
@@ -195,6 +207,10 @@ class SceneView : public QWidget {
   void upFromCamerasRequested();
   /// The view went into or out of the Camera view: what is drawn behind it may need to change.
   void cameraViewChanged(bool camera);
+  /// A manipulator drag moved the target (`finished` on the release); the receiver applies it to the proxy.
+  void manipulated(const librecam::ManipState& state, librecam::ManipMode mode, bool finished);
+  /// The manipulator mode was changed from the view's keys: -1 off, else a ManipMode.
+  void manipModeChanged(int mode);
 
  protected:
   void paintEvent(QPaintEvent* event) override;
@@ -249,7 +265,7 @@ class SceneView : public QWidget {
   /// Widget position of a picture position under the Camera view's zoom and pan (unchanged in other views).
   [[nodiscard]] QPointF zoomed(const QPointF& unzoomed) const;
   void updateFollow();
-  enum class Drag { kNone, kSelect, kMaybeOrbit, kOrbit, kPan, kDolly };
+  enum class Drag { kNone, kSelect, kMaybeOrbit, kOrbit, kPan, kDolly, kManip };
   [[nodiscard]] Drag dragFor(Qt::MouseButton button, Qt::KeyboardModifiers modifiers) const;
   [[nodiscard]] QString viewLabel() const;
   void selectInBox(const QRect& box, Qt::KeyboardModifiers modifiers);
@@ -298,6 +314,17 @@ class SceneView : public QWidget {
   double m_groundExtent = 1.0;
   librecam::Vec3 m_up = librecam::Vec3::UnitZ();  ///< Which way is up in the picture (from the scene)
   void drawProxies(QPainter& painter);
+  void drawManipulator(QPainter& painter);
+  [[nodiscard]] librecam::ManipView manipView() const;
+  [[nodiscard]] double manipLength() const;
+  std::optional<librecam::ManipMode> m_manipMode;
+  librecam::ManipSpace m_manipSpace = librecam::ManipSpace::kWorld;
+  librecam::ManipSnap m_manipSnap{.move = 0.1, .degrees = 15.0, .scale = 0.1};
+  bool m_manipSnapOn = false;
+  std::optional<librecam::ManipState> m_manipTarget;
+  librecam::ManipState m_manipStart;
+  librecam::ManipHandle m_manipHandle = librecam::ManipHandle::kNone;
+  librecam::ManipHandle m_manipHover = librecam::ManipHandle::kNone;
   /// A faint grid across the whole view in the straight-on views (front, side, top...), so the world reads
   /// when the ground is seen edge-on. Drawn on whole pixels, so it holds still.
   void drawViewGrid(QPainter& painter);
