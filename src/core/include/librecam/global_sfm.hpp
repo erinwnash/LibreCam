@@ -19,6 +19,12 @@ struct GlobalSfmOptions {
   SfmOptions sfm;
   int min_pair_matches = 20;  ///< Shared tracks for a frame pair to be used.
   std::vector<int> frame_strides = {1, 2, 3, 5, 8, 13, 21};  ///< Pairs (i, i + stride) are tried.
+  /// Besides the strides, give every frame the nearest partner ahead whose parallax (what a homography cannot
+  /// explain, as an angle) reaches `target_parallax_degrees`, looking up to `max_partner_gap` frames ahead. A slow,
+  /// steady move shows a fraction of a degree at the strides, so without this nearly every pair is refused there.
+  bool parallax_partners = true;
+  double target_parallax_degrees = 1.0;
+  int max_partner_gap = 150;
 };
 
 /// Rotation then translation averaging from pairwise relative poses.

@@ -94,26 +94,58 @@ Result<SfmResult> solve_global(const Project& project, const GlobalSfmOptions& o
 
   // ---- Pairwise relative poses.
   std::vector<Edge> edges;
-  std::set<std::pair<int, int>> tried;
   const auto stopped = [&options] { return options.sfm.cancel != nullptr && options.sfm.cancel->load(); };
+  const auto matches_of = [&](int i, int j) {
+    const auto& oa = observations[frames[static_cast<std::size_t>(i)]];
+    const auto& ob = observations[frames[static_cast<std::size_t>(j)]];
+    std::vector<Match> matches;
+    for (const auto& [track, uv] : oa) {
+      const auto other = ob.find(track);
+      if (other != ob.end()) {
+        matches.push_back(Match{uv, other->second});
+      }
+    }
+    return matches;
+  };
+  // The pairs to try: the fixed strides, then for every frame the nearest partner ahead whose parallax reaches the
+  // target (a slow, steady move shows almost none at the fixed strides, so nearly every such pair is refused).
+  std::vector<std::pair<int, int>> pairs;
+  std::set<std::pair<int, int>> tried;
   for (const int stride : options.frame_strides) {
+    for (int i = 0; i + stride < n; ++i) {
+      if (tried.emplace(i, i + stride).second) {
+        pairs.emplace_back(i, i + stride);
+      }
+    }
+  }
+  if (options.parallax_partners && options.target_parallax_degrees > 0.0) {
+    for (int i = 0; i < n; ++i) {
+      if (stopped()) {
+        return cancelled_error();
+      }
+      // Gaps grow by about half each step, so a long shot costs a few tries per frame.
+      for (int gap = 2; i + gap < n && gap <= options.max_partner_gap;
+           gap = std::max(gap + 1, static_cast<int>(std::lround(gap * 1.5)))) {
+        const std::vector<Match> m = matches_of(i, i + gap);
+        if (static_cast<int>(m.size()) < options.min_pair_matches) {
+          break;  // further on shares even fewer tracks
+        }
+        if (detail::residual_parallax_degrees(m, k) >= options.target_parallax_degrees) {
+          if (tried.emplace(i, i + gap).second) {
+            pairs.emplace_back(i, i + gap);
+          }
+          break;
+        }
+      }
+    }
+  }
+  for (const auto& [i, j] : pairs) {
     if (stopped()) {
       return cancelled_error();
     }
-    for (int i = 0; i + stride < n; ++i) {
-      if (!tried.emplace(i, i + stride).second) {
-        continue;
-      }
-      const auto& oa = observations[frames[static_cast<std::size_t>(i)]];
-      const auto& ob =
-          observations[frames[static_cast<std::size_t>(i) + static_cast<std::size_t>(stride)]];
-      std::vector<Match> matches;
-      for (const auto& [track, uv] : oa) {
-        const auto other = ob.find(track);
-        if (other != ob.end()) {
-          matches.push_back(Match{uv, other->second});
-        }
-      }
+    {
+      const int stride = j - i;
+      const std::vector<Match> matches = matches_of(i, j);
       if (static_cast<int>(matches.size()) < options.min_pair_matches) {
         continue;
       }

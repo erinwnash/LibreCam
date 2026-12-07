@@ -72,6 +72,32 @@ TEST_CASE("global_sfm: the strategy is selectable and auto can be overridden",
   CHECK(std::string(to_string(SolveStrategy::kGlobal)) == "global");
 }
 
+TEST_CASE("global_sfm: a slow, steady move is paired by parallax, not only by stride", "[global_sfm][slow]") {
+  // 120 frames along a short dolly: a few hundredths of a degree between neighbours, a fraction of one at stride 21.
+  SceneSpec spec;
+  spec.path = PathKind::kDolly;
+  spec.frames = 120;
+  spec.points = 160;
+  spec.baseline = 1.2;
+  spec.noise_px = 0.2;
+  spec.seed = 11;
+  const Scene scene = make_scene(spec);
+
+  GlobalSfmOptions strides_only;
+  strides_only.parallax_partners = false;
+  const auto before = solve_global(scene.project, strides_only);
+  const std::size_t placed_before = before.ok() ? before.value().registered.size() : 0;
+
+  const auto after = solve_global(scene.project, GlobalSfmOptions{});
+  if (!after.ok()) {
+    FAIL(after.error().message);
+  }
+  CHECK(after.value().registered.size() >= placed_before);
+  CHECK(after.value().registered.size() >= static_cast<std::size_t>(0.9 * spec.frames));
+  const Metrics m = score(scene, after.value());
+  CHECK(m.abs_rotation_mean_deg < 0.3);
+}
+
 TEST_CASE("global_sfm: unusable input is an error", "[global_sfm][slow]") {
   Project empty;
   empty.camera.fx = empty.camera.fy = 1000.0;

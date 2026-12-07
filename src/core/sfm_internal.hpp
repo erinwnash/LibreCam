@@ -7,6 +7,7 @@
 
 #include "librecam/geometry.hpp"
 #include "librecam/sfm.hpp"
+#include "librecam/two_view.hpp"
 
 namespace librecam::detail {
 
@@ -26,5 +27,10 @@ void sfm_retriangulate(const TrackViews& by_track, SfmModel& model, const Intrin
 bool sfm_bundle_adjust(const FrameObservationMap& observations, SfmModel& model,
                        const Intrinsics& k, const SfmOptions& options, bool free_intrinsics,
                        Intrinsics* refined, double* rms);
+
+/// How much parallax a frame pair shows, in degrees: the median distance of the matches from the homography that
+/// best explains them (RANSAC), over the focal length. A camera that only turned (or a flat scene) shows none however
+/// far it turned; a camera that moved shows the depth differences. 0 when no homography can be fitted.
+double residual_parallax_degrees(const std::vector<Match>& matches, const Intrinsics& k);
 
 }  // namespace librecam::detail

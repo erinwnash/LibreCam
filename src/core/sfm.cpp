@@ -712,6 +712,47 @@ bool sfm_bundle_adjust(const FrameObservationMap& observations, SfmModel& model,
   return ok;
 }
 
+double residual_parallax_degrees(const std::vector<Match>& matches, const Intrinsics& k) {
+  if (matches.size() < 8 || !(k.fx > 0.0) || !(k.fy > 0.0)) {
+    return 0.0;
+  }
+  std::vector<cv::Point2d> a;
+  std::vector<cv::Point2d> b;
+  a.reserve(matches.size());
+  b.reserve(matches.size());
+  for (const Match& m : matches) {
+    a.emplace_back(m.a.x(), m.a.y());
+    b.emplace_back(m.b.x(), m.b.y());
+  }
+  cv::Mat h;
+  try {
+    h = cv::findHomography(a, b, cv::RANSAC, 2.0);
+  } catch (const cv::Exception&) {
+    return 0.0;
+  }
+  if (h.empty()) {
+    return 0.0;
+  }
+  std::vector<double> off;
+  off.reserve(matches.size());
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const double w = h.at<double>(2, 0) * a[i].x + h.at<double>(2, 1) * a[i].y + h.at<double>(2, 2);
+    if (std::abs(w) < 1e-12) {
+      continue;
+    }
+    const double x = (h.at<double>(0, 0) * a[i].x + h.at<double>(0, 1) * a[i].y + h.at<double>(0, 2)) / w;
+    const double y = (h.at<double>(1, 0) * a[i].x + h.at<double>(1, 1) * a[i].y + h.at<double>(1, 2)) / w;
+    off.push_back(std::hypot(x - b[i].x, y - b[i].y));
+  }
+  if (off.empty()) {
+    return 0.0;
+  }
+  const auto mid = off.begin() + static_cast<std::ptrdiff_t>(off.size() / 2);
+  std::nth_element(off.begin(), mid, off.end());
+  const double focal = 0.5 * (k.fx + k.fy);
+  return std::atan(*mid / focal) * 180.0 / 3.14159265358979323846;
+}
+
 }  // namespace detail
 
 }  // namespace librecam
