@@ -7617,6 +7617,47 @@ void MainWindow::objectGroupsDialog() {
       }
     });
     h->addWidget(size);
+    // A flat hard surface (a screen, a sign, a wall): solved as one plane in 2D, no camera solve needed. Lost points
+    // are looked for where the plane carries them, and the plane exports as a corner pin.
+    const std::vector<int> planar = m_session.planar_groups();
+    auto* flat = new QCheckBox(tr("Flat surface"), row);
+    flat->setChecked(std::ranges::find(planar, g.id) != planar.end());
+    flat->setToolTip(tr("The group's points lie on one flat surface: they are tracked and solved as a plane, which "
+                        "carries them through occlusions and exports as a corner pin"));
+    connect(flat, &QCheckBox::toggled, &dialog, [this, id = g.id](bool on) {
+      const auto done = m_session.set_group_planar(id, on);
+      if (!done.ok()) {
+        statusLine(QString::fromStdString(done.error().message));
+        return;
+      }
+      if (on) {
+        const auto& planes = m_session.planar_solutions();
+        const auto it = std::ranges::find(planes, id, &librecam::Session::PlanarSolution::group);
+        statusLine(it != planes.end()
+                       ? tr("plane solved: %1 frames, RMS %2 px, %3 observation(s) set aside, %4 gate proposal(s)")
+                             .arg(it->report.frames.size())
+                             .arg(it->report.rms_px, 0, 'f', 3)
+                             .arg(it->report.outliers.size())
+                             .arg(it->report.gate_proposals.size())
+                       : tr("the plane could not be solved yet: %1")
+                             .arg(QString::fromStdString(m_session.planar_note()).trimmed()));
+      }
+    });
+    h->addWidget(flat);
+    auto* pin = new QPushButton(tr("Corner pin..."), row);
+    pin->setToolTip(tr("Write the plane's corner pin as a Nuke CornerPin2D script"));
+    connect(pin, &QPushButton::clicked, &dialog, [this, id = g.id] {
+      const QString folder = QFileDialog::getExistingDirectory(this, tr("Folder for the corner pin"));
+      if (folder.isEmpty()) {
+        return;
+      }
+      const auto written =
+          m_session.export_corner_pin(id, std::filesystem::path(folder.toStdWString()),
+                                      {{"frame_offset", m_exportPanel != nullptr ? m_exportPanel->frameOffset() : 0}});
+      statusLine(written.ok() ? tr("corner pin written: %1").arg(QString::fromStdWString(written.value().wstring()))
+                              : QString::fromStdString(written.error().message));
+    });
+    h->addWidget(pin);
     auto* remove = new QPushButton(tr("Remove"), row);
     connect(remove, &QPushButton::clicked, &dialog, [this, id = g.id, &dialog] {
       (void)m_session.remove_point_group(id);

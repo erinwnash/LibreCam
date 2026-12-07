@@ -101,6 +101,7 @@ add_library(librecam_core STATIC
   nodal.cpp
   nonrigid.cpp
   object_group.cpp
+  planar_group.cpp
   rigid_object.cpp
   path_filter.cpp
   path_edit.cpp

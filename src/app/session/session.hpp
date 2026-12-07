@@ -34,6 +34,7 @@
 #include "librecam/object_group.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/pipeline_settings.hpp"
+#include "librecam/planar_group.hpp"
 #include "librecam/proxy.hpp"
 #include "librecam/project.hpp"
 #include "librecam/result.hpp"
@@ -1021,6 +1022,23 @@ class Session {
   /// camera is not solved; `object_note()` says why an object could not be placed.
   [[nodiscard]] const std::vector<ObjectSolution>& object_solutions() const;
   [[nodiscard]] std::string object_note() const;
+  /// Object groups marked planar: their points lie on one flat surface (a screen, a sign, a wall) and are solved as a
+  /// plane in 2D (planar_group.hpp), with no camera solve needed. Kept with the project.
+  [[nodiscard]] std::vector<int> planar_groups() const;
+  [[nodiscard]] Status set_group_planar(int group, bool planar);
+  struct PlanarSolution {
+    int group = 0;
+    std::string name;
+    PlanarReport report;
+  };
+  /// The planar groups solved from their trackers as they are now; solved again when a tracker changes.
+  [[nodiscard]] const std::vector<PlanarSolution>& planar_solutions() const;
+  /// Why a planar group could not be solved (one line per group); empty when all were.
+  [[nodiscard]] std::string planar_note() const;
+  /// Writes the group's corner pin (the bounds of its points, carried by the plane) as a Nuke CornerPin2D script,
+  /// "<group>_cornerpin.nk", into `directory`, through the export folder's manifest. Settings: "frame_offset".
+  [[nodiscard]] Result<std::filesystem::path> export_corner_pin(int group, const std::filesystem::path& directory,
+                                                                const nlohmann::json& settings = nlohmann::json::object()) const;
   [[nodiscard]] double fps() const;
   /// A colour of the user's choosing for one point's marker ("#rrggbb"; empty goes back to the shared
   /// marker colours). Saved with the project. It colours only the drawing, never the solve.
@@ -1256,6 +1274,9 @@ class Session {
   mutable std::vector<ObjectSolution> objects_;
   mutable std::string objects_sig_ = "-";
   mutable std::string objects_note_;
+  mutable std::vector<PlanarSolution> planar_;
+  mutable std::string planar_sig_ = "-";
+  mutable std::string planar_note_;
   std::optional<DistortionAdjustResult> distortion_last_;
   Project project_;
   std::optional<HealthReport> health_;

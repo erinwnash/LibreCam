@@ -293,6 +293,51 @@ void MainWindow::registerLiveMethods() {
                                  return Result<json>(out);
                                }});
 
+  d.add("planes.list", Method{"Object groups marked as flat surfaces, solved as planes in 2D: frames placed, rms, "
+                              "observations set aside, gate proposals.",
+                              schema({}), [this](const json&) {
+                                json out = json::array();
+                                for (const auto& p : m_session.planar_solutions()) {
+                                  json gates = json::array();
+                                  for (const auto& g : p.report.gate_proposals) {
+                                    gates.push_back({{"track", g.track}, {"first", g.first}, {"last", g.last},
+                                                     {"worst_px", g.worst_px}});
+                                  }
+                                  out.push_back({{"group", p.group},
+                                                 {"name", p.name},
+                                                 {"reference_frame", p.report.reference_frame},
+                                                 {"frames", p.report.frames.size()},
+                                                 {"unplaced", p.report.unplaced},
+                                                 {"rms_px", p.report.rms_px},
+                                                 {"outliers", p.report.outliers.size()},
+                                                 {"gate_proposals", gates}});
+                                }
+                                const std::string note = m_session.planar_note();
+                                return Result<json>(json{{"planes", out}, {"note", note}});
+                              }});
+  d.add("planes.set", Method{"Marks an object group as a flat surface (or not).",
+                             schema({{"group", kInteger}, {"planar", {{"type", "boolean"}}}}, {"group", "planar"}),
+                             [this](const json& p) -> Result<json> {
+                               const auto done = m_session.set_group_planar(p.at("group").get<int>(),
+                                                                            p.at("planar").get<bool>());
+                               if (!done.ok()) {
+                                 return done.error();
+                               }
+                               return json{{"planar_groups", m_session.planar_groups()}};
+                             }});
+  d.add("planes.corner_pin", Method{"Writes a planar group's corner pin as a Nuke CornerPin2D script into a folder.",
+                                    schema({{"group", kInteger}, {"folder", kString}, {"frame_offset", kInteger}},
+                                           {"group", "folder"}),
+                                    [this](const json& p) -> Result<json> {
+                                      const auto written = m_session.export_corner_pin(
+                                          p.at("group").get<int>(), p.at("folder").get<std::string>(),
+                                          {{"frame_offset", p.value("frame_offset", 0)}});
+                                      if (!written.ok()) {
+                                        return written.error();
+                                      }
+                                      return json{{"file", written.value().string()}};
+                                    }});
+
   d.add("menu.list", Method{"Every menu command: its path (\"File > Save\"), whether it is enabled, and its check "
                             "state for the ones that toggle.",
                             schema({}), [this](const json&) {

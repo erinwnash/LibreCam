@@ -2403,7 +2403,23 @@ Result<int> Session::retrack(int id, const Progress& progress, const std::atomic
   watch(driver);
   // A tracker on a solved rigid object (a hard surface in an object group): a feature lost behind something is looked
   // for where the object's solved motion carries its point, not where it was last seen.
-  if (driver.reacquire && !project_.poses.empty()) {
+  // A tracker on a planar group (a flat hard surface) is looked for where the plane carries it, which needs no camera
+  // solve: the plane comes from the group's other trackers.
+  if (driver.reacquire) {
+    for (const PlanarSolution& plane : planar_solutions()) {
+      if (!plane.report.plane_points.contains(id)) {
+        continue;
+      }
+      driver.predict = [report = plane.report, id](int tracker, int f) -> std::optional<Vec2> {
+        if (tracker != id) {
+          return std::nullopt;
+        }
+        return report.predict_track(id, f);
+      };
+      break;
+    }
+  }
+  if (driver.reacquire && !driver.predict && !project_.poses.empty()) {
     for (const ObjectSolution& object : object_solutions()) {
       const auto point = std::ranges::find(object.points, id, &PointEntry::track_id);
       if (point == object.points.end()) {
@@ -3532,6 +3548,121 @@ const std::vector<ObjectSolution>& Session::object_solutions() const {
 std::string Session::object_note() const {
   (void)object_solutions();
   return objects_note_;
+}
+
+std::vector<int> Session::planar_groups() const {
+  std::vector<int> out;
+  const auto it = project_.extra.find("planar_groups");
+  if (it == project_.extra.end() || !it->is_array()) {
+    return out;
+  }
+  for (const auto& v : *it) {
+    if (v.is_number_integer() && v.get<int>() > 0) {
+      out.push_back(v.get<int>());
+    }
+  }
+  return out;
+}
+
+Status Session::set_group_planar(int group, bool planar) {
+  const auto groups = point_groups();
+  if (std::none_of(groups.begin(), groups.end(), [&](const PointGroup& g) { return g.id == group; })) {
+    return Error{"no group " + std::to_string(group) + " (the camera's scene cannot be planar)"};
+  }
+  std::vector<int> list = planar_groups();
+  std::erase(list, group);
+  if (planar) {
+    list.push_back(group);
+    std::ranges::sort(list);
+  }
+  if (list.empty()) {
+    project_.extra.erase("planar_groups");
+  } else {
+    project_.extra["planar_groups"] = list;
+  }
+  return ok_status();  // nothing of the camera's solve changes
+}
+
+const std::vector<Session::PlanarSolution>& Session::planar_solutions() const {
+  const std::vector<int> marked = planar_groups();
+  const std::vector<PointGroup> groups = point_groups();
+  // The signature: the groups, their trackers and what the trackers hold now (count and a sum of positions).
+  std::string sig;
+  std::vector<std::pair<const PointGroup*, std::vector<const Tracker*>>> work;
+  for (const PointGroup& g : groups) {
+    if (std::ranges::find(marked, g.id) == marked.end()) {
+      continue;
+    }
+    std::vector<const Tracker*> members;
+    sig += "|" + std::to_string(g.id) + ":";
+    for (const Tracker& t : project_.trackers) {
+      if (t.point_group != g.id) {
+        continue;
+      }
+      members.push_back(&t);
+      double sum = 0.0;
+      for (const auto& [frame, sample] : t.samples()) {
+        sum += sample.position.x() * 1.0001 + sample.position.y() + frame * 0.37 +
+               static_cast<double>(static_cast<int>(sample.state));
+      }
+      sig += std::to_string(t.id) + "/" + std::to_string(t.samples().size()) + "/" + std::to_string(sum) + ",";
+    }
+    work.emplace_back(&g, std::move(members));
+  }
+  if (sig == planar_sig_) {
+    return planar_;
+  }
+  planar_sig_ = sig;
+  planar_.clear();
+  planar_note_.clear();
+  for (const auto& [group, members] : work) {
+    Project plane;
+    std::vector<int> ids;
+    for (const Tracker* t : members) {
+      plane.tracks.push_back(to_track(*t));
+      ids.push_back(t->id);
+    }
+    auto solved = solve_planar_group(plane, ids);
+    if (!solved.ok()) {
+      planar_note_ += group->name + ": " + solved.error().message + "\n";
+      continue;
+    }
+    planar_.push_back(PlanarSolution{.group = group->id, .name = group->name, .report = std::move(solved.value())});
+  }
+  return planar_;
+}
+
+std::string Session::planar_note() const {
+  (void)planar_solutions();
+  return planar_note_;
+}
+
+Result<std::filesystem::path> Session::export_corner_pin(int group, const std::filesystem::path& directory,
+                                                         const nlohmann::json& settings) const {
+  const auto& solutions = planar_solutions();
+  const auto it = std::ranges::find(solutions, group, &PlanarSolution::group);
+  if (it == solutions.end()) {
+    const std::string note = planar_note();
+    return Error{"group " + std::to_string(group) + " has no planar solve" + (note.empty() ? "" : ": " + note)};
+  }
+  if (!settings.is_object()) {
+    return Error{"corner pin settings must be an object"};
+  }
+  const int offset = settings.value("frame_offset", 0);
+  const std::string text =
+      nuke_corner_pin(it->report, planar_bounds(it->report), project_.camera.image_height, it->name, offset);
+  std::string base;
+  for (const char c : it->name) {
+    base += (std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '-' || c == '_') ? c : '_';
+  }
+  if (base.empty()) {
+    base = "group" + std::to_string(group);
+  }
+  const std::string name = base + "_cornerpin.nk";
+  if (const Status written = write_export_files(directory, {ManagedFile{.name = name, .bytes = text}}); !written.ok()) {
+    return written.error();
+  }
+  return directory / name;
 }
 
 Status Session::set_fps(double fps) {

@@ -72,6 +72,7 @@ Send `methods` to get the full list, with each method's parameters. The list inc
 | `exporters`, `export` | The export formats; write an export (settings as each exporter takes them) |
 | `pipeline.get` / `pipeline.set` | The project's pipeline settings (folders, name template) |
 | `objects.list` | Rigid objects and the hard-surface refinement's findings |
+| `planes.list` / `planes.set` / `planes.corner_pin` | Flat surfaces solved as planes; mark a group flat; write its Nuke corner pin |
 | `menu.list`, `menu.trigger` | Every menu command by path (`"Calc > Solve"`); run one, as a click would |
 | `view.grab` | A PNG of the window |
 

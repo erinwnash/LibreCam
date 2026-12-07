@@ -426,5 +426,50 @@ void bind_session(nb::module_& m) {
             return out;
           },
           "The object groups solved as rigid hard surfaces: name, rms_px, frames, what the refinement placed and "
-          "proposed.");
+          "proposed.")
+      .def("planar_groups", &Session::planar_groups, "The object groups marked planar (flat surfaces solved in 2D).")
+      .def(
+          "set_group_planar", [](Session& s, int group, bool planar) { check(s.set_group_planar(group, planar)); },
+          nb::arg("group"), nb::arg("planar"), "Mark an object group as one flat surface (or not).")
+      .def(
+          "planes",
+          [](const Session& s) {
+            nb::list out;
+            for (const Session::PlanarSolution& p : s.planar_solutions()) {
+              nb::dict d;
+              d["group"] = p.group;
+              d["name"] = p.name;
+              d["reference_frame"] = p.report.reference_frame;
+              d["rms_px"] = p.report.rms_px;
+              std::vector<int> frames;
+              for (const auto& f : p.report.frames) {
+                frames.push_back(f.frame);
+              }
+              d["frames"] = frames;
+              d["unplaced"] = p.report.unplaced;
+              d["outliers"] = p.report.outliers.size();
+              nb::list gates;
+              for (const auto& g : p.report.gate_proposals) {
+                nb::dict gd;
+                gd["track"] = g.track;
+                gd["first"] = g.first;
+                gd["last"] = g.last;
+                gd["worst_px"] = g.worst_px;
+                gates.append(gd);
+              }
+              d["gate_proposals"] = gates;
+              out.append(d);
+            }
+            return out;
+          },
+          "The planar groups solved from their trackers: frames placed, rms_px, outliers, gate proposals.")
+      .def(
+          "export_corner_pin",
+          [](const Session& s, int group, const std::string& directory, const std::string& settings_json) {
+            return take(s.export_corner_pin(group, std::filesystem::path(directory),
+                                            nlohmann::json::parse(settings_json)))
+                .string();
+          },
+          nb::arg("group"), nb::arg("directory"), nb::arg("settings_json") = "{}",
+          "Write a planar group's corner pin as a Nuke CornerPin2D script; returns its path.");
 }
