@@ -37,7 +37,8 @@ std::string emit_maya(const DccCamera& cam, const std::string& header,
     for (int i = 0; i < 6; ++i) {
       const double v = i < 3 ? f.position[i] : dcc_rotation_xyz(f, cam.app)[i - 3];
       t += "setKeyframe -time " + std::to_string(f.frame) + " -attribute \"" +
-           kNames[static_cast<std::size_t>(i)] + "\" -value " + num(v) + " $cam[0];\n";
+           kNames[static_cast<std::size_t>(i)] + "\" -value " + num(v) +
+           (cam.linear_keys ? " -inTangentType linear -outTangentType linear" : "") + " $cam[0];\n";
     }
   }
   t += "playbackOptions -minTime " + std::to_string(cam.frames.front().frame) + " -maxTime " +

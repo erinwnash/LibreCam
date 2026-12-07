@@ -363,3 +363,20 @@ TEST_CASE("dcc: the MEL script is structurally sound", "[dcc]") {
     CHECK((end == ';' || end == '{' || end == '}'));
   }
 }
+
+TEST_CASE("dcc: camera keys are linear by default and the package's spline on request", "[dcc]") {
+  const Project p = make_project();
+  CHECK(run_text("maya", p).find("-inTangentType linear -outTangentType linear") != std::string::npos);
+  CHECK(run_text("blender", p).find("keyframe_new_interpolation_type = 'LINEAR'") != std::string::npos);
+  CHECK(run_text("houdini", p).find("key.setExpression(\"linear()\"") != std::string::npos);
+
+  const json spline = {{"keys", "spline"}};
+  CHECK(run_text("maya", p, spline).find("TangentType") == std::string::npos);
+  CHECK(run_text("blender", p, spline).find("'LINEAR'") == std::string::npos);
+  CHECK(run_text("houdini", p, spline).find("linear()") == std::string::npos);
+
+  ExporterRegistry reg;
+  REQUIRE(register_dcc_exporters(reg).ok());
+  CHECK_FALSE(reg.find("maya")->run(input_for(p), json{{"keys", "bezier"}}).ok());
+  CHECK_FALSE(reg.find("maya")->run(input_for(p), json{{"keys", 1}}).ok());
+}

@@ -59,9 +59,10 @@ constexpr const char* kRotationProduct = "YXZ";
 using camera_io::num;
 
 /// One animated value over the frames: "{curve x10 a b c x14 d}". A run is a stretch of consecutive
-/// frames; a gap starts a new run with its own start.
-std::string curve(const std::vector<int>& frames, const std::vector<double>& values) {
-  std::string out = "{curve";
+/// frames; a gap starts a new run with its own start. `linear` puts the L flag first, so every key after it is
+/// linear and the curve follows the solved path exactly between frames (smooth keys can overshoot).
+std::string curve(const std::vector<int>& frames, const std::vector<double>& values, bool linear) {
+  std::string out = linear ? "{curve L" : "{curve";
   for (std::size_t i = 0; i < frames.size(); ++i) {
     if (i == 0 || frames[i] != frames[i - 1] + 1) {
       out += " x" + std::to_string(frames[i]);
@@ -71,7 +72,7 @@ std::string curve(const std::vector<int>& frames, const std::vector<double>& val
   return out + "}";
 }
 
-std::string triple(const std::vector<int>& frames, const std::vector<std::array<double, 3>>& v) {
+std::string triple(const std::vector<int>& frames, const std::vector<std::array<double, 3>>& v, bool linear) {
   std::string out = "{";
   for (std::size_t axis = 0; axis < 3; ++axis) {
     std::vector<double> one;
@@ -79,7 +80,7 @@ std::string triple(const std::vector<int>& frames, const std::vector<std::array<
     for (const auto& row : v) {
       one.push_back(row[axis]);
     }
-    out += (axis == 0 ? "" : " ") + curve(frames, one);
+    out += (axis == 0 ? "" : " ") + curve(frames, one, linear);
   }
   return out + "}";
 }
@@ -146,8 +147,8 @@ std::string win_translate(const DccCamera& c, double width, double height, doubl
 std::string camera_node(const std::string& node_class, const DccCamera& c, const NukeCurves& k, int x, int y) {
   std::string t = node_class + " {\n inputs 0\n";
   t += " rot_order " + std::string(kRotationOrder) + "\n";
-  t += " translate " + triple(k.frames, k.position) + "\n";
-  t += " rotate " + triple(k.frames, k.rotation) + "\n";
+  t += " translate " + triple(k.frames, k.position, c.linear_keys) + "\n";
+  t += " rotate " + triple(k.frames, k.rotation, c.linear_keys) + "\n";
   t += " focal " + num(c.focal_mm) + "\n";
   t += " haperture " + num(c.sensor_width_mm) + "\n";
   t += " vaperture " + num(c.sensor_height_mm) + "\n";

@@ -42,11 +42,21 @@ std::string emit_blender(const DccCamera& cam, const std::string& header,
   t += "bpy.context.collection.objects.link(cam)\n";
   t += "cam.rotation_mode = 'XYZ'\n";
   t += "cam[\"librecam_lens\"] = " + std::string("\"") + "see header comment" + "\"\n\n";
+  if (cam.linear_keys) {
+    // New keys take the interpolation set in the preferences; linear follows the solved path exactly between frames.
+    t += "_prefs = bpy.context.preferences.edit\n";
+    t += "_interpolation = _prefs.keyframe_new_interpolation_type\n";
+    t += "_prefs.keyframe_new_interpolation_type = 'LINEAR'\n";
+  }
   t += "for frame, location, rotation in FRAMES:\n";
   t += "    cam.location = location\n";
   t += "    cam.rotation_euler = tuple(math.radians(a) for a in rotation)\n";
   t += "    cam.keyframe_insert(\"location\", frame=frame)\n";
-  t += "    cam.keyframe_insert(\"rotation_euler\", frame=frame)\n\n";
+  t += "    cam.keyframe_insert(\"rotation_euler\", frame=frame)\n";
+  if (cam.linear_keys) {
+    t += "_prefs.keyframe_new_interpolation_type = _interpolation\n";
+  }
+  t += "\n";
   t += "scene = bpy.context.scene\n";
   t += "scene.camera = cam\n";
   t += "scene.render.resolution_x = WIDTH\nscene.render.resolution_y = HEIGHT\n";

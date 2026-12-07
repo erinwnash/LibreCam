@@ -32,6 +32,7 @@
 #include "librecam/bad_tracks.hpp"
 #include "librecam/export/alembic.hpp"
 #include "librecam/export/basic.hpp"
+#include "librecam/export/colmap.hpp"
 #include "librecam/export/dcc.hpp"
 #include "librecam/export/exporter.hpp"
 #include "librecam/export/lens_export.hpp"
@@ -6290,6 +6291,7 @@ std::vector<std::string> Session::exporter_ids() {
   (void)register_alembic_exporter(registry);
   (void)register_nuke_exporter(registry);
   (void)register_lens_exporter(registry);
+  (void)register_colmap_exporter(registry);
   return registry.ids();
 }
 
@@ -6397,6 +6399,9 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
     return s.error();
   }
   if (auto s = register_dcc_exporters(registry); !s.ok()) {
+    return s.error();
+  }
+  if (auto s = register_colmap_exporter(registry); !s.ok()) {
     return s.error();
   }
   // The world here is Z up; the exporters (and the packages they write for) take a Y-up world, so they are handed

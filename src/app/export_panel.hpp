@@ -65,6 +65,8 @@ class ExportPanel : public QWidget {
   [[nodiscard]] bool onlyWorkRange() const;
   /// The ground and the proxies go in (the exporters that write geometry: USD, Alembic).
   [[nodiscard]] bool withGeometry() const;
+  /// Key the package scripts' camera linearly (the "keys" export setting).
+  [[nodiscard]] bool linearKeys() const;
 
   // ----- 2D tracks and 3D points -----
   /// Index into the "Write" list: 0..5 the 2D track formats (TrackFormat order), 6.. the 3D point formats.
@@ -125,6 +127,7 @@ class ExportPanel : public QWidget {
   QComboBox* m_up = nullptr;
   QCheckBox* m_range = nullptr;
   QCheckBox* m_geometry = nullptr;
+  QCheckBox* m_linearKeys = nullptr;
   // Tracks
   QComboBox* m_trackWhat = nullptr;
   QComboBox* m_trackCoords = nullptr;

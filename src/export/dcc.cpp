@@ -181,6 +181,14 @@ Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
     }
     scale = settings["scale"].get<double>();
   }
+  bool linear_keys = true;
+  if (settings.is_object() && settings.contains("keys")) {
+    const nlohmann::json& k = settings["keys"];
+    if (!k.is_string() || (k.get<std::string>() != "linear" && k.get<std::string>() != "spline")) {
+      return Error{"The keys setting must be \"linear\" or \"spline\"."};
+    }
+    linear_keys = k.get<std::string>() == "linear";
+  }
   if (p.camera.image_width <= 0 || p.camera.image_height <= 0 || !(p.camera.fx > 0.0) ||
       !(p.camera.fy > 0.0)) {
     return Error{"The camera has no usable image size and focal length."};
@@ -209,6 +217,7 @@ Result<DccCamera> bake_dcc_camera(const ExportInput& input, DccApp app,
   const Eigen::Matrix3d world = dcc_world_from_native(app, input.up_axis);
   cam.world = world;
   cam.scale = scale;
+  cam.linear_keys = linear_keys;
   const std::string order = dcc_rotation_order(app);
   for (const FramePose& fp : poses.value()) {
     const Eigen::Vector3d pos = camera_io::position(fp.camera_from_world);

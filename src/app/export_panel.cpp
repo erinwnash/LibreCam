@@ -112,6 +112,12 @@ ExportPanel::ExportPanel(QWidget* parent) : QWidget(parent) {
                               "object with its own pivot. The other formats carry the camera and points only."));
     m_geometry->setChecked(true);
     form->addRow(m_geometry);
+    m_linearKeys = new QCheckBox(tr("Linear camera keys"), m_camera);
+    m_linearKeys->setToolTip(tr("Maya, Blender, Houdini and Nuke: key the camera with linear interpolation, so it "
+                                "follows the solved path exactly between frames (motion blur samples there). Off: the "
+                                "package's default spline, which can overshoot slightly."));
+    m_linearKeys->setChecked(saved.value("export/linearKeys", true).toBool());
+    form->addRow(m_linearKeys);
     m_note = caption(QString(), m_camera);
     form->addRow(m_note);
     m_export = new QPushButton(tr("Export camera..."), m_camera);
@@ -304,6 +310,7 @@ void ExportPanel::saveChoices() {
   saved.setValue("export/fps", m_fps->value());
   saved.setValue("export/frameOffset", m_offset->value());
   saved.setValue("export/scale", m_scale->value());
+  saved.setValue("export/linearKeys", m_linearKeys->isChecked());
   saved.setValue("export/rotationOrder", m_order->currentText());
   saved.setValue("export/upAxis", m_up->currentIndex());
   saved.setValue("export/trackWhat", m_trackWhat->currentIndex());
@@ -553,6 +560,10 @@ QString ExportPanel::rotationOrder() const {
 
 bool ExportPanel::onlyWorkRange() const {
   return m_range->isChecked();
+}
+
+bool ExportPanel::linearKeys() const {
+  return m_linearKeys->isChecked();
 }
 
 bool ExportPanel::withGeometry() const {

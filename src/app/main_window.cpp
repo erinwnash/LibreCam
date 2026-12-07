@@ -8574,6 +8574,7 @@ bool MainWindow::exportTo(const QString& exporterId, const QString& directory) {
                              {"up_axis", m_exportPanel->upAxis()},
                              {"frame_offset", m_exportPanel->frameOffset()},
                              {"geometry", m_exportPanel->withGeometry()},
+                             {"keys", m_exportPanel->linearKeys() ? "linear" : "spline"},
                              {"ground_scale", QSettings().value("qc/groundExtent", 1.0).toDouble()},
                              {"ground_lines", QSettings().value("qc/groundLines", 0).toInt()},
                              {"name", m_exportPanel->exportName()}};

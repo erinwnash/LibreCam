@@ -43,6 +43,9 @@ std::string emit_houdini(const DccCamera& cam, const std::string& header,
   t += "        key = hou.Keyframe()\n";
   t += "        key.setFrame(frame)\n";
   t += "        key.setValue(value)\n";
+  if (cam.linear_keys) {
+    t += "        key.setExpression(\"linear()\", hou.exprLanguage.Hscript)\n";
+  }
   t += "        cam.parm(name).setKeyframe(key)\n\n";
   t += "for track_id, x, y, z in POINTS:\n";
   t += "    null = obj.createNode(\"null\", \"track_%d\" % track_id)\n";

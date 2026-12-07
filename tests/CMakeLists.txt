@@ -4,6 +4,7 @@ add_executable(librecam_tests
   support/isolated_temp.cpp
   core/cache_test.cpp
   export/alembic_test.cpp
+  export/colmap_test.cpp
   export/dcc_test.cpp
   export/exporter_test.cpp
   fuzz/loaders_fuzz_test.cpp

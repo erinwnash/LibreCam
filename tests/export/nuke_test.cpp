@@ -84,6 +84,10 @@ std::array<Axis, 3> read_triple(const std::string& text, const std::string& knob
       if (i >= body.size()) {
         break;
       }
+      if (body[i] == 'L') {  // the interpolation flag: the keys after it are linear
+        ++i;
+        continue;
+      }
       if (body[i] == 'x') {
         frame = static_cast<int>(std::strtol(body.c_str() + i + 1, nullptr, 10));
         while (i < body.size() && body[i] != ' ') {
@@ -165,6 +169,17 @@ TEST_CASE("nuke: the camera curves carry the solved path, with a run per stretch
     REQUIRE(want.ok());
     CHECK((from_file.value() - want.value()).cwiseAbs().maxCoeff() < 1e-9);
   }
+}
+
+TEST_CASE("nuke: camera curves are linear by default, Nuke's smooth keys on request", "[nuke]") {
+  const Project p = make_project();
+  const std::string linear = text_of(run_nuke(input_for(p)));
+  CHECK(linear.find(" translate {{curve L x10 ") != std::string::npos);
+  CHECK(linear.find(" rotate {{curve L x10 ") != std::string::npos);
+  const std::string smooth = text_of(run_nuke(input_for(p), json{{"keys", "spline"}}));
+  CHECK(smooth.find("{curve L") == std::string::npos);
+  // The values are the same either way.
+  CHECK(read_triple(linear, "translate")[0] == read_triple(smooth, "translate")[0]);
 }
 
 TEST_CASE("nuke: the lens in millimetres and the window follow the principal point", "[nuke]") {

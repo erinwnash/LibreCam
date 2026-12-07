@@ -30,6 +30,7 @@ add_library(librecam_export STATIC
   alembic.cpp
   blender.cpp
   chan.cpp
+  colmap.cpp
   dcc.cpp
   exporter.cpp
   houdini.cpp

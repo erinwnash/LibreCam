@@ -119,7 +119,7 @@ std::map<int, double> nuke_curve(const std::string& body) {
   std::string word;
   int frame = 0;
   while (in >> word) {
-    if (word == "{curve" || word == "curve") {
+    if (word == "{curve" || word == "curve" || word == "L") {  // L: the keys after it are linear
       continue;
     }
     if (!word.empty() && word.back() == '}') {

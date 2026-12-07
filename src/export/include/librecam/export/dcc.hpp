@@ -20,7 +20,9 @@
 // allows, a custom property); none of the three renders it natively, so use the STMaps from the
 // lens exporter to undistort the plate.
 //
-// Settings: "frames": [first, last]; "scale": multiply positions (default 1).
+// Settings: "frames": [first, last]; "scale": multiply positions (default 1); "keys": "linear" (default) or
+// "spline". Linear keys follow the solved path exactly between frames, which matters where motion blur samples
+// between them; "spline" leaves the package's default interpolation, which can overshoot slightly.
 
 #include <Eigen/Core>
 #include <cstdint>
@@ -57,6 +59,8 @@ struct DccCamera {
   /// How a world point became a package one: scale * (world * x). Geometry goes through the same.
   Eigen::Matrix3d world = Eigen::Matrix3d::Identity();
   double scale = 1.0;
+  /// Key the camera with linear interpolation (the "keys" setting); false leaves the package's default spline.
+  bool linear_keys = true;
 };
 
 /// The transform of an object (ExportGeometry::world_from_local) in the package's axes and scale, so it lands on the
