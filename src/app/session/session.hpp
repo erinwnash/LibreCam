@@ -34,6 +34,7 @@
 #include "librecam/object_group.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/pipeline_settings.hpp"
+#include "librecam/ml_plugin.hpp"
 #include "librecam/planar_group.hpp"
 #include "librecam/proxy.hpp"
 #include "librecam/project.hpp"
@@ -1024,6 +1025,21 @@ class Session {
   [[nodiscard]] std::string object_note() const;
   /// Object groups marked planar: their points lie on one flat surface (a screen, a sign, a wall) and are solved as a
   /// plane in 2D (planar_group.hpp), with no camera solve needed. Kept with the project.
+  /// What an ML landmarks plugin (ml_plugin.hpp) found, taken in as a proposal: a new object group named
+  /// `group_name`, a tracker per landmark (estimated: listed in ml_proposals(), never in the camera's scene), and the
+  /// plugin's template as known points of the object, so the hard-surface solve places it (head tracking).
+  struct LandmarkImport {
+    int group = 0;
+    std::vector<int> trackers;
+    int known_points = 0;
+  };
+  [[nodiscard]] Result<LandmarkImport> import_landmarks(const MlPlugin& plugin, const LandmarkResult& result,
+                                                        const std::string& group_name,
+                                                        const LandmarkTrackerOptions& options = {});
+  /// Trackers made from ML proposals, with the plugin id that made each.
+  [[nodiscard]] std::map<int, std::string> ml_proposals() const;
+  /// The image file of a frame, for a plugin to read (empty when the source has no file per frame).
+  [[nodiscard]] std::filesystem::path frame_path(int frame) const;
   [[nodiscard]] std::vector<int> planar_groups() const;
   [[nodiscard]] Status set_group_planar(int group, bool planar);
   struct PlanarSolution {

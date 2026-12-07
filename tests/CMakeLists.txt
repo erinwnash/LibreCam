@@ -81,6 +81,7 @@ add_executable(librecam_tests
   core/object_group_test.cpp
   core/rigid_object_test.cpp
   core/planar_group_test.cpp
+  core/ml_plugin_test.cpp
   core/path_edit_test.cpp
   core/photometric_test.cpp
   core/photometric_eval_test.cpp

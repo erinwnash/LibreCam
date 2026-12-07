@@ -615,6 +615,9 @@ class MainWindow : public QMainWindow {
   QAction* m_liveAction = nullptr;
   void toggleLive(bool on);
   void registerLiveMethods();  ///< main_window_live.cpp
+  /// Scripts > ML Plugins (main_window_ml.cpp): run an installed landmarks plugin, take its points in as a proposal.
+  void mlPluginsDialog();
+  [[nodiscard]] static QString mlPluginsDirectory();
   /// Every menu command with its path ("File > Save"), menus that fill when opened filled first.
   [[nodiscard]] std::vector<std::pair<QString, QAction*>> liveMenuActions() const;
   QAction* m_writePlateAction = nullptr;

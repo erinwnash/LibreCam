@@ -3550,6 +3550,79 @@ std::string Session::object_note() const {
   return objects_note_;
 }
 
+Result<Session::LandmarkImport> Session::import_landmarks(const MlPlugin& plugin, const LandmarkResult& result,
+                                                          const std::string& group_name,
+                                                          const LandmarkTrackerOptions& options) {
+  if (!source_) {
+    return no_sequence();
+  }
+  // Only frames of the open sequence.
+  LandmarkResult kept;
+  for (const auto& [name, samples] : result.tracks) {
+    for (const auto& [frame, sample] : samples) {
+      if (source_->has_frame(frame)) {
+        kept.tracks[name][frame] = sample;
+      }
+    }
+  }
+  const int first = next_track_id();
+  std::vector<Tracker> made = landmark_trackers(kept, plugin, first, 0, options);
+  if (made.empty()) {
+    return Error{"the plugin found no landmark on enough frames (" + std::to_string(options.min_samples) +
+                 " or more, confidence " + std::to_string(options.min_confidence) + " or above)"};
+  }
+  auto group = add_point_group(group_name.empty() ? plugin.name : group_name);
+  if (!group.ok()) {
+    return group.error();
+  }
+  LandmarkImport out;
+  out.group = group.value();
+  nlohmann::json proposals = project_.extra.value("ml_proposals", nlohmann::json::object());
+  if (!proposals.is_object()) {
+    proposals = nlohmann::json::object();
+  }
+  const std::map<std::string, Vec3> tmpl = landmark_template(plugin, units());
+  for (Tracker& t : made) {
+    t.point_group = out.group;
+    t.pattern = default_pattern_;
+    t.search = default_search_;
+    remember(t.id);  // undo takes each away again
+    out.trackers.push_back(t.id);
+    proposals[std::to_string(t.id)] = plugin.id;
+    const std::string landmark = t.name.substr(0, t.name.rfind(" ("));
+    project_.trackers.push_back(std::move(t));
+    if (const auto at = tmpl.find(landmark); at != tmpl.end()) {
+      if (set_object_known_point(out.trackers.back(), at->second).ok()) {
+        ++out.known_points;
+      }
+    }
+  }
+  project_.extra["ml_proposals"] = proposals;
+  return out;
+}
+
+std::map<int, std::string> Session::ml_proposals() const {
+  std::map<int, std::string> out;
+  const auto it = project_.extra.find("ml_proposals");
+  if (it == project_.extra.end() || !it->is_object()) {
+    return out;
+  }
+  for (const auto& [key, value] : it->items()) {
+    try {
+      if (value.is_string()) {
+        out[std::stoi(key)] = value.get<std::string>();
+      }
+    } catch (const std::exception&) {
+      continue;
+    }
+  }
+  return out;
+}
+
+std::filesystem::path Session::frame_path(int frame) const {
+  return source_ && source_->has_frame(frame) ? source_->path_of(frame) : std::filesystem::path();
+}
+
 std::vector<int> Session::planar_groups() const {
   std::vector<int> out;
   const auto it = project_.extra.find("planar_groups");

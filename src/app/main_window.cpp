@@ -2345,6 +2345,7 @@ void MainWindow::fillScriptsMenu() {
   });
   // The live connection: scripts (tools/live/librecam_live.py) and AI assistants (tools/live/librecam_mcp.py) drive
   // this window. Off until turned on; this computer only, with a token only this account can read.
+  m_scriptsMenu->addAction(tr("&ML Plugins..."), this, [this] { mlPluginsDialog(); });
   m_liveAction = m_scriptsMenu->addAction(tr("&Live Connection (scripts and AI assistants)"));
   m_liveAction->setCheckable(true);
   m_liveAction->setChecked(m_live != nullptr && m_live->running());

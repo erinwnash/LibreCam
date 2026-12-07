@@ -1,0 +1,27 @@
+{
+  "protocol": 1,
+  "id": "librecam.csv_landmarks",
+  "name": "Landmarks from a CSV file",
+  "kind": "landmarks",
+  "command": ["python3", "run.py"],
+  "code_licence": "MIT",
+  "model": {
+    "name": "none: reads landmarks.csv from this folder",
+    "licence": "CC0-1.0",
+    "source": "made by whatever tool wrote landmarks.csv"
+  },
+  "template_units": "cm",
+  "landmarks": [
+    { "name": "nose_bridge", "rigid": true, "template": [0.0, 3.5, 1.0] },
+    { "name": "nose_tip", "rigid": true, "template": [0.0, 0.0, 2.5] },
+    { "name": "left_eye_outer", "rigid": true, "template": [-4.5, 3.5, -1.5] },
+    { "name": "left_eye_inner", "rigid": true, "template": [-1.5, 3.5, 0.0] },
+    { "name": "right_eye_inner", "rigid": true, "template": [1.5, 3.5, 0.0] },
+    { "name": "right_eye_outer", "rigid": true, "template": [4.5, 3.5, -1.5] },
+    { "name": "left_ear", "rigid": true, "template": [-7.0, 1.0, -9.0] },
+    { "name": "right_ear", "rigid": true, "template": [7.0, 1.0, -9.0] },
+    { "name": "mouth_left", "rigid": false },
+    { "name": "mouth_right", "rigid": false },
+    { "name": "chin", "rigid": false }
+  ]
+}
