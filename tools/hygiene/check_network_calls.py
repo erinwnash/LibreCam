@@ -52,8 +52,12 @@ SCRIPT_SUFFIXES = {".sh", ".bash", ".ps1", ".bat", ".cmd", ".yml", ".yaml"}
 BUILD_NAMES = {"CMakeLists.txt", "vcpkg.json", "vcpkg-configuration.json"}
 BUILD_SUFFIXES = {".cmake"}
 
-# The opt-in database downloader is the one allowed user of the network.
+# The opt-in database downloader and the opt-in live connection (localhost only, docs/privacy.md) are the allowed
+# users of the network.
 DEFAULT_ALLOW = [
+    "src/app/live/live_server*",
+    "src/app/live/qt_network.cmake",
+    "tools/live/*",
     "tools/db/download*",
     "src/*/db_download*",
     "src/*/*/db_download*",
@@ -139,10 +143,10 @@ def main(argv=None):
     for path, number, name in hits:
         print(f"{path}:{number}: {name}", file=sys.stderr)
     if hits:
-        print(f"network check: FAILED - {len(hits)} hit(s) outside the database downloader",
+        print(f"network check: FAILED - {len(hits)} hit(s) outside the database downloader and the live connection",
               file=sys.stderr)
         return 1
-    print("network check: OK (no network calls outside the database downloader)")
+    print("network check: OK (no network calls outside the database downloader and the live connection)")
     return 0
 
 

@@ -16,6 +16,7 @@
 #include "librecam/depth_fusion.hpp"
 #include "librecam/output_guard.hpp"
 #include "librecam/pipeline_settings.hpp"
+#include "live/live_server.hpp"
 #include "script_console.hpp"
 #include "value_undo.hpp"
 #include "lens/db_browser.hpp"
@@ -2341,6 +2342,14 @@ void MainWindow::fillScriptsMenu() {
   m_scriptsMenu->addAction(tr("Open the scripts &folder"), this, [] {
     QDesktopServices::openUrl(QUrl::fromLocalFile(scriptsDirectory()));
   });
+  // The live connection: scripts (tools/live/librecam_live.py) and AI assistants (tools/live/librecam_mcp.py) drive
+  // this window. Off until turned on; this computer only, with a token only this account can read.
+  m_liveAction = m_scriptsMenu->addAction(tr("&Live Connection (scripts and AI assistants)"));
+  m_liveAction->setCheckable(true);
+  m_liveAction->setChecked(m_live != nullptr && m_live->running());
+  m_liveAction->setToolTip(tr("Lets a script or an AI assistant on this computer drive this window through the live "
+                              "connection. Off until turned on."));
+  connect(m_liveAction, &QAction::toggled, this, [this](bool on) { toggleLive(on); });
   const QStringList scripts = QDir(scriptsDirectory()).entryList({"*.py"}, QDir::Files, QDir::Name);
   if (!scripts.isEmpty()) {
     m_scriptsMenu->addSeparator();

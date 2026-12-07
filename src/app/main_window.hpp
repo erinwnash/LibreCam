@@ -76,6 +76,7 @@ namespace LibreCam {
 
 class CurveWindow;
 class LensWindow;
+class LiveServer;
 class ScriptConsole;
 
 class MainWindow : public QMainWindow {
@@ -605,6 +606,13 @@ class MainWindow : public QMainWindow {
   LensWindow* m_lensWindow = nullptr;
   ScriptConsole* m_scriptConsole = nullptr;
   QMenu* m_scriptsMenu = nullptr;
+  /// The live connection (Scripts > Live Connection) for scripts and AI assistants; made when first turned on.
+  LiveServer* m_live = nullptr;
+  QAction* m_liveAction = nullptr;
+  void toggleLive(bool on);
+  void registerLiveMethods();  ///< main_window_live.cpp
+  /// Every menu command with its path ("File > Save"), menus that fill when opened filled first.
+  [[nodiscard]] std::vector<std::pair<QString, QAction*>> liveMenuActions() const;
   QAction* m_writePlateAction = nullptr;
   QAction* m_redistortAction = nullptr;
   QAction* m_trackFwdAction = nullptr;

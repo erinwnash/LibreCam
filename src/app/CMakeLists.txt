@@ -8,6 +8,7 @@
 # directly; only the librecam_gui executable needs Qt.
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
+include(${CMAKE_CURRENT_SOURCE_DIR}/live/qt_network.cmake)
 
 function(librecam_app_library name alias)
   add_library(${name} STATIC ${ARGN})
@@ -59,6 +60,9 @@ target_link_libraries(librecam_playback PUBLIC librecam::model librecam::theme)
 
 # 09J: command registry, shortcut bindings, and palette.
 librecam_app_library(librecam_commands commands commands/command_registry.cpp)
+
+# Live connection: the JSON-RPC protocol scripts and AI assistants (MCP, tools/live) drive the open window with.
+librecam_app_library(librecam_live live live/live_dispatch.cpp)
 target_link_libraries(librecam_commands PUBLIC librecam::core)
 target_compile_definitions(librecam_commands PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
@@ -111,6 +115,9 @@ target_link_libraries(librecam_lens PUBLIC librecam::core librecam::calib)
 
 add_executable(librecam_gui
   main.cpp
+  live/live_server.cpp
+  live/live_server.hpp
+  main_window_live.cpp
   frame_prefetcher.cpp
   frame_prefetcher.hpp
   main_window.cpp
@@ -214,9 +221,11 @@ target_link_libraries(librecam_gui PRIVATE
   librecam::lens
   librecam::graph
   librecam::report_session
+  librecam::live
   Qt6::Core
   Qt6::Gui
   Qt6::Widgets
+  Qt6::Network
 )
 
 # Qt adds GCC-only compile flags that clang-tidy rejects; the Qt-free libraries above stay checked.
@@ -248,11 +257,11 @@ endif()
 if(WIN32)
   # The DLLs vcpkg and windeployqt put beside the executable, plugin folders included. Not the DirectX
   # shader compiler windeployqt adds for Qt's Direct3D 12 path: the GUI is Qt Widgets and never loads it,
-  # and dxil.dll is under Microsoft's own licence. Nor Qt Network and the plugins that are its only users
-  # (TUIO touch, network information, TLS): LibreCam opens no connections, and Qt Network would also need an
-  # OpenSSL that is not shipped.
+  # and dxil.dll is under Microsoft's own licence. Qt Network is shipped for the live connection (a localhost
+  # socket the person turns on for scripts and AI assistants), but not the plugins that only its other uses need
+  # (TUIO touch, network information, TLS): LibreCam opens no outside connections and ships no OpenSSL.
   install(DIRECTORY "$<TARGET_FILE_DIR:librecam_gui>/" DESTINATION bin FILES_MATCHING PATTERN "*.dll"
-          PATTERN "dxcompiler.dll" EXCLUDE PATTERN "dxil.dll" EXCLUDE PATTERN "Qt6Network*.dll" EXCLUDE
+          PATTERN "dxcompiler.dll" EXCLUDE PATTERN "dxil.dll" EXCLUDE
           PATTERN "generic" EXCLUDE PATTERN "networkinformation" EXCLUDE PATTERN "tls" EXCLUDE)
   # The Visual C++ runtime beside the executables, so the zip runs on a PC without Microsoft's redistributable
   # installed (Microsoft's Distributable Code terms allow this app-local copy; owner sign-off in

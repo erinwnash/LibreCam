@@ -142,6 +142,7 @@ if(LIBRECAM_BUILD_GUI)
     app/autotrack_panel_test.cpp
     app/camera_panel_test.cpp
     app/command_registry_test.cpp
+    app/live_dispatch_test.cpp
     app/curve_editor_test.cpp
     app/display_transform_test.cpp
     app/view_transform_test.cpp
@@ -192,7 +193,7 @@ if(LIBRECAM_BUILD_GUI)
     app/workspaces_test.cpp
   )
   target_link_libraries(librecam_tests PRIVATE
-    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands librecam::project librecam::camera librecam::solve librecam::qa librecam::curves librecam::view3d librecam::graph librecam::lens librecam::python_host librecam::session librecam::crash_report)
+    librecam::jobs librecam::panes librecam::theme librecam::viewer librecam::timeline librecam::model librecam::overlays librecam::props librecam::tracking librecam::playback librecam::commands librecam::live librecam::project librecam::camera librecam::solve librecam::qa librecam::curves librecam::view3d librecam::graph librecam::lens librecam::python_host librecam::session librecam::crash_report)
 endif()
 
 include(Catch)

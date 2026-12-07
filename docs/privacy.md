@@ -36,13 +36,17 @@ them before you share them.
 | Feature | When | What it sends | What it receives |
 |---|---|---|---|
 | **Database downloader** (lens and sensor records) | only when you run it | the request for the files, as any download does (your address is visible to the server) and nothing else: no project data, no identifiers, no usage | the database files |
+| **Live connection** (Scripts > Live Connection) | only while you have it turned on | nothing leaves the computer: it listens on 127.0.0.1 for scripts and AI assistants on this computer (`docs/live/README.md`), each of which must present a token kept in a file only your account can read | the calls those programs make; they can read and change the open project as the menus can |
 
 A developer tool, `tools/data/fetch_zip_members.py`, downloads parts of a research data archive over
 https when a developer runs it by hand to prepare test data. It is not part of the program and is not
 installed or shipped.
 
 That is the whole list. The downloader is separate from the rest of the program, opt-in, and
-off until you use it. If you never run it, LibreCam never connects to anything.
+off until you use it. The live connection makes no outgoing connection and accepts none from other
+computers, and it is off until you turn it on (again each time LibreCam starts). If you use neither,
+LibreCam never connects to anything. An AI assistant you connect may send what it reads to its own
+service; that is the assistant's doing, under its terms, not LibreCam's.
 
 Submitting lens data to the community database is **manual**: you make an anonymised file, check it
 yourself and open a pull request. Nothing is uploaded by the program
@@ -62,7 +66,7 @@ yourself and open a pull request. Nothing is uploaded by the program
 
 `python tools/hygiene/check_network_calls.py` scans every tracked source, build and script file for
 the usual ways to reach the network (HTTP and socket libraries, Qt's network module, `curl` and
-`wget`, configure-time downloads) and fails on any hit outside the database downloader. It runs in
+`wget`, configure-time downloads) and fails on any hit outside the database downloader and the live connection. It runs in
 the test suite. It is a search, not a proof: it cannot see a call assembled from strings, so it is a
 net under review, not a replacement for it. Anyone who adds a feature that needs the network must
 add it here, to the table above, as opt-in, before it merges.
