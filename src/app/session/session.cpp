@@ -6980,6 +6980,16 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
   if (!nuke_or_lens) {
     passed.erase("overscan");  // used up here: the other exporters do not take it
   }
+  // COLMAP "masks": true writes masks/<image name>.png beside the model from the exclusion matte (black where
+  // something moves in front of the scene, which COLMAP then ignores).
+  const bool colmap_masks = exporter_id == "colmap" && passed.value("masks", false);
+  passed.erase("masks");
+  if (colmap_masks && matte_.empty()) {
+    return Error{"COLMAP masks come from the exclusion matte, and none is loaded (Track > Exclusion Matte)"};
+  }
+  if (colmap_masks && std::abs(applied_squeeze - 1.0) > 1e-9) {
+    return Error{"COLMAP masks are not made for a desqueezed export yet; export with \"desqueeze\": false"};
+  }
   std::vector<std::filesystem::path> written;
   if (input.lens && package_camera && !input.overscan.none()) {
     const Overscan& o = input.overscan;
@@ -7020,6 +7030,62 @@ Result<std::vector<std::filesystem::path>> Session::export_to(
     return outcome.error();
   }
   written.insert(written.begin(), outcome.value().files.begin(), outcome.value().files.end());
+  if (colmap_masks) {
+    const int frame_shift = y_up.poses.empty() || project_.poses.empty()
+                                ? 0
+                                : y_up.poses.front().frame - project_.poses.front().frame;
+    const std::string pattern = passed.value("image_pattern", std::string("frame.####.png"));
+    const int w = project_.camera.image_width;
+    const int h = project_.camera.image_height;
+    const auto lens = input.lens ? active_lens(project_) : std::nullopt;
+    for (const FramePose& pose : project_.poses) {
+      const int exported = pose.frame + frame_shift;
+      if (passed.contains("frames") && passed["frames"].is_array() && passed["frames"].size() == 2 &&
+          (exported < passed["frames"][0].get<int>() || exported > passed["frames"][1].get<int>())) {
+        continue;
+      }
+      // White keeps, black is ignored: the matte's inverse, sampled from its reduced copy.
+      ImageFrame mask;
+      mask.width = w;
+      mask.height = h;
+      mask.rgba.assign(static_cast<std::size_t>(w) * h * 4, 1.0F);
+      for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+          if (matte_covers(matte_, pose.frame, Vec2(x, y), w, h)) {
+            float* px = mask.rgba.data() + (static_cast<std::size_t>(y) * w + x) * 4;
+            px[0] = px[1] = px[2] = 0.0F;
+          }
+        }
+      }
+      if (lens) {
+        // The model describes the undistorted, overscanned plate: the mask goes the same way.
+        LensWarp warp;
+        warp.model = lens->model.get();
+        warp.params = lens->params;
+        warp.kind = StmapKind::kUndistort;
+        warp.source = camera_intrinsics(project_);
+        warp.output = warp.source;
+        warp.overscan = input.overscan;
+        auto warped = warp_with_lens(mask, warp);
+        if (!warped.ok()) {
+          return warped.error();
+        }
+        mask = std::move(warped.value());
+        for (std::size_t i = 0; i < mask.rgba.size(); i += 4) {
+          const float v = mask.rgba[i] >= 0.5F ? 1.0F : 0.0F;  // no grey edges: a pixel is kept or not
+          mask.rgba[i] = mask.rgba[i + 1] = mask.rgba[i + 2] = v;
+          mask.rgba[i + 3] = 1.0F;
+        }
+      }
+      const std::filesystem::path file = directory / "masks" / (colmap_image_name(pattern, exported) + ".png");
+      std::error_code ec;
+      std::filesystem::create_directories(file.parent_path(), ec);
+      if (const Status done = write_tagged_image(file, mask); !done.ok()) {
+        return done.error();
+      }
+      written.push_back(file);
+    }
+  }
   return written;
 }
 

@@ -17,6 +17,10 @@
 // the frame number padded to that many digits (default "frame.####.png"; Session::export_to's "frame_offset" has
 // already moved the frame numbers). The three files keep COLMAP's fixed names whatever the export is called, so write the
 // export into a folder of its own (sparse/0 beside an images folder).
+//
+// Session::export_to also takes "masks": true for COLMAP: masks/<image name>.png from the exclusion matte (black where
+// something moves in front of the scene, which COLMAP and the trainers then ignore), undistorted with the model when
+// a lens is solved. Point COLMAP's --ImageReader.mask_path at that folder.
 
 #include <Eigen/Core>
 #include <array>
