@@ -20,3 +20,6 @@ docs/distortionWorkflow_*.md
 
 # Per-machine CMake presets (per-distro build folders on the shared drive)
 CMakeUserPresets.json
+
+# Local testing checklists (never committed)
+docs/testing/
