@@ -376,7 +376,7 @@ void MainWindow::registerLiveMethods() {
                               }
                               QByteArray png;
                               QBuffer buffer(&png);
-                              buffer.open(QIODevice::WriteOnly);
+                              buffer.open(QBuffer::WriteOnly);  // memory only: the PNG goes back over the connection, never to disk
                               shot.save(&buffer, "PNG");
                               return Result<json>(json{{"mime", "image/png"},
                                                        {"width", shot.width()},

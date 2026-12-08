@@ -3407,6 +3407,10 @@ Status Session::set_pipeline_settings(const PipelineSettings& settings) {
   return ok_status();
 }
 
+namespace {
+Intrinsics camera_intrinsics(const Project& project);  // defined with the lens helpers below
+}  // namespace
+
 Intrinsics Session::intrinsics_at(int frame) const {
   Intrinsics k = camera_intrinsics(project_);
   const ZoomCurve zoom = zoom_curve();
@@ -3618,10 +3622,6 @@ std::map<int, std::string> Session::ml_proposals() const {
     }
   }
   return out;
-}
-
-std::filesystem::path Session::frame_path(int frame) const {
-  return source_ && source_->has_frame(frame) ? source_->path_of(frame) : std::filesystem::path();
 }
 
 std::vector<int> Session::planar_groups() const {

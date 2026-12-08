@@ -652,8 +652,11 @@ std::optional<Sophus::SE3d> object_pose_at(const std::map<int, Sophus::SE3d>& wo
   if (after != world_from_object.end() && after != world_from_object.begin()) {
     const auto before = std::prev(after);
     const double t = static_cast<double>(frame - before->first) / (after->first - before->first);
-    const Sophus::SE3d step = before->second.inverse() * after->second;
-    return before->second * Sophus::SE3d::exp(t * step.log());
+    // Rotation along its geodesic and position along a straight line, each in the world: a coupled (screw)
+    // interpolation would swing the position of a turning object off the line between its placed positions.
+    const Sophus::SO3d turn = before->second.so3().inverse() * after->second.so3();
+    return Sophus::SE3d(before->second.so3() * Sophus::SO3d::exp(t * turn.log()),
+                        before->second.translation() + t * (after->second.translation() - before->second.translation()));
   }
   // Past an end: the last motion carried on, a few frames only.
   const bool past_end = after == world_from_object.end();
@@ -668,8 +671,10 @@ std::optional<Sophus::SE3d> object_pose_at(const std::map<int, Sophus::SE3d>& wo
     return edge->second;  // no velocity to carry: hold
   }
   // Motion per frame in the direction away from the inner frame.
-  const Sophus::SE3d per_frame = inner->second.inverse() * edge->second;
-  return edge->second * Sophus::SE3d::exp(static_cast<double>(gap) * per_frame.log());
+  const Sophus::SO3d turn = inner->second.so3().inverse() * edge->second.so3();
+  const Vec3 velocity = edge->second.translation() - inner->second.translation();
+  return Sophus::SE3d(edge->second.so3() * Sophus::SO3d::exp(static_cast<double>(gap) * turn.log()),
+                      edge->second.translation() + static_cast<double>(gap) * velocity);
 }
 
 std::optional<Vec2> predict_object_track(const std::map<int, Sophus::SE3d>& world_from_object, const Vec3& object_point,

@@ -1052,8 +1052,6 @@ class Session {
                                                         const LandmarkTrackerOptions& options = {});
   /// Trackers made from ML proposals, with the plugin id that made each.
   [[nodiscard]] std::map<int, std::string> ml_proposals() const;
-  /// The image file of a frame, for a plugin to read (empty when the source has no file per frame).
-  [[nodiscard]] std::filesystem::path frame_path(int frame) const;
   [[nodiscard]] std::vector<int> planar_groups() const;
   [[nodiscard]] Status set_group_planar(int group, bool planar);
   struct PlanarSolution {

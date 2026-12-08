@@ -143,7 +143,9 @@ TEST_CASE("colmap: without a lens the plate is a pinhole and the points land on 
 
 TEST_CASE("colmap: with a lens the observations are undistorted for the overscanned pinhole", "[colmap]") {
   const Shot s = make_shot(true);
-  const auto r = run(input_for(s), json{{"overscan", {20, 10, 30, 40}}});
+  ExportInput in = input_for(s);
+  in.overscan = Overscan(20, 10, 30, 40);  // uneven margins come from the session, not the settings
+  const auto r = run(in);
   REQUIRE(r.ok());
   const ColmapModel m = read_back(r.value());
   const ColmapCamera& cam = m.cameras.begin()->second;

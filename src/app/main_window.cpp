@@ -6833,9 +6833,9 @@ void MainWindow::updateWorkflow() {
       name = QFileInfo(QString::fromStdWString(m_session.sequence_spec().wstring())).completeBaseName().section(QLatin1Char('.'), 0, 0);
     }
     // A pipeline's settings (set by a plugin or by hand) come first: its name template and export folder.
-    const PipelineSettings pipeline = project_pipeline_settings(project);
-    const auto templated = pipeline_export_name(pipeline);
-    const auto folder = pipeline_export_folder(pipeline);
+    const librecam::PipelineSettings pipeline = librecam::project_pipeline_settings(project);
+    const auto templated = librecam::pipeline_export_name(pipeline);
+    const auto folder = librecam::pipeline_export_folder(pipeline);
     const QString source = QString::fromStdString(pipeline.source.empty() ? std::string("the pipeline settings")
                                                                           : pipeline.source);
     if (templated.ok() && !templated.value().empty()) {

@@ -69,18 +69,23 @@ TEST_CASE("scan: registration pulls a rough alignment onto the scan, ignoring po
   std::uniform_real_distribution<double> u(0.2, 3.0);
   std::normal_distribution<double> noise(0.0, 0.005);
   std::vector<Vec3> world;
-  for (int i = 0; i < 150; ++i) {
+  for (int i = 0; i < 200; ++i) {
     // Solved points on the floor and the walls, with a little noise.
     Vec3 local;
-    switch (i % 3) {
+    // Floor, back, left and right walls: the floor and the two side walls alone all meet in one corner, and a
+    // scale about that corner would move none of them, so the right wall is what measures the scale.
+    switch (i % 4) {
       case 0:
         local = Vec3(u(rng), u(rng) * 0.9, 0.0);
         break;
       case 1:
         local = Vec3(u(rng), 0.0, u(rng) * 0.9);
         break;
-      default:
+      case 2:
         local = Vec3(0.0, u(rng) * 0.9, u(rng) * 0.9);
+        break;
+      default:
+        local = Vec3(4.0, u(rng) * 0.9, u(rng) * 0.9);
         break;
     }
     world.push_back(to_world(cloud.origin + local + Vec3(noise(rng), noise(rng), noise(rng))));
