@@ -465,6 +465,58 @@ void bind_session(nb::module_& m) {
           "set_group_planar", [](Session& s, int group, bool planar) { check(s.set_group_planar(group, planar)); },
           nb::arg("group"), nb::arg("planar"), "Mark an object group as one flat surface (or not).")
       .def(
+          "roto_masks",
+          [](const Session& s) {
+            const std::vector<librecam::RotoShape> masks = s.roto_masks();
+            return librecam::roto_to_json(masks).dump();
+          },
+          "The roto masks as JSON: [{id, name, enabled, inverted, grow_px, life?, points: [{keys: [[frame, [x, y], "
+          "[in_x, in_y], [out_x, out_y]], ...]}]}]. Handles are offsets from their point.")
+      .def(
+          "add_roto_mask",
+          [](Session& s, const std::vector<std::pair<double, double>>& points, int frame, const std::string& name) {
+            std::vector<librecam::RotoVertex> vertices;
+            for (const auto& [x, y] : points) {
+              vertices.push_back(librecam::RotoVertex{librecam::Vec2(x, y)});
+            }
+            return take(s.add_roto_mask(vertices, frame, name));
+          },
+          nb::arg("points"), nb::arg("frame"), nb::arg("name") = "",
+          "A new roto mask with corner points at (x, y) plate pixels, keyed on `frame`; returns its id.")
+      .def(
+          "update_roto_mask",
+          [](Session& s, const std::string& mask_json) {
+            const auto read = librecam::roto_from_json(nlohmann::json::array({nlohmann::json::parse(mask_json)}));
+            if (!read.ok()) {
+              throw std::runtime_error(read.error().message);
+            }
+            check(s.update_roto_mask(read.value().front()));
+          },
+          nb::arg("mask_json"), "Replace a mask (one object as roto_masks() lists them, matched by id).")
+      .def(
+          "remove_roto_mask", [](Session& s, int id) { check(s.remove_roto_mask(id)); }, nb::arg("id"),
+          "Delete a roto mask.")
+      .def(
+          "track_roto_mask",
+          [](Session& s, int id, int from_frame, int to_frame) {
+            const librecam::track::RotoTrackRun r = take(s.track_roto_mask(id, from_frame, to_frame));
+            nb::dict d;
+            d["frames_tracked"] = r.frames_tracked;
+            d["last_frame"] = r.last_frame;
+            d["stop_reason"] = r.stop_reason;
+            return d;
+          },
+          nb::arg("id"), nb::arg("from_frame"), nb::arg("to_frame"),
+          "Track a mask to the object under it, keying every point on each frame reached.")
+      .def(
+          "roto_covers", [](const Session& s, int frame, double x, double y) {
+            return s.roto_covers_point(frame, librecam::Vec2(x, y));
+          },
+          nb::arg("frame"), nb::arg("x"), nb::arg("y"), "Whether a switched-on mask covers (x, y) on `frame`.")
+      .def(
+          "apply_roto_masks", [](Session& s) { return take(s.apply_roto_masks()); },
+          "Switch off the frames of every point that a mask covers; returns how many frames.")
+      .def(
           "planes",
           [](const Session& s) {
             nb::list out;

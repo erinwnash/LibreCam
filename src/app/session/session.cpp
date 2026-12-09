@@ -838,6 +838,7 @@ Result<TrackSummary> Session::track_in_region(const track::AutotrackSettings& se
   // from it (the new points join it at the next solve, when they get 3D points).
   health_.reset();
   edited_ = !project_.poses.empty();
+  (void)apply_roto_masks();  // points that run into a roto mask are switched off there
   clear_undo();
   return TrackSummary{static_cast<int>(made.size()), discarded};
 }
@@ -878,7 +879,7 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
     region.kind = track::RegionKind::kSplineMatte;
     region.spline_keys[first] = region_outline_;
   }
-  region.exclusion = matte_;  // an occluding matte, when one is set
+  region.exclusion = exclusion_with_masks(last);  // an occluding matte and the roto masks, when set
   region.blocked = region_blocked_;
   region.blocked_radius_px = std::max(4.0, 0.5 * settings.min_distance_px);
   region.point_group = region_group(0);
@@ -983,6 +984,7 @@ Result<TrackSummary> Session::track(const track::AutotrackSettings& settings, un
   // for Refine to start from; the new features join at the next solve. Solving again from scratch is still there.
   health_.reset();
   edited_ = !project_.poses.empty();
+  (void)apply_roto_masks();  // points that run into a roto mask are switched off there
   clear_undo();
   moving_judged_.clear();  // a new set of tracks is judged afresh
   int moving = 0;
@@ -1073,6 +1075,7 @@ Result<TrackSummary> Session::track_dense(const DenseMatcher& matcher, int min_t
   }
   health_.reset();
   edited_ = !project_.poses.empty();
+  (void)apply_roto_masks();  // points that run into a roto mask are switched off there
   clear_undo();
   moving_judged_.clear();
   int moving = 0;
@@ -1212,6 +1215,288 @@ Result<int> Session::apply_exclusion_matte() {
     edited_ = true;
   }
   return frames;
+}
+
+// ----- Roto masks -----
+
+namespace {
+
+void write_masks(Project& project, const std::vector<RotoShape>& masks) {
+  if (masks.empty()) {
+    project.extra.erase("roto_masks");
+  } else {
+    project.extra["roto_masks"] = roto_to_json(masks);
+  }
+}
+
+/// The outline pushed out by `grow` pixels along its normals (a close stand-in for the grown area of a smooth
+/// shape, enough for the reduced pictures auto-track reads).
+std::vector<Vec2> grown_outline(std::vector<Vec2> outline, double grow) {
+  const std::size_t n = outline.size();
+  if (grow <= 0.0 || n < 3) {
+    return outline;
+  }
+  double area = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    const Vec2& a = outline[i];
+    const Vec2& b = outline[(i + 1) % n];
+    area += a.x() * b.y() - b.x() * a.y();
+  }
+  const double side = area > 0.0 ? 1.0 : -1.0;  // which perpendicular points out
+  std::vector<Vec2> out(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const Vec2 d = outline[(i + 1) % n] - outline[(i + n - 1) % n];
+    const double len = d.norm();
+    const Vec2 normal = len > 0.0 ? Vec2(Vec2(d.y(), -d.x()) * (side / len)) : Vec2(Vec2::Zero());
+    out[i] = outline[i] + grow * normal;
+  }
+  return out;
+}
+
+/// Fills the inside of a polygon (plate pixels) into `image`, which covers a `width` x `height` plate.
+void fill_polygon(track::GrayImage& image, const std::vector<Vec2>& poly, int width, int height, bool inverted) {
+  const double sx = static_cast<double>(image.width) / width;
+  const double sy = static_cast<double>(image.height) / height;
+  std::vector<double> xs;
+  for (int y = 0; y < image.height; ++y) {
+    const double py = (y + 0.5) / sy;
+    xs.clear();
+    const std::size_t n = poly.size();
+    for (std::size_t i = 0, j = n - 1; i < n; j = i++) {
+      const Vec2& a = poly[i];
+      const Vec2& b = poly[j];
+      if ((a.y() > py) != (b.y() > py)) {
+        xs.push_back((b.x() - a.x()) * (py - a.y()) / (b.y() - a.y()) + a.x());
+      }
+    }
+    std::sort(xs.begin(), xs.end());
+    std::vector<char> inside(static_cast<std::size_t>(image.width), 0);
+    for (std::size_t k = 0; k + 1 < xs.size(); k += 2) {
+      const int x0 = std::max(0, static_cast<int>(std::ceil(xs[k] * sx - 0.5)));
+      const int x1 = std::min(image.width - 1, static_cast<int>(std::floor(xs[k + 1] * sx - 0.5)));
+      for (int x = x0; x <= x1; ++x) {
+        inside[static_cast<std::size_t>(x)] = 1;
+      }
+    }
+    for (int x = 0; x < image.width; ++x) {
+      if ((inside[static_cast<std::size_t>(x)] != 0) != inverted) {
+        image.at(x, y) = 1.0F;
+      }
+    }
+  }
+}
+
+}  // namespace
+
+std::vector<RotoShape> Session::roto_masks() const {
+  const auto it = project_.extra.find("roto_masks");
+  if (it == project_.extra.end()) {
+    return {};
+  }
+  auto read = roto_from_json(*it);
+  return read.ok() ? std::move(read.value()) : std::vector<RotoShape>();
+}
+
+std::optional<RotoShape> Session::roto_mask(int id) const {
+  for (RotoShape& s : roto_masks()) {
+    if (s.id == id) {
+      return std::move(s);
+    }
+  }
+  return std::nullopt;
+}
+
+Result<int> Session::add_roto_mask(const std::vector<RotoVertex>& vertices, int frame, const std::string& name) {
+  if (vertices.size() < 3) {
+    return Error{"a roto mask needs at least three points"};
+  }
+  std::vector<RotoShape> masks = roto_masks();
+  RotoShape shape;
+  shape.id = next_roto_id(masks);
+  shape.name = name.empty() ? "Mask " + std::to_string(shape.id) : name;
+  key_shape(shape, frame, vertices);
+  masks.push_back(std::move(shape));
+  push_undo(snapshot_masks());
+  write_masks(project_, masks);
+  edited_ = true;
+  return masks.back().id;
+}
+
+Status Session::update_roto_mask(const RotoShape& shape) {
+  if (shape.points.size() < 3) {
+    return Error{"a roto mask needs at least three points"};
+  }
+  if (std::any_of(shape.points.begin(), shape.points.end(), [](const RotoPoint& p) { return p.keys.empty(); })) {
+    return Error{"every point of a roto mask needs a key"};
+  }
+  std::vector<RotoShape> masks = roto_masks();
+  const auto it = std::find_if(masks.begin(), masks.end(), [&](const RotoShape& m) { return m.id == shape.id; });
+  if (it == masks.end()) {
+    return Error{"no roto mask " + std::to_string(shape.id)};
+  }
+  *it = shape;
+  push_undo(snapshot_masks());
+  write_masks(project_, masks);
+  edited_ = true;
+  return ok_status();
+}
+
+Status Session::remove_roto_mask(int id) {
+  std::vector<RotoShape> masks = roto_masks();
+  const auto gone = std::erase_if(masks, [&](const RotoShape& m) { return m.id == id; });
+  if (gone == 0) {
+    return Error{"no roto mask " + std::to_string(id)};
+  }
+  push_undo(snapshot_masks());
+  write_masks(project_, masks);
+  edited_ = true;
+  return ok_status();
+}
+
+Result<track::RotoTrackRun> Session::track_roto_mask(int id, int from, int to, const Progress& progress,
+                                                     const std::atomic<bool>* cancel,
+                                                     const track::RotoTrackOptions& options) {
+  if (!source_) {
+    return no_sequence();
+  }
+  std::vector<RotoShape> masks = roto_masks();
+  const auto it = std::find_if(masks.begin(), masks.end(), [&](const RotoShape& m) { return m.id == id; });
+  if (it == masks.end()) {
+    return Error{"no roto mask " + std::to_string(id)};
+  }
+  const int first = source_->first_frame();
+  const int last = source_->last_frame();
+  from = std::clamp(from, first, last);
+  to = std::clamp(to, first, last);
+  const int lo = std::min(from, to);
+  const int hi = std::max(from, to);
+  if (auto read = load_gray(lo, hi, progress, 0.0, 0.4, cancel); !read.ok()) {
+    return read.error();
+  }
+  const track::FrameFetch fetch = [&](int f) -> const track::GrayImage* {
+    if (f < lo || f > hi || static_cast<std::size_t>(f) >= gray_.size() ||
+        gray_[static_cast<std::size_t>(f)].pixels.empty()) {
+      return nullptr;
+    }
+    return &gray_[static_cast<std::size_t>(f)];
+  };
+  const double span = std::max(1, hi - lo);
+  const auto step = [&](int frame) {
+    if (progress) {
+      progress("tracking the mask", 0.4 + 0.6 * std::abs(frame - from) / span);
+    }
+  };
+  RotoShape work = *it;
+  auto run = track::track_roto_shape(work, from, to, fetch, options, cancel, step);
+  if (!run.ok()) {
+    return run.error();
+  }
+  *it = std::move(work);
+  push_undo(snapshot_masks());
+  write_masks(project_, masks);
+  edited_ = true;
+  return run;
+}
+
+bool Session::roto_covers_point(int frame, const Vec2& uv) const {
+  const std::vector<RotoShape> masks = roto_masks();
+  return any_roto_covers(masks, frame, uv);
+}
+
+int Session::mask_off_frames(const std::set<int>& only) {
+  const std::vector<RotoShape> masks = roto_masks();
+  if (std::none_of(masks.begin(), masks.end(), [](const RotoShape& m) { return m.enabled; })) {
+    return 0;
+  }
+  int frames = 0;
+  const std::vector<Track> tracks = project_.tracks;  // set_frames_enabled changes the originals
+  begin_edit_group();
+  for (const Track& t : tracks) {
+    if (!only.empty() && only.count(t.id) == 0) {
+      continue;
+    }
+    std::vector<FrameRange> runs;
+    int start = -1;
+    int last = -1;
+    const auto flush = [&] {
+      if (start >= 0) {
+        runs.push_back(FrameRange{start, last});
+        start = -1;
+      }
+    };
+    for (const Observation& o : t.observations) {
+      if (any_roto_covers(masks, o.frame, o.uv)) {
+        if (start >= 0 && o.frame == last + 1) {
+          last = o.frame;
+        } else {
+          flush();
+          start = last = o.frame;
+        }
+      } else {
+        flush();
+      }
+    }
+    flush();
+    for (const FrameRange& range : runs) {
+      if (set_frames_enabled(t.id, range, false).ok()) {
+        frames += range.last - range.first + 1;
+      }
+    }
+  }
+  end_edit_group();
+  if (frames > 0) {
+    edited_ = true;
+  }
+  return frames;
+}
+
+Result<int> Session::apply_roto_masks() {
+  return mask_off_frames({});
+}
+
+std::vector<track::GrayImage> Session::exclusion_with_masks(int last) const {
+  std::vector<RotoShape> masks = roto_masks();
+  std::erase_if(masks, [](const RotoShape& m) { return !m.enabled || m.points.size() < 3; });
+  const int width = project_.camera.image_width;
+  const int height = project_.camera.image_height;
+  if (masks.empty() || width <= 0 || height <= 0 || last < 0) {
+    return matte_;
+  }
+  // Pictures of about 384 pixels across: auto-track only reads them to keep features out of the masks (and drop
+  // a feature that goes behind one); the exact edge is applied to the tracks afterwards.
+  const double scale = std::min(1.0, 384.0 / width);
+  const int w = std::max(1, static_cast<int>(std::lround(width * scale)));
+  const int h = std::max(1, static_cast<int>(std::lround(height * scale)));
+  std::vector<track::GrayImage> out(static_cast<std::size_t>(last) + 1);
+  for (int f = 0; f <= last; ++f) {
+    track::GrayImage image;
+    for (const RotoShape& m : masks) {
+      if (m.life && (f < m.life->first || f > m.life->last)) {
+        continue;
+      }
+      if (image.width == 0) {
+        image = track::GrayImage(w, h, 0.0F);
+      }
+      fill_polygon(image, grown_outline(roto_outline(shape_at(m, f)), m.grow_px), width, height, m.inverted);
+    }
+    if (!matte_.empty()) {
+      const track::GrayImage& matte = matte_[std::min(static_cast<std::size_t>(f), matte_.size() - 1)];
+      if (matte.width > 0 && image.width == 0) {
+        image = matte;  // no mask on this frame: the matte as it is
+      } else if (matte.width > 0) {
+        for (int y = 0; y < h; ++y) {
+          for (int x = 0; x < w; ++x) {
+            const Vec2 uv((x + 0.5) / scale, (y + 0.5) / scale);
+            if (matte_covers(matte_, f, uv, width, height)) {
+              image.at(x, y) = 1.0F;
+            }
+          }
+        }
+      }
+    }
+    out[static_cast<std::size_t>(f)] = std::move(image);  // empty where nothing covers the frame
+  }
+  return out;
 }
 
 namespace {
@@ -2003,10 +2288,29 @@ Session::Undo Session::snapshot_solve() const {
 }
 
 Session::Undo Session::snapshot_like(const Undo& like) const {
+  if (like.masks) {
+    return snapshot_masks();
+  }
   return like.solve ? snapshot_solve() : snapshot(like.id);
 }
 
+Session::Undo Session::snapshot_masks() const {
+  Undo u;
+  const auto it = project_.extra.find("roto_masks");
+  u.masks = std::make_shared<const nlohmann::json>(it != project_.extra.end() ? *it : nlohmann::json());
+  return u;
+}
+
 void Session::restore(const Undo& state) {
+  if (state.masks) {
+    if (state.masks->is_null()) {
+      project_.extra.erase("roto_masks");
+    } else {
+      project_.extra["roto_masks"] = *state.masks;
+    }
+    edited_ = true;
+    return;
+  }
   if (state.solve) {
     project_.poses = state.solve->poses;
     project_.points = state.solve->points;
@@ -2553,9 +2857,12 @@ Result<int> Session::retrack(int id, const Progress& progress, const std::atomic
       }
     }
   }
+  begin_edit_group();  // the track and the frames a roto mask switches off undo together
   remember(id);
   *found = std::move(work);
   refresh_track(*found);
+  (void)mask_off_frames({id});
+  end_edit_group();
   edited_ = true;
   if (progress) {
     progress("tracking", 1.0);

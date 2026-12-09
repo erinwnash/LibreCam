@@ -36,6 +36,7 @@
 #include "librecam/pipeline_settings.hpp"
 #include "librecam/ml_plugin.hpp"
 #include "librecam/planar_group.hpp"
+#include "librecam/roto.hpp"
 #include "librecam/scan.hpp"
 #include "librecam/proxy.hpp"
 #include "librecam/project.hpp"
@@ -46,6 +47,7 @@
 #include "librecam/track/autotrack.hpp"
 #include "librecam/track/dense_tracks.hpp"
 #include "librecam/track/driver.hpp"
+#include "librecam/track/roto_track.hpp"
 
 namespace librecam {
 
@@ -1080,6 +1082,28 @@ class Session {
   /// "<group>_cornerpin.nk", into `directory`, through the export folder's manifest. Settings: "frame_offset".
   [[nodiscard]] Result<std::filesystem::path> export_corner_pin(int group, const std::filesystem::path& directory,
                                                                 const nlohmann::json& settings = nlohmann::json::object()) const;
+
+  // ----- Roto masks (see librecam/roto.hpp): bezier shapes whose points are ignored. Each edit is one undoable
+  // step; they are saved with the project. -----
+  /// The masks, in the order they were made. Masks the project holds but cannot read are left out.
+  [[nodiscard]] std::vector<RotoShape> roto_masks() const;
+  /// One mask; unset when there is none with that id.
+  [[nodiscard]] std::optional<RotoShape> roto_mask(int id) const;
+  /// A new mask through `vertices` (at least three), keyed on `frame`. Returns its id.
+  [[nodiscard]] Result<int> add_roto_mask(const std::vector<RotoVertex>& vertices, int frame,
+                                          const std::string& name = {});
+  /// Replaces the mask with the same id (its points, keys and settings).
+  [[nodiscard]] Status update_roto_mask(const RotoShape& shape);
+  [[nodiscard]] Status remove_roto_mask(int id);
+  /// Tracks mask `id` from frame `from` towards `to` (either way) to the object under it, keying every point on
+  /// every frame it reaches. One undoable step. Stops early, with the reason, when the object is lost.
+  [[nodiscard]] Result<track::RotoTrackRun> track_roto_mask(int id, int from, int to, const Progress& progress = {},
+                                                            const std::atomic<bool>* cancel = nullptr,
+                                                            const track::RotoTrackOptions& options = {});
+  /// Whether any switched-on mask covers `uv` on `frame`.
+  [[nodiscard]] bool roto_covers_point(int frame, const Vec2& uv) const;
+  /// Switches off, in every existing track, the frames a mask covers (one undoable step). Returns how many frames.
+  [[nodiscard]] Result<int> apply_roto_masks();
   [[nodiscard]] double fps() const;
   /// A colour of the user's choosing for one point's marker ("#rrggbb"; empty goes back to the shared
   /// marker colours). Saved with the project. It colours only the drawing, never the solve.
@@ -1246,7 +1270,10 @@ class Session {
     std::optional<Tracker> tracker;  ///< Unset: there was no tracker.
     std::optional<Track> track;      ///< Unset: there was no track.
     std::shared_ptr<const SolveState> solve;  ///< Set: this record is the whole solve, not a point.
+    /// Set: this record is the roto masks as they were (null JSON: there were none), not a point.
+    std::shared_ptr<const nlohmann::json> masks;
   };
+  [[nodiscard]] Undo snapshot_masks() const;
   [[nodiscard]] Undo snapshot_solve() const;
   /// A snapshot of what `like` records, as it is now (the solve, or its point).
   [[nodiscard]] Undo snapshot_like(const Undo& like) const;
@@ -1309,6 +1336,11 @@ class Session {
   std::map<int, LiveTrail> live_trails_;
   std::vector<track::GrayImage> matte_;  ///< Occluding matte per frame number, reduced; empty: none.
   std::filesystem::path matte_spec_;     ///< What the matte was read from; saved with the project.
+  /// Switches off the frames of these tracks (every track when empty) that a roto mask covers; one undo step.
+  int mask_off_frames(const std::set<int>& only);
+  /// The occluding matte with the roto masks drawn in, one picture per frame up to `last` (empty where neither
+  /// covers anything), for auto-track.
+  [[nodiscard]] std::vector<track::GrayImage> exclusion_with_masks(int last) const;
   std::set<int> moving_judged_;          ///< Tracks already judged for moving by themselves.
   std::vector<Undo> undo_;
   bool edited_ = false;

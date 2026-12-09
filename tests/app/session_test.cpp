@@ -3103,3 +3103,60 @@ TEST_CASE("session: a failed or cancelled dense matcher leaves the session as it
   CHECK(session.project().trackers.empty());
   CHECK_FALSE(session.track_dense(nullptr, 2, nullptr).ok());
 }
+
+TEST_CASE("session: roto masks keep auto-track out, switch off covered frames, and undo", "[session][roto]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::track::AutotrackSettings settings = librecam::track::autotrack_settings_for(kW, kH, 30);
+  settings.min_track_length = 3;
+  // The right part of the plate, a little past its edges.
+  const std::vector<librecam::RotoVertex> right = {
+      librecam::RotoVertex{librecam::Vec2(110.0, -5.0)}, librecam::RotoVertex{librecam::Vec2(205.0, -5.0)},
+      librecam::RotoVertex{librecam::Vec2(205.0, 155.0)}, librecam::RotoVertex{librecam::Vec2(110.0, 155.0)}};
+
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track(settings, 0, nullptr).ok());
+  const auto id = session.add_roto_mask(right, 0, "right");
+  REQUIRE(id.ok());
+  REQUIRE(session.roto_mask(id.value()).has_value());
+  CHECK(session.roto_mask(id.value())->name == "right");
+  CHECK(session.roto_covers_point(3, librecam::Vec2(150.0, 75.0)));
+  CHECK_FALSE(session.roto_covers_point(3, librecam::Vec2(50.0, 75.0)));
+
+  // Points tracked before the mask was drawn: their frames inside it are switched off.
+  const auto off = session.apply_roto_masks();
+  REQUIRE(off.ok());
+  CHECK(off.value() > 0);
+
+  // The switch-off and the mask undo one step at a time, and come back.
+  REQUIRE(session.undo_edit());
+  CHECK(session.roto_masks().size() == 1);
+  REQUIRE(session.undo_edit());
+  CHECK(session.roto_masks().empty());
+  REQUIRE(session.redo_edit());
+  CHECK(session.roto_masks().size() == 1);
+
+  // An edit keys one point on another frame; removing the mask is undoable too.
+  librecam::RotoShape shape = *session.roto_mask(id.value());
+  librecam::key_point(shape, 0, 5, librecam::RotoVertex{librecam::Vec2(120.0, -5.0)});
+  REQUIRE(session.update_roto_mask(shape).ok());
+  CHECK(librecam::point_key_frames(*session.roto_mask(id.value()), 0) == std::set<int>{0, 5});
+  REQUIRE(session.remove_roto_mask(id.value()).ok());
+  CHECK(session.roto_masks().empty());
+  REQUIRE(session.undo_edit());
+  CHECK(session.roto_masks().size() == 1);
+  CHECK_FALSE(session.remove_roto_mask(99).ok());
+
+  // A fresh run with the mask in place starts no features inside it.
+  librecam::Session fresh;
+  REQUIRE(fresh.open_sequence(scratch.path).ok());
+  REQUIRE(fresh.add_roto_mask(right, 0).ok());
+  REQUIRE(fresh.track(settings, 0, nullptr).ok());
+  REQUIRE_FALSE(fresh.project().trackers.empty());
+  for (const librecam::Tracker& t : fresh.project().trackers) {
+    if (!t.samples().empty()) {
+      CHECK(t.samples().begin()->second.position.x() <= 112.0);
+    }
+  }
+}
