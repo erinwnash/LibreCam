@@ -33,6 +33,7 @@
 #include "librecam/output_guard.hpp"
 #include "librecam/articulated.hpp"
 #include "librecam/deform_object.hpp"
+#include "librecam/mocap_align.hpp"
 #include "librecam/object_group.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/pipeline_settings.hpp"
@@ -1071,6 +1072,37 @@ class Session {
   [[nodiscard]] Result<RotoSolution> solve_rig(int first = 0, int last = -1, const RotoOptions& options = {});
   /// The last fit, as JSON (roto_solution_to_json), or nothing.
   [[nodiscard]] std::optional<nlohmann::json> rotomation_solution() const;
+
+  /// Markerless mocap (mocap.hpp, mocap_align.hpp): a clip from outside (BVH or LibreCam mocap JSON) put onto the
+  /// tracks through the solved camera. The project keeps the file's path (read again when the project is opened; the
+  /// file is only read), the bindings of trackers to joints and the alignment.
+  [[nodiscard]] Status load_mocap(const std::filesystem::path& file);
+  /// The loaded clip, or nothing (no clip, or its file can no longer be read).
+  [[nodiscard]] const MocapClip* mocap_clip() const;
+  [[nodiscard]] std::optional<std::filesystem::path> mocap_file() const;
+  [[nodiscard]] std::vector<MocapBinding> mocap_bindings() const;
+  /// Binds trackers to a joint (a joint below 0 unbinds them). Any alignment is kept until aligned again.
+  [[nodiscard]] Status bind_mocap(const std::vector<int>& trackers, int joint);
+  [[nodiscard]] Result<MocapAlignment> align_mocap(const MocapAlignOptions& options);
+  struct MocapQuickOptions {
+    std::string space = "auto";  ///< "world", "camera", or "auto" (the clip's own word, else camera).
+    double units_scale = 0.0;    ///< Clip units to scene units; 0: from the clip's units, else its size (estimated).
+    int search_frames = 24;      ///< Whole-frame offsets tried either side of the guess.
+    bool correct_drift = true;
+    double bind_px = 25.0;  ///< How near a tracker must stay to a joint to be bound to it.
+  };
+  /// Align with as little as possible: bind trackers by where the clip puts its joints (a camera clip needs none by
+  /// hand; a world clip needs two or more), align, bind what else follows a joint, align again. The bindings found
+  /// are kept.
+  [[nodiscard]] Result<MocapAlignment> quick_align_mocap(const MocapQuickOptions& options);
+  [[nodiscard]] std::optional<MocapAlignment> mocap_alignment() const;
+  /// Writes the aligned clip into `folder` (an export folder): `<name>_mocap.bvh` for a BVH clip and
+  /// `<name>_mocap_joints.json` for any, both in the exports' Y-up world (or Z up with `z_up`), scaled by `scale`,
+  /// one frame per plate frame. Returns the file names written.
+  [[nodiscard]] Result<std::vector<std::string>> export_mocap(const std::filesystem::path& folder,
+                                                              const std::string& name, bool z_up = false,
+                                                              double scale = 1.0);
+  void clear_mocap();
   /// Object groups marked planar: their points lie on one flat surface (a screen, a sign, a wall) and are solved as a
   /// plane in 2D (planar_group.hpp), with no camera solve needed. Kept with the project.
   /// What an ML landmarks plugin (ml_plugin.hpp) found, taken in as a proposal: a new object group named
@@ -1364,6 +1396,9 @@ class Session {
   std::vector<Undo> undo_;
   bool edited_ = false;
   mutable std::vector<ObjectSolution> objects_;
+  /// The mocap clip as read from the file the project names (session_mocap.cpp), and that file.
+  mutable std::optional<MocapClip> mocap_clip_;
+  mutable std::string mocap_clip_file_;
   mutable std::string objects_sig_ = "-";
   mutable std::string objects_note_;
   mutable std::vector<PlanarSolution> planar_;

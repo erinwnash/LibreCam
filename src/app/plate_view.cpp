@@ -1196,6 +1196,27 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
         return QPointF(target.left() + (v.x() + 0.5) * scale, target.top() + (v.y() + 0.5) * scale);
       },
       m_tool == PlateTool::kRoto);
+  // The aligned mocap skeleton: bones, then joints.
+  if (!m_skeletonJoints.empty()) {
+    const auto at = [&](const librecam::Vec2& v) {
+      return QPointF(target.left() + (v.x() + 0.5) * scale, target.top() + (v.y() + 0.5) * scale);
+    };
+    painter.setPen(QPen(QColor(90, 200, 255, 220), 2.0));
+    for (const auto& [a, b] : m_skeletonBones) {
+      if (a >= 0 && b >= 0 && a < static_cast<int>(m_skeletonJoints.size()) &&
+          b < static_cast<int>(m_skeletonJoints.size()) && m_skeletonJoints[static_cast<std::size_t>(a)].allFinite() &&
+          m_skeletonJoints[static_cast<std::size_t>(b)].allFinite()) {
+        painter.drawLine(at(m_skeletonJoints[static_cast<std::size_t>(a)]), at(m_skeletonJoints[static_cast<std::size_t>(b)]));
+      }
+    }
+    painter.setBrush(QColor(90, 200, 255, 220));
+    for (const librecam::Vec2& j : m_skeletonJoints) {
+      if (j.allFinite()) {
+        painter.drawEllipse(at(j), 3.0, 3.0);
+      }
+    }
+    painter.setBrush(Qt::NoBrush);
+  }
   for (std::size_t i = 0; i < m_moreRegionOutlines.size(); ++i) {
     draw_region(m_moreRegionOutlines[i], static_cast<int>(i) + 2);
   }

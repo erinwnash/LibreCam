@@ -178,6 +178,13 @@ changes vetted against the old code on the owner's real plate before it ships.
   and Rotomation, and Python (`docs/user/rotomation.md`). Still to do: posing the rig in the viewer, drawing the
   rig and the deforming points over the plate, export of the rig to the 3D packages and of the deforming points as a
   point cache, and a test on a real plate.
+- **Markerless mocap alignment** (same branch, 2026-12-09). A skeleton clip from a learned capture tool (BVH, or
+  joint positions as LibreCam mocap JSON; `tools/mocap/npz_to_librecam.py` converts NumPy archives) put onto the
+  tracks through the solved camera: the similarity and the time offset (searched, then to a fraction of a frame), as
+  a world clip or riding the camera, with an optional smooth drift correction; trackers bound to joints by hand or
+  found from where the clip puts its joints; the skeleton drawn over the plate; an aligned BVH and joint JSON in the
+  camera exports' axes (`mocap_align.hpp`, `docs/user/mocap.md`). Still to do: a test on a real clip and plate, the
+  aligned skeleton in the 3D view, retargeting a clip onto a rotomation rig.
 
 Also built: COLMAP masks from the exclusion matte; set-scan alignment, phase 1 (docs/future/lidar-data.md). Still open from the list: Nuke Tracker nodes (syntax unverified without a golden scene), movie decoding,
 LIDAR alignment, the solver research items, more ML plugin kinds (mattes, correspondences).

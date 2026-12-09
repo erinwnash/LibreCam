@@ -353,6 +353,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   });
   calc->addAction(tr("&Object groups..."), this, [this] { objectGroupsDialog(); });
   buildDeformMenu(calc);
+  buildMocapMenu(calc);
   calc->addAction(tr("&Quick look at the errors after edits"), this, [this] { quickLook(); });
   m_refineAction = calc->addAction(tr("&Refine from the current solve  (Shift+S)"), QKeySequence(Qt::SHIFT | Qt::Key_S), this,
                                    [this] { refineSolve(); });
@@ -3992,6 +3993,7 @@ void MainWindow::showFrame(int frame) {
   }
   m_view->setImage(depthOverlaid(channel_view(shown, m_channelCombo->currentIndex()), frame));
   m_view->roto().setShapes(m_session.roto_masks(), frame);  // the masks as they are on this frame
+  refreshMocap(frame);  // the aligned mocap skeleton, when there is one
   {
     // The 3D view's Camera view can show this frame behind the points, through the solved camera. It draws a
     // pinhole camera, so the plate behind it is the undistorted one: on the distorted plate the ground and proxies

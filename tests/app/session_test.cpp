@@ -3211,3 +3211,34 @@ TEST_CASE("session: a deforming object needs a group with a solved motion", "[se
   REQUIRE_FALSE(r.ok());
   CHECK(r.error().message.find("no solved motion") != std::string::npos);
 }
+TEST_CASE("session: a mocap clip is loaded, kept by its path, bound and refused until the camera is solved",
+          "[session][mocap]") {
+  Scratch scratch;
+  fs::create_directories(scratch.path);
+  const fs::path file = scratch.path / "walk.bvh";
+  {
+    std::ofstream out(file);
+    out << "HIERARCHY\nROOT Hips\n{\n OFFSET 0 0 0\n CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation "
+           "Yrotation\n JOINT Head\n {\n  OFFSET 0 60 0\n  CHANNELS 3 Zrotation Xrotation Yrotation\n"
+           "  End Site\n  {\n   OFFSET 0 20 0\n  }\n }\n}\nMOTION\nFrames: 3\nFrame Time: 0.04\n"
+           "0 90 0 0 0 0 0 0 0\n1 90 0 0 0 0 0 0 0\n2 90 0 0 0 0 0 0 0\n";
+  }
+  librecam::Session session;
+  CHECK(session.mocap_clip() == nullptr);
+  CHECK_FALSE(session.quick_align_mocap({}).ok());
+  CHECK_FALSE(session.load_mocap(scratch.path / "missing.bvh").ok());
+  REQUIRE(session.load_mocap(file).ok());
+  REQUIRE(session.mocap_clip() != nullptr);
+  CHECK(session.mocap_clip()->joints.size() == 3);
+  CHECK(std::abs(session.mocap_clip()->fps - 25.0) < 1e-9);
+  CHECK(session.mocap_file() == file);
+  CHECK_FALSE(session.bind_mocap({12345}, 1).ok());  // no such point
+  CHECK_FALSE(session.bind_mocap({}, 9).ok());        // no such joint
+  const auto unsolved = session.quick_align_mocap({});
+  REQUIRE_FALSE(unsolved.ok());
+  CHECK(unsolved.error().message.find("camera") != std::string::npos);
+  CHECK_FALSE(session.export_mocap(scratch.path, "walk").ok());  // nothing aligned
+  session.clear_mocap();
+  CHECK(session.mocap_clip() == nullptr);
+  CHECK_FALSE(session.mocap_file().has_value());
+}

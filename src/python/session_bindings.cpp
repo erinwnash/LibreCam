@@ -526,6 +526,124 @@ void bind_session(nb::module_& m) {
           },
           "The last rig fit as JSON, or None.")
       .def(
+          "load_mocap", [](Session& s, const std::string& file) { check(s.load_mocap(std::filesystem::path(file))); },
+          nb::arg("file"), "Load a mocap clip (.bvh, or LibreCam mocap .json). The file is only read.")
+      .def(
+          "mocap_clip_info",
+          [](const Session& s) -> std::optional<nb::dict> {
+            const librecam::MocapClip* c = s.mocap_clip();
+            if (c == nullptr) {
+              return std::nullopt;
+            }
+            nb::dict d;
+            d["name"] = c->name;
+            d["format"] = c->format;
+            d["fps"] = c->fps;
+            d["units"] = c->units;
+            d["space"] = c->space;
+            d["frames"] = c->frame_count();
+            std::vector<std::string> names;
+            std::vector<int> parents;
+            for (const auto& j : c->joints) {
+              names.push_back(j.name);
+              parents.push_back(j.parent);
+            }
+            d["joints"] = names;
+            d["parents"] = parents;
+            return d;
+          },
+          "The loaded clip: name, format, fps, units, space, frames, joints (names), parents; or None.")
+      .def(
+          "bind_mocap",
+          [](Session& s, const std::vector<int>& trackers, int joint) { check(s.bind_mocap(trackers, joint)); },
+          nb::arg("trackers"), nb::arg("joint"), "Bind trackers to a joint of the clip (by index; -1 unbinds them).")
+      .def(
+          "mocap_bindings",
+          [](const Session& s) {
+            std::vector<std::pair<int, int>> out;
+            for (const auto& b : s.mocap_bindings()) {
+              out.emplace_back(b.track, b.joint);
+            }
+            return out;
+          },
+          "The bindings as (tracker, joint) pairs.")
+      .def(
+          "align_mocap",
+          [](Session& s, const std::string& space, double offset, double rate, int search_frames, double units_scale,
+             bool solve_scale, bool correct_drift) {
+            librecam::MocapAlignOptions o;
+            if (space != "world" && space != "camera") {
+              throw std::runtime_error("space is \"world\" or \"camera\"");
+            }
+            o.space = space == "world" ? librecam::MocapSpace::kWorld : librecam::MocapSpace::kCamera;
+            o.offset = offset;
+            o.rate = rate;
+            o.search_frames = search_frames;
+            o.units_scale = units_scale;
+            o.solve_scale = solve_scale;
+            o.correct_drift = correct_drift;
+            return librecam::mocap_alignment_to_json(take(s.align_mocap(o))).dump();
+          },
+          nb::arg("space") = "camera", nb::arg("offset") = 0.0, nb::arg("rate") = 1.0, nb::arg("search_frames") = 0,
+          nb::arg("units_scale") = 1.0, nb::arg("solve_scale") = true, nb::arg("correct_drift") = false,
+          "Align the clip to its bound trackers through the solved camera. `offset`: the plate frame of the clip's "
+          "first frame (a guess, searched `search_frames` either way); `rate`: plate frames per clip frame. Returns the "
+          "alignment as JSON and keeps it.")
+      .def(
+          "quick_align_mocap",
+          [](Session& s, const std::string& space, double units_scale, int search_frames, bool correct_drift,
+             double bind_px) {
+            Session::MocapQuickOptions o;
+            o.space = space;
+            o.units_scale = units_scale;
+            o.search_frames = search_frames;
+            o.correct_drift = correct_drift;
+            o.bind_px = bind_px;
+            return librecam::mocap_alignment_to_json(take(s.quick_align_mocap(o))).dump();
+          },
+          nb::arg("space") = "auto", nb::arg("units_scale") = 0.0, nb::arg("search_frames") = 24,
+          nb::arg("correct_drift") = true, nb::arg("bind_px") = 25.0,
+          "Bind trackers to joints where the clip puts them, align, bind more, align again. Returns the alignment as "
+          "JSON and keeps it (and the bindings found).")
+      .def(
+          "mocap_alignment",
+          [](const Session& s) -> std::optional<std::string> {
+            const auto a = s.mocap_alignment();
+            if (!a) {
+              return std::nullopt;
+            }
+            return librecam::mocap_alignment_to_json(*a).dump();
+          },
+          "The kept alignment as JSON, or None.")
+      .def(
+          "mocap_joint_position",
+          [](const Session& s, int joint, int frame) -> std::optional<std::array<double, 3>> {
+            const librecam::MocapClip* c = s.mocap_clip();
+            const auto a = s.mocap_alignment();
+            if (c == nullptr || !a) {
+              return std::nullopt;
+            }
+            std::map<int, Sophus::SE3d> cams;
+            for (const auto& p : s.project().poses) {
+              cams[p.frame] = p.camera_from_world;
+            }
+            const auto w = librecam::mocap_world_position(*c, *a, cams, joint, frame);
+            if (!w) {
+              return std::nullopt;
+            }
+            return std::array<double, 3>{w->x(), w->y(), w->z()};
+          },
+          nb::arg("joint"), nb::arg("frame"), "Where a joint of the aligned clip is in the solved world on a frame.")
+      .def(
+          "export_mocap",
+          [](Session& s, const std::string& folder, const std::string& name, bool z_up, double scale) {
+            return take(s.export_mocap(std::filesystem::path(folder), name, z_up, scale));
+          },
+          nb::arg("folder"), nb::arg("name"), nb::arg("z_up") = false, nb::arg("scale") = 1.0,
+          "Write the aligned clip into an export folder (BVH for a BVH clip, and the joints as JSON). Returns the "
+          "file names.")
+      .def("clear_mocap", &Session::clear_mocap, "Forget the mocap clip, its bindings and its alignment.")
+      .def(
           "load_scan",
           [](Session& s, const std::string& file, const std::string& units, const std::string& up, double voxel_m) {
             librecam::ScanReadOptions o;

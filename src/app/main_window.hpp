@@ -183,6 +183,14 @@ class MainWindow : public QMainWindow {
   // Roto masks (main_window_roto.cpp).
   void buildMasksMenu();
   void buildDeformMenu(QMenu* parent);
+  void buildMocapMenu(QMenu* parent);
+  void loadMocap();
+  void quickAlignMocap();
+  void bindMocapJoint();
+  void alignMocap();
+  void exportMocap();
+  void refreshMocap(int frame);
+  QString mocapSummary(const librecam::MocapAlignment& alignment);
   void solveDeformingGroup();
   void loadRig();
   std::optional<int> pickJoint(const QString& title);

@@ -147,6 +147,13 @@ class PlateView : public QWidget {
   [[nodiscard]] RotoOverlay& roto() noexcept {
     return m_roto;
   }
+  /// An aligned mocap skeleton on the frame shown, in plate pixels: its joints (NaN where not placed) and its bones
+  /// as pairs of joint indices. Empty hides it.
+  void setSkeleton(std::vector<librecam::Vec2> joints, std::vector<std::pair<int, int>> bones) {
+    m_skeletonJoints = std::move(joints);
+    m_skeletonBones = std::move(bones);
+    update();
+  }
 
   // Zoom and pan. The mouse wheel zooms about the cursor; the middle button, or Space and the left
   // button, pans; Ctrl+0 fits the plate, Ctrl+1 shows it at one screen pixel per plate pixel and
@@ -350,6 +357,8 @@ class PlateView : public QWidget {
   BoxHandle m_boxHandle = BoxHandle::kNone;
 
   RotoOverlay m_roto;
+  std::vector<librecam::Vec2> m_skeletonJoints;
+  std::vector<std::pair<int, int>> m_skeletonBones;
   QImage m_image;
   int m_selected = -1;
   int m_frame = 0;
