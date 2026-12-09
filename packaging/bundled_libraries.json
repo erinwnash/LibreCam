@@ -32,8 +32,6 @@
     {"pattern": "liblzma*", "notice": "liblzma"},
     {"pattern": "zstd*", "notice": "Zstandard"},
     {"pattern": "libzstd*", "notice": "Zstandard"},
-    {"pattern": "libcrypto*", "notice": "OpenSSL"},
-    {"pattern": "libssl*", "notice": "OpenSSL"},
     {"pattern": "fmt*", "notice": "fmt"},
     {"pattern": "libfmt*", "notice": "fmt"},
     {"pattern": "glog*", "notice": "glog"},
