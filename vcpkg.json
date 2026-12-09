@@ -39,9 +39,38 @@
   ],
   "features": {
     "gui": {
-      "description": "Qt 6 for the desktop application (dynamic, LGPL). Windows builds use this; on Linux use the system Qt.",
+      "description": "Qt 6 for the desktop application (dynamic, LGPL). Windows builds use this; on Linux use the system Qt. Only the features LibreCam uses: no OpenSSL (the live connection is plain TCP on 127.0.0.1) and no SQL drivers (the PostgreSQL one brings OpenSSL as well).",
       "dependencies": [
-        "qtbase"
+        {
+          "name": "qtbase",
+          "default-features": false,
+          "features": [
+            "gui",
+            "widgets",
+            "network",
+            "png",
+            "jpeg",
+            "freetype",
+            "harfbuzz",
+            "icu",
+            "pcre2",
+            "doubleconversion",
+            "thread",
+            "future",
+            "async-io",
+            "opengl",
+            "sessionmanager",
+            "zstd",
+            { "name": "windeployqt", "platform": "windows" },
+            { "name": "dbus", "platform": "linux" },
+            { "name": "fontconfig", "platform": "linux" },
+            { "name": "xcb", "platform": "linux" },
+            { "name": "xcb-xlib", "platform": "linux" },
+            { "name": "xcb-sm", "platform": "linux" },
+            { "name": "xrender", "platform": "linux" },
+            { "name": "egl", "platform": "linux" }
+          ]
+        }
       ]
     }
   }
