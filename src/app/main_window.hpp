@@ -180,6 +180,12 @@ class MainWindow : public QMainWindow {
   using Work = std::function<JobResult(const librecam::Session::Progress&)>;
 
   void showFrame(int frame);
+  // Roto masks (main_window_roto.cpp).
+  void buildMasksMenu();
+  void refreshRoto();
+  [[nodiscard]] std::optional<librecam::RotoShape> pickedMask();
+  void editMask(const std::function<bool(librecam::RotoShape&)>& change, const QString& done);
+  void trackMask(int direction);
   void openShortcutSettings();
   void openWorldPanel();
   void openErrorPanel();

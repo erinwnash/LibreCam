@@ -120,6 +120,7 @@ add_executable(librecam_gui
   main_window_live.cpp
   main_window_ml.cpp
   main_window_scan.cpp
+  main_window_roto.cpp
   frame_prefetcher.cpp
   frame_prefetcher.hpp
   main_window.cpp
@@ -132,6 +133,8 @@ add_executable(librecam_gui
   quality_strip.cpp
   quality_strip.hpp
   plate_view.hpp
+  roto_overlay.cpp
+  roto_overlay.hpp
   scene_view.cpp
   scene_view.hpp
   track_panel.cpp

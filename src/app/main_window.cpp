@@ -678,6 +678,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   pointAction(tr("Ne&xt key  (Page Down)"), QKeySequence(Qt::Key_PageDown),
               tr("Go to the next key of the selected point."), [this] { jumpToKey(true); });
 
+  buildMasksMenu();
   auto* view = menuBar()->addMenu(tr("&View"));
   m_undistortAction = view->addAction(tr("&Undistorted"));
   m_undistortAction->setCheckable(true);
@@ -1129,7 +1130,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         {"Marquee region (Shift+M)", QKeySequence(Qt::SHIFT | Qt::Key_M), PlateTool::kMarqueeRegion,
          "Drag a rectangle: auto-track places features only inside it."},
         {"Lasso region (Shift+L)", QKeySequence(Qt::SHIFT | Qt::Key_L), PlateTool::kLassoRegion,
-         "Draw an outline: auto-track places features only inside it."}};
+         "Draw an outline: auto-track places features only inside it."},
+        {"Roto mask (O)", QKeySequence(Qt::Key_O), PlateTool::kRoto,
+         "Draw bezier masks over things to ignore: points inside them are not used. Click for corners, drag for "
+         "curves, click the first point to close. Drag points or handles to key them on this frame."}};
     for (const ToolItem& item : items) {
       QAction* a = tools->addAction(tr(item.text));
       a->setShortcut(item.key);
@@ -1149,6 +1153,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                           : item.tool == PlateTool::kMarqueeSelect ? "marquee"
                           : item.tool == PlateTool::kLassoSelect   ? "lasso"
                           : item.tool == PlateTool::kMarqueeRegion ? "marquee_region"
+                          : item.tool == PlateTool::kRoto          ? "roto"
                                                                    : "lasso_region";
       m_workflow->addTool(a, QString::fromLatin1(glyph));
       addAction(a);  // the key works whichever panel is showing
@@ -3985,6 +3990,7 @@ void MainWindow::showFrame(int frame) {
     return;
   }
   m_view->setImage(depthOverlaid(channel_view(shown, m_channelCombo->currentIndex()), frame));
+  m_view->roto().setShapes(m_session.roto_masks(), frame);  // the masks as they are on this frame
   {
     // The 3D view's Camera view can show this frame behind the points, through the solved camera. It draws a
     // pinhole camera, so the plate behind it is the undistorted one: on the distorted plate the ground and proxies
@@ -7250,6 +7256,7 @@ QString MainWindow::cancelledText() const {
 }
 
 void MainWindow::refreshPanels() {
+  refreshRoto();
   m_solvePanel->setUnits(QString::fromStdString(m_session.units()));
   m_exportPanel->setFps(m_session.fps());  // the box shows the project's rate
   const std::vector<librecam::TrackRow> rows = m_session.track_rows();

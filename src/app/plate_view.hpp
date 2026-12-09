@@ -11,6 +11,7 @@
 #include <set>
 #include <vector>
 
+#include "roto_overlay.hpp"
 #include "group_outline.hpp"
 #include "session/session.hpp"
 #include "viewer/view_transform.hpp"
@@ -64,6 +65,7 @@ enum class PlateTool {
   kLassoSelect,    ///< Draw an outline: the markers inside are selected (Shift adds).
   kMarqueeRegion,  ///< Drag a rectangle: auto-track works inside it.
   kLassoRegion,    ///< Draw an outline: auto-track works inside it.
+  kRoto,           ///< Draw and edit roto masks (see RotoOverlay).
 };
 
 class PlateView : public QWidget {
@@ -141,6 +143,10 @@ class PlateView : public QWidget {
     return m_loupeOn;
   }
   void setFrameLabel(int frame);
+  /// The roto masks drawn over the plate and edited with the Mask tool.
+  [[nodiscard]] RotoOverlay& roto() noexcept {
+    return m_roto;
+  }
 
   // Zoom and pan. The mouse wheel zooms about the cursor; the middle button, or Space and the left
   // button, pans; Ctrl+0 fits the plate, Ctrl+1 shows it at one screen pixel per plate pixel and
@@ -266,6 +272,8 @@ class PlateView : public QWidget {
   void mousePressEvent(QMouseEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
   void mouseReleaseEvent(QMouseEvent* event) override;
+  void mouseDoubleClickEvent(QMouseEvent* event) override;
+  bool event(QEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
 
@@ -341,6 +349,7 @@ class PlateView : public QWidget {
   QPointF m_dragStartSearchOffset;
   BoxHandle m_boxHandle = BoxHandle::kNone;
 
+  RotoOverlay m_roto;
   QImage m_image;
   int m_selected = -1;
   int m_frame = 0;

@@ -71,6 +71,16 @@ QIcon glyph_icon(const QString& kind, const QColor& colour) {
     p.drawEllipse(QRectF(4, 5, 16, 11));
     p.setPen(pen);
     p.drawEllipse(QPointF(12, 10.5), 2.2, 2.2);
+  } else if (kind == QLatin1String("roto")) {
+    QPainterPath shape;  // a closed bezier with a handle on one point
+    shape.moveTo(5, 14);
+    shape.cubicTo(4, 6, 13, 3, 18, 7);
+    shape.cubicTo(22, 11, 19, 20, 12, 19);
+    shape.cubicTo(8, 18.5, 6, 17, 5, 14);
+    p.drawPath(shape);
+    p.setBrush(colour);
+    p.drawRect(QRectF(16.5, 5.5, 3, 3));
+    p.drawLine(QPointF(13, 4), QPointF(22, 10));
   } else if (kind == QLatin1String("isolate")) {
     QPainterPath eye;
     eye.moveTo(3, 12);

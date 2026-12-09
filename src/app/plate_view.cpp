@@ -217,6 +217,9 @@ void PlateView::setSelectedRegions(int trackId, double patternHalfW, double patt
 }
 
 void PlateView::setTool(PlateTool tool) {
+  if (tool != PlateTool::kRoto) {
+    m_roto.reset();  // a mask being drawn is dropped when the tool changes
+  }
   m_tool = tool;
   m_shaping = false;
   m_shape.clear();
@@ -471,6 +474,14 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
   }
   const QRectF target = imageRect();
   const QPointF p = event->position();
+  if (m_tool == PlateTool::kRoto) {
+    if (!m_editable) {
+      emit hint(tr("Masks cannot be edited now (a step is running, or the undistorted picture is shown)"));
+    } else if (m_roto.press(toImage(p), event->modifiers(), target.width() / m_image.width())) {
+      update();
+    }
+    return;
+  }
   if (m_regions.valid && m_editable && (event->modifiers() & Qt::AltModifier) == 0) {
     bool onSearch = false;
     const BoxHandle handle = handleAt(p, &onSearch);
@@ -562,6 +573,11 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
 }
 
 void PlateView::mouseMoveEvent(QMouseEvent* event) {
+  if (m_tool == PlateTool::kRoto && !m_panning && m_editable && !m_image.isNull()) {
+    if (m_roto.move(toImage(event->position()), event->modifiers())) {
+      update();
+    }
+  }
   if (m_shaping) {
     const QPointF q = event->position();
     if (m_tool == PlateTool::kMarqueeSelect || m_tool == PlateTool::kMarqueeRegion) {
@@ -687,6 +703,12 @@ void PlateView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void PlateView::mouseReleaseEvent(QMouseEvent* event) {
+  if (m_tool == PlateTool::kRoto && event->button() == Qt::LeftButton && !m_panning && !m_image.isNull()) {
+    if (m_roto.release(toImage(event->position()))) {
+      update();
+    }
+    return;
+  }
   if (m_shaping && event->button() == Qt::LeftButton) {
     m_shaping = false;
     const bool marquee = m_tool == PlateTool::kMarqueeSelect || m_tool == PlateTool::kMarqueeRegion;
@@ -775,7 +797,32 @@ void PlateView::setPaths(std::vector<MotionPath> paths) {
   update();
 }
 
+bool PlateView::event(QEvent* event) {
+  // While a mask is drawn or one of its points is picked, Enter, Escape, Delete and Backspace belong to it.
+  if (event->type() == QEvent::ShortcutOverride && m_tool == PlateTool::kRoto && m_editable &&
+      m_roto.wantsKey(static_cast<QKeyEvent*>(event)->key())) {
+    event->accept();
+    return true;
+  }
+  return QWidget::event(event);
+}
+
+void PlateView::mouseDoubleClickEvent(QMouseEvent* event) {
+  if (m_tool == PlateTool::kRoto && event->button() == Qt::LeftButton) {
+    if (m_roto.doubleClick()) {
+      update();
+    }
+    return;
+  }
+  QWidget::mouseDoubleClickEvent(event);
+}
+
 void PlateView::keyPressEvent(QKeyEvent* event) {
+  if (m_tool == PlateTool::kRoto && m_editable && m_roto.key(event->key())) {
+    update();
+    event->accept();
+    return;
+  }
   if (event->key() == Qt::Key_Escape) {
     emit selectionCleared();
     event->accept();
@@ -1142,6 +1189,13 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
     }
   };
   draw_region(m_regionOutline, 1);
+  // Roto masks: always drawn; their points only while the Mask tool is on (or for the selected mask).
+  m_roto.paint(
+      painter,
+      [&](const librecam::Vec2& v) {
+        return QPointF(target.left() + (v.x() + 0.5) * scale, target.top() + (v.y() + 0.5) * scale);
+      },
+      m_tool == PlateTool::kRoto);
   for (std::size_t i = 0; i < m_moreRegionOutlines.size(); ++i) {
     draw_region(m_moreRegionOutlines[i], static_cast<int>(i) + 2);
   }
