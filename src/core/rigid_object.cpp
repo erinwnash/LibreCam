@@ -125,13 +125,8 @@ std::optional<Sophus::SE3d> place_by_pnp(const std::vector<Obs>& obs, const std:
   return pose;
 }
 
-/// Linear triangulation (DLT) of one track from the frames it is seen in, then a check that it lands in front of
-/// every camera and within `max_px` of most observations.
-std::optional<Vec3> triangulate(const std::vector<std::pair<Sophus::SE3d, Vec2>>& views, const CameraDef& k,
-                                double max_px) {
-  if (views.size() < 2) {
-    return std::nullopt;
-  }
+/// Linear triangulation (DLT) of one track from the views given. Nothing when the solution is at infinity.
+std::optional<Vec3> triangulate_dlt(const std::vector<std::pair<Sophus::SE3d, Vec2>>& views, const CameraDef& k) {
   Eigen::MatrixXd a(2 * views.size(), 4);
   for (std::size_t i = 0; i < views.size(); ++i) {
     const Eigen::Matrix<double, 3, 4> rt = views[i].first.matrix3x4();
@@ -145,7 +140,63 @@ std::optional<Vec3> triangulate(const std::vector<std::pair<Sophus::SE3d, Vec2>>
   if (std::abs(h[3]) < 1e-12) {
     return std::nullopt;
   }
-  const Vec3 p = h.head<3>() / h[3];
+  return Vec3(h.head<3>() / h[3]);
+}
+
+/// The views a point lands within `max_px` of (in front of the camera).
+std::vector<std::size_t> agreeing_views(const std::vector<std::pair<Sophus::SE3d, Vec2>>& views, const CameraDef& k,
+                                        const Vec3& p, double max_px) {
+  std::vector<std::size_t> out;
+  for (std::size_t i = 0; i < views.size(); ++i) {
+    const auto proj = project_point(k, views[i].first, p);
+    if (proj && (*proj - views[i].second).norm() <= max_px) {
+      out.push_back(i);
+    }
+  }
+  return out;
+}
+
+/// Robust triangulation of one track from the frames it is seen in: the point of the pair of views most others agree
+/// with, refitted on those, so a stretch where the tracker slid off does not pull the point away (the stretch is then
+/// set aside by the fit and proposed for a gate). Then a check that it lands in front of every camera, within
+/// `max_px` of most observations, and is seen from directions that differ.
+std::optional<Vec3> triangulate(const std::vector<std::pair<Sophus::SE3d, Vec2>>& views, const CameraDef& k,
+                                double max_px) {
+  if (views.size() < 2) {
+    return std::nullopt;
+  }
+  // Every pair when there are few views, otherwise pairs at a spread of separations (deterministic).
+  const std::size_t n = views.size();
+  const std::size_t step = n <= 24 ? 1 : (n + 23) / 24;
+  std::vector<std::size_t> best;
+  for (std::size_t i = 0; i < n; i += step) {
+    for (std::size_t j = i + 1; j < n; j += step) {
+      const auto p = triangulate_dlt({views[i], views[j]}, k);
+      if (!p) {
+        continue;
+      }
+      auto agree = agreeing_views(views, k, *p, max_px);
+      if (agree.size() > best.size()) {
+        best = std::move(agree);
+      }
+    }
+  }
+  std::optional<Vec3> fitted;
+  if (best.size() >= 2) {
+    std::vector<std::pair<Sophus::SE3d, Vec2>> kept;
+    kept.reserve(best.size());
+    for (const std::size_t i : best) {
+      kept.push_back(views[i]);
+    }
+    fitted = triangulate_dlt(kept, k);
+  }
+  if (!fitted) {
+    fitted = triangulate_dlt(views, k);
+  }
+  if (!fitted) {
+    return std::nullopt;
+  }
+  const Vec3 p = *fitted;
   // The views must see it from directions that differ, or the depth is a guess.
   Vec3 first_ray = Vec3::Zero();
   double widest = 0.0;
@@ -667,14 +718,17 @@ std::optional<Sophus::SE3d> object_pose_at(const std::map<int, Sophus::SE3d>& wo
   }
   const auto inner = past_end ? (edge == world_from_object.begin() ? edge : std::prev(edge))
                               : std::next(edge) == world_from_object.end() ? edge : std::next(edge);
-  if (inner == edge || std::abs(inner->first - edge->first) != 1) {
-    return edge->second;  // no velocity to carry: hold
+  const int spacing = std::abs(inner->first - edge->first);
+  if (inner == edge || spacing > extrapolate) {
+    return edge->second;  // no velocity to carry (or only one measured too far back to trust): hold
   }
-  // Motion per frame in the direction away from the inner frame.
+  // The motion between the two placed frames at the end, per frame, carried on away from the inner one. They need
+  // not be adjacent: with every other frame placed, the end's neighbour is two frames back.
+  const double steps = static_cast<double>(gap) / spacing;
   const Sophus::SO3d turn = inner->second.so3().inverse() * edge->second.so3();
-  const Vec3 velocity = edge->second.translation() - inner->second.translation();
-  return Sophus::SE3d(edge->second.so3() * Sophus::SO3d::exp(static_cast<double>(gap) * turn.log()),
-                      edge->second.translation() + static_cast<double>(gap) * velocity);
+  const Vec3 moved = edge->second.translation() - inner->second.translation();
+  return Sophus::SE3d(edge->second.so3() * Sophus::SO3d::exp(steps * turn.log()),
+                      edge->second.translation() + steps * moved);
 }
 
 std::optional<Vec2> predict_object_track(const std::map<int, Sophus::SE3d>& world_from_object, const Vec3& object_point,
