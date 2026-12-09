@@ -182,6 +182,13 @@ class MainWindow : public QMainWindow {
   void showFrame(int frame);
   // Roto masks (main_window_roto.cpp).
   void buildMasksMenu();
+  void buildDeformMenu(QMenu* parent);
+  void solveDeformingGroup();
+  void loadRig();
+  std::optional<int> pickJoint(const QString& title);
+  void bindToJoint();
+  void keyJoint();
+  void fitRig();
   void refreshRoto();
   [[nodiscard]] std::optional<librecam::RotoShape> pickedMask();
   void editMask(const std::function<bool(librecam::RotoShape&)>& change, const QString& done);

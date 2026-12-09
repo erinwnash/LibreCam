@@ -352,6 +352,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     statusLine(done.ok() ? tr("frame rate %1").arg(fps) : QString::fromStdString(done.error().message));
   });
   calc->addAction(tr("&Object groups..."), this, [this] { objectGroupsDialog(); });
+  buildDeformMenu(calc);
   calc->addAction(tr("&Quick look at the errors after edits"), this, [this] { quickLook(); });
   m_refineAction = calc->addAction(tr("&Refine from the current solve  (Shift+S)"), QKeySequence(Qt::SHIFT | Qt::Key_S), this,
                                    [this] { refineSolve(); });

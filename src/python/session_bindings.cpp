@@ -12,6 +12,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <array>
+#include <set>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -428,9 +429,106 @@ void bind_session(nb::module_& m) {
           "The object groups solved as rigid hard surfaces: name, rms_px, frames, what the refinement placed and "
           "proposed.")
       .def(
+          "solve_deforming_group",
+          [](Session& s, int group, int modes, double smoothness, const std::vector<int>& rigid_tracks) {
+            librecam::DeformOptions o;
+            o.modes = modes;
+            o.coefficient_smoothness = smoothness;
+            o.rigid_tracks = std::set<int>(rigid_tracks.begin(), rigid_tracks.end());
+            return librecam::deform_solution_to_json(take(s.solve_deforming_group(group, o))).dump();
+          },
+          nb::arg("group"), nb::arg("modes") = 3, nb::arg("smoothness") = 2.0,
+          nb::arg("rigid_tracks") = std::vector<int>{},
+          "Solve object group `group` as a deforming object (face tracking): its rigid motion plus `modes` shared "
+          "modes of deformation. Known points and `rigid_tracks` do not deform. Returns the result as JSON "
+          "(modes, rms_px, depth_estimated, points: [{track, rest, modes}], frames: [{frame, coefficients, "
+          "world_from_object}]) and keeps it with the project.")
+      .def(
+          "deforming_group",
+          [](const Session& s, int group) -> std::optional<std::string> {
+            const auto d = s.deforming_group(group);
+            if (!d) {
+              return std::nullopt;
+            }
+            return librecam::deform_solution_to_json(*d).dump();
+          },
+          nb::arg("group"), "The kept deformation of a group as JSON, or None.")
+      .def(
+          "deforming_positions",
+          [](const Session& s, int group, int frame) {
+            const auto d = s.deforming_group(group);
+            if (!d) {
+              throw std::runtime_error("group " + std::to_string(group) + " has no deformation");
+            }
+            nb::dict out;
+            for (const auto& [track, rest] : d->rest) {
+              if (const auto x = d->world_position(track, frame)) {
+                out[nb::int_(track)] = std::array<double, 3>{x->x(), x->y(), x->z()};
+              }
+            }
+            return out;
+          },
+          nb::arg("group"), nb::arg("frame"),
+          "Every point of a deforming group in the world on `frame`: {track: [x, y, z]}.")
+      .def(
+          "clear_deforming_group", [](Session& s, int group) { check(s.clear_deforming_group(group)); },
+          nb::arg("group"), "Remove a group's kept deformation.")
+      .def(
+          "rotomation_setup",
+          [](const Session& s) -> std::optional<std::string> {
+            const auto r = s.rotomation_setup();
+            if (!r) {
+              return std::nullopt;
+            }
+            return librecam::roto_setup_to_json(*r).dump();
+          },
+          "The rig, its bindings and keys as JSON ({name, joints: [{name, parent, offset, free, min, max, rest}], "
+          "bindings: [{track, joint, local, solve_local}], keys: [{frame, joint, angles} | {frame, root}]}), or None.")
+      .def(
+          "set_rotomation_setup",
+          [](Session& s, const std::optional<std::string>& setup_json) {
+            if (!setup_json || setup_json->empty()) {
+              check(s.set_rotomation_setup(std::nullopt));
+              return;
+            }
+            check(s.set_rotomation_setup(take(librecam::roto_setup_from_json(nlohmann::json::parse(*setup_json)))));
+          },
+          nb::arg("setup_json").none(), "Set the rig (JSON as rotomation_setup() gives it); None removes it.")
+      .def(
+          "set_rotomation_key",
+          [](Session& s, int frame, int joint, const std::optional<std::array<double, 3>>& angles_deg) {
+            std::optional<librecam::Vec3> a;
+            if (angles_deg) {
+              a = librecam::Vec3((*angles_deg)[0], (*angles_deg)[1], (*angles_deg)[2]);
+            }
+            check(s.set_rotomation_key(frame, joint, a));
+          },
+          nb::arg("frame"), nb::arg("joint"), nb::arg("angles_deg").none(),
+          "Key a joint's angles (degrees, X Y Z) on a frame; None removes the key.")
+      .def(
+          "solve_rig",
+          [](Session& s, int first, int last, double smoothness) {
+            librecam::RotoOptions o;
+            o.smoothness = smoothness;
+            return librecam::roto_solution_to_json(take(s.solve_rig(first, last, o))).dump();
+          },
+          nb::arg("first") = 0, nb::arg("last") = -1, nb::arg("smoothness") = 20.0,
+          "Fit the rig to its bound trackers over the frames (last below first: every solved frame). Returns the fit "
+          "as JSON (rms_px, frames: [{frame, root, angles, rms_px, unmeasured?}], tracks, notes) and keeps it.")
+      .def(
+          "rotomation_solution",
+          [](const Session& s) -> std::optional<std::string> {
+            const auto r = s.rotomation_solution();
+            if (!r) {
+              return std::nullopt;
+            }
+            return r->dump();
+          },
+          "The last rig fit as JSON, or None.")
+      .def(
           "load_scan",
           [](Session& s, const std::string& file, const std::string& units, const std::string& up, double voxel_m) {
-            ScanReadOptions o;
+            librecam::ScanReadOptions o;
             o.units = units;
             o.up = up.empty() ? 'z' : up[0];
             check(s.load_scan(std::filesystem::path(file), o, voxel_m));
@@ -441,9 +539,9 @@ void bind_session(nb::module_& m) {
       .def(
           "align_to_scan",
           [](Session& s, const std::vector<std::pair<int, std::array<double, 3>>>& pairs, bool refine) {
-            std::vector<std::pair<int, Vec3>> in;
+            std::vector<std::pair<int, librecam::Vec3>> in;
             for (const auto& [id, p] : pairs) {
-              in.emplace_back(id, Vec3(p[0], p[1], p[2]));
+              in.emplace_back(id, librecam::Vec3(p[0], p[1], p[2]));
             }
             auto r = s.align_to_scan(in, refine);
             if (!r.ok()) {

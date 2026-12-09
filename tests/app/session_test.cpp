@@ -3160,3 +3160,54 @@ TEST_CASE("session: roto masks keep auto-track out, switch off covered frames, a
     }
   }
 }
+
+TEST_CASE("session: the rotomation rig, its keys and its fit are kept with the project", "[session][rotomation]") {
+  librecam::Session session;
+  CHECK_FALSE(session.rotomation_setup().has_value());
+  CHECK_FALSE(session.set_rotomation_key(1, 0, librecam::Vec3(1, 2, 3)).ok());  // no rig yet
+  CHECK_FALSE(session.solve_rig().ok());
+
+  librecam::RotoSetup setup;
+  setup.rig.name = "arm";
+  librecam::RigJoint shoulder;
+  shoulder.name = "shoulder";
+  librecam::RigJoint elbow;
+  elbow.name = "elbow";
+  elbow.parent = 0;
+  elbow.offset = librecam::Vec3(0.3, 0.0, 0.0);
+  setup.rig.joints = {shoulder, elbow};
+  setup.bindings.push_back(librecam::RigBinding{7, 1, librecam::Vec3(0.1, 0, 0), false});
+  REQUIRE(session.set_rotomation_setup(setup).ok());
+  REQUIRE(session.rotomation_setup().has_value());
+  CHECK(session.rotomation_setup()->rig.joints.size() == 2);
+
+  REQUIRE(session.set_rotomation_key(4, 1, librecam::Vec3(0, 0, 45)).ok());
+  CHECK(session.rotomation_setup()->keys.angles_deg.at(4).at(1) == librecam::Vec3(0, 0, 45));
+  CHECK_FALSE(session.set_rotomation_key(4, 5, librecam::Vec3(0, 0, 45)).ok());  // no such joint
+  REQUIRE(session.set_rotomation_key(4, 1, std::nullopt).ok());
+  CHECK(session.rotomation_setup()->keys.angles_deg.empty());
+  CHECK_FALSE(session.set_rotomation_key(4, 1, std::nullopt).ok());
+
+  const auto unsolved = session.solve_rig();
+  REQUIRE_FALSE(unsolved.ok());
+  CHECK(unsolved.error().message.find("camera") != std::string::npos);
+  CHECK_FALSE(session.rotomation_solution().has_value());
+
+  librecam::RotoSetup broken = setup;
+  broken.rig.joints[1].parent = 1;
+  CHECK_FALSE(session.set_rotomation_setup(broken).ok());
+  REQUIRE(session.set_rotomation_setup(std::nullopt).ok());
+  CHECK_FALSE(session.rotomation_setup().has_value());
+}
+
+TEST_CASE("session: a deforming object needs a group with a solved motion", "[session][deform_object]") {
+  librecam::Session session;
+  CHECK_FALSE(session.solve_deforming_group(3).ok());
+  CHECK_FALSE(session.deforming_group(3).has_value());
+  CHECK_FALSE(session.clear_deforming_group(3).ok());
+  const auto group = session.add_point_group("face");
+  REQUIRE(group.ok());
+  const auto r = session.solve_deforming_group(group.value());
+  REQUIRE_FALSE(r.ok());
+  CHECK(r.error().message.find("no solved motion") != std::string::npos);
+}

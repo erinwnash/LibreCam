@@ -31,6 +31,8 @@
 #include "librecam/lens_stage.hpp"
 #include "librecam/lens_warp.hpp"
 #include "librecam/output_guard.hpp"
+#include "librecam/articulated.hpp"
+#include "librecam/deform_object.hpp"
 #include "librecam/object_group.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/pipeline_settings.hpp"
@@ -1052,6 +1054,23 @@ class Session {
   /// camera is not solved; `object_note()` says why an object could not be placed.
   [[nodiscard]] const std::vector<ObjectSolution>& object_solutions() const;
   [[nodiscard]] std::string object_note() const;
+  /// Deforming objects (deform_object.hpp; face tracking): object group `group` solved as its rigid motion (the
+  /// group's solved object) plus `options.modes` modes of deformation. Its known points (a landmarks plugin's rigid
+  /// template, a survey) are taken as rigid along with `options.rigid_tracks`. The result is kept with the project
+  /// until solved again or cleared; it does not follow later edits of the tracks by itself.
+  [[nodiscard]] Result<DeformSolution> solve_deforming_group(int group, const DeformOptions& options = {});
+  [[nodiscard]] std::optional<DeformSolution> deforming_group(int group) const;
+  [[nodiscard]] Status clear_deforming_group(int group);
+  /// Rotomation (articulated.hpp): the rig, the trackers bound to its joints and the animator's keys, kept with the
+  /// project. Setting nothing removes it (and its solution).
+  [[nodiscard]] std::optional<RotoSetup> rotomation_setup() const;
+  [[nodiscard]] Status set_rotomation_setup(const std::optional<RotoSetup>& setup);
+  /// Sets (or, with nothing, removes) a key: a joint's angles in degrees on a frame.
+  [[nodiscard]] Status set_rotomation_key(int frame, int joint, const std::optional<Vec3>& angles_deg);
+  /// Fits the rig over the frames (`last` below `first`: every solved frame) and keeps the result with the project.
+  [[nodiscard]] Result<RotoSolution> solve_rig(int first = 0, int last = -1, const RotoOptions& options = {});
+  /// The last fit, as JSON (roto_solution_to_json), or nothing.
+  [[nodiscard]] std::optional<nlohmann::json> rotomation_solution() const;
   /// Object groups marked planar: their points lie on one flat surface (a screen, a sign, a wall) and are solved as a
   /// plane in 2D (planar_group.hpp), with no camera solve needed. Kept with the project.
   /// What an ML landmarks plugin (ml_plugin.hpp) found, taken in as a proposal: a new object group named

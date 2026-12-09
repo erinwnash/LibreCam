@@ -99,7 +99,7 @@ set_source_files_properties(view3d/view3d.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 target_link_libraries(librecam_view3d PUBLIC librecam::core librecam::model librecam::panes librecam::viewer librecam::qa)
 
 # Plate session: open a sequence, track, solve from the tracks alone, markers per frame. The window drives this.
-librecam_app_library(librecam_session session session/session.cpp)
+librecam_app_library(librecam_session session session/session.cpp session/session_deform.cpp)
 target_link_libraries(librecam_session PUBLIC librecam::track librecam::exporters)
 
 # 11C: node graph editor model: create, connect, select, copy/paste, inspect, previews, undo, layout save.
@@ -121,6 +121,7 @@ add_executable(librecam_gui
   main_window_ml.cpp
   main_window_scan.cpp
   main_window_roto.cpp
+  main_window_deform.cpp
   frame_prefetcher.cpp
   frame_prefetcher.hpp
   main_window.cpp

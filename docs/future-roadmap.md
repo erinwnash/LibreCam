@@ -170,6 +170,15 @@ changes vetted against the old code on the owner's real plate before it ships.
 - **Transform manipulator.** Move, rotate and scale handles on proxies in the 3D view, in world, local or view
   space, with snapping; Q, W, E and R as in the 3D packages.
 
+- **Deforming objects and rotomation** (branch `feat/deform-rotomation`, 2026-12-09). A face as an object group
+  solved in two layers: its rigid motion (the hard-surface solve, with a landmarks template as known rigid points)
+  plus a few shared modes of deformation weighted per frame, the depth of the deformation reported as estimated
+  (`deform_object.hpp`). Rigs of joints with offsets, locked axes and limits, fitted to the trackers bound to them
+  with the animator's keys held and unmeasured joints reported (`articulated.hpp`). Calculate > Deforming Objects
+  and Rotomation, and Python (`docs/user/rotomation.md`). Still to do: posing the rig in the viewer, drawing the
+  rig and the deforming points over the plate, export of the rig to the 3D packages and of the deforming points as a
+  point cache, and a test on a real plate.
+
 Also built: COLMAP masks from the exclusion matte; set-scan alignment, phase 1 (docs/future/lidar-data.md). Still open from the list: Nuke Tracker nodes (syntax unverified without a golden scene), movie decoding,
 LIDAR alignment, the solver research items, more ML plugin kinds (mattes, correspondences).
 
