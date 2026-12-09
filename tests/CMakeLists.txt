@@ -81,6 +81,7 @@ add_executable(librecam_tests
   core/object_group_test.cpp
   core/rigid_object_test.cpp
   core/planar_group_test.cpp
+  core/roto_test.cpp
   core/ml_plugin_test.cpp
   core/scan_test.cpp
   core/path_edit_test.cpp
@@ -119,6 +120,7 @@ add_executable(librecam_tests
   track/error_gate_test.cpp
   track/modes_test.cpp
   track/quality_test.cpp
+  track/roto_track_test.cpp
   track/profile_test.cpp
   track/template_update_test.cpp
   track/zncc_test.cpp

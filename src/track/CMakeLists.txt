@@ -7,6 +7,7 @@ add_library(librecam_track STATIC
   marker.cpp
   profile.cpp
   quality.cpp
+  roto_track.cpp
   template_update.cpp
   error_gate.cpp
   zncc.cpp
