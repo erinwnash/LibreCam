@@ -106,6 +106,8 @@ add_library(librecam_core STATIC
   planar_group.cpp
   roto.cpp
   rigid_object.cpp
+  deform_object.cpp
+  articulated.cpp
   path_filter.cpp
   path_edit.cpp
   path_prior.cpp
