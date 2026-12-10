@@ -1196,6 +1196,32 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
         return QPointF(target.left() + (v.x() + 0.5) * scale, target.top() + (v.y() + 0.5) * scale);
       },
       m_tool == PlateTool::kRoto);
+  // The fitted rig, then the deforming objects' points.
+  if (!m_rigJoints.empty() || !m_rigPoints.empty()) {
+    const auto at = [&](const librecam::Vec2& v) {
+      return QPointF(target.left() + (v.x() + 0.5) * scale, target.top() + (v.y() + 0.5) * scale);
+    };
+    painter.setPen(QPen(QColor(255, 170, 60, 220), 2.0));
+    for (const auto& [a, b] : m_rigBones) {
+      if (a >= 0 && b >= 0 && a < static_cast<int>(m_rigJoints.size()) && b < static_cast<int>(m_rigJoints.size()) &&
+          m_rigJoints[static_cast<std::size_t>(a)].allFinite() && m_rigJoints[static_cast<std::size_t>(b)].allFinite()) {
+        painter.drawLine(at(m_rigJoints[static_cast<std::size_t>(a)]), at(m_rigJoints[static_cast<std::size_t>(b)]));
+      }
+    }
+    painter.setBrush(QColor(255, 170, 60, 220));
+    for (const librecam::Vec2& j : m_rigJoints) {
+      if (j.allFinite()) {
+        painter.drawEllipse(at(j), 3.0, 3.0);
+      }
+    }
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(200, 120, 255, 220), 1.5));
+    for (const librecam::Vec2& p : m_rigPoints) {
+      if (p.allFinite()) {
+        painter.drawEllipse(at(p), 4.0, 4.0);
+      }
+    }
+  }
   // The aligned mocap skeleton: bones, then joints.
   if (!m_skeletonJoints.empty()) {
     const auto at = [&](const librecam::Vec2& v) {

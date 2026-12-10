@@ -30,6 +30,15 @@ void MainWindow::buildMocapMenu(QMenu* parent) {
     statusLine(done.ok() ? tr("points unbound") : QString::fromStdString(done.error().message));
   });
   menu->addAction(tr("&Align with These Bindings..."), this, [this] { alignMocap(); });
+  menu->addAction(tr("&Import 2D Joints as Points..."), this, [this] { importMocapKeypoints(); });
+  QAction* refine = menu->addAction(tr("Re&fine to the Points"), this, [this] { refineMocap(); });
+  refine->setToolTip(tr("Correct the aligned skeleton joint by joint so it stays on the bound points: repairs jumps, "
+                        "gaps and left/right swaps, and holds planted feet. Binding or aligning again discards it."));
+  menu->addAction(tr("&Discard Refinement"), this, [this] {
+    m_session.clear_mocap_refinement();
+    refreshMocap(m_slider->value());
+    statusLine(tr("showing the aligned clip"));
+  });
   menu->addSeparator();
   menu->addAction(tr("&Export Aligned Mocap..."), this, [this] { exportMocap(); });
   menu->addAction(tr("&Remove the Clip"), this, [this] {
@@ -196,43 +205,116 @@ void MainWindow::exportMocap() {
   statusLine(tr("written to %1: %2").arg(folder, files.join(", ")));
 }
 
+void MainWindow::refineMocap() {
+  if (!m_session.mocap_alignment()) {
+    statusLine(tr("Align the mocap clip first"));
+    return;
+  }
+  startJob(
+      [this](const librecam::Session::Progress&) -> JobResult {
+        const auto refined = m_session.refine_mocap();
+        if (!refined.ok()) {
+          return {false, QString::fromStdString(refined.error().message)};
+        }
+        QString text = tr("mocap refined: %1 px rms, was %2 px")
+                           .arg(refined.value().rms_px, 0, 'f', 2)
+                           .arg(refined.value().rms_before_px, 0, 'f', 2);
+        for (const std::string& note : refined.value().notes) {
+          text += "; " + QString::fromStdString(note);
+        }
+        return {true, text};
+      },
+      true, tr("Refining the mocap clip"));
+}
+
+void MainWindow::importMocapKeypoints() {
+  if (m_session.mocap_clip() == nullptr) {
+    statusLine(tr("Load a mocap clip first"));
+    return;
+  }
+  const QString file = QFileDialog::getOpenFileName(this, tr("Import 2D joints"), QString(),
+                                                    tr("2D joints (*.json);;All files (*)"));
+  if (file.isEmpty()) {
+    return;
+  }
+  const auto made = m_session.import_mocap_keypoints(file.toStdString(), {});
+  if (!made.ok()) {
+    statusLine(QString::fromStdString(made.error().message));
+    return;
+  }
+  refreshPanels();
+  showFrame(m_slider->value());
+  statusLine(tr("%1 points added and bound to their joints (group \"mocap points\")").arg(made.value().size()));
+}
+
 void MainWindow::refreshMocap(int frame) {
+  refreshRigOverlay(frame);
   const librecam::MocapClip* clip = m_session.has_sequence() ? m_session.mocap_clip() : nullptr;
-  const auto alignment = clip != nullptr ? m_session.mocap_alignment() : std::nullopt;
-  if (clip == nullptr || !alignment) {
+  const auto pose = clip != nullptr ? m_session.mocap_pose(frame) : std::nullopt;
+  if (!pose) {
     m_view->setSkeleton({}, {});
     return;
   }
-  const librecam::Project& project = m_session.project();
-  std::map<int, Sophus::SE3d> cams;
-  for (const librecam::FramePose& p : project.poses) {
-    if (p.frame == frame) {
-      cams[p.frame] = p.camera_from_world;
-    }
-  }
-  const auto cam = cams.find(frame);
-  if (cam == cams.end()) {
-    m_view->setSkeleton({}, {});
-    return;
-  }
-  const librecam::Intrinsics k = m_session.intrinsics_at(frame);
+  const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
   const double nan = std::numeric_limits<double>::quiet_NaN();
   std::vector<librecam::Vec2> joints;
   std::vector<std::pair<int, int>> bones;
   for (int j = 0; j < static_cast<int>(clip->joints.size()); ++j) {
-    librecam::Vec2 uv(nan, nan);
-    if (const auto w = librecam::mocap_world_position(*clip, *alignment, cams, j, frame)) {
-      const librecam::Vec3 c = cam->second * *w;
-      if (c.z() > 1e-9) {
-        uv = librecam::Vec2(k.fx * c.x() / c.z() + k.cx, k.fy * c.y() / c.z() + k.cy);
-      }
-    }
-    joints.push_back(uv);
+    const librecam::Vec3& x = pose->positions[static_cast<std::size_t>(j)];
+    const auto uv = x.allFinite() ? m_session.plate_point(frame, x, undistorted) : std::nullopt;
+    joints.push_back(uv ? *uv : librecam::Vec2(nan, nan));
     if (clip->joints[static_cast<std::size_t>(j)].parent >= 0) {
       bones.emplace_back(clip->joints[static_cast<std::size_t>(j)].parent, j);
     }
   }
   m_view->setSkeleton(std::move(joints), std::move(bones));
+}
+
+void MainWindow::refreshRigOverlay(int frame) {
+  std::vector<librecam::Vec2> joints;
+  std::vector<std::pair<int, int>> bones;
+  std::vector<librecam::Vec2> points;
+  if (m_session.has_sequence()) {
+    const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto setup = m_session.rotomation_setup();
+    const auto solution = setup ? m_session.rotomation_solution() : std::nullopt;
+    if (solution && solution->contains("frames")) {
+      for (const auto& f : solution->at("frames")) {
+        if (f.value("frame", frame + 1) != frame) {
+          continue;
+        }
+        librecam::RigPose pose;
+        const auto vec = [](const nlohmann::json& v) {
+          return librecam::Vec3(v.at(0).get<double>(), v.at(1).get<double>(), v.at(2).get<double>());
+        };
+        pose.root_translation = vec(f.at("root"));
+        for (const auto& a : f.at("angles")) {
+          pose.angles_deg.push_back(vec(a));
+        }
+        const auto frames = librecam::forward_kinematics(setup->rig, pose);
+        for (std::size_t j = 0; j < frames.size(); ++j) {
+          const auto uv = m_session.plate_point(frame, frames[j].translation(), undistorted);
+          joints.push_back(uv ? *uv : librecam::Vec2(nan, nan));
+          if (setup->rig.joints[j].parent >= 0) {
+            bones.emplace_back(setup->rig.joints[j].parent, static_cast<int>(j));
+          }
+        }
+      }
+    }
+    for (const auto& group : m_session.point_groups()) {
+      if (const auto deform = m_session.deforming_group(group.id)) {
+        for (const auto& [track, rest] : deform->rest) {
+          if (const auto x = deform->world_position(track, frame)) {
+            if (const auto uv = m_session.plate_point(frame, *x, undistorted)) {
+              points.push_back(*uv);
+            }
+          }
+        }
+      }
+    }
+  }
+  m_view->setRigOverlay(std::move(joints), std::move(bones), std::move(points));
 }
 
 }  // namespace LibreCam

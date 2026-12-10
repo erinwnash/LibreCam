@@ -3999,6 +3999,7 @@ Result<Session::LandmarkImport> Session::import_landmarks(const MlPlugin& plugin
     proposals[std::to_string(t.id)] = plugin.id;
     const std::string landmark = t.name.substr(0, t.name.rfind(" ("));
     project_.trackers.push_back(std::move(t));
+    refresh_track(project_.trackers.back());  // the solvers read tracks, not trackers
     if (const auto at = tmpl.find(landmark); at != tmpl.end()) {
       if (set_object_known_point(out.trackers.back(), at->second).ok()) {
         ++out.known_points;

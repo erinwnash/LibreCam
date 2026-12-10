@@ -190,6 +190,9 @@ class MainWindow : public QMainWindow {
   void alignMocap();
   void exportMocap();
   void refreshMocap(int frame);
+  void refreshRigOverlay(int frame);
+  void refineMocap();
+  void importMocapKeypoints();
   QString mocapSummary(const librecam::MocapAlignment& alignment);
   void solveDeformingGroup();
   void loadRig();

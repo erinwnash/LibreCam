@@ -149,6 +149,17 @@ class PlateView : public QWidget {
   }
   /// An aligned mocap skeleton on the frame shown, in plate pixels: its joints (NaN where not placed) and its bones
   /// as pairs of joint indices. Empty hides it.
+  /// The fitted rotomation rig (joints and bones) and the deforming objects' points, over the plate.
+  void setRigOverlay(std::vector<librecam::Vec2> joints, std::vector<std::pair<int, int>> bones,
+                     std::vector<librecam::Vec2> points) {
+    if (joints.empty() && points.empty() && m_rigJoints.empty() && m_rigPoints.empty()) {
+      return;
+    }
+    m_rigJoints = std::move(joints);
+    m_rigBones = std::move(bones);
+    m_rigPoints = std::move(points);
+    update();
+  }
   void setSkeleton(std::vector<librecam::Vec2> joints, std::vector<std::pair<int, int>> bones) {
     m_skeletonJoints = std::move(joints);
     m_skeletonBones = std::move(bones);
@@ -359,6 +370,9 @@ class PlateView : public QWidget {
   RotoOverlay m_roto;
   std::vector<librecam::Vec2> m_skeletonJoints;
   std::vector<std::pair<int, int>> m_skeletonBones;
+  std::vector<librecam::Vec2> m_rigJoints;
+  std::vector<std::pair<int, int>> m_rigBones;
+  std::vector<librecam::Vec2> m_rigPoints;
   QImage m_image;
   int m_selected = -1;
   int m_frame = 0;

@@ -613,14 +613,22 @@ std::vector<MocapBinding> propose_mocap_bindings(const Project& project, const M
       joints.push_back(j);
     }
   }
+  // A point with a solved 3D position is part of the still set, not of the actor.
+  std::set<int> still;
+  for (const PointEntry& p : project.points) {
+    still.insert(p.track_id);
+  }
   for (const Track& t : project.tracks) {
-    if (skip.contains(t.id) || !(t.weight > 0.0)) {
+    if (skip.contains(t.id) || still.contains(t.id) || !(t.weight > 0.0)) {
       continue;
     }
+    // A sample of its frames settles the median, and keeps long shots quick.
+    const std::size_t step = std::max<std::size_t>(1, t.observations.size() / 48);
     std::vector<std::pair<double, int>> ranked;
     for (const int j : joints) {
       std::vector<double> d;
-      for (const Observation& o : t.observations) {
+      for (std::size_t i = 0; i < t.observations.size(); i += step) {
+        const Observation& o = t.observations[i];
         const auto x = clip_position(clip, j, mocap_clip_time(a, o.frame));
         if (!x) {
           continue;

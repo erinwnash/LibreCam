@@ -3357,3 +3357,28 @@ TEST_CASE("session: mocap is aligned through the lens, not as if the plate were 
   REQUIRE(track != ideal.tracks.end());
   CHECK(track->observations.size() == 17);  // the unsure frames are left out
 }
+TEST_CASE("session: imported landmark points reach the tracks the solvers read", "[session][landmarks]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  librecam::MlPlugin plugin;
+  plugin.id = "test.landmarks";
+  plugin.name = "test";
+  plugin.landmarks = {librecam::MlLandmark{"nose", false, std::nullopt}};
+  librecam::LandmarkResult result;
+  for (int f = 1; f <= 5; ++f) {
+    result.tracks["nose"][f] = librecam::LandmarkSample{librecam::Vec2(100.0 + f, 80.0), 0.9};
+  }
+  librecam::LandmarkTrackerOptions options;
+  options.rigid_only = false;
+  const auto imported = session.import_landmarks(plugin, result, "head", options);
+  REQUIRE(imported.ok());
+  REQUIRE(imported.value().trackers.size() == 1);
+  const int id = imported.value().trackers[0];
+  const auto& tracks = session.project().tracks;
+  const auto track =
+      std::find_if(tracks.begin(), tracks.end(), [&](const librecam::Track& t) { return t.id == id; });
+  REQUIRE(track != tracks.end());
+  CHECK(track->observations.size() == 5);
+}
