@@ -4,9 +4,11 @@ solved and points tracked, and the output a single-view body tracker might give 
 
     python make_demo_shot.py walk.bvh out_folder
 
-The BVH is only read. out_folder must be new or empty. Open out_folder/demo.lcam in LibreCam, then:
+The BVH is only read. out_folder must be new or empty. Open out_folder/demo_project.json in LibreCam, then:
 Calculate > Markerless Mocap > Load Mocap Clip (clip.json), Quick Align (or Import 2D Joints as Points first, with
 joints2d.json), Refine to the Points, Export Aligned Mocap.
+Do not run Solve: the camera is already in the project (the Solve panel does not show it), and the actor's points
+would disturb a new solve.
 
 What is wrong in the tracker's output: jitter, wrists and ankles drifting in depth, sliding ankles, the ankles
 swapping sides for a few frames, the head jumping twice, a missing wrist, and a focal length 30% too long.
@@ -258,7 +260,7 @@ def main(argv):
         "points": [{"track": i + 1, "xyz": still[i].tolist()} for i in range(len(still)) if len(seen.get(i + 1, [])) >= 2],
         "provenance": {"sequence": {"spec": (args.out / "frames").resolve().as_posix()}},
     }
-    (args.out / "demo.lcam").write_text(json.dumps(project_file), encoding="utf-8")
+    (args.out / "demo_project.json").write_text(json.dumps(project_file), encoding="utf-8")
     (args.out / "truth.json").write_text(json.dumps({"joints": names, "frames": body.tolist()}), encoding="utf-8")
 
     # The body tracker's answer: root-relative joints, a camera translation, 2D joints and its own focal length.
@@ -294,7 +296,7 @@ def main(argv):
     npz_to_librecam.main([str(args.out / "body_outputs.npz"), str(args.out / "clip.json"), "--names-file",
                           str(args.out / "joints.txt"), "--fps", str(FPS), "--image-size", f"{WIDTH}x{HEIGHT}",
                           "--keypoints", str(args.out / "joints2d.json")])
-    print(f"made {args.out / 'demo.lcam'} from {args.bvh.name}", file=sys.stderr)
+    print(f"made {args.out / 'demo_project.json'} from {args.bvh.name}", file=sys.stderr)
     return 0
 
 
