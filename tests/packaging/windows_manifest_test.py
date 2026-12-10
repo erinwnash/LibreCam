@@ -24,7 +24,7 @@ def test_every_vcpkg_dependency_in_the_manifest_is_covered():
     for name in names - {"catch2", "eigen3", "sophus", "nlohmann-json", "picosha2", "openfx", "shaderc"}:
         probe = {"ceres": "ceres.dll", "openimageio": "OpenImageIO.dll", "opencolorio": "OpenColorIO.dll",
                  "sqlite3": "sqlite3.dll", "yaml-cpp": "yaml-cpp.dll", "opencv4": "opencv_core4.dll", "alembic": "Alembic.dll",
-                 "expat": "libexpat.dll", "zlib": "zlib1.dll"}[name]
+                 "expat": "libexpat.dll", "zlib": "zlib1.dll", "laszip": "laszip3.dll", "libe57format": "E57Format.dll"}[name]
         assert mc.match(probe) is not None, f"{name}: {probe} has no manifest entry"
 
 
