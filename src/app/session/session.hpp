@@ -1147,6 +1147,23 @@ class Session {
   /// The last solve's focal interval, while it still belongs to the project's focal length; nothing when the focal
   /// length was given.
   [[nodiscard]] std::optional<FocalReport> focal_report() const;
+  /// The rig on `frame`: as fitted, else where its keys put it (nothing when they do not place the root).
+  [[nodiscard]] std::optional<RigPose> rig_pose(int frame) const;
+  /// Makes the rotomation rig from the loaded BVH clip as placed (refined when it is), keyed every `key_stride`
+  /// frames, its bound points carried over (rig_export.hpp). Replaces the rig.
+  [[nodiscard]] Status rig_from_clip(int key_stride = 12);
+  /// Posing on the plate: turns the joint above `joint` so that `joint` comes under `uv`, and keys it on `frame`.
+  [[nodiscard]] Status drag_rig_joint(int frame, int joint, const Vec2& uv, bool undistorted);
+  /// `<name>_rig.bvh` and `<name>_rig.usda` in the camera exports' axes.
+  [[nodiscard]] Result<std::vector<std::string>> export_rig(const std::filesystem::path& folder,
+                                                            const std::string& name, bool z_up = false,
+                                                            double scale = 1.0) const;
+  /// `<name>_points.usda`: a deforming group's points per frame, as a USD point cache.
+  [[nodiscard]] Result<std::vector<std::string>> export_deforming_points(int group, const std::filesystem::path& folder,
+                                                                         const std::string& name, bool z_up = false,
+                                                                         double scale = 1.0) const;
+  /// The world turned into the exports' axes: Y up, or Z up.
+  [[nodiscard]] Eigen::Matrix3d export_axes(bool z_up) const;
   /// The clip in the solved world on one frame, or over every solved frame: refined when it has been, else aligned.
   [[nodiscard]] std::optional<MocapPose> mocap_pose(int frame) const;
   [[nodiscard]] MocapMotion mocap_motion() const;

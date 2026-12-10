@@ -3589,3 +3589,72 @@ TEST_CASE("session: a solve of a shot that cannot measure its focal length says 
   session.set_known_focal(report->focal_px);
   CHECK_FALSE(session.focal_report().has_value());  // given, not measured
 }
+TEST_CASE("session: a clip becomes a rig that is posed by dragging and exported", "[session][rig]") {
+  Scratch scratch;
+  fs::create_directories(scratch.path);
+  librecam::Project proj;
+  proj.camera.image_width = 1920;
+  proj.camera.image_height = 1080;
+  proj.camera.fx = proj.camera.fy = 1400.0;
+  proj.camera.cx = 960.0;
+  proj.camera.cy = 540.0;
+  for (int f = 0; f < 10; ++f) {
+    proj.poses.push_back(librecam::FramePose{f, Sophus::SE3d()});
+  }
+  librecam::Track t;
+  librecam::Tracker tracker;
+  t.id = tracker.id = 1;
+  tracker.set_start(0, librecam::Vec2(960.0, 540.0));
+  for (int f = 0; f < 10; ++f) {
+    t.observations.push_back(librecam::Observation{f, librecam::Vec2(960.0, 540.0)});
+    if (f > 0) {
+      tracker.set_tracked(f, librecam::Vec2(960.0, 540.0));
+    }
+  }
+  proj.tracks.push_back(t);
+  proj.trackers.push_back(tracker);
+  const fs::path file = scratch.path / "shot.json";
+  REQUIRE(librecam::save_project(file, proj).ok());
+  const fs::path bvh = scratch.path / "arm.bvh";
+  {
+    std::ofstream out(bvh);
+    out << "HIERARCHY\nROOT a\n{\n OFFSET 0 0 0\n CHANNELS 6 Xposition Yposition Zposition Zrotation Yrotation "
+           "Xrotation\n JOINT b\n {\n  OFFSET 30 0 0\n  CHANNELS 3 Zrotation Yrotation Xrotation\n"
+           "  End Site\n  {\n   OFFSET 25 0 0\n  }\n }\n}\nMOTION\nFrames: 10\nFrame Time: 0.04\n";
+    for (int f = 0; f < 10; ++f) {
+      out << "0 0 0 0 0 0 0 0 0\n";
+    }
+  }
+  librecam::Session session;
+  REQUIRE(session.load(file).ok());
+  REQUIRE(session.load_mocap(bvh).ok());
+  REQUIRE(session.bind_mocap({1}, 0).ok());
+  CHECK_FALSE(session.rig_from_clip().ok());  // not aligned
+  // A world clip three units ahead, in metres.
+  librecam::MocapAlignment a;
+  a.scale = 0.01;
+  a.translation = librecam::Vec3(0.0, 0.0, 3.0);
+  a.bindings = session.mocap_bindings();
+  librecam::Project with = session.project();
+  with.extra["mocap"]["alignment"] = librecam::mocap_alignment_to_json(a);
+  REQUIRE(librecam::save_project(scratch.path / "aligned.json", with).ok());
+  librecam::Session placed;
+  REQUIRE(placed.load(scratch.path / "aligned.json").ok());
+  REQUIRE(placed.rig_from_clip(5).ok());
+  const auto pose = placed.rig_pose(3);
+  REQUIRE(pose.has_value());
+  CHECK(pose->root_translation.z() == Catch::Approx(3.0));
+  // Drag the tip down the picture: the middle joint turns to follow.
+  const librecam::Vec2 target(1400.0 * 0.30 / 3.0 + 960.0, 1400.0 * 0.25 / 3.0 + 540.0);
+  REQUIRE(placed.drag_rig_joint(3, 2, target, true).ok());
+  const auto moved = placed.rig_pose(3);
+  const auto joints = librecam::forward_kinematics(placed.rotomation_setup()->rig, *moved);
+  const auto uv = placed.plate_point(3, joints[2].translation(), true);
+  REQUIRE(uv.has_value());
+  CHECK((*uv - target).norm() < 1.0);
+  const auto written = placed.export_rig(scratch.path / "out", "arm");
+  REQUIRE(written.ok());
+  CHECK(written.value() == std::vector<std::string>{"arm_rig.bvh", "arm_rig.usda"});
+  CHECK(librecam::read_mocap_file(scratch.path / "out" / "arm_rig.bvh").ok());
+  CHECK_FALSE(placed.export_deforming_points(1, scratch.path / "out", "face").ok());
+}

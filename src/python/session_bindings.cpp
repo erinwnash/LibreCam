@@ -613,6 +613,30 @@ void bind_session(nb::module_& m) {
           "Bind trackers to joints where the clip puts them, align, bind more, align again. Returns the alignment as "
           "JSON and keeps it (and the bindings found).")
       .def(
+          "rig_from_clip", [](Session& s, int key_stride) { check(s.rig_from_clip(key_stride)); },
+          nb::arg("key_stride") = 12, "Make the rotomation rig from the placed BVH clip, keyed every key_stride frames.")
+      .def(
+          "drag_rig_joint",
+          [](Session& s, int frame, int joint, double x, double y) {
+            check(s.drag_rig_joint(frame, joint, librecam::Vec2(x, y), false));
+          },
+          nb::arg("frame"), nb::arg("joint"), nb::arg("x"), nb::arg("y"),
+          "Turn the joint above `joint` so that it comes under the plate pixel (x, y), keyed on the frame.")
+      .def(
+          "export_rig",
+          [](const Session& s, const std::string& folder, const std::string& name, bool z_up, double scale) {
+            return take(s.export_rig(folder, name, z_up, scale));
+          },
+          nb::arg("folder"), nb::arg("name"), nb::arg("z_up") = false, nb::arg("scale") = 1.0,
+          "Write the posed rig as BVH and a USD skeleton. Returns the file names.")
+      .def(
+          "export_deforming_points",
+          [](const Session& s, int group, const std::string& folder, const std::string& name, bool z_up, double scale) {
+            return take(s.export_deforming_points(group, folder, name, z_up, scale));
+          },
+          nb::arg("group"), nb::arg("folder"), nb::arg("name"), nb::arg("z_up") = false, nb::arg("scale") = 1.0,
+          "Write a deforming group's points as a USD point cache. Returns the file names.")
+      .def(
           "focal_report",
           [](const Session& s) -> std::optional<nb::dict> {
             const auto r = s.focal_report();

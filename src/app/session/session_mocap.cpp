@@ -72,6 +72,15 @@ std::optional<Vec2> Session::plate_point(int frame, const Vec3& world, bool undi
   return std::nullopt;
 }
 
+Eigen::Matrix3d Session::export_axes(bool z_up) const {
+  // The scene's up made +Z, then (for the Y-up packages) a quarter turn about X.
+  Eigen::Matrix3d out = level_to_z(up_direction());
+  if (!z_up) {
+    out = Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vec3::UnitX()).toRotationMatrix() * out;
+  }
+  return out;
+}
+
 Status Session::load_mocap(const std::filesystem::path& file) {
   auto clip = read_mocap_file(file);
   if (!clip.ok()) {
@@ -321,11 +330,7 @@ Result<std::vector<std::string>> Session::export_mocap(const std::filesystem::pa
   }
   const int first = cams.begin()->first;
   const int last = cams.rbegin()->first;
-  // The exports' world: the scene's up made +Z, then (for the Y-up packages) a quarter turn about X.
-  Eigen::Matrix3d out_from_world = level_to_z(up_direction());
-  if (!z_up) {
-    out_from_world = Eigen::AngleAxisd(-0.5 * std::numbers::pi, Vec3::UnitX()).toRotationMatrix() * out_from_world;
-  }
+  const Eigen::Matrix3d out_from_world = export_axes(z_up);
   const std::string stem = plain_name(name);
   const double plate_fps = fps() > 0.0 ? fps() : 24.0;
   const MocapMotion motion = mocap_motion();
