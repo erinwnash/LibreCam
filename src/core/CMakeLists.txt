@@ -110,6 +110,7 @@ add_library(librecam_core STATIC
   articulated.cpp
   mocap.cpp
   mocap_align.cpp
+  mocap_refine.cpp
   path_filter.cpp
   path_edit.cpp
   path_prior.cpp

@@ -297,15 +297,16 @@ Result<std::vector<std::string>> Session::export_mocap(const std::filesystem::pa
   }
   const std::string stem = plain_name(name);
   const double plate_fps = fps() > 0.0 ? fps() : 24.0;
+  const MocapMotion motion = aligned_motion(*clip, *alignment, cams, first, last);
   std::vector<ManagedFile> files;
   if (clip->has_motion()) {
-    auto bvh = aligned_bvh(*clip, *alignment, cams, first, last, plate_fps, out_from_world, scale);
+    auto bvh = motion_bvh(*clip, motion, plate_fps, out_from_world, scale);
     if (!bvh.ok()) {
       return bvh.error();
     }
     files.push_back(ManagedFile{stem + "_mocap.bvh", std::move(bvh.value()), false});
   }
-  nlohmann::json joints = aligned_joints_json(*clip, *alignment, cams, first, last, out_from_world, scale);
+  nlohmann::json joints = motion_joints_json(*clip, motion, out_from_world, scale);
   joints["up_axis"] = z_up ? "z" : "y";
   joints["fps"] = plate_fps;
   files.push_back(ManagedFile{stem + "_mocap_joints.json", joints.dump(1), false});

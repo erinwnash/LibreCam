@@ -719,44 +719,10 @@ Result<MocapAlignment> mocap_alignment_from_json(const nlohmann::json& j) {
   }
 }
 
-Result<std::string> aligned_bvh(const MocapClip& clip, const MocapAlignment& a,
-                                const std::map<int, Sophus::SE3d>& camera_from_world, int first, int last,
-                                double plate_fps, const Eigen::Matrix3d& out_from_world, double out_scale) {
-  if (!clip.has_motion()) {
-    return Error{"mocap: only a BVH clip can be written as BVH (export the aligned joints instead)"};
-  }
-  if (!(plate_fps > 0.0) || !(out_scale > 0.0) || last < first) {
-    return Error{"mocap: the frame range, frame rate and scale must be valid"};
-  }
-  // The written hierarchy: offsets scaled; every root moves (position channels first) and turns in its own order.
-  const double s = a.scale * out_scale;
-  MocapClip out = clip;
-  std::vector<std::vector<BvhChannel>> root_rotation(clip.joints.size());
-  out.channel_count = 0;
-  for (std::size_t n = 0; n < out.joints.size(); ++n) {
-    MocapJoint& j = out.joints[n];
-    if (j.parent < 0) {
-      std::vector<BvhChannel> rot;
-      for (const BvhChannel c : clip.joints[n].channels) {
-        if (c == BvhChannel::kXrotation || c == BvhChannel::kYrotation || c == BvhChannel::kZrotation) {
-          rot.push_back(c);
-        }
-      }
-      if (rot.size() != 3) {
-        rot = {BvhChannel::kZrotation, BvhChannel::kXrotation, BvhChannel::kYrotation};
-      }
-      root_rotation[n] = rot;
-      j.channels = {BvhChannel::kXposition, BvhChannel::kYposition, BvhChannel::kZposition};
-      j.channels.insert(j.channels.end(), rot.begin(), rot.end());
-      j.offset = Vec3::Zero();
-    } else {
-      j.offset = s * j.offset;
-    }
-    j.first_channel = out.channel_count;
-    out.channel_count += static_cast<int>(j.channels.size());
-  }
-  std::vector<std::vector<double>> motion;
-  std::vector<std::vector<double>> previous_angles(clip.joints.size());
+MocapMotion aligned_motion(const MocapClip& clip, const MocapAlignment& a,
+                           const std::map<int, Sophus::SE3d>& camera_from_world, int first, int last) {
+  MocapMotion out;
+  out.scale = a.scale;
   for (int f = first; f <= last; ++f) {
     const double ct = mocap_clip_time(a, f);
     if (ct < -1e-9 || ct > clip.frame_count() - 1 + 1e-9) {
@@ -773,76 +739,148 @@ Result<std::string> aligned_bvh(const MocapClip& clip, const MocapAlignment& a,
       world_rot = w.rotationMatrix() * a.rotation;
       world_t = w * world_t;
     }
-    // The clip's values at this time (linear between frames).
-    const double c = std::clamp(ct, 0.0, static_cast<double>(clip.frame_count() - 1));
-    const int i0 = static_cast<int>(std::floor(c));
-    const int i1 = std::min(i0 + 1, clip.frame_count() - 1);
-    const double w = c - i0;
-    std::vector<double> values(static_cast<std::size_t>(clip.channel_count));
-    for (std::size_t v = 0; v < values.size(); ++v) {
-      values[v] = (1.0 - w) * clip.motion[static_cast<std::size_t>(i0)][v] +
-                  w * clip.motion[static_cast<std::size_t>(i1)][v];
-    }
-    const std::vector<Sophus::SE3d> frames = bvh_joint_frames(clip, values);
-    std::vector<double> row(static_cast<std::size_t>(out.channel_count), 0.0);
-    for (std::size_t n = 0; n < clip.joints.size(); ++n) {
-      const MocapJoint& src = clip.joints[n];
-      const MocapJoint& dst = out.joints[n];
-      if (src.end_site) {
-        continue;
+    MocapPose pose;
+    if (!clip.has_motion()) {
+      for (int j = 0; j < static_cast<int>(clip.joints.size()); ++j) {
+        const auto x = clip_position(clip, j, ct);
+        pose.positions.push_back(x ? Vec3(a.scale * (world_rot * *x) + world_t)
+                                   : Vec3::Constant(std::numeric_limits<double>::quiet_NaN()));
       }
-      if (src.parent < 0) {
-        const Vec3 p = out_scale * (out_from_world * (a.scale * (world_rot * frames[n].translation()) + world_t));
-        const Eigen::Matrix3d r = out_from_world * world_rot * frames[n].rotationMatrix();
-        const std::vector<double> angles = bvh_angles(root_rotation[n], r, previous_angles[n]);
-        previous_angles[n] = angles;
-        const auto at = static_cast<std::size_t>(dst.first_channel);
-        row[at] = p.x();
-        row[at + 1] = p.y();
-        row[at + 2] = p.z();
-        for (std::size_t q = 0; q < 3; ++q) {
-          row[at + 3 + q] = angles[q];
+    } else {
+      // The joints' local turns and places on the two clip frames around this time, blended, then chained.
+      const double c = std::clamp(ct, 0.0, static_cast<double>(clip.frame_count() - 1));
+      const int i0 = static_cast<int>(std::floor(c));
+      const int i1 = std::min(i0 + 1, clip.frame_count() - 1);
+      const double w = c - i0;
+      const std::vector<Sophus::SE3d> f0 = bvh_joint_frames(clip, clip.motion[static_cast<std::size_t>(i0)]);
+      const std::vector<Sophus::SE3d> f1 = bvh_joint_frames(clip, clip.motion[static_cast<std::size_t>(i1)]);
+      for (std::size_t n = 0; n < clip.joints.size(); ++n) {
+        const int p = clip.joints[n].parent;
+        const auto local = [&](const std::vector<Sophus::SE3d>& g) {
+          return p < 0 ? g[n] : g[static_cast<std::size_t>(p)].inverse() * g[n];
+        };
+        const Sophus::SE3d l0 = local(f0);
+        const Sophus::SE3d l1 = local(f1);
+        const Eigen::Quaterniond q = l0.unit_quaternion().slerp(w, l1.unit_quaternion());
+        const Vec3 t = (1.0 - w) * l0.translation() + w * l1.translation();
+        if (p < 0) {
+          pose.positions.push_back(a.scale * (world_rot * t) + world_t);
+          pose.rotations.push_back(world_rot * q.toRotationMatrix());
+        } else {
+          const Eigen::Matrix3d& g = pose.rotations[static_cast<std::size_t>(p)];
+          pose.positions.push_back(pose.positions[static_cast<std::size_t>(p)] + a.scale * (g * t));
+          pose.rotations.push_back(g * q.toRotationMatrix());
         }
-        continue;
-      }
-      for (std::size_t q = 0; q < src.channels.size(); ++q) {
-        const double v = values[static_cast<std::size_t>(src.first_channel) + q];
-        const bool position = src.channels[q] == BvhChannel::kXposition ||
-                              src.channels[q] == BvhChannel::kYposition || src.channels[q] == BvhChannel::kZposition;
-        row[static_cast<std::size_t>(dst.first_channel) + q] = position ? s * v : v;
       }
     }
-    motion.push_back(std::move(row));
+    if (std::ranges::any_of(pose.positions, [](const Vec3& x) { return x.allFinite(); })) {
+      out.frames.emplace(f, std::move(pose));
+    }
   }
-  if (motion.empty()) {
-    return Error{"mocap: the clip has no frames in that range"};
-  }
-  return write_bvh(out, motion, 1.0 / plate_fps);
+  return out;
 }
 
-nlohmann::json aligned_joints_json(const MocapClip& clip, const MocapAlignment& a,
-                                   const std::map<int, Sophus::SE3d>& camera_from_world, int first, int last,
-                                   const Eigen::Matrix3d& out_from_world, double out_scale) {
+Result<std::string> motion_bvh(const MocapClip& clip, const MocapMotion& motion, double plate_fps,
+                               const Eigen::Matrix3d& out_from_world, double out_scale) {
+  if (!clip.has_motion()) {
+    return Error{"mocap: only a BVH clip can be written as BVH (export the aligned joints instead)"};
+  }
+  if (!(plate_fps > 0.0) || !(out_scale > 0.0)) {
+    return Error{"mocap: the frame rate and scale must be valid"};
+  }
+  const auto is_rotation = [](BvhChannel c) {
+    return c == BvhChannel::kXrotation || c == BvhChannel::kYrotation || c == BvhChannel::kZrotation;
+  };
+  // The written hierarchy: offsets scaled; every root moves (position channels first); each joint turns in its own
+  // order, or Z X Y where the clip gave it fewer than three turns.
+  const double s = motion.scale * out_scale;
+  MocapClip out = clip;
+  out.channel_count = 0;
+  for (std::size_t n = 0; n < out.joints.size(); ++n) {
+    MocapJoint& j = out.joints[n];
+    if (!j.end_site) {
+      std::vector<BvhChannel> rot;
+      std::vector<BvhChannel> pos;
+      for (const BvhChannel c : clip.joints[n].channels) {
+        (is_rotation(c) ? rot : pos).push_back(c);
+      }
+      if (rot.size() != 3) {
+        rot = {BvhChannel::kZrotation, BvhChannel::kXrotation, BvhChannel::kYrotation};
+      }
+      if (j.parent < 0) {
+        pos = {BvhChannel::kXposition, BvhChannel::kYposition, BvhChannel::kZposition};
+      }
+      j.channels = pos;
+      j.channels.insert(j.channels.end(), rot.begin(), rot.end());
+    }
+    j.offset = j.parent < 0 ? Vec3::Zero() : Vec3(s * j.offset);
+    j.first_channel = out.channel_count;
+    out.channel_count += static_cast<int>(j.channels.size());
+  }
+  std::vector<std::vector<double>> rows;
+  std::vector<std::vector<double>> previous(clip.joints.size());
+  for (const auto& [frame, pose] : motion.frames) {
+    std::vector<double> row(static_cast<std::size_t>(out.channel_count), 0.0);
+    for (std::size_t n = 0; n < out.joints.size(); ++n) {
+      const MocapJoint& j = out.joints[n];
+      if (j.end_site) {
+        continue;
+      }
+      Eigen::Matrix3d local = pose.rotations[n];
+      Vec3 position = out_scale * (out_from_world * pose.positions[n]);
+      if (j.parent < 0) {
+        local = out_from_world * local;
+      } else {
+        const auto p = static_cast<std::size_t>(j.parent);
+        local = pose.rotations[p].transpose() * local;
+        position = out_scale * (pose.rotations[p].transpose() * (pose.positions[n] - pose.positions[p]));
+      }
+      std::vector<BvhChannel> rot;
+      for (const BvhChannel c : j.channels) {
+        if (is_rotation(c)) {
+          rot.push_back(c);
+        }
+      }
+      const std::vector<double> angles = bvh_angles(rot, local, previous[n]);
+      previous[n] = angles;
+      std::size_t r = 0;
+      for (std::size_t q = 0; q < j.channels.size(); ++q) {
+        const auto at = static_cast<std::size_t>(j.first_channel) + q;
+        const BvhChannel c = j.channels[q];
+        if (is_rotation(c)) {
+          row[at] = angles[r++];
+        } else {
+          const int axis = c == BvhChannel::kXposition ? 0 : c == BvhChannel::kYposition ? 1 : 2;
+          row[at] = position[axis] - j.offset[axis];
+        }
+      }
+    }
+    rows.push_back(std::move(row));
+  }
+  if (rows.empty()) {
+    return Error{"mocap: the clip has no frames in that range"};
+  }
+  return write_bvh(out, rows, 1.0 / plate_fps);
+}
+
+nlohmann::json motion_joints_json(const MocapClip& clip, const MocapMotion& motion,
+                                  const Eigen::Matrix3d& out_from_world, double out_scale) {
   nlohmann::json joints = nlohmann::json::array();
   for (const MocapJoint& j : clip.joints) {
     joints.push_back({{"name", j.name}, {"parent", j.parent}});
   }
   nlohmann::json frames = nlohmann::json::array();
-  for (int f = first; f <= last; ++f) {
+  for (const auto& [frame, pose] : motion.frames) {
     nlohmann::json positions = nlohmann::json::array();
-    bool any = false;
-    for (int j = 0; j < static_cast<int>(clip.joints.size()); ++j) {
-      if (const auto x = mocap_world_position(clip, a, camera_from_world, j, f)) {
-        const Vec3 p = out_scale * (out_from_world * *x);
+    for (const Vec3& x : pose.positions) {
+      if (x.allFinite()) {
+        const Vec3 p = out_scale * (out_from_world * x);
         positions.push_back({p.x(), p.y(), p.z()});
-        any = true;
       } else {
         positions.push_back(nullptr);
       }
     }
-    if (any) {
-      frames.push_back({{"frame", f}, {"positions", positions}});
-    }
+    frames.push_back({{"frame", frame}, {"positions", positions}});
   }
   return {{"format", "librecam-mocap-aligned"}, {"version", 1}, {"joints", joints}, {"frames", frames}};
 }

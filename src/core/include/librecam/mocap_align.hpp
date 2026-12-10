@@ -116,17 +116,28 @@ struct MocapAlignment {
 [[nodiscard]] nlohmann::json mocap_alignment_to_json(const MocapAlignment& alignment);
 [[nodiscard]] Result<MocapAlignment> mocap_alignment_from_json(const nlohmann::json& json);
 
-/// The aligned clip as BVH, one frame per plate frame from `first` to `last` (where the clip has frames), in the
-/// package's axes: a world position x becomes out_scale * (out_from_world * x). The hierarchy is the clip's, scaled;
-/// the roots carry the alignment. Needs a BVH clip.
-[[nodiscard]] Result<std::string> aligned_bvh(const MocapClip& clip, const MocapAlignment& alignment,
-                                              const std::map<int, Sophus::SE3d>& camera_from_world, int first,
-                                              int last, double plate_fps, const Eigen::Matrix3d& out_from_world,
-                                              double out_scale);
-/// The aligned joints as JSON (any clip): {"joints": [...], "frames": [{"frame", "positions": [[x,y,z] | null]}]},
+/// One plate frame of a clip placed in the solved world.
+struct MocapPose {
+  std::vector<Vec3> positions;             ///< By joint; NaN where the joint is missing.
+  std::vector<Eigen::Matrix3d> rotations;  ///< By joint, world from joint. Empty for a position-only clip.
+};
+/// A clip in the solved world, frame by frame: what alignment gives and refinement (mocap_refine.hpp) corrects.
+struct MocapMotion {
+  double scale = 1.0;  ///< Clip units to scene units, for the skeleton's offsets.
+  std::map<int, MocapPose> frames;
+};
+/// The aligned clip on each plate frame from `first` to `last` where it has frames (and, for a camera clip, a solved
+/// camera). Rotations are interpolated as rotations between clip frames.
+[[nodiscard]] MocapMotion aligned_motion(const MocapClip& clip, const MocapAlignment& alignment,
+                                         const std::map<int, Sophus::SE3d>& camera_from_world, int first, int last);
+
+/// A motion as BVH, one frame per plate frame, in the package's axes: a world position x becomes
+/// out_scale * (out_from_world * x). The hierarchy is the clip's, scaled. Needs a BVH clip.
+[[nodiscard]] Result<std::string> motion_bvh(const MocapClip& clip, const MocapMotion& motion, double plate_fps,
+                                             const Eigen::Matrix3d& out_from_world, double out_scale);
+/// A motion's joints as JSON (any clip): {"joints": [...], "frames": [{"frame", "positions": [[x,y,z] | null]}]},
 /// in the same output axes.
-[[nodiscard]] nlohmann::json aligned_joints_json(const MocapClip& clip, const MocapAlignment& alignment,
-                                                 const std::map<int, Sophus::SE3d>& camera_from_world, int first,
-                                                 int last, const Eigen::Matrix3d& out_from_world, double out_scale);
+[[nodiscard]] nlohmann::json motion_joints_json(const MocapClip& clip, const MocapMotion& motion,
+                                                const Eigen::Matrix3d& out_from_world, double out_scale);
 
 }  // namespace librecam

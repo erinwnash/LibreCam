@@ -295,7 +295,7 @@ TEST_CASE("mocap: the aligned BVH puts the joints where the alignment does", "[m
   options.units_scale = 0.01;
   const auto aligned = align_mocap(s.scene.project, s.clip, all_bindings(s), options);
   REQUIRE(aligned.ok());
-  const auto text = aligned_bvh(s.clip, aligned.value(), s.cams, 10, 40, 24.0, Eigen::Matrix3d::Identity(), 1.0);
+  const auto text = motion_bvh(s.clip, aligned_motion(s.clip, aligned.value(), s.cams, 10, 40), 24.0, Eigen::Matrix3d::Identity(), 1.0);
   REQUIRE(text.ok());
   const auto back = parse_bvh(text.value());
   REQUIRE(back.ok());
@@ -310,5 +310,7 @@ TEST_CASE("mocap: the aligned BVH puts the joints where the alignment does", "[m
   }
   CHECK(worst < 1e-4);
   CHECK_FALSE(
-      aligned_bvh(camera_clip(s), aligned.value(), s.cams, 10, 40, 24.0, Eigen::Matrix3d::Identity(), 1.0).ok());
+      motion_bvh(camera_clip(s), aligned_motion(camera_clip(s), aligned.value(), s.cams, 10, 40), 24.0,
+                 Eigen::Matrix3d::Identity(), 1.0)
+          .ok());
 }

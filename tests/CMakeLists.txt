@@ -84,6 +84,7 @@ add_executable(librecam_tests
   core/articulated_test.cpp
   core/mocap_corpus_test.cpp
   core/mocap_test.cpp
+  core/mocap_refine_test.cpp
   core/planar_group_test.cpp
   core/roto_test.cpp
   core/ml_plugin_test.cpp
