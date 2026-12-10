@@ -3394,3 +3394,98 @@ TEST_CASE("session: imported landmark points reach the tracks the solvers read",
   REQUIRE(track != tracks.end());
   CHECK(track->observations.size() == 5);
 }
+TEST_CASE("session: a moving object is solved through the lens, and a refinement does not outlive its camera",
+          "[session][lens-object]") {
+  Scratch scratch;
+  fs::create_directories(scratch.path);
+  librecam::Project p;
+  p.camera.image_width = 1920;
+  p.camera.image_height = 1080;
+  p.camera.fx = p.camera.fy = 1400.0;
+  p.camera.cx = 960.0;
+  p.camera.cy = 540.0;
+  auto made = librecam::make_lens_model("brown_conrady");
+  REQUIRE(made.ok());
+  const std::unique_ptr<librecam::LensModel> model = std::move(made.value());
+  p.lens = librecam::ProjectLens{"brown_conrady", model->version(), {}, librecam::ParamSource::kKnown};
+  p.lens->params.assign(static_cast<std::size_t>(model->parameter_count()), 0.0);
+  p.lens->params[0] = -0.15;
+  // Thirty points in a box, turning and crossing the frame.
+  std::vector<librecam::Vec3> body;
+  for (int i = 0; i < 30; ++i) {
+    body.emplace_back(0.9 * std::sin(1.7 * i), 0.7 * std::sin(2.3 * i + 1.0), 0.8 * std::sin(3.1 * i + 2.0));
+  }
+  for (int i = 0; i < 30; ++i) {
+    librecam::Track t;
+    t.id = i + 1;
+    librecam::Tracker tracker;
+    tracker.id = t.id;
+    tracker.name = "p" + std::to_string(t.id);
+    for (int f = 0; f < 30; ++f) {
+      const librecam::Vec3 centre(-0.3 + 0.02 * f, 0.0, 0.0);
+      const Sophus::SE3d camera(Sophus::SO3d(), -centre);
+      const Sophus::SE3d object(Sophus::SO3d::rotY(0.04 * f), librecam::Vec3(-0.8 + 0.055 * f, 0.1, 4.0));
+      const librecam::Vec3 c = camera * (object * body[static_cast<std::size_t>(i)]);
+      librecam::Vec2 bent;
+      REQUIRE(model->distort(p.lens->params.data(), librecam::Vec2(c.x() / c.z(), c.y() / c.z()), bent));
+      const librecam::Vec2 uv(1400.0 * bent.x() + 960.0, 1400.0 * bent.y() + 540.0);
+      t.observations.push_back(librecam::Observation{f, uv});
+      if (f == 0) {
+        tracker.set_start(0, uv);
+        p.poses.push_back(librecam::FramePose{0, camera});
+      } else {
+        tracker.set_tracked(f, uv);
+      }
+      if (i == 0 && f > 0) {
+        p.poses.push_back(librecam::FramePose{f, camera});
+      }
+    }
+    if (i == 0) {
+      std::sort(p.poses.begin(), p.poses.end(), [](const auto& a, const auto& b) { return a.frame < b.frame; });
+    }
+    p.tracks.push_back(std::move(t));
+    p.trackers.push_back(std::move(tracker));
+  }
+  for (int i = 0; i < 8; ++i) {  // a still set, so the world can be moved
+    p.points.push_back(librecam::PointEntry{100 + i, librecam::Vec3(i % 3 - 1.0, 1.0, 5.0 + i % 2)});
+  }
+  const fs::path file = scratch.path / "shot.json";
+  REQUIRE(librecam::save_project(file, p).ok());
+  librecam::Session session;
+  REQUIRE(session.load(file).ok());
+  const auto group = session.add_point_group("box");
+  REQUIRE(group.ok());
+  std::vector<int> ids;
+  for (int i = 1; i <= 30; ++i) {
+    ids.push_back(i);
+  }
+  REQUIRE(session.assign_point_group(ids, group.value()).ok());
+  const auto& solved = session.object_solutions();
+  INFO(session.object_note());
+  REQUIRE(solved.size() == 1);
+  CHECK(solved[0].rms_px < 0.1);
+
+  // A mocap refinement is in world coordinates: once the camera changes it is not shown any more.
+  nlohmann::json clip = {{"format", "librecam-mocap"}, {"version", 1}, {"fps", 24}, {"units", "m"}, {"space", "camera"},
+                         {"joints", {{{"name", "a"}, {"parent", -1}}}}};
+  for (int f = 0; f < 30; ++f) {
+    clip["frames"].push_back({{0.01 * f, 0.1, 4.0}});
+  }
+  const fs::path clip_file = scratch.path / "one.json";
+  {
+    std::ofstream out(clip_file);
+    out << clip.dump();
+  }
+  REQUIRE(session.load_mocap(clip_file).ok());
+  REQUIRE(session.bind_mocap({1}, 0).ok());
+  librecam::MocapAlignOptions o;
+  o.space = librecam::MocapSpace::kCamera;
+  o.refine_offset = false;
+  REQUIRE(session.align_mocap(o).ok());
+  REQUIRE(session.refine_mocap().ok());
+  CHECK(session.mocap_refined());
+  librecam::Similarity move;
+  move.scale = 2.0;
+  REQUIRE(session.transform_world(move).ok());
+  CHECK_FALSE(session.mocap_refined());
+}

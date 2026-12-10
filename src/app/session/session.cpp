@@ -3932,6 +3932,12 @@ const std::vector<ObjectSolution>& Session::object_solutions() const {
     sig += "|k" + std::to_string(track) + ":" + std::to_string(p.x()) + "," + std::to_string(p.y()) + "," +
            std::to_string(p.z());
   }
+  if (project_.lens) {  // the objects are solved with the lens taken out
+    sig += "|lens " + project_.lens->model;
+    for (const double v : project_.lens->params) {
+      sig += "," + std::to_string(v);
+    }
+  }
   if (sig == objects_sig_) {
     return objects_;
   }
@@ -3944,7 +3950,7 @@ const std::vector<ObjectSolution>& Session::object_solutions() const {
   ObjectOptions options;
   options.scales = std::move(scales);
   options.rigid.known_points = known;
-  auto solved = solve_objects(project_, track_groups, options);
+  auto solved = solve_objects(pinhole_project(), track_groups, options);
   if (solved.ok()) {
     objects_ = std::move(solved.value());
   } else {

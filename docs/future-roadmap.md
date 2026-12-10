@@ -185,6 +185,7 @@ changes vetted against the old code on the owner's real plate before it ships.
   camera exports' axes (`mocap_align.hpp`, `docs/user/mocap.md`). Added 2026-12-10: per-joint refinement against the
   tracks with planted feet held (`mocap_refine.hpp`), the model's 2D joints as bound points, a USD skeleton export,
   and a synthetic demo shot. Still to do: a test on a real tracker's output and plate, the skeleton in the 3D view,
+  retargeting a clip onto a rotomation rig (keys and all; the refinement is its own solver and does not make one),
   moving a kept alignment when the world is rescaled or re-levelled (align again for now).
 
 Also built: COLMAP masks from the exclusion matte; set-scan alignment, phase 1 (docs/future/lidar-data.md). Still open from the list: Nuke Tracker nodes (syntax unverified without a golden scene), movie decoding,

@@ -1110,6 +1110,8 @@ class Session {
   [[nodiscard]] Result<MocapRefinement> refine_mocap(MocapRefineOptions options = {});
   [[nodiscard]] bool mocap_refined() const;
   void clear_mocap_refinement();
+  /// Changes when the solved camera does: what was fitted in world coordinates is then out of date.
+  [[nodiscard]] std::string camera_signature() const;
   /// The clip in the solved world on one frame, or over every solved frame: refined when it has been, else aligned.
   [[nodiscard]] std::optional<MocapPose> mocap_pose(int frame) const;
   [[nodiscard]] MocapMotion mocap_motion() const;

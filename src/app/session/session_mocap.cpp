@@ -357,6 +357,17 @@ Result<std::vector<std::string>> Session::export_mocap(const std::filesystem::pa
   return names;
 }
 
+std::string Session::camera_signature() const {
+  std::string sig = std::to_string(project_.poses.size()) + ":" + std::to_string(project_.camera.fx);
+  double sum = 0.0;
+  for (const FramePose& p : project_.poses) {
+    const Vec3 t = p.camera_from_world.translation();
+    const Eigen::Quaterniond q = p.camera_from_world.unit_quaternion();
+    sum += (1.0 + p.frame % 97) * (t.x() + 3.0 * t.y() + 7.0 * t.z() + 11.0 * q.x() + 13.0 * q.y() + 17.0 * q.z());
+  }
+  return sig + ":" + std::to_string(sum);
+}
+
 Result<MocapRefinement> Session::refine_mocap(MocapRefineOptions options) {
   const MocapClip* clip = mocap_clip();
   if (clip == nullptr) {
@@ -377,6 +388,7 @@ Result<MocapRefinement> Session::refine_mocap(MocapRefineOptions options) {
   kept["rms_before_px"] = refined.value().rms_before_px;
   kept["rms_px"] = refined.value().rms_px;
   kept["notes"] = refined.value().notes;
+  kept["camera"] = camera_signature();
   project_.extra["mocap"]["refined"] = std::move(kept);
   edited_ = true;
   return refined;
@@ -384,12 +396,17 @@ Result<MocapRefinement> Session::refine_mocap(MocapRefineOptions options) {
 
 bool Session::mocap_refined() const {
   const auto m = project_.extra.find("mocap");
-  return m != project_.extra.end() && m->is_object() && m->contains("refined");
+  if (m == project_.extra.end() || !m->is_object() || !m->contains("refined")) {
+    return false;
+  }
+  const nlohmann::json& kept = m->at("refined");
+  return kept.is_object() && kept.value("camera", std::string()) == camera_signature();
 }
 
 void Session::clear_mocap_refinement() {
-  if (mocap_refined()) {
-    project_.extra["mocap"].erase("refined");
+  const auto m = project_.extra.find("mocap");
+  if (m != project_.extra.end() && m->is_object() && m->contains("refined")) {
+    m->erase("refined");
     edited_ = true;
   }
 }

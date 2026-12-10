@@ -113,6 +113,19 @@ def body_outputs(path, person):
     return out
 
 
+def reprojection_check(joints, points2d, focal, size):
+    """Median pixels between the placed 3D joints seen through the model's lens and its own 2D joints. A large value
+    means the arrays are not what this converter takes them for."""
+    import numpy as np
+
+    z = joints[..., 2]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        seen = joints[..., :2] / z[..., None] * focal + np.array([size[0] / 2.0, size[1] / 2.0])
+    distance = np.linalg.norm(seen - points2d[..., :2], axis=-1)
+    distance = distance[np.isfinite(distance) & (z > 0)]
+    return float(np.median(distance)) if distance.size else float("inf")
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("input", type=Path)
@@ -206,6 +219,14 @@ def main(argv):
         out["image_width"] = size[0]
     elif focal:
         print("note: give --image-size to keep the model's focal length", file=sys.stderr)
+    if focal and size and points2d is not None:
+        error = reprojection_check(joints, points2d, focal, size)
+        print(f"check: the 3D joints land {error:.1f} px from the 2D joints (median)", file=sys.stderr)
+        if not error < 10.0:
+            print("WARNING: the 3D and 2D joints do not agree, so the clip is probably placed wrongly. Check that",
+                  "pred_cam_t is a translation in metres (not a weak-perspective [scale, x, y]), that the axes are x",
+                  "right, y down, z forward, and that --image-size is the size of the images the model saw.",
+                  sep=chr(10), file=sys.stderr)
     if args.keypoints is not None:
         rows = []
         for f in range(points2d.shape[0]):
