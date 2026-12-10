@@ -56,3 +56,8 @@ def test_a_solve_passes_only_under_a_pixel_with_every_frame_and_a_trusted_focal_
     unmeasured = agent.judge_solve(health, [], {"measured": False}, False)
     assert unmeasured["verdict"] == "fail" and unmeasured["questions"]
     assert agent.judge_solve({}, [], None, True)["verdict"] == "fail"
+
+
+def test_observations_with_an_uncertainty_are_read():
+    project = {"tracks": [{"id": 3, "obs": [[1, 10.0, 20.0], [2, 11.0, 20.0, 0.4]]}, {"id": 4, "weight": 0, "obs": []}]}
+    assert agent.project_tracks(project) == {3: {1: (10.0, 20.0), 2: (11.0, 20.0)}}

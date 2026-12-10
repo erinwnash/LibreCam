@@ -140,7 +140,8 @@ def project_tracks(project: dict) -> dict[int, dict[int, tuple[float, float]]]:
     out = {}
     for track in project.get("tracks", []):
         if track.get("weight", 1.0) > 0:
-            out[track["id"]] = {int(f): (u, v) for f, u, v in track["obs"]}
+            # An observation is [frame, u, v], with the tracker's uncertainty as a fourth number when it has one.
+            out[track["id"]] = {int(o[0]): (o[1], o[2]) for o in track["obs"]}
     return out
 
 
