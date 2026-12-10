@@ -249,6 +249,7 @@ void MainWindow::importMocapKeypoints() {
 
 void MainWindow::refreshMocap(int frame) {
   refreshRigOverlay(frame);
+  refreshScanOverlay(frame);
   const librecam::MocapClip* clip = m_session.has_sequence() ? m_session.mocap_clip() : nullptr;
   const auto pose = clip != nullptr ? m_session.mocap_pose(frame) : std::nullopt;
   if (!pose) {
@@ -270,6 +271,22 @@ void MainWindow::refreshMocap(int frame) {
   m_view->setSkeleton(std::move(joints), std::move(bones));
 }
 
+void MainWindow::refreshScanOverlay(int frame) {
+  std::vector<librecam::Vec2> dots;
+  if (m_scanOverlayAction != nullptr && m_scanOverlayAction->isChecked() && m_session.has_sequence()) {
+    const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
+    const auto& camera = m_session.project().camera;
+    for (const librecam::Vec3& p : m_session.scan_points(30000)) {
+      const auto uv = m_session.plate_point(frame, p, undistorted);
+      // Only what lands on the picture: a lens model is not to be trusted far outside it.
+      if (uv && uv->x() >= 0.0 && uv->y() >= 0.0 && uv->x() < camera.image_width && uv->y() < camera.image_height) {
+        dots.push_back(*uv);
+      }
+    }
+  }
+  m_view->setScanOverlay(std::move(dots));
+}
+
 void MainWindow::refreshRigOverlay(int frame) {
   std::vector<librecam::Vec2> joints;
   std::vector<std::pair<int, int>> bones;
@@ -278,27 +295,14 @@ void MainWindow::refreshRigOverlay(int frame) {
     const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const auto setup = m_session.rotomation_setup();
-    const auto solution = setup ? m_session.rotomation_solution() : std::nullopt;
-    if (solution && solution->contains("frames")) {
-      for (const auto& f : solution->at("frames")) {
-        if (f.value("frame", frame + 1) != frame) {
-          continue;
-        }
-        librecam::RigPose pose;
-        const auto vec = [](const nlohmann::json& v) {
-          return librecam::Vec3(v.at(0).get<double>(), v.at(1).get<double>(), v.at(2).get<double>());
-        };
-        pose.root_translation = vec(f.at("root"));
-        for (const auto& a : f.at("angles")) {
-          pose.angles_deg.push_back(vec(a));
-        }
-        const auto frames = librecam::forward_kinematics(setup->rig, pose);
-        for (std::size_t j = 0; j < frames.size(); ++j) {
-          const auto uv = m_session.plate_point(frame, frames[j].translation(), undistorted);
-          joints.push_back(uv ? *uv : librecam::Vec2(nan, nan));
-          if (setup->rig.joints[j].parent >= 0) {
-            bones.emplace_back(setup->rig.joints[j].parent, static_cast<int>(j));
-          }
+    const auto pose = setup ? m_session.rig_pose(frame) : std::nullopt;
+    if (pose) {
+      const auto frames = librecam::forward_kinematics(setup->rig, *pose);
+      for (std::size_t j = 0; j < frames.size(); ++j) {
+        const auto uv = m_session.plate_point(frame, frames[j].translation(), undistorted);
+        joints.push_back(uv ? *uv : librecam::Vec2(nan, nan));
+        if (setup->rig.joints[j].parent >= 0) {
+          bones.emplace_back(setup->rig.joints[j].parent, static_cast<int>(j));
         }
       }
     }

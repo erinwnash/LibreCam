@@ -115,6 +115,7 @@ add_library(librecam_core STATIC
   world_move.cpp
   focal_confidence.cpp
   rig_export.cpp
+  scan_solve.cpp
   path_filter.cpp
   path_edit.cpp
   path_prior.cpp
@@ -160,3 +161,13 @@ set_source_files_properties(rig.cpp PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER
 # The photometric refinement evaluates a bicubic image sampler thousands of times per iteration;
 # unoptimised that dominates the debug test run.
 set_source_files_properties(photometric.cpp PROPERTIES COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-O2>")
+
+# LAZ scans (LASzip, Apache-2.0). The port installs a header and a library with no CMake package.
+find_path(LASZIP_INCLUDE_DIR laszip/laszip_api.h REQUIRED)
+find_library(LASZIP_LIBRARY NAMES laszip laszip3 REQUIRED)
+target_include_directories(librecam_core PRIVATE ${LASZIP_INCLUDE_DIR})
+target_link_libraries(librecam_core PRIVATE ${LASZIP_LIBRARY})
+
+# E57 scans (libE57Format, BSL-1.0, approved by the owner 2026-12-10; needs Xerces-C, Apache-2.0).
+find_package(E57Format CONFIG REQUIRED)
+target_link_libraries(librecam_core PRIVATE E57Format)

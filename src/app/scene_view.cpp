@@ -866,6 +866,40 @@ void SceneView::paintEvent(QPaintEvent* /*event*/) {
     painter.restore();
   }
 
+  // The set scan (or depth set) as a faint cloud, then the fitted skeletons on this frame.
+  if (!m_scene.cloud.empty()) {
+    painter.setPen(QPen(QColor(150, 150, 150, 130), 1.5 * pointScale()));
+    for (const librecam::Vec3& p : m_scene.cloud) {
+      if (toScreen(p, a)) {
+        painter.drawPoint(a);
+      }
+    }
+  }
+  for (std::size_t n = 0; n < m_scene.skeletons.size(); ++n) {
+    const librecam::SceneData::Skeleton& skeleton = m_scene.skeletons[n];
+    const auto at = skeleton.frames.find(m_frame);
+    if (at == skeleton.frames.end()) {
+      continue;
+    }
+    const std::vector<librecam::Vec3>& joints = at->second;
+    const QColor colour = n == 0 ? QColor(90, 200, 255) : n == 1 ? QColor(255, 170, 60) : QColor(200, 120, 255);
+    painter.setPen(QPen(colour, 2.0));
+    QPointF b;
+    for (const auto& [from, to] : skeleton.bones) {
+      if (from < static_cast<int>(joints.size()) && to < static_cast<int>(joints.size()) &&
+          joints[static_cast<std::size_t>(from)].allFinite() && joints[static_cast<std::size_t>(to)].allFinite() &&
+          toScreen(joints[static_cast<std::size_t>(from)], a) && toScreen(joints[static_cast<std::size_t>(to)], b)) {
+        painter.drawLine(a, b);
+      }
+    }
+    painter.setPen(QPen(colour, 5.0 * pointScale(), Qt::SolidLine, Qt::RoundCap));
+    for (const librecam::Vec3& joint : joints) {
+      if (joint.allFinite() && toScreen(joint, a)) {
+        painter.drawPoint(a);
+      }
+    }
+  }
+
   // Object groups: each rigid body's points where it is on this frame (the nearest frame it was placed on),
   // in a colour of its own, with its name at its first point.
   {

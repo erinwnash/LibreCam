@@ -1,4 +1,4 @@
-// Calc > Align world to a set scan: load a LIDAR or photogrammetry scan (PLY, XYZ, PTS), mark three or more solved
+// Calc > Align world to a set scan: load a LIDAR or photogrammetry scan (PLY, LAS, LAZ, XYZ, PTS), mark three or more solved
 // points with where they are in the scan (read off in the scan software), and the world takes the scan's place,
 // up and metric scale; registration then pulls every solved point onto the scan (librecam/scan.hpp).
 
@@ -64,7 +64,7 @@ void MainWindow::scanAlignDialog() {
   auto* load = new QPushButton(tr("Load a scan..."), &dialog);
   connect(load, &QPushButton::clicked, &dialog, [this, &dialog, units, up, describe] {
     const QString file = QFileDialog::getOpenFileName(&dialog, tr("Set scan"), {},
-                                                      tr("Scans (*.ply *.xyz *.pts *.txt *.csv)"));
+                                                      tr("Scans (*.e57 *.ply *.las *.laz *.xyz *.pts *.txt *.csv)"));
     if (file.isEmpty()) {
       return;
     }
@@ -151,6 +151,41 @@ void MainWindow::scanAlignDialog() {
                  .arg(aligned.value().matches)
                  .arg(aligned.value().rms_m, 0, 'f', 4)
                  .arg(worst));
+}
+
+void MainWindow::checkAgainstScan() {
+  const auto check = m_session.scan_check();
+  if (!check.ok()) {
+    statusLine(QString::fromStdString(check.error().message));
+    return;
+  }
+  const librecam::ScanCheck& c = check.value();
+  statusLine(tr("set scan: %1 solved points within 0.5 m, median %2 cm from it (9 in 10 within %3 cm); %4 not near it")
+                 .arg(c.distance.size())
+                 .arg(c.median * 100.0, 0, 'f', 1)
+                 .arg(c.p90 * 100.0, 0, 'f', 1)
+                 .arg(c.unmatched));
+}
+
+void MainWindow::solveWithScan() {
+  if (m_busy) {
+    return;
+  }
+  startJob(
+      [this](const librecam::Session::Progress&) -> JobResult {
+        const auto solved = m_session.solve_with_scan();
+        if (!solved.ok()) {
+          return {false, QString::fromStdString(solved.error().message)};
+        }
+        const librecam::ScanSolve& s = solved.value();
+        return {true, tr("solved with the scan: %1 points held to it, median %2 cm (was %3 cm), %4 px rms, focal %5 px")
+                          .arg(s.matches)
+                          .arg(s.after.median * 100.0, 0, 'f', 1)
+                          .arg(s.before.median * 100.0, 0, 'f', 1)
+                          .arg(s.rms_px, 0, 'f', 2)
+                          .arg(s.focal_px, 0, 'f', 0)};
+      },
+      true, tr("Solving with the set scan"));
 }
 
 }  // namespace LibreCam

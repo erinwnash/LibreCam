@@ -57,6 +57,20 @@ you ask for it.
 An assistant that reads your project may send what it reads to its own service. That is the assistant's
 doing, under its terms. LibreCam sends nothing itself.
 
+## Without a window (headless)
+
+`librecam_mcp.py --headless` runs its own session instead of driving a window: open_sequence, load_project, track,
+solve and finish, each waiting until it is done, with a verdict (pass needs under 1 px, every frame, and a given or
+measured focal length), pictures of the plate with its tracks, drift detection, manual tracks and exclusion polygons.
+The agent is handed `agent_instructions.md`; camera information comes from a sheet (`templates/camera_sheet.md`). It needs the `librecam` Python module
+(in the Windows package it is found by itself; the script is `bin\live\librecam_mcp.py`), a Python 3.12 or newer
+with NumPy, and nothing switched on. It offers no way to run arbitrary Python. Files are written under the same rules
+as the window's: nothing LibreCam did not make is overwritten.
+
+```sh
+claude mcp add librecam-headless -- python /path/to/LibreCam/bin/live/librecam_mcp.py --headless
+```
+
 ## Methods
 
 Send `methods` to get the full list, with each method's parameters. The list includes:

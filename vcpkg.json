@@ -23,6 +23,8 @@
     "sqlite3",
     "yaml-cpp",
     "expat",
+    "laszip",
+    "libe57format",
     {
       "name": "shaderc",
       "host": true

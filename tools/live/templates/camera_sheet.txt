@@ -1,0 +1,14 @@
+# Fill in what you know; leave the rest empty. Nothing empty is guessed.
+shot:
+fps:
+first_frame:
+last_frame:
+camera:
+sensor_width_mm:
+sensor_height_mm:
+lens:
+focal_length_mm:
+lens_squeeze: 1.0
+export:
+export_folder:
+notes:

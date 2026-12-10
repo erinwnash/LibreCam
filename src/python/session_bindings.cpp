@@ -3,6 +3,9 @@
 // processed from a script with no window. The Session is the same object the GUI drives, so the
 // two cannot drift apart. Failed Results become Python exceptions; long steps release the GIL.
 
+#include <algorithm>
+#include <cstdint>
+
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/array.h>
@@ -636,6 +639,61 @@ void bind_session(nb::module_& m) {
           },
           nb::arg("group"), nb::arg("folder"), nb::arg("name"), nb::arg("z_up") = false, nb::arg("scale") = 1.0,
           "Write a deforming group's points as a USD point cache. Returns the file names.")
+      .def(
+          "scan_check",
+          [](const Session& s, double reach_m) {
+            const librecam::ScanCheck c = take(s.scan_check(reach_m));
+            nb::dict d;
+            d["matched"] = c.distance.size();
+            d["unmatched"] = c.unmatched;
+            d["median_m"] = c.median;
+            d["p90_m"] = c.p90;
+            return d;
+          },
+          nb::arg("reach_m") = 0.5, "How far the solved points are from the aligned set scan.")
+      .def(
+          "solve_with_scan",
+          [](Session& s, double sigma_m, bool solve_focal) {
+            librecam::ScanSolveOptions o;
+            o.sigma = sigma_m;
+            o.solve_focal = solve_focal;
+            const librecam::ScanSolve r = take(s.solve_with_scan(o));
+            nb::dict d;
+            d["matches"] = r.matches;
+            d["rms_px"] = r.rms_px;
+            d["focal_px"] = r.focal_px;
+            d["median_m"] = r.after.median;
+            return d;
+          },
+          nb::arg("sigma_m") = 0.02, nb::arg("solve_focal") = true,
+          "Re-solve the camera with the points near the set scan held to it (undo_world takes it back).")
+      .def(
+          "frame_rgb",
+          [](const Session& s, int frame) {
+            const auto image = take(s.frame_view(frame, false));
+            const std::size_t pixels = static_cast<std::size_t>(image->width) * static_cast<std::size_t>(image->height);
+            auto* data = new std::vector<std::uint8_t>(pixels * 3);
+            for (std::size_t i = 0; i < pixels; ++i) {
+              for (std::size_t c = 0; c < 3; ++c) {
+                const float v = image->rgba[i * 4 + c];
+                (*data)[i * 3 + c] = static_cast<std::uint8_t>(std::clamp(v, 0.0F, 1.0F) * 255.0F + 0.5F);
+              }
+            }
+            nb::capsule owner(data, [](void* p) noexcept { delete static_cast<std::vector<std::uint8_t>*>(p); });
+            const std::size_t shape[3] = {static_cast<std::size_t>(image->height),
+                                          static_cast<std::size_t>(image->width), 3};
+            return nb::cast(nb::ndarray<nb::numpy, std::uint8_t, nb::ndim<3>>(data->data(), 3, shape, owner));
+          },
+          nb::arg("frame"), "The plate frame as an 8-bit (height, width, 3) array, values clipped to 0..1.")
+      .def(
+          "set_known_focal", [](Session& s, double focal_px) { s.set_known_focal(focal_px); }, nb::arg("focal_px"),
+          "Give the focal length in pixels (0: let the solve find it).")
+      .def(
+          "set_fps", [](Session& s, double fps) { check(s.set_fps(fps)); }, nb::arg("fps"), "The shot's frame rate.")
+      .def(
+          "set_squeeze",
+          [](Session& s, double squeeze, const std::string& source) { s.set_squeeze(squeeze, source); },
+          nb::arg("squeeze"), nb::arg("source") = "given", "The anamorphic squeeze (1: spherical).")
       .def(
           "focal_report",
           [](const Session& s) -> std::optional<nb::dict> {

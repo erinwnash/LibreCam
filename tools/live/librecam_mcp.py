@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import argparse
 import ast
+import base64
 import contextlib
 import io
 import json
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -76,6 +78,257 @@ TOOLS = [
     ("view_grab", "view.grab", "A picture of the LibreCam window.",
      {"type": "object", "properties": {"width": {"type": "integer"}}}),
 ]
+
+
+def _object(required=(), **properties) -> dict:
+    return {"type": "object", "properties": properties, "required": list(required)}
+
+
+_STR = {"type": "string"}
+_INT = {"type": "integer"}
+_BOOL = {"type": "boolean"}
+_NUM = {"type": "number"}
+
+# --headless: the server's own librecam.Session, no window. The judging and pictures are in librecam_agent.py, the
+# working instructions in agent_instructions.md.
+_IDS = {"type": "array", "items": {"type": "integer"}}
+HEADLESS_TOOLS = [
+    ("guide", "How to track a shot well here. Read it before starting.", EMPTY),
+    ("camera_sheet", "Read a camera sheet (Markdown or 'key: value' text, from a file or given inline), apply what it "
+                     "gives, and return what to ask the person about.", _object(path=_STR, text=_STR)),
+    ("open_sequence", "Open a plate: a folder of frames, one frame of it, or a pattern. Starts a new shot.",
+     _object(("spec",), spec=_STR, first=_INT, last=_INT)),
+    ("load_project", "Load a saved LibreCam project, with the footage it names.", _object(("path",), path=_STR)),
+    ("status", "What is loaded: frames, size, tracks, camera information, questions still open.", EMPTY),
+    ("view_frame", "A picture of a plate frame with its tracks marked and numbered (red: flagged). `region` "
+                   "[x, y, width, height] in plate pixels enlarges that part.",
+     _object(("frame",), frame=_INT, region={"type": "array", "items": _NUM})),
+    ("exclude", "Keep tracking off a moving thing: a polygon in plate pixels, drawn on `frame`.",
+     _object(("polygon", "frame"), polygon={"type": "array", "items": {"type": "array", "items": _NUM}}, frame=_INT,
+             name=_STR)),
+    ("track", "Autotrack the plate (waits), then judge the result.", _object(target_points=_INT, seed=_INT)),
+    ("drift_report", "Judge the tracks as they are: coverage per frame and tracks that move unlike the picture "
+                     "around them.", EMPTY),
+    ("add_track", "Add a track of your own on a feature at plate pixel (x, y) on `frame`, followed both ways.",
+     _object(("frame", "x", "y"), frame=_INT, x=_NUM, y=_NUM)),
+    ("disable_tracks", "Switch tracks off (kept in the project, out of the solve).", _object(("ids",), ids=_IDS)),
+    ("trim_track", "Cut the bad frames first..last out of a track and switch that piece off.",
+     _object(("id", "first", "last"), id=_INT, first=_INT, last=_INT)),
+    ("undo", "Undo the last track edit.", EMPTY),
+    ("solve", "Solve the camera (waits), then judge the result.",
+     _object(self_calibrate=_BOOL, fit_lens=_BOOL, variable_focal=_BOOL, rolling_shutter=_NUM)),
+    ("exporters", "The export formats available.", EMPTY),
+    ("finish", "Save <shot>_AUTO.json into `folder` and, only if the solve passes, write the exports there.",
+     _object(folder=_STR, shot=_STR, exports={"type": "array", "items": _STR})),
+]
+
+
+def _guide() -> str:
+    path = Path(__file__).resolve().parent / "agent_instructions.md"
+    return path.read_text(encoding="utf-8") if path.is_file() else "agent_instructions.md is missing"
+
+
+class Headless:
+    """The tools of --headless, over one librecam.Session."""
+
+    def __init__(self, module_dir: str | None):
+        # In a package this script is in bin/live and the module in bin.
+        beside = Path(__file__).resolve().parent.parent
+        for folder in (module_dir, str(beside)):
+            if folder and list(Path(folder).glob("librecam*.pyd")) + list(Path(folder).glob("librecam*.so")):
+                sys.path.insert(0, folder)
+                break
+        try:
+            import librecam
+            import librecam_agent
+        except ImportError as e:
+            raise SystemExit(f"--headless needs the librecam Python module (--module-dir, or PYTHONPATH): {e}")
+        self.librecam = librecam
+        self.agent = librecam_agent
+        self.session = librecam.Session()
+        self.footage: str | None = None
+        self.sheet: dict = {}
+        self.focal_given = False
+        self.last_verdict: dict | None = None
+        self.flagged: set[int] = set()
+
+    def tools(self) -> list[dict]:
+        return [{"name": n, "description": d, "inputSchema": s} for n, d, s in HEADLESS_TOOLS]
+
+    # ---- helpers
+
+    def project(self) -> dict:
+        return json.loads(self.session.project_json())
+
+    def apply_sheet(self) -> list[str]:
+        """What of the camera sheet could be put on the open shot."""
+        done = []
+        if self.footage is None or not self.sheet:
+            return done
+        width = self.project().get("camera", {}).get("image_width", 0)
+        focal = self.agent.focal_pixels(self.sheet, width)
+        if "lens_squeeze" in self.sheet and self.sheet["lens_squeeze"] != 1.0:
+            self.session.set_squeeze(self.sheet["lens_squeeze"], "camera sheet")
+            done.append("squeeze")
+        if focal:
+            self.session.set_known_focal(focal)
+            self.focal_given = True
+            done.append(f"focal length {focal:.1f} px")
+        if "fps" in self.sheet:
+            self.session.set_fps(self.sheet["fps"])
+            done.append("frame rate")
+        return done
+
+    def status(self) -> dict:
+        out: dict = {"footage": self.footage, "focal_given": self.focal_given, "camera_sheet": self.sheet,
+                     "questions": self.agent.camera_questions(self.sheet)}
+        if self.footage is not None:
+            camera = self.project().get("camera", {})
+            out.update(first_frame=self.session.first_frame, last_frame=self.session.last_frame,
+                       width=camera.get("image_width"), height=camera.get("image_height"),
+                       tracks=len(self.session.tracks()))
+        else:
+            out["tracks"] = len(self.session.tracks())
+        return out
+
+    def judge_tracks(self) -> dict:
+        report = self.agent.judge_tracking(self.project(), self.session.first_frame, self.session.last_frame)
+        self.flagged = {d["id"] for d in report["drifting"]}
+        return report
+
+    def finish(self, args: dict) -> dict:
+        shot = args.get("shot") or self.sheet.get("shot") or (Path(self.footage).stem if self.footage else "shot")
+        shot = "".join(c if c.isalnum() or c in "-_." else "_" for c in shot).strip("._") or "shot"
+        folder = args.get("folder") or self.sheet.get("export_folder")
+        if not folder:
+            return {"written": [], "question": "Where should the project and exports be written?"}
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        project = str(Path(folder) / f"{shot}_AUTO.json")
+        self.session.save(project)
+        verdict = self.judge()
+        out = {"project": project, "verdict": verdict, "written": [project]}
+        wanted = args.get("exports") or self.sheet.get("export") or []
+        if verdict["verdict"] != "pass":
+            out["exports_skipped"] = "the solve does not pass: only the _AUTO project was saved, for an artist to finish"
+            return out
+        if not wanted:
+            out["question"] = "Which formats should be exported?"
+            return out
+        known = self.librecam.Session.exporters()
+        for exporter in wanted:
+            if exporter not in known:
+                out.setdefault("unknown_exports", []).append({"asked": exporter, "available": known})
+                continue
+            out["written"] += self.session.export(exporter, str(folder), json.dumps({"name": f"{shot}_AUTO"}))
+        return out
+
+    def judge(self) -> dict:
+        self.last_verdict = self.agent.judge_solve(self.session.health(), self.session.tracks(),
+                                                   self.session.focal_report(), self.focal_given)
+        self.flagged = set(self.last_verdict.get("poor_tracks", []))
+        return self.last_verdict
+
+    # ---- the tools
+
+    def call(self, name: str, args: dict) -> Any:
+        s = self.session
+        if name == "guide":
+            return _guide()
+        if name == "camera_sheet":
+            text = args.get("text")
+            if text is None:
+                text = Path(args["path"]).read_text(encoding="utf-8")
+            parsed = self.agent.parse_camera_sheet(text)
+            self.sheet = parsed["values"]
+            return {**parsed, "applied": self.apply_sheet(),
+                    "questions": self.agent.camera_questions(self.sheet) + parsed["problems"]}
+        if name == "open_sequence":
+            first = args.get("first", self.sheet.get("first_frame"))
+            last = args.get("last", self.sheet.get("last_frame"))
+            fresh = self.librecam.Session()
+            fresh.open(args["spec"], (first, last) if first is not None and last is not None else None)
+            self.session, self.footage, self.focal_given = fresh, args["spec"], False
+            self.flagged, self.last_verdict = set(), None
+            applied = self.apply_sheet()
+            return {**self.status(), "applied": applied}
+        if name == "load_project":
+            fresh = self.librecam.Session()
+            fresh.load(args["path"])
+            # A project names its footage; the window reopens it itself, a script has to.
+            data = json.loads(Path(args["path"]).read_text(encoding="utf-8"))
+            sequence = (data.get("provenance") or {}).get("sequence") or {}
+            footage = sequence.get("spec")
+            if footage and Path(footage).exists():
+                fresh.open(footage, (sequence["first"], sequence["last"]) if "first" in sequence and "last" in sequence
+                           else None)
+                fresh.load(args["path"])
+            else:
+                footage = None
+            self.session, self.footage = fresh, footage
+            self.focal_given = data.get("camera", {}).get("source") == "known"
+            return self.status()
+        if name == "save_project":
+            s.save(args["path"])
+            return {"saved": args["path"]}
+        if name == "status":
+            return self.status()
+        if name == "view_frame":
+            frame = int(args["frame"])
+            marks = {i: t[frame] for i, t in self.agent.project_tracks(self.project()).items() if frame in t}
+            png, mapping = self.agent.view_frame(s.frame_rgb(frame), marks, self.flagged, args.get("region"))
+            return {"__png__": png, "frame": frame, "tracks_here": len(marks), **mapping}
+        if name == "exclude":
+            mask = s.add_roto_mask([tuple(p) for p in args["polygon"]], int(args["frame"]), args.get("name", ""))
+            return {"mask": mask, "points_switched_off": s.apply_roto_masks()}
+        if name == "track":
+            made = s.track(**{k: args[k] for k in ("target_points", "seed") if k in args})
+            return {**made, **self.judge_tracks()}
+        if name == "drift_report":
+            return self.judge_tracks()
+        if name == "add_track":
+            frame = int(args["frame"])
+            track = s.add_tracker(frame, float(args["x"]), float(args["y"]))
+            for forward in (True, False):
+                try:
+                    s.track_from(track, frame, forward)
+                except RuntimeError:
+                    pass  # at the end of the shot, or the feature is lost at once
+            row = next((t for t in s.tracks() if t["id"] == track), None)
+            if row is None or row["length"] < 2:
+                return {"id": track, "followed": False, "advice": "pick a sharper corner with texture around it"}
+            return {"id": track, "followed": True, "first_frame": row["first_frame"], "last_frame": row["last_frame"]}
+        if name == "disable_tracks":
+            for track in args["ids"]:
+                s.set_track_weight(int(track), 0.0)
+            return {"switched_off": args["ids"]}
+        if name == "trim_track":
+            piece = s.split_track(int(args["id"]), int(args["first"]), int(args["last"]))
+            s.set_track_weight(piece, 0.0)
+            return {"cut": [args["first"], args["last"]], "switched_off_piece": piece}
+        if name == "undo":
+            return {"undone": s.undo()}
+        if name == "solve":
+            keys = ("self_calibrate", "fit_lens", "variable_focal", "rolling_shutter")
+            s.solve(**{k: args[k] for k in keys if k in args})
+            return self.judge()
+        if name == "exporters":
+            return self.librecam.Session.exporters()
+        if name == "export":
+            return {"written": s.export(args["exporter"], args["folder"], json.dumps(args.get("settings") or {}))}
+        if name == "finish":
+            return self.finish(args)
+        raise ValueError(f"no tool {name}")
+
+    def call_tool(self, name: str, args: dict) -> dict:
+        try:
+            result = self.call(name, args)
+        except Exception as e:  # noqa: BLE001 - the message is the answer
+            return text_result(f"{type(e).__name__}: {e}", error=True)
+        if isinstance(result, dict) and "__png__" in result:
+            png = result.pop("__png__")
+            return {"content": [{"type": "image", "data": base64.b64encode(png).decode("ascii"),
+                                 "mimeType": "image/png"}, {"type": "text", "text": json.dumps(result)}]}
+        return text_result(result if isinstance(result, str) else json.dumps(result, default=str))
 
 
 class Bridge:
@@ -172,17 +425,23 @@ def text_result(text: str, error: bool = False) -> dict:
     return result
 
 
+# Where the protocol is written. Headless, the session's native code may print, so file descriptor 1 is pointed at
+# stderr and the protocol keeps the original.
+_protocol = None
+
+
 def respond(id_: Any, result: Any = None, error: dict | None = None) -> None:
     message: dict[str, Any] = {"jsonrpc": "2.0", "id": id_}
     if error is not None:
         message["error"] = error
     else:
         message["result"] = result
-    sys.stdout.write(json.dumps(message) + "\n")
-    sys.stdout.flush()
+    out = _protocol or sys.stdout
+    out.write(json.dumps(message) + "\n")
+    out.flush()
 
 
-def serve(bridge: Bridge) -> None:
+def serve(bridge: Bridge | Headless) -> None:
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -203,7 +462,7 @@ def serve(bridge: Bridge) -> None:
                 "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "librecam", "version": SERVER_VERSION},
-                "instructions": "Drives an open LibreCam window (a match-move tracker). The person turns the live "
+                "instructions": _guide() if isinstance(bridge, Headless) else "Drives an open LibreCam window (a match-move tracker). The person turns the live "
                                 "connection on in the window (Scripts > Live Connection). Steps such as track and "
                                 "solve return at once: poll app_status until busy is false, then read health.",
             })
@@ -221,7 +480,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--allow-python", action="store_true",
                         help="offer run_python: persistent Python with the live connection as `lc`")
+    parser.add_argument("--headless", action="store_true",
+                        help="no window: the server runs its own session (needs the librecam Python module)")
+    parser.add_argument("--module-dir", help="with --headless, the folder holding the librecam module")
     args = parser.parse_args(argv)
+    if args.headless:
+        global _protocol
+        if args.allow_python:
+            parser.error("--allow-python is for the window; it is not offered headless")
+        _protocol = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
+        os.dup2(2, 1)
+        sys.stdout = sys.stderr
+        serve(Headless(args.module_dir))
+        return 0
     serve(Bridge(args.allow_python))
     return 0
 

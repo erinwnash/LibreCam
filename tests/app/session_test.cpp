@@ -3657,4 +3657,12 @@ TEST_CASE("session: a clip becomes a rig that is posed by dragging and exported"
   CHECK(written.value() == std::vector<std::string>{"arm_rig.bvh", "arm_rig.usda"});
   CHECK(librecam::read_mocap_file(scratch.path / "out" / "arm_rig.bvh").ok());
   CHECK_FALSE(placed.export_deforming_points(1, scratch.path / "out", "face").ok());
+  // The 3D view gets the skeleton and the rig, posed on every frame.
+  const auto scene = placed.scene();
+  REQUIRE(scene.skeletons.size() == 2);
+  CHECK(scene.skeletons[1].name == "rig");
+  CHECK(scene.skeletons[1].frames.size() == 10);
+  CHECK(scene.cloud.empty());
+  CHECK_FALSE(placed.scan_check().ok());
+  CHECK_FALSE(placed.solve_with_scan().ok());
 }

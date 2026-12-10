@@ -403,6 +403,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   calc->addAction(tr("Rough scene from the &depth pass..."), this, [this] { roughSceneFromDepth(); });
   calc->addAction(tr("Surface of This Frame from the Depth Pass..."), this, [this] { exportDepthSurface(); });
   calc->addAction(tr("Apply a Scale Source to the World..."), this, [this] { applyScaleSource(); });
+  calc->addAction(tr("Check the Solve Against the Set Scan"), this, [this] { checkAgainstScan(); });
+  calc->addAction(tr("Solve Again Using the Set Scan"), this, [this] { solveWithScan(); });
   m_depthCueAction = calc->addAction(tr("Use the depth pass as a weak cue in the solve"));
   m_depthCueAction->setCheckable(true);
   m_depthCueAction->setToolTip(tr("Off by default. A weak guide to the points' relative spacing, from a depth pass of any kind (a "
@@ -889,6 +891,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     QSettings().setValue("view/names", on);
     showFrame(m_slider->value());
   });
+  m_scanOverlayAction = view->addAction(tr("Set s&can on the plate"));
+  m_scanOverlayAction->setCheckable(true);
+  m_scanOverlayAction->setToolTip(tr("The aligned set scan's points through the solved camera and lens: they should sit "
+                                     "on the set."));
+  connect(m_scanOverlayAction, &QAction::toggled, this, [this] { refreshMocap(m_slider->value()); });
   m_depthAction = view->addAction(tr("&Depth pass on the plate"));
   m_depthAction->setCheckable(true);
   m_depthAction->setToolTip(tr("Colours the plate by the depth pass loaded beside it: warm is near, cool is far, grey is "
@@ -1083,6 +1090,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
           });
 
   connect(m_view, &PlateView::markerPicked, this, [this](int id) { m_tracks->select(id); });
+  connect(m_view, &PlateView::rigJointDragged, this, [this](int joint, QPointF at) {
+    const bool undistorted = m_undistortAction->isChecked() && m_session.project().lens.has_value();
+    const auto done = m_session.drag_rig_joint(m_slider->value(), joint, librecam::Vec2(at.x(), at.y()), undistorted);
+    refreshMocap(m_slider->value());
+    statusLine(done.ok() ? tr("joint posed and keyed on this frame") : QString::fromStdString(done.error().message));
+  });
   connect(m_view, &PlateView::markerToggled, this, [this](int id) {
     std::vector<int> ids = m_tracks->selectedIds();
     const auto at = std::find(ids.begin(), ids.end(), id);

@@ -1,5 +1,12 @@
 #include "librecam/scan.hpp"
 
+#include <E57SimpleReader.h>
+#include <laszip/laszip_api.h>
+
+#include <Eigen/Geometry>
+
+#include <cstring>
+
 #include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
 #include <algorithm>
@@ -49,6 +56,174 @@ class Builder {
   ScanCloud& cloud_;
   std::size_t max_;
 };
+
+/// LAS (1.0 to 1.4): a fixed header, then records of one size whose first twelve bytes are X, Y and Z as integers,
+/// each scaled and offset by the header. LAZ is the same data compressed (read through LASzip).
+Result<ScanCloud> parse_las(const std::string& bytes, const Converter& to, const ScanReadOptions& options) {
+  const auto at = [&](std::size_t offset, auto value) {
+    std::memcpy(&value, bytes.data() + offset, sizeof(value));  // LAS is little-endian, as the machines we build for
+    return value;
+  };
+  if (bytes.size() < 227 || bytes.compare(0, 4, "LASF") != 0) {
+    return Error{"not a LAS file"};
+  }
+  const auto header = static_cast<std::size_t>(at(94, std::uint16_t{}));
+  const auto first = static_cast<std::size_t>(at(96, std::uint32_t{}));
+  const auto format = at(104, std::uint8_t{});
+  const auto record = static_cast<std::size_t>(at(105, std::uint16_t{}));
+  std::uint64_t count = at(107, std::uint32_t{});
+  if (count == 0 && at(25, std::uint8_t{}) >= 4 && bytes.size() >= 255) {
+    count = at(247, std::uint64_t{});
+  }
+  if ((format & 0x80U) != 0U) {
+    return Error{"this LAS file is compressed: give it the .laz extension"};
+  }
+  if (header < 227 || first < header || record < 12 || first > bytes.size()) {
+    return Error{"the LAS header does not make sense"};
+  }
+  if (count > (bytes.size() - first) / record) {
+    return Error{"the LAS file is cut short"};
+  }
+  const Vec3 scale(at(131, double{}), at(139, double{}), at(147, double{}));
+  const Vec3 offset(at(155, double{}), at(163, double{}), at(171, double{}));
+  ScanCloud cloud;
+  Builder add(cloud, options.max_points);
+  for (std::uint64_t i = 0; i < count; ++i) {
+    const std::size_t p = first + static_cast<std::size_t>(i) * record;
+    const Vec3 x(at(p, std::int32_t{}), at(p + 4, std::int32_t{}), at(p + 8, std::int32_t{}));
+    const Vec3 world = x.cwiseProduct(scale) + offset;
+    if (const Status s = add.add(to(world.x(), world.y(), world.z())); !s.ok()) {
+      return s.error();
+    }
+  }
+  if (cloud.offsets.empty()) {
+    return Error{"the LAS file has no points"};
+  }
+  return cloud;
+}
+
+Result<ScanCloud> read_laz(const std::filesystem::path& path, const Converter& to, const ScanReadOptions& options) {
+  laszip_POINTER reader = nullptr;
+  if (laszip_create(&reader) != 0) {
+    return Error{"LASzip could not start"};
+  }
+  struct Close {
+    laszip_POINTER reader;
+    bool open = false;
+    ~Close() {
+      if (open) {
+        laszip_close_reader(reader);
+      }
+      laszip_destroy(reader);
+    }
+  } guard{reader};
+  laszip_BOOL compressed = 0;
+  const std::u8string name = path.u8string();
+  laszip_request_compatibility_mode(reader, 1);
+  if (laszip_open_reader(reader, reinterpret_cast<const char*>(name.c_str()), &compressed) != 0) {
+    return Error{"LASzip cannot open " + path.string()};
+  }
+  guard.open = true;
+  laszip_header* header = nullptr;
+  laszip_point* point = nullptr;
+  if (laszip_get_header_pointer(reader, &header) != 0 || laszip_get_point_pointer(reader, &point) != 0) {
+    return Error{"LASzip cannot read the header of " + path.string()};
+  }
+  const std::uint64_t count = header->number_of_point_records != 0 ? header->number_of_point_records
+                                                                   : header->extended_number_of_point_records;
+  ScanCloud cloud;
+  Builder add(cloud, options.max_points);
+  for (std::uint64_t i = 0; i < count; ++i) {
+    if (laszip_read_point(reader) != 0) {
+      return Error{"the LAZ file is damaged or cut short"};
+    }
+    if (const Status s = add.add(to(point->X * header->x_scale_factor + header->x_offset,
+                                    point->Y * header->y_scale_factor + header->y_offset,
+                                    point->Z * header->z_scale_factor + header->z_offset));
+        !s.ok()) {
+      return s.error();
+    }
+  }
+  if (cloud.offsets.empty()) {
+    return Error{"the LAZ file has no points"};
+  }
+  return cloud;
+}
+
+/// E57, the interchange format of terrestrial laser scanners, read with libE57Format: every scan in the file, each
+/// moved by its own pose into the file's common frame.
+Result<ScanCloud> read_e57(const std::filesystem::path& path, const Converter& to, const ScanReadOptions& options) {
+  try {
+    const std::u8string name = path.u8string();
+    e57::Reader reader(std::string(name.begin(), name.end()), {});
+    if (!reader.IsOpen()) {
+      return Error{"cannot open " + path.string() + " as E57"};
+    }
+    ScanCloud cloud;
+    Builder add(cloud, options.max_points);
+    for (std::int64_t scan = 0; scan < reader.GetData3DCount(); ++scan) {
+      e57::Data3D header;
+      if (!reader.ReadData3D(scan, header)) {
+        return Error{"the E57 file has a scan with no readable header"};
+      }
+      const bool cartesian = header.pointFields.cartesianXField;
+      const bool spherical = header.pointFields.sphericalRangeField;
+      if (!cartesian && !spherical) {
+        return Error{"an E57 scan has neither Cartesian nor spherical points"};
+      }
+      constexpr std::size_t kChunk = 65536;
+      std::vector<double> a(kChunk);
+      std::vector<double> b(kChunk);
+      std::vector<double> c(kChunk);
+      std::vector<std::int8_t> invalid(kChunk, 0);
+      e57::Data3DPointsDouble buffers;
+      if (cartesian) {
+        buffers.cartesianX = a.data();
+        buffers.cartesianY = b.data();
+        buffers.cartesianZ = c.data();
+        if (header.pointFields.cartesianInvalidStateField) {
+          buffers.cartesianInvalidState = invalid.data();
+        }
+      } else {
+        buffers.sphericalRange = a.data();
+        buffers.sphericalAzimuth = b.data();
+        buffers.sphericalElevation = c.data();
+        if (header.pointFields.sphericalInvalidStateField) {
+          buffers.sphericalInvalidState = invalid.data();
+        }
+      }
+      auto data = reader.SetUpData3DPointsData(scan, kChunk, buffers);
+      const Eigen::Quaterniond turn(header.pose.rotation.w, header.pose.rotation.x, header.pose.rotation.y,
+                                    header.pose.rotation.z);
+      const Vec3 shift(header.pose.translation.x, header.pose.translation.y, header.pose.translation.z);
+      for (std::size_t read = data.read(); read > 0; read = data.read()) {
+        for (std::size_t i = 0; i < read; ++i) {
+          if (invalid[i] != 0) {
+            continue;
+          }
+          Vec3 p(a[i], b[i], c[i]);
+          if (!cartesian) {  // range, azimuth, elevation
+            p = a[i] * Vec3(std::cos(c[i]) * std::cos(b[i]), std::cos(c[i]) * std::sin(b[i]), std::sin(c[i]));
+          }
+          const Vec3 world = turn.normalized() * p + shift;
+          if (const Status s = add.add(to(world.x(), world.y(), world.z())); !s.ok()) {
+            data.close();
+            return s.error();
+          }
+        }
+      }
+      data.close();
+    }
+    if (cloud.offsets.empty()) {
+      return Error{"the E57 file has no points"};
+    }
+    return cloud;
+  } catch (const e57::E57Exception& e) {
+    return Error{"E57: " + std::string(e.what()) + " " + e.context()};
+  } catch (const std::exception& e) {
+    return Error{std::string("E57: ") + e.what()};
+  }
+}
 
 Result<ScanCloud> parse_text(const std::string& bytes, const Converter& to, const ScanReadOptions& options) {
   ScanCloud cloud;
@@ -261,13 +436,41 @@ Result<ScanCloud> parse_scan(const std::string& bytes, const std::string& extens
   if (ext == ".ply") {
     return parse_ply(bytes, to, options);
   }
+  if (ext == ".las") {
+    return parse_las(bytes, to, options);
+  }
   if (ext == ".xyz" || ext == ".pts" || ext == ".txt" || ext == ".csv") {
     return parse_text(bytes, to, options);
   }
-  return Error{"scans are read from PLY, XYZ, PTS or TXT files (E57 and LAS are not read yet)"};
+  return Error{"scans are read from E57, PLY, LAS, LAZ, XYZ, PTS or TXT files"};
 }
 
 Result<ScanCloud> read_scan(const std::filesystem::path& path, const ScanReadOptions& options) {
+  std::string extension = path.extension().string();
+  std::ranges::transform(extension, extension.begin(),
+                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (extension == ".e57") {
+    const double metres = meters_per_unit(options.units);
+    if (!(metres > 0.0) || (options.up != 'z' && options.up != 'y')) {
+      return Error{"the scan's units or up axis are not valid"};
+    }
+    auto cloud = read_e57(path, Converter{.scale = metres, .y_up = options.up == 'y'}, options);
+    if (cloud.ok()) {
+      cloud.value().source = path;
+    }
+    return cloud;
+  }
+  if (extension == ".laz") {
+    const double metres = meters_per_unit(options.units);
+    if (!(metres > 0.0) || (options.up != 'z' && options.up != 'y')) {
+      return Error{"the scan's units or up axis are not valid"};
+    }
+    auto cloud = read_laz(path, Converter{.scale = metres, .y_up = options.up == 'y'}, options);
+    if (cloud.ok()) {
+      cloud.value().source = path;
+    }
+    return cloud;
+  }
   std::ifstream in(path, std::ios::binary);
   if (!in) {
     return Error{"cannot open the scan " + path.string()};

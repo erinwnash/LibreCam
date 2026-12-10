@@ -160,6 +160,13 @@ class PlateView : public QWidget {
     m_rigPoints = std::move(points);
     update();
   }
+  /// The set scan's points seen through the camera, as a check of the solve.
+  void setScanOverlay(std::vector<librecam::Vec2> points) {
+    if (!points.empty() || !m_scanPoints.empty()) {
+      m_scanPoints = std::move(points);
+      update();
+    }
+  }
   void setSkeleton(std::vector<librecam::Vec2> joints, std::vector<std::pair<int, int>> bones) {
     m_skeletonJoints = std::move(joints);
     m_skeletonBones = std::move(bones);
@@ -249,6 +256,7 @@ class PlateView : public QWidget {
   /// A click while point capture is on, in plate pixels.
   void pointCaptured(double x, double y);
   void markerPicked(int trackId);
+  void rigJointDragged(int joint, QPointF imagePoint);
   /// A preview point (a candidate auto-track would start) was clicked with the Select tool.
   void previewPicked(int index, bool additive);
   /// An edit finished: the selected tracker should be at (x, y) on the current frame.
@@ -373,6 +381,8 @@ class PlateView : public QWidget {
   std::vector<librecam::Vec2> m_rigJoints;
   std::vector<std::pair<int, int>> m_rigBones;
   std::vector<librecam::Vec2> m_rigPoints;
+  std::vector<librecam::Vec2> m_scanPoints;
+  int m_rigDrag = -1;  ///< The rig joint being dragged with Ctrl held.
   QImage m_image;
   int m_selected = -1;
   int m_frame = 0;

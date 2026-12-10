@@ -87,6 +87,8 @@ add_executable(librecam_tests
   core/world_move_test.cpp
   core/focal_interval_test.cpp
   core/rig_export_test.cpp
+  core/scan_solve_test.cpp
+  core/scan_e57_test.cpp
   core/mocap_refine_test.cpp
   core/planar_group_test.cpp
   core/roto_test.cpp
@@ -214,3 +216,6 @@ endif()
 include(Catch)
 # Catch tags become CTest labels; tests tagged [slow] are excluded by the default test presets.
 catch_discover_tests(librecam_tests ADD_TAGS_AS_LABELS)
+
+find_package(E57Format CONFIG REQUIRED)  # the E57 test writes its own file
+target_link_libraries(librecam_tests PRIVATE E57Format)

@@ -192,6 +192,10 @@ class MainWindow : public QMainWindow {
   void refreshMocap(int frame);
   void exportDepthSurface();
   void applyScaleSource();
+  void refreshScanOverlay(int frame);
+  void checkAgainstScan();
+  void solveWithScan();
+  QAction* m_scanOverlayAction = nullptr;
   void refreshRigOverlay(int frame);
   void refineMocap();
   void importMocapKeypoints();

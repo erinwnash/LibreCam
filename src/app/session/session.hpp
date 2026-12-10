@@ -35,6 +35,7 @@
 #include "librecam/deform_object.hpp"
 #include "librecam/mocap_align.hpp"
 #include "librecam/mocap_refine.hpp"
+#include "librecam/scan_solve.hpp"
 #include "librecam/depth_fusion.hpp"
 #include "librecam/object_group.hpp"
 #include "librecam/pipeline.hpp"
@@ -255,6 +256,14 @@ struct SceneData {
   std::vector<bool> point_bad;  ///< Parallel to `points`.
   std::vector<int> point_track;  ///< The track each point was solved from, parallel to `points`.
   std::vector<Dummy> dummies;    ///< Proxy geometry placed in the world.
+  /// Fitted things that move: the mocap skeleton, the rotomation rig, deforming points (no bones).
+  struct Skeleton {
+    std::string name;
+    std::vector<std::pair<int, int>> bones;
+    std::map<int, std::vector<Vec3>> frames;
+  };
+  std::vector<Skeleton> skeletons;
+  std::vector<Vec3> cloud;  ///< The aligned set scan, else the depth pass's rough set.
   /// The geometry of the "mesh" proxies, by the file it was read from (see Dummy::asset); a file that could
   /// not be read has no entry.
   std::map<std::string, std::shared_ptr<const ProxyMesh>> meshes;
@@ -1164,6 +1173,13 @@ class Session {
                                                                          double scale = 1.0) const;
   /// The world turned into the exports' axes: Y up, or Z up.
   [[nodiscard]] Eigen::Matrix3d export_axes(bool z_up) const;
+  /// The set scan in world coordinates, once the world is aligned to it.
+  [[nodiscard]] std::optional<ScanCloud> scan_in_world() const;
+  [[nodiscard]] std::vector<Vec3> scan_points(std::size_t at_most) const;
+  /// How far the solved points are from the scan (QC).
+  [[nodiscard]] Result<ScanCheck> scan_check(double reach_m = 0.5) const;
+  /// Re-solves the camera with the points near the scan held to it. One undo step (undo_world).
+  [[nodiscard]] Result<ScanSolve> solve_with_scan(const ScanSolveOptions& options = {});
   /// The clip in the solved world on one frame, or over every solved frame: refined when it has been, else aligned.
   [[nodiscard]] std::optional<MocapPose> mocap_pose(int frame) const;
   [[nodiscard]] MocapMotion mocap_motion() const;
@@ -1481,6 +1497,10 @@ class Session {
   mutable std::optional<MocapClip> mocap_clip_;
   mutable std::string mocap_clip_file_;
   std::optional<DepthScene> depth_scene_;
+  void add_fits_to_scene(SceneData& out) const;
+  void push_world_undo() {
+    world_undo_.push_back(WorldUndo{project_.poses, project_.points, project_.extra});
+  }
   mutable std::string objects_sig_ = "-";
   mutable std::string objects_note_;
   mutable std::vector<PlanarSolution> planar_;

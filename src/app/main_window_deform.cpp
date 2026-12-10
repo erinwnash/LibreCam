@@ -51,6 +51,43 @@ void MainWindow::buildDeformMenu(QMenu* parent) {
   QAction* fit = menu->addAction(tr("&Fit the Rig"), this, [this] { fitRig(); });
   fit->setToolTip(tr("Turn the joints and move the root so every bound point lands on its tracker, frame by frame, "
                      "with the camera solved. Keys are held exactly."));
+  menu->addAction(tr("Make a Rig from the &Mocap Clip"), this, [this] {
+    const auto done = m_session.rig_from_clip();
+    refreshPanels();
+    showFrame(m_slider->value());
+    statusLine(done.ok() ? tr("rig made from the clip, keyed every 12 frames; Ctrl+drag a joint on the plate to pose it, "
+                              "then Fit the Rig")
+                         : QString::fromStdString(done.error().message));
+  });
+  menu->addAction(tr("E&xport the Rig..."), this, [this] {
+    const QString folder = QFileDialog::getExistingDirectory(this, tr("Export the rig to"));
+    if (folder.isEmpty()) {
+      return;
+    }
+    const auto written = m_session.export_rig(folder.toStdString(), "rotomation");
+    statusLine(written.ok() ? tr("rig written to %1 (BVH and USD, Y up)").arg(folder)
+                            : QString::fromStdString(written.error().message));
+  });
+  menu->addAction(tr("Export Deforming &Points..."), this, [this] {
+    int group = -1;
+    for (const auto& g : m_session.point_groups()) {
+      if (m_session.deforming_group(g.id)) {
+        group = g.id;
+        break;
+      }
+    }
+    if (group < 0) {
+      statusLine(tr("Solve a group as deforming first"));
+      return;
+    }
+    const QString folder = QFileDialog::getExistingDirectory(this, tr("Export the points to"));
+    if (folder.isEmpty()) {
+      return;
+    }
+    const auto written = m_session.export_deforming_points(group, folder.toStdString(), "deforming");
+    statusLine(written.ok() ? tr("point cache written to %1 (USD, Y up)").arg(folder)
+                            : QString::fromStdString(written.error().message));
+  });
   menu->addAction(tr("&Remove the Rig"), this, [this] {
     const auto done = m_session.set_rotomation_setup(std::nullopt);
     statusLine(done.ok() ? tr("rig removed") : QString::fromStdString(done.error().message));

@@ -7180,6 +7180,7 @@ SceneData Session::scene() const {
     }
   }
   out.up = up_direction();
+  add_fits_to_scene(out);
   return out;
 }
 

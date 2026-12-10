@@ -100,7 +100,7 @@ target_link_libraries(librecam_view3d PUBLIC librecam::core librecam::model libr
 
 # Plate session: open a sequence, track, solve from the tracks alone, markers per frame. The window drives this.
 librecam_app_library(librecam_session session session/session.cpp session/session_deform.cpp
-  session/session_world.cpp session/session_depth.cpp session/session_focal.cpp session/session_rig.cpp session/session_mocap.cpp)
+  session/session_world.cpp session/session_depth.cpp session/session_focal.cpp session/session_rig.cpp session/session_scan.cpp session/session_mocap.cpp)
 target_link_libraries(librecam_session PUBLIC librecam::track librecam::exporters)
 
 # 11C: node graph editor model: create, connect, select, copy/paste, inspect, previews, undo, layout save.
@@ -270,6 +270,11 @@ endif()
 include(GNUInstallDirs)
 install(TARGETS librecam_gui RUNTIME DESTINATION bin)
 # The RoMaV2 bridge script only: RoMaV2, torch and the weights are the user's own install (docs/user/romav2.md).
+# Scripts and AI assistants: the live connection's client, the MCP server (window or --headless) and its agent rules.
+install(FILES "${PROJECT_SOURCE_DIR}/tools/live/librecam_live.py" "${PROJECT_SOURCE_DIR}/tools/live/librecam_mcp.py"
+              "${PROJECT_SOURCE_DIR}/tools/live/librecam_agent.py" "${PROJECT_SOURCE_DIR}/tools/live/agent_instructions.md"
+        DESTINATION bin/live)
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/tools/live/templates" DESTINATION bin/live)
 if(LIBRECAM_ENABLE_ROMAV2)
   install(FILES "${PROJECT_SOURCE_DIR}/tools/romav2/librecam_romav2.py" DESTINATION bin/romav2)
 endif()

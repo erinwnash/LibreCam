@@ -3,6 +3,7 @@
 #include "group_outline.hpp"
 
 #include <QKeyEvent>
+#include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPolygonF>
@@ -472,6 +473,20 @@ void PlateView::mousePressEvent(QMouseEvent* event) {
   if (event->button() != Qt::LeftButton) {
     return;
   }
+  // Ctrl and drag a rig joint: pose the rig (the joint above turns to follow).
+  if ((event->modifiers() & Qt::ControlModifier) != 0 && !m_rigJoints.empty()) {
+    const QRectF rect = imageRect();
+    const double zoomed = rect.width() / std::max(1, m_image.width());
+    for (std::size_t j = 0; j < m_rigJoints.size(); ++j) {
+      const librecam::Vec2& v = m_rigJoints[j];
+      const QPointF at(rect.left() + (v.x() + 0.5) * zoomed, rect.top() + (v.y() + 0.5) * zoomed);
+      if (v.allFinite() && QLineF(at, event->position()).length() <= 9.0) {
+        m_rigDrag = static_cast<int>(j);
+        setCursor(Qt::ClosedHandCursor);
+        return;
+      }
+    }
+  }
   const QRectF target = imageRect();
   const QPointF p = event->position();
   if (m_tool == PlateTool::kRoto) {
@@ -703,6 +718,13 @@ void PlateView::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void PlateView::mouseReleaseEvent(QMouseEvent* event) {
+  if (m_rigDrag >= 0 && event->button() == Qt::LeftButton) {
+    const int joint = m_rigDrag;
+    m_rigDrag = -1;
+    unsetCursor();
+    emit rigJointDragged(joint, toImage(event->position()));
+    return;
+  }
   if (m_tool == PlateTool::kRoto && event->button() == Qt::LeftButton && !m_panning && !m_image.isNull()) {
     if (m_roto.release(toImage(event->position()))) {
       update();
@@ -1196,6 +1218,12 @@ void PlateView::paintEvent(QPaintEvent* /*event*/) {
         return QPointF(target.left() + (v.x() + 0.5) * scale, target.top() + (v.y() + 0.5) * scale);
       },
       m_tool == PlateTool::kRoto);
+  if (!m_scanPoints.empty()) {
+    painter.setPen(QPen(QColor(80, 255, 120, 150), 1.5));
+    for (const librecam::Vec2& v : m_scanPoints) {
+      painter.drawPoint(QPointF(target.left() + (v.x() + 0.5) * scale, target.top() + (v.y() + 0.5) * scale));
+    }
+  }
   // The fitted rig, then the deforming objects' points.
   if (!m_rigJoints.empty() || !m_rigPoints.empty()) {
     const auto at = [&](const librecam::Vec2& v) {
