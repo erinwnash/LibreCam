@@ -338,6 +338,12 @@ Result<std::vector<std::string>> Session::export_mocap(const std::filesystem::pa
   joints["up_axis"] = z_up ? "z" : "y";
   joints["fps"] = plate_fps;
   files.push_back(ManagedFile{stem + "_mocap_joints.json", joints.dump(1), false});
+  auto usd = motion_usda(*clip, motion, plate_fps, out_from_world, scale, z_up ? "Z" : "Y",
+                         meters_per_unit(project_units(project_)));
+  if (!usd.ok()) {
+    return usd.error();
+  }
+  files.push_back(ManagedFile{stem + "_mocap.usda", std::move(usd.value()), false});
   if (const Status written = write_managed_files(folder, files); !written.ok()) {
     return written.error();
   }

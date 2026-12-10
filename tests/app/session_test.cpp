@@ -3356,6 +3356,18 @@ TEST_CASE("session: mocap is aligned through the lens, not as if the plate were 
                                   [&](const librecam::Track& t) { return t.id == imported.value()[1]; });
   REQUIRE(track != ideal.tracks.end());
   CHECK(track->observations.size() == 17);  // the unsure frames are left out
+
+  // Export: the joints and a USD skeleton, from the refined motion.
+  REQUIRE(session.refine_mocap().ok());
+  const auto written = session.export_mocap(scratch.path / "out", "figure");
+  REQUIRE(written.ok());
+  CHECK(written.value() == std::vector<std::string>{"figure_mocap_joints.json", "figure_mocap.usda"});
+  std::ifstream usd(scratch.path / "out" / "figure_mocap.usda");
+  std::stringstream text;
+  text << usd.rdbuf();
+  CHECK(text.str().starts_with("#usda 1.0"));
+  CHECK(text.str().find("def Skeleton") != std::string::npos);
+  CHECK(text.str().find("quatf[] rotations.timeSamples") != std::string::npos);
 }
 TEST_CASE("session: imported landmark points reach the tracks the solvers read", "[session][landmarks]") {
   Scratch scratch;

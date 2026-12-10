@@ -613,6 +613,38 @@ void bind_session(nb::module_& m) {
           "Bind trackers to joints where the clip puts them, align, bind more, align again. Returns the alignment as "
           "JSON and keeps it (and the bindings found).")
       .def(
+          "refine_mocap",
+          [](Session& s, bool repair, bool lock_feet) {
+            librecam::MocapRefineOptions o;
+            o.repair = repair;
+            o.lock_feet = lock_feet;
+            const librecam::MocapRefinement r = take(s.refine_mocap(o));
+            nlohmann::json contacts = nlohmann::json::array();
+            for (const auto& c : r.contacts) {
+              contacts.push_back({{"joint", c.joint}, {"first", c.first}, {"last", c.last}});
+            }
+            return nlohmann::json{{"rms_before_px", r.rms_before_px}, {"rms_px", r.rms_px},
+                                  {"bridged", r.bridged},             {"spikes", r.spikes},
+                                  {"swaps", r.swaps},                 {"contacts", contacts},
+                                  {"notes", r.notes}}
+                .dump();
+          },
+          nb::arg("repair") = true, nb::arg("lock_feet") = true,
+          "Correct the aligned clip against its bound points, joint by joint, and keep the result. Returns a report "
+          "as JSON.")
+      .def("mocap_refined", &Session::mocap_refined, "Whether a refined motion is kept.")
+      .def("clear_mocap_refinement", &Session::clear_mocap_refinement, "Go back to the aligned clip.")
+      .def(
+          "import_mocap_keypoints",
+          [](Session& s, const std::string& file, std::optional<double> offset, double min_confidence) {
+            Session::MocapKeypointOptions o;
+            o.offset = offset;
+            o.min_confidence = min_confidence;
+            return take(s.import_mocap_keypoints(file, o));
+          },
+          nb::arg("file"), nb::arg("offset") = nb::none(), nb::arg("min_confidence") = 0.5,
+          "Take 2D joints (librecam-keypoints JSON) in as points bound to the clip's joints. Returns their ids.")
+      .def(
           "mocap_alignment",
           [](const Session& s) -> std::optional<std::string> {
             const auto a = s.mocap_alignment();
@@ -625,19 +657,15 @@ void bind_session(nb::module_& m) {
       .def(
           "mocap_joint_position",
           [](const Session& s, int joint, int frame) -> std::optional<std::array<double, 3>> {
-            const librecam::MocapClip* c = s.mocap_clip();
-            const auto a = s.mocap_alignment();
-            if (c == nullptr || !a) {
+            const auto pose = s.mocap_pose(frame);
+            if (!pose || joint < 0 || joint >= static_cast<int>(pose->positions.size())) {
               return std::nullopt;
             }
-            std::map<int, Sophus::SE3d> cams;
-            for (const auto& p : s.project().poses) {
-              cams[p.frame] = p.camera_from_world;
-            }
-            const auto w = librecam::mocap_world_position(*c, *a, cams, joint, frame);
-            if (!w) {
+            const librecam::Vec3& x = pose->positions[static_cast<std::size_t>(joint)];
+            if (!x.allFinite()) {
               return std::nullopt;
             }
+            const auto* w = &x;
             return std::array<double, 3>{w->x(), w->y(), w->z()};
           },
           nb::arg("joint"), nb::arg("frame"), "Where a joint of the aligned clip is in the solved world on a frame.")

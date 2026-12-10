@@ -140,6 +140,12 @@ struct MocapMotion {
 /// out_scale * (out_from_world * x). The hierarchy is the clip's, scaled. Needs a BVH clip.
 [[nodiscard]] Result<std::string> motion_bvh(const MocapClip& clip, const MocapMotion& motion, double plate_fps,
                                              const Eigen::Matrix3d& out_from_world, double out_scale);
+/// A motion as a USD skeleton and its animation (.usda text; UsdSkel), one time sample per plate frame, up axis
+/// `up` ("Y" or "Z") and `meters_per_unit` as the camera export states them. Any clip: a position-only one has joints
+/// that move without turning.
+[[nodiscard]] Result<std::string> motion_usda(const MocapClip& clip, const MocapMotion& motion, double plate_fps,
+                                              const Eigen::Matrix3d& out_from_world, double out_scale,
+                                              const std::string& up, double meters_per_unit);
 /// A motion's joints as JSON (any clip): {"joints": [...], "frames": [{"frame", "positions": [[x,y,z] | null]}]},
 /// in the same output axes.
 [[nodiscard]] nlohmann::json motion_joints_json(const MocapClip& clip, const MocapMotion& motion,

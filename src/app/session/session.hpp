@@ -1098,7 +1098,7 @@ class Session {
   [[nodiscard]] Result<MocapAlignment> quick_align_mocap(const MocapQuickOptions& options);
   [[nodiscard]] std::optional<MocapAlignment> mocap_alignment() const;
   /// Writes the aligned clip into `folder` (an export folder): `<name>_mocap.bvh` for a BVH clip and
-  /// `<name>_mocap_joints.json` for any, both in the exports' Y-up world (or Z up with `z_up`), scaled by `scale`,
+  /// `<name>_mocap_joints.json` and `<name>_mocap.usda` (a skeleton) for any, both in the exports' Y-up world (or Z up with `z_up`), scaled by `scale`,
   /// one frame per plate frame. Returns the file names written.
   [[nodiscard]] Result<std::vector<std::string>> export_mocap(const std::filesystem::path& folder,
                                                               const std::string& name, bool z_up = false,
