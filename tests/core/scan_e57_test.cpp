@@ -20,7 +20,7 @@ TEST_CASE("scan: E57 scans are read into one frame, invalid points left out", "[
   std::filesystem::create_directories(dir);
   const std::filesystem::path file = dir / "two.e57";
   {
-    e57::Writer writer(file.string(), {});
+    e57::Writer writer(file.string(), e57::WriterOptions{});
     for (int scan = 0; scan < 2; ++scan) {
       std::vector<double> x = {1.0, 2.0, 9.0};
       std::vector<double> y = {0.0, 0.5, 9.0};
