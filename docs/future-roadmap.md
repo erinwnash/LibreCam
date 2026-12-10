@@ -175,16 +175,17 @@ changes vetted against the old code on the owner's real plate before it ships.
   plus a few shared modes of deformation weighted per frame, the depth of the deformation reported as estimated
   (`deform_object.hpp`). Rigs of joints with offsets, locked axes and limits, fitted to the trackers bound to them
   with the animator's keys held and unmeasured joints reported (`articulated.hpp`). Calculate > Deforming Objects
-  and Rotomation, and Python (`docs/user/rotomation.md`). Still to do: posing the rig in the viewer, drawing the
-  rig and the deforming points over the plate, export of the rig to the 3D packages and of the deforming points as a
+  and Rotomation, and Python (`docs/user/rotomation.md`). Still to do: posing the rig in the viewer, export of the rig to the 3D packages and of the deforming points as a
   point cache, and a test on a real plate.
 - **Markerless mocap alignment** (same branch, 2026-12-09). A skeleton clip from a learned capture tool (BVH, or
   joint positions as LibreCam mocap JSON; `tools/mocap/npz_to_librecam.py` converts NumPy archives) put onto the
   tracks through the solved camera: the similarity and the time offset (searched, then to a fraction of a frame), as
   a world clip or riding the camera, with an optional smooth drift correction; trackers bound to joints by hand or
   found from where the clip puts its joints; the skeleton drawn over the plate; an aligned BVH and joint JSON in the
-  camera exports' axes (`mocap_align.hpp`, `docs/user/mocap.md`). Still to do: a test on a real clip and plate, the
-  aligned skeleton in the 3D view, retargeting a clip onto a rotomation rig.
+  camera exports' axes (`mocap_align.hpp`, `docs/user/mocap.md`). Added 2026-12-10: per-joint refinement against the
+  tracks with planted feet held (`mocap_refine.hpp`), the model's 2D joints as bound points, a USD skeleton export,
+  and a synthetic demo shot. Still to do: a test on a real tracker's output and plate, the skeleton in the 3D view,
+  moving a kept alignment when the world is rescaled or re-levelled (align again for now).
 
 Also built: COLMAP masks from the exclusion matte; set-scan alignment, phase 1 (docs/future/lidar-data.md). Still open from the list: Nuke Tracker nodes (syntax unverified without a golden scene), movie decoding,
 LIDAR alignment, the solver research items, more ML plugin kinds (mattes, correspondences).

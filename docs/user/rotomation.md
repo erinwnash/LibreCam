@@ -24,7 +24,8 @@ depth of the deformation is therefore not measured. It comes from the modes bein
 shows each mode from several sides, and from keeping the weights smooth and small. The result says so
 (`depth_estimated`). The picture-plane movement is measured.
 
-The result does not update itself when you edit the tracks afterwards. Solve it again after edits.
+The solved points are drawn over the plate, and so is a fitted rig. The result does not update itself when you edit
+the tracks afterwards. Solve it again after edits.
 
 ## Rotomation (rigs)
 

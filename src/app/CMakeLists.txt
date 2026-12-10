@@ -267,7 +267,8 @@ install(TARGETS librecam_gui RUNTIME DESTINATION bin)
 install(FILES "${PROJECT_SOURCE_DIR}/tools/romav2/librecam_romav2.py" DESTINATION bin/romav2)
 # The converter from NumPy body-capture output to a LibreCam mocap clip (docs/user/mocap.md); needs NumPy in the
 # Python that runs it.
-install(FILES "${PROJECT_SOURCE_DIR}/tools/mocap/npz_to_librecam.py" DESTINATION bin/mocap)
+install(FILES "${PROJECT_SOURCE_DIR}/tools/mocap/npz_to_librecam.py" "${PROJECT_SOURCE_DIR}/tools/mocap/make_demo_shot.py"
+        DESTINATION bin/mocap)
 if(NOT WIN32)
   set_target_properties(librecam_gui PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
 endif()
