@@ -5800,6 +5800,7 @@ Status Session::transform_world(const Similarity& requested) {
   std::vector<Dummy> moved = dummies_of(project_);
   const Vec3 up_before = up_direction();
   const bool legacy = is_legacy_y_up(project_);
+  const bool refinement_current = mocap_refined();
   apply_alignment(project_, move);
   if (!legacy) {
     store_up(Vec3(move.rotation * up_before));  // up goes where the world goes, and stays chosen
@@ -5810,6 +5811,7 @@ Status Session::transform_world(const Similarity& requested) {
     d.size *= move.scale;
   }
   set_dummies(project_, moved);
+  move_fits(move, refinement_current);
   edited_ = true;
   return ok_status();
 }

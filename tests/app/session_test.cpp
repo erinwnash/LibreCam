@@ -3486,6 +3486,17 @@ TEST_CASE("session: a moving object is solved through the lens, and a refinement
   CHECK(session.mocap_refined());
   librecam::Similarity move;
   move.scale = 2.0;
+  const librecam::Vec3 before = session.mocap_pose(5)->positions[0];
+  const double scale_before = session.mocap_alignment()->scale;
+  move.translation = librecam::Vec3(0.5, -1.0, 2.0);
+  move.rotation = Eigen::AngleAxisd(0.5, librecam::Vec3::UnitY()).toRotationMatrix();
   REQUIRE(session.transform_world(move).ok());
-  CHECK_FALSE(session.mocap_refined());
+  // The refinement and the alignment go with the world, and undo brings them back.
+  CHECK(session.mocap_refined());
+  CHECK((session.mocap_pose(5)->positions[0] - (2.0 * (move.rotation * before) + move.translation)).norm() < 1e-6);
+  session.clear_mocap_refinement();
+  CHECK(session.mocap_alignment()->scale == Catch::Approx(2.0 * scale_before));
+  REQUIRE(session.undo_world());
+  CHECK(session.mocap_alignment()->scale == Catch::Approx(scale_before));
+  CHECK(session.mocap_refined());
 }

@@ -1112,6 +1112,9 @@ class Session {
   void clear_mocap_refinement();
   /// Changes when the solved camera does: what was fitted in world coordinates is then out of date.
   [[nodiscard]] std::string camera_signature() const;
+  /// Moves the mocap, rotomation and deforming fits through a move of the world (called by transform_world, whose
+  /// undo covers them). `refinement_current`: the mocap refinement matched the camera before the move.
+  void move_fits(const Similarity& move, bool refinement_current);
   /// The clip in the solved world on one frame, or over every solved frame: refined when it has been, else aligned.
   [[nodiscard]] std::optional<MocapPose> mocap_pose(int frame) const;
   [[nodiscard]] MocapMotion mocap_motion() const;
