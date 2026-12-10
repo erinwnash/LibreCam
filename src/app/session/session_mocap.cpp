@@ -50,6 +50,28 @@ nlohmann::json bindings_json(const MocapClip& clip, const std::vector<MocapBindi
 
 }  // namespace
 
+Project Session::pinhole_project() const {
+  Project out = project_;
+  if (out.lens.has_value()) {
+    for (Track& t : out.tracks) {
+      for (Observation& o : t.observations) {
+        o.uv = undistort_point(o.uv);
+      }
+    }
+  }
+  return out;
+}
+
+std::optional<Vec2> Session::plate_point(int frame, const Vec3& world, bool undistorted) const {
+  for (const FramePose& p : project_.poses) {
+    if (p.frame == frame) {
+      return undistorted ? librecam::project(Pose{p.camera_from_world}, intrinsics_at(frame), world)
+                         : project_through_lens(p.camera_from_world, world);
+    }
+  }
+  return std::nullopt;
+}
+
 Status Session::load_mocap(const std::filesystem::path& file) {
   auto clip = read_mocap_file(file);
   if (!clip.ok()) {
@@ -58,10 +80,9 @@ Status Session::load_mocap(const std::filesystem::path& file) {
   if (clip.value().frame_count() == 0) {
     return Error{"the clip has no frames"};
   }
-  mocap_clip_ = std::move(clip.value());
-  mocap_clip_file_ = file.string();
+  mocap_clip_.reset();
   // A new clip: its joints are not the old one's, so bindings and alignment start again.
-  project_.extra["mocap"] = {{"file", mocap_clip_file_}};
+  project_.extra["mocap"] = {{"file", file.string()}};
   edited_ = true;
   return ok_status();
 }
@@ -79,13 +100,16 @@ const MocapClip* Session::mocap_clip() const {
   if (!file) {
     return nullptr;
   }
-  if (!mocap_clip_ || mocap_clip_file_ != file->string()) {
+  // Read again when the file or the solved focal length (which a camera clip's distance follows) changes.
+  const std::string key = file->string() + "|" + std::to_string(project_.camera.fx);
+  if (!mocap_clip_ || mocap_clip_file_ != key) {
     auto clip = read_mocap_file(*file);
     if (!clip.ok()) {
       return nullptr;
     }
     mocap_clip_ = std::move(clip.value());
-    mocap_clip_file_ = file->string();
+    mocap_clip_file_ = key;
+    fit_clip_to_focal(*mocap_clip_, project_.camera.fx, project_.camera.image_width);
   }
   return &*mocap_clip_;
 }
@@ -135,6 +159,7 @@ Status Session::bind_mocap(const std::vector<int>& trackers, int joint) {
     }
   }
   project_.extra["mocap"]["bindings"] = bindings_json(*clip, bindings);
+  clear_mocap_refinement();
   edited_ = true;
   return ok_status();
 }
@@ -144,11 +169,12 @@ Result<MocapAlignment> Session::align_mocap(const MocapAlignOptions& options) {
   if (clip == nullptr) {
     return Error{"load a mocap clip first"};
   }
-  auto aligned = librecam::align_mocap(project_, *clip, mocap_bindings(), options);
+  auto aligned = librecam::align_mocap(pinhole_project(), *clip, mocap_bindings(), options);
   if (!aligned.ok()) {
     return aligned.error();
   }
   project_.extra["mocap"]["alignment"] = mocap_alignment_to_json(aligned.value());
+  clear_mocap_refinement();
   edited_ = true;
   return aligned;
 }
@@ -176,6 +202,7 @@ Result<MocapAlignment> Session::quick_align_mocap(const MocapQuickOptions& optio
   }
   const double guess = static_cast<double>(first_solved);
   std::vector<MocapBinding> bindings = mocap_bindings();
+  const Project ideal = pinhole_project();
 
   std::string space = options.space == "auto" ? clip->space : options.space;
   if (space != "world" && space != "camera") {
@@ -191,7 +218,7 @@ Result<MocapAlignment> Session::quick_align_mocap(const MocapQuickOptions& optio
     for (const char* convention : {"opengl", "opencv"}) {
       for (int d = -options.search_frames; d <= options.search_frames; ++d) {
         const MocapAlignment start = mocap_initial_alignment(MocapSpace::kCamera, convention, units, rate, guess + d);
-        auto found = propose_mocap_bindings(project_, *clip, start, {}, options.bind_px);
+        auto found = propose_mocap_bindings(ideal, *clip, start, {}, options.bind_px);
         if (found.size() > best) {
           best = found.size();
           bindings = std::move(found);
@@ -213,7 +240,7 @@ Result<MocapAlignment> Session::quick_align_mocap(const MocapQuickOptions& optio
     o.search_frames = search;
     o.units_scale = units;
     o.correct_drift = drift;
-    return librecam::align_mocap(project_, *clip, b, o);
+    return librecam::align_mocap(ideal, *clip, b, o);
   };
   std::vector<MocapSpace> spaces;
   if (space == "world" || space == "either") {
@@ -234,7 +261,7 @@ Result<MocapAlignment> Session::quick_align_mocap(const MocapQuickOptions& optio
       bound.insert(b.track);
     }
     std::vector<MocapBinding> more = bindings;
-    for (const MocapBinding& b : propose_mocap_bindings(project_, *clip, first.value(), bound, options.bind_px)) {
+    for (const MocapBinding& b : propose_mocap_bindings(ideal, *clip, first.value(), bound, options.bind_px)) {
       more.push_back(b);
     }
     auto final_fit = run(s, more, first.value().offset, 1, options.correct_drift);
@@ -252,6 +279,7 @@ Result<MocapAlignment> Session::quick_align_mocap(const MocapQuickOptions& optio
   }
   project_.extra["mocap"]["bindings"] = bindings_json(*clip, best->bindings);
   project_.extra["mocap"]["alignment"] = mocap_alignment_to_json(*best);
+  clear_mocap_refinement();
   edited_ = true;
   return *best;
 }
@@ -297,7 +325,7 @@ Result<std::vector<std::string>> Session::export_mocap(const std::filesystem::pa
   }
   const std::string stem = plain_name(name);
   const double plate_fps = fps() > 0.0 ? fps() : 24.0;
-  const MocapMotion motion = aligned_motion(*clip, *alignment, cams, first, last);
+  const MocapMotion motion = mocap_motion();
   std::vector<ManagedFile> files;
   if (clip->has_motion()) {
     auto bvh = motion_bvh(*clip, motion, plate_fps, out_from_world, scale);
@@ -318,6 +346,205 @@ Result<std::vector<std::string>> Session::export_mocap(const std::filesystem::pa
     names.push_back(f.name);
   }
   return names;
+}
+
+Result<MocapRefinement> Session::refine_mocap(MocapRefineOptions options) {
+  const MocapClip* clip = mocap_clip();
+  if (clip == nullptr) {
+    return Error{"load a mocap clip first"};
+  }
+  auto alignment = mocap_alignment();
+  if (!alignment) {
+    return Error{"align the clip first"};
+  }
+  alignment->bindings = mocap_bindings();
+  options.up = up_direction();
+  options.fps = fps() > 0.0 ? fps() : 24.0;
+  auto refined = librecam::refine_mocap(pinhole_project(), *clip, *alignment, options);
+  if (!refined.ok()) {
+    return refined.error();
+  }
+  nlohmann::json kept = mocap_motion_to_json(refined.value().motion);
+  kept["rms_before_px"] = refined.value().rms_before_px;
+  kept["rms_px"] = refined.value().rms_px;
+  kept["notes"] = refined.value().notes;
+  project_.extra["mocap"]["refined"] = std::move(kept);
+  edited_ = true;
+  return refined;
+}
+
+bool Session::mocap_refined() const {
+  const auto m = project_.extra.find("mocap");
+  return m != project_.extra.end() && m->is_object() && m->contains("refined");
+}
+
+void Session::clear_mocap_refinement() {
+  if (mocap_refined()) {
+    project_.extra["mocap"].erase("refined");
+    edited_ = true;
+  }
+}
+
+std::optional<MocapPose> Session::mocap_pose(int frame) const {
+  const MocapClip* clip = mocap_clip();
+  const auto alignment = mocap_alignment();
+  if (clip == nullptr || !alignment) {
+    return std::nullopt;
+  }
+  if (mocap_refined()) {
+    auto pose = mocap_pose_from_json(project_.extra.at("mocap").at("refined"), frame);
+    if (!pose || pose->positions.size() != clip->joints.size()) {
+      return std::nullopt;
+    }
+    return pose;
+  }
+  std::map<int, Sophus::SE3d> cams;
+  for (const FramePose& p : project_.poses) {
+    if (p.frame == frame) {
+      cams[p.frame] = p.camera_from_world;
+    }
+  }
+  if (cams.empty()) {
+    return std::nullopt;
+  }
+  MocapMotion m = aligned_motion(*clip, *alignment, cams, frame, frame);
+  const auto at = m.frames.find(frame);
+  if (at == m.frames.end()) {
+    return std::nullopt;
+  }
+  return std::move(at->second);
+}
+
+MocapMotion Session::mocap_motion() const {
+  const MocapClip* clip = mocap_clip();
+  const auto alignment = mocap_alignment();
+  if (clip == nullptr || !alignment || project_.poses.empty()) {
+    return {};
+  }
+  if (mocap_refined()) {
+    return mocap_motion_from_json(project_.extra.at("mocap").at("refined"));
+  }
+  std::map<int, Sophus::SE3d> cams;
+  for (const FramePose& p : project_.poses) {
+    cams[p.frame] = p.camera_from_world;
+  }
+  return aligned_motion(*clip, *alignment, cams, cams.begin()->first, cams.rbegin()->first);
+}
+
+std::set<int> Session::nonrigid_groups() const {
+  std::set<int> out;
+  const auto it = project_.extra.find("nonrigid_groups");
+  if (it != project_.extra.end() && it->is_array()) {
+    for (const auto& v : *it) {
+      if (v.is_number_integer()) {
+        out.insert(v.get<int>());
+      }
+    }
+  }
+  return out;
+}
+
+Result<std::vector<int>> Session::import_mocap_keypoints(const std::filesystem::path& file,
+                                                         const MocapKeypointOptions& options) {
+  const MocapClip* clip = mocap_clip();
+  if (clip == nullptr) {
+    return Error{"load a mocap clip first"};
+  }
+  auto read = read_mocap_keypoints(file);
+  if (!read.ok()) {
+    return read.error();
+  }
+  const MocapKeypoints& k = read.value();
+  const int plate_w = project_.camera.image_width;
+  const int plate_h = project_.camera.image_height;
+  if (plate_w <= 0 || plate_h <= 0) {
+    return Error{"open the plate first: its size is not known"};
+  }
+  std::vector<std::pair<std::size_t, int>> matched;  // keypoint column, clip joint
+  for (std::size_t j = 0; j < k.joints.size(); ++j) {
+    if (const int joint = clip->joint_index(k.joints[j]); joint >= 0) {
+      matched.emplace_back(j, joint);
+    }
+  }
+  if (matched.empty()) {
+    return Error{"none of the file's joint names is a joint of the clip"};
+  }
+  double offset = 0.0;
+  if (options.offset) {
+    offset = *options.offset;
+  } else if (const auto a = mocap_alignment()) {
+    offset = a->offset;
+  } else if (source_) {
+    offset = source_->first_frame();
+  } else if (!project_.poses.empty()) {
+    offset = project_.poses.front().frame;
+  }
+  const double rate = fps() > 0.0 && k.fps > 0.0 ? fps() / k.fps : 1.0;
+  const int count = static_cast<int>(k.frames.size());
+  const int first = static_cast<int>(std::ceil(offset - 1e-9));
+  const int last = static_cast<int>(std::floor(offset + rate * (count - 1) + 1e-9));
+  const double sx = static_cast<double>(plate_w) / k.image_width;
+  const double sy = static_cast<double>(plate_h) / k.image_height;
+  std::vector<std::pair<Tracker, int>> made;  // tracker, joint
+  for (const auto& [column, joint] : matched) {
+    Tracker t;
+    t.name = k.joints[column] + " (mocap)";
+    int samples = 0;
+    for (int f = first; f <= last; ++f) {
+      const int i = std::clamp(static_cast<int>(std::lround((f - offset) / rate)), 0, count - 1);
+      const auto& p = k.frames[static_cast<std::size_t>(i)][column];
+      if (!p || (*p)[2] < options.min_confidence || (source_ && !source_->has_frame(f))) {
+        continue;
+      }
+      const Vec2 uv((*p)[0] * sx, (*p)[1] * sy);
+      if (uv.x() < 0.0 || uv.y() < 0.0 || uv.x() >= plate_w || uv.y() >= plate_h) {
+        continue;
+      }
+      if (samples == 0) {
+        t.set_start(f, uv);
+      } else {
+        t.set_tracked(f, uv);
+      }
+      ++samples;
+    }
+    if (samples >= options.min_samples) {
+      made.emplace_back(std::move(t), joint);
+    }
+  }
+  if (made.empty()) {
+    return Error{"no joint is seen on enough frames of the shot (" + std::to_string(options.min_samples) +
+                 " or more at confidence " + std::to_string(options.min_confidence) + "): check the offset"};
+  }
+  auto group = add_point_group("mocap points");
+  if (!group.ok()) {
+    return group.error();
+  }
+  std::set<int> loose = nonrigid_groups();
+  loose.insert(group.value());
+  project_.extra["nonrigid_groups"] = loose;
+  nlohmann::json proposals = project_.extra.value("ml_proposals", nlohmann::json::object());
+  if (!proposals.is_object()) {
+    proposals = nlohmann::json::object();
+  }
+  std::vector<int> ids;
+  std::vector<MocapBinding> bindings = mocap_bindings();
+  for (auto& [tracker, joint] : made) {
+    tracker.id = next_track_id();
+    tracker.point_group = group.value();
+    tracker.pattern = default_pattern_;
+    tracker.search = default_search_;
+    remember(tracker.id);  // undo takes each away again
+    ids.push_back(tracker.id);
+    bindings.push_back(MocapBinding{tracker.id, joint});
+    proposals[std::to_string(tracker.id)] = "mocap keypoints";
+    project_.trackers.push_back(std::move(tracker));
+    refresh_track(project_.trackers.back());
+  }
+  project_.extra["ml_proposals"] = std::move(proposals);
+  project_.extra["mocap"]["bindings"] = bindings_json(*clip, bindings);
+  clear_mocap_refinement();
+  edited_ = true;
+  return ids;
 }
 
 void Session::clear_mocap() {

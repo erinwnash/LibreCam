@@ -3242,3 +3242,118 @@ TEST_CASE("session: a mocap clip is loaded, kept by its path, bound and refused 
   CHECK(session.mocap_clip() == nullptr);
   CHECK_FALSE(session.mocap_file().has_value());
 }
+TEST_CASE("session: mocap is aligned through the lens, not as if the plate were undistorted", "[session][mocap]") {
+  Scratch scratch;
+  fs::create_directories(scratch.path);
+  // A camera dollying past a figure of four joints standing still; the plate has strong barrel distortion.
+  librecam::Project p;
+  p.camera.image_width = 1920;
+  p.camera.image_height = 1080;
+  p.camera.fx = p.camera.fy = 1400.0;
+  p.camera.cx = 960.0;
+  p.camera.cy = 540.0;
+  p.lens = librecam::ProjectLens{"brown_conrady", 1, {}, librecam::ParamSource::kKnown};
+  auto made = librecam::make_lens_model("brown_conrady");
+  REQUIRE(made.ok());
+  const std::unique_ptr<librecam::LensModel> model = std::move(made.value());
+  p.lens->version = model->version();
+  p.lens->params.assign(static_cast<std::size_t>(model->parameter_count()), 0.0);
+  p.lens->params[0] = -0.15;
+  const std::vector<librecam::Vec3> joints = {{-1.2, 0.8, 3.0}, {1.2, 0.8, 3.3}, {0.9, -0.7, 2.8}, {-1.0, -0.6, 3.5}};
+  for (int f = 0; f < 20; ++f) {
+    const librecam::Vec3 centre(-0.5 + 0.05 * f, 0.0, 0.0);
+    p.poses.push_back(librecam::FramePose{f, Sophus::SE3d(Sophus::SO3d(), -centre)});
+  }
+  nlohmann::json clip = {{"format", "librecam-mocap"}, {"version", 1}, {"fps", 24}, {"units", "m"}, {"space", "world"}};
+  for (std::size_t j = 0; j < joints.size(); ++j) {
+    clip["joints"].push_back({{"name", "j" + std::to_string(j)}, {"parent", -1}});
+    librecam::Track t;
+    t.id = static_cast<int>(j) + 1;
+    librecam::Tracker tracker;
+    tracker.id = t.id;
+    tracker.name = "p" + std::to_string(t.id);
+    for (const librecam::FramePose& pose : p.poses) {
+      const librecam::Vec3 c = pose.camera_from_world * joints[j];
+      const librecam::Vec2 ideal(c.x() / c.z(), c.y() / c.z());
+      librecam::Vec2 bent;
+      REQUIRE(model->distort(p.lens->params.data(), ideal, bent));
+      const librecam::Vec2 uv(1400.0 * bent.x() + 960.0, 1400.0 * bent.y() + 540.0);
+      t.observations.push_back(librecam::Observation{pose.frame, uv});
+      if (pose.frame == 0) {
+        tracker.set_start(0, uv);
+      } else {
+        tracker.set_tracked(pose.frame, uv);
+      }
+    }
+    p.tracks.push_back(std::move(t));
+    p.trackers.push_back(std::move(tracker));
+  }
+  for (int f = 0; f < 20; ++f) {
+    nlohmann::json row = nlohmann::json::array();
+    for (const librecam::Vec3& x : joints) {
+      row.push_back({x.x(), x.y(), x.z()});
+    }
+    clip["frames"].push_back(row);
+  }
+  const fs::path project_file = scratch.path / "shot.lcam";
+  const fs::path clip_file = scratch.path / "figure.json";
+  REQUIRE(librecam::save_project(project_file, p).ok());
+  {
+    std::ofstream out(clip_file);
+    out << clip.dump();
+  }
+  librecam::Session session;
+  REQUIRE(session.load(project_file).ok());
+  REQUIRE(session.load_mocap(clip_file).ok());
+  for (int j = 0; j < 4; ++j) {
+    REQUIRE(session.bind_mocap({j + 1}, j).ok());
+  }
+  librecam::MocapAlignOptions o;
+  o.space = librecam::MocapSpace::kWorld;
+  o.refine_offset = false;
+  const auto aligned = session.align_mocap(o);
+  REQUIRE(aligned.ok());
+  CHECK(aligned.value().rms_px < 0.05);
+  // And the same joint drawn on the plate lands on the tracked pixel.
+  const auto uv = session.plate_point(0, joints[0], false);
+  REQUIRE(uv.has_value());
+  CHECK((*uv - p.tracks[0].observations[0].uv).norm() < 0.05);
+
+  // Refined motion is kept with the project, used for the pose, and dropped when a binding changes.
+  CHECK_FALSE(session.mocap_refined());
+  const auto refined = session.refine_mocap();
+  REQUIRE(refined.ok());
+  CHECK(refined.value().rms_px < 0.05);
+  CHECK(session.mocap_refined());
+  const auto pose = session.mocap_pose(3);
+  REQUIRE(pose.has_value());
+  CHECK((pose->positions[0] - joints[0]).norm() < 0.01);
+  CHECK(session.mocap_motion().frames.size() == 20);
+  REQUIRE(session.bind_mocap({4}, -1).ok());
+  CHECK_FALSE(session.mocap_refined());
+
+  // The model's own 2D joints, from a half-size image: points already bound, in a group that is not a rigid object.
+  nlohmann::json kp = {{"format", "librecam-keypoints"}, {"version", 1}, {"fps", 24}, {"image_width", 960},
+                       {"image_height", 540},           {"joints", {"j0", "j2", "nobody"}}};
+  for (int f = 0; f < 20; ++f) {
+    const auto& a = p.tracks[0].observations[static_cast<std::size_t>(f)].uv;
+    const auto& b = p.tracks[2].observations[static_cast<std::size_t>(f)].uv;
+    kp["frames"].push_back({{a.x() / 2, a.y() / 2, 0.9}, {b.x() / 2, b.y() / 2, f < 3 ? 0.1 : 0.9}, nullptr});
+  }
+  const fs::path kp_file = scratch.path / "figure_2d.json";
+  {
+    std::ofstream out(kp_file);
+    out << kp.dump();
+  }
+  const auto imported = session.import_mocap_keypoints(kp_file, {});
+  REQUIRE(imported.ok());
+  REQUIRE(imported.value().size() == 2);
+  CHECK(session.mocap_bindings().size() == 5);
+  CHECK(session.ml_proposals().size() == 2);
+  CHECK(session.object_solutions().empty());
+  const librecam::Project ideal = session.pinhole_project();
+  const auto track = std::find_if(ideal.tracks.begin(), ideal.tracks.end(),
+                                  [&](const librecam::Track& t) { return t.id == imported.value()[1]; });
+  REQUIRE(track != ideal.tracks.end());
+  CHECK(track->observations.size() == 17);  // the unsure frames are left out
+}

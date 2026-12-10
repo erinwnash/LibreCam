@@ -383,6 +383,8 @@ Result<MocapClip> parse_mocap_json(std::string_view text) {
     }
     clip.units = j.value("units", std::string());
     clip.space = j.value("space", std::string());
+    clip.focal_px = j.value("focal_px", 0.0);
+    clip.image_width = j.value("image_width", 0);
     clip.name = j.value("name", std::string());
     const auto& joints = j.at("joints");
     if (!joints.is_array() || joints.empty() || joints.size() > static_cast<std::size_t>(kMaxJoints)) {
@@ -553,6 +555,85 @@ MocapSummary describe_mocap_clip(const MocapClip& clip) {
   }
   out.seconds = clip.fps > 0.0 ? frames / clip.fps : 0.0;
   return out;
+}
+
+void fit_clip_to_focal(MocapClip& clip, double plate_fx, int plate_width) {
+  if (clip.space != "camera" || !(clip.focal_px > 0.0) || clip.image_width <= 0 || !(plate_fx > 0.0) ||
+      plate_width <= 0) {
+    return;
+  }
+  const double ratio = plate_fx / (clip.focal_px * plate_width / clip.image_width);
+  for (auto& frame : clip.positions) {
+    double depth = 0.0;
+    int n = 0;
+    for (const Vec3& p : frame) {
+      if (p.allFinite()) {
+        depth += p.z();
+        ++n;
+      }
+    }
+    if (n == 0) {
+      continue;
+    }
+    const double move = (ratio - 1.0) * depth / n;
+    for (Vec3& p : frame) {
+      p.z() += move;
+    }
+  }
+}
+
+Result<MocapKeypoints> parse_mocap_keypoints(std::string_view text) {
+  try {
+    const nlohmann::json j = nlohmann::json::parse(text);
+    if (!j.is_object() || j.value("format", std::string()) != "librecam-keypoints" || j.value("version", 0) != 1) {
+      return Error{"keypoints: not a librecam-keypoints file of version 1"};
+    }
+    MocapKeypoints k;
+    k.fps = j.value("fps", 0.0);
+    k.image_width = j.at("image_width").get<int>();
+    k.image_height = j.at("image_height").get<int>();
+    k.joints = j.at("joints").get<std::vector<std::string>>();
+    if (k.image_width <= 0 || k.image_height <= 0 || k.joints.empty() ||
+        k.joints.size() > static_cast<std::size_t>(kMaxJoints)) {
+      return Error{"keypoints: the image size and joints must be given"};
+    }
+    const nlohmann::json& frames = j.at("frames");
+    if (!frames.is_array() || frames.size() > static_cast<std::size_t>(kMaxFrames)) {
+      return Error{"keypoints: \"frames\" must be a list"};
+    }
+    for (const nlohmann::json& f : frames) {
+      if (!f.is_array() || f.size() != k.joints.size()) {
+        return Error{"keypoints: every frame needs one entry per joint"};
+      }
+      auto& row = k.frames.emplace_back();
+      for (const nlohmann::json& p : f) {
+        if (p.is_null()) {
+          row.emplace_back(std::nullopt);
+          continue;
+        }
+        const std::array<double, 3> v = {p.at(0).get<double>(), p.at(1).get<double>(),
+                                         p.size() > 2 ? p.at(2).get<double>() : 1.0};
+        if (std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
+          row.emplace_back(v);
+        } else {
+          row.emplace_back(std::nullopt);
+        }
+      }
+    }
+    return k;
+  } catch (const nlohmann::json::exception& e) {
+    return Error{std::string("keypoints: ") + e.what()};
+  }
+}
+
+Result<MocapKeypoints> read_mocap_keypoints(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    return Error{"cannot read " + path.string()};
+  }
+  std::ostringstream ss;
+  ss << in.rdbuf();
+  return parse_mocap_keypoints(ss.str());
 }
 
 Result<MocapClip> read_mocap_file(const std::filesystem::path& path) {

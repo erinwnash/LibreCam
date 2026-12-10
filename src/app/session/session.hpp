@@ -34,6 +34,7 @@
 #include "librecam/articulated.hpp"
 #include "librecam/deform_object.hpp"
 #include "librecam/mocap_align.hpp"
+#include "librecam/mocap_refine.hpp"
 #include "librecam/object_group.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/pipeline_settings.hpp"
@@ -1103,6 +1104,32 @@ class Session {
                                                               const std::string& name, bool z_up = false,
                                                               double scale = 1.0);
   void clear_mocap();
+  /// Corrects the aligned clip against its bound points, joint by joint (mocap_refine.hpp), and keeps the corrected
+  /// motion with the project until the bindings or the alignment change. The scene's up and the frame rate are filled
+  /// in from the session.
+  [[nodiscard]] Result<MocapRefinement> refine_mocap(MocapRefineOptions options = {});
+  [[nodiscard]] bool mocap_refined() const;
+  void clear_mocap_refinement();
+  /// The clip in the solved world on one frame, or over every solved frame: refined when it has been, else aligned.
+  [[nodiscard]] std::optional<MocapPose> mocap_pose(int frame) const;
+  [[nodiscard]] MocapMotion mocap_motion() const;
+  /// 2D joints a capture model saw on the same video (librecam-keypoints JSON) taken in as points already bound to
+  /// the clip's joints (matched by name): their own group, never part of the camera solve, listed as proposals.
+  struct MocapKeypointOptions {
+    std::optional<double> offset;  ///< Plate frame of the file's first frame; else the alignment's, else the first.
+    double min_confidence = 0.5;
+    int min_samples = 5;
+  };
+  [[nodiscard]] Result<std::vector<int>> import_mocap_keypoints(const std::filesystem::path& file,
+                                                                const MocapKeypointOptions& options);
+  /// Groups whose points are on a body that is not rigid: never solved as a moving object.
+  [[nodiscard]] std::set<int> nonrigid_groups() const;
+  /// The project with its tracks as an ideal pinhole camera would have seen them (the solved lens taken out), for
+  /// the fits that work in camera space (mocap, rotomation, deforming objects). The project itself keeps the plate's.
+  [[nodiscard]] Project pinhole_project() const;
+  /// Where a world point shows on `frame`'s plate (through the lens), or in the undistorted view; nothing when the
+  /// frame is not solved or the point is behind the camera.
+  [[nodiscard]] std::optional<Vec2> plate_point(int frame, const Vec3& world, bool undistorted) const;
   /// Object groups marked planar: their points lie on one flat surface (a screen, a sign, a wall) and are solved as a
   /// plane in 2D (planar_group.hpp), with no camera solve needed. Kept with the project.
   /// What an ML landmarks plugin (ml_plugin.hpp) found, taken in as a proposal: a new object group named

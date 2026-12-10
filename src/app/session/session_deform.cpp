@@ -46,7 +46,7 @@ Result<DeformSolution> Session::solve_deforming_group(int group, const DeformOpt
       o.rigid_tracks.insert(track);  // a known point is a measured, rigid point of the object
     }
   }
-  auto solved = solve_deformation(project_, tracks, motion, rest, o);
+  auto solved = solve_deformation(pinhole_project(), tracks, motion, rest, o);
   if (!solved.ok()) {
     return solved.error();
   }
@@ -157,7 +157,7 @@ Result<RotoSolution> Session::solve_rig(int first, int last, const RotoOptions& 
   RotoOptions o = options;
   o.first_frame = first;
   o.last_frame = last;
-  auto solved = solve_rotomation(project_, *setup, o);
+  auto solved = solve_rotomation(pinhole_project(), *setup, o);
   if (!solved.ok()) {
     return solved.error();
   }

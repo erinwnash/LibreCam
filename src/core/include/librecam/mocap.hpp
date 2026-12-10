@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -38,6 +39,10 @@ struct MocapClip {
   /// What the file says about itself, when it does (JSON): units ("m", "cm", "mm") and space ("world", "camera").
   std::string units;
   std::string space;
+  /// Camera clips from a single-view model (JSON, optional): the focal length in pixels the model assumed, and the
+  /// width of the image it saw. fit_clip_to_focal() uses them.
+  double focal_px = 0.0;
+  int image_width = 0;
   std::vector<MocapJoint> joints;
   int channel_count = 0;
   /// BVH: every frame's channel values, as read.
@@ -50,6 +55,24 @@ struct MocapClip {
   /// Index of a joint by name, or -1.
   [[nodiscard]] int joint_index(std::string_view name) const;
 };
+
+/// A camera clip made with another focal length than the solved one stands at the wrong distance: each frame's body
+/// is moved along the view axis by the ratio (its own shape and its place across the view stay). Nothing is done
+/// unless the clip is a camera clip that states its focal length.
+void fit_clip_to_focal(MocapClip& clip, double plate_fx, int plate_width);
+
+/// 2D joints seen by a capture model on the same video: {"format": "librecam-keypoints", "version": 1, "fps": 30,
+/// "image_width": 1920, "image_height": 1080, "joints": ["head", ...],
+/// "frames": [[[u, v, confidence] or null, ...], ...]}.
+struct MocapKeypoints {
+  double fps = 0.0;
+  int image_width = 0;
+  int image_height = 0;
+  std::vector<std::string> joints;
+  std::vector<std::vector<std::optional<std::array<double, 3>>>> frames;
+};
+[[nodiscard]] Result<MocapKeypoints> parse_mocap_keypoints(std::string_view text);
+[[nodiscard]] Result<MocapKeypoints> read_mocap_keypoints(const std::filesystem::path& path);
 
 /// What a clip appears to be, to show on load: a wrong unit or up axis is the likeliest reason an alignment fails.
 struct MocapSummary {

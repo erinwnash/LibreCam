@@ -314,3 +314,28 @@ TEST_CASE("mocap: the aligned BVH puts the joints where the alignment does", "[m
                  Eigen::Matrix3d::Identity(), 1.0)
           .ok());
 }
+
+TEST_CASE("mocap: a camera clip made with another focal length is moved to the right distance", "[mocap]") {
+  const std::string text = R"({"format": "librecam-mocap", "version": 1, "units": "m", "space": "camera",
+    "focal_px": 500, "image_width": 960, "joints": [{"name": "a", "parent": -1}, {"name": "b", "parent": 0}],
+    "frames": [[[0.5, 0.2, 2.0], [0.5, -0.3, 2.2]]]})";
+  auto clip = parse_mocap_json(text);
+  REQUIRE(clip.ok());
+  // The plate is 1920 wide with fx 1500: at the model's image width that is 750, one and a half times what it assumed.
+  fit_clip_to_focal(clip.value(), 1500.0, 1920);
+  const auto& p = clip.value().positions[0];
+  CHECK((p[0] - Vec3(0.5, 0.2, 3.05)).norm() < 1e-9);
+  CHECK((p[1] - Vec3(0.5, -0.3, 3.25)).norm() < 1e-9);
+}
+
+TEST_CASE("mocap: 2D keypoint files are read, and bad ones refused", "[mocap]") {
+  const auto k = parse_mocap_keypoints(R"({"format": "librecam-keypoints", "version": 1, "fps": 30,
+    "image_width": 640, "image_height": 480, "joints": ["head", "hand"], "frames": [[[10, 20, 0.5], null], [[1, 2], [3, 4, 1]]]})");
+  REQUIRE(k.ok());
+  CHECK(k.value().frames.size() == 2);
+  CHECK_FALSE(k.value().frames[0][1].has_value());
+  CHECK((*k.value().frames[1][0])[2] == 1.0);
+  CHECK_FALSE(parse_mocap_keypoints("{}").ok());
+  CHECK_FALSE(parse_mocap_keypoints(R"({"format": "librecam-keypoints", "version": 1, "image_width": 640,
+    "image_height": 480, "joints": ["head"], "frames": [[]]})").ok());
+}

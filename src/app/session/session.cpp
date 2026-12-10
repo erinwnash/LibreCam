@@ -3902,7 +3902,11 @@ const std::vector<ObjectSolution>& Session::object_solutions() const {
   }
   std::vector<TrackGroup> track_groups;
   std::vector<ObjectScale> scales;
+  const std::set<int> loose = nonrigid_groups();
   for (const PointGroup& g : groups) {
+    if (loose.contains(g.id)) {
+      continue;
+    }
     TrackGroup tg;
     tg.name = g.name;
     tg.kind = GroupKind::kObject;

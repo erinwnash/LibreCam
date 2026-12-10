@@ -131,6 +131,11 @@ struct MocapMotion {
 [[nodiscard]] MocapMotion aligned_motion(const MocapClip& clip, const MocapAlignment& alignment,
                                          const std::map<int, Sophus::SE3d>& camera_from_world, int first, int last);
 
+/// A motion for the project file ({"scale", "frames": {"<frame>": {"p": [...], "q": [...]}}}), and one frame back.
+[[nodiscard]] nlohmann::json mocap_motion_to_json(const MocapMotion& motion);
+[[nodiscard]] std::optional<MocapPose> mocap_pose_from_json(const nlohmann::json& motion, int frame);
+[[nodiscard]] MocapMotion mocap_motion_from_json(const nlohmann::json& motion);
+
 /// A motion as BVH, one frame per plate frame, in the package's axes: a world position x becomes
 /// out_scale * (out_from_world * x). The hierarchy is the clip's, scaled. Needs a BVH clip.
 [[nodiscard]] Result<std::string> motion_bvh(const MocapClip& clip, const MocapMotion& motion, double plate_fps,

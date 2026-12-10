@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <Eigen/SVD>
 #include <limits>
@@ -775,6 +776,70 @@ MocapMotion aligned_motion(const MocapClip& clip, const MocapAlignment& a,
     }
     if (std::ranges::any_of(pose.positions, [](const Vec3& x) { return x.allFinite(); })) {
       out.frames.emplace(f, std::move(pose));
+    }
+  }
+  return out;
+}
+
+nlohmann::json mocap_motion_to_json(const MocapMotion& motion) {
+  nlohmann::json frames = nlohmann::json::object();
+  for (const auto& [f, pose] : motion.frames) {
+    nlohmann::json p = nlohmann::json::array();
+    for (const Vec3& x : pose.positions) {
+      p.push_back(x.allFinite() ? nlohmann::json{x.x(), x.y(), x.z()} : nlohmann::json(nullptr));
+    }
+    nlohmann::json q = nlohmann::json::array();
+    for (const Eigen::Matrix3d& r : pose.rotations) {
+      const Eigen::Quaterniond u(r);
+      q.push_back({u.w(), u.x(), u.y(), u.z()});
+    }
+    frames[std::to_string(f)] = {{"p", std::move(p)}, {"q", std::move(q)}};
+  }
+  return {{"scale", motion.scale}, {"frames", std::move(frames)}};
+}
+
+std::optional<MocapPose> mocap_pose_from_json(const nlohmann::json& motion, int frame) {
+  try {
+    const auto frames = motion.find("frames");
+    if (frames == motion.end() || !frames->is_object()) {
+      return std::nullopt;
+    }
+    const auto at = frames->find(std::to_string(frame));
+    if (at == frames->end()) {
+      return std::nullopt;
+    }
+    MocapPose pose;
+    for (const auto& p : at->at("p")) {
+      pose.positions.push_back(p.is_null()
+                                   ? Vec3(Vec3::Constant(std::numeric_limits<double>::quiet_NaN()))
+                                   : Vec3(p.at(0).get<double>(), p.at(1).get<double>(), p.at(2).get<double>()));
+    }
+    for (const auto& q : at->at("q")) {
+      pose.rotations.push_back(Eigen::Quaterniond(q.at(0).get<double>(), q.at(1).get<double>(),
+                                                  q.at(2).get<double>(), q.at(3).get<double>())
+                                   .normalized()
+                                   .toRotationMatrix());
+    }
+    return pose;
+  } catch (const nlohmann::json::exception&) {
+    return std::nullopt;
+  }
+}
+
+MocapMotion mocap_motion_from_json(const nlohmann::json& motion) {
+  MocapMotion out;
+  if (!motion.is_object()) {
+    return out;
+  }
+  out.scale = motion.value("scale", 1.0);
+  const nlohmann::json frames = motion.value("frames", nlohmann::json::object());
+  for (const auto& [key, value] : frames.items()) {
+    int f = 0;
+    const auto [end, ec] = std::from_chars(key.data(), key.data() + key.size(), f);
+    if (ec == std::errc() && end == key.data() + key.size()) {
+      if (auto pose = mocap_pose_from_json(motion, f)) {
+        out.frames.emplace(f, std::move(*pose));
+      }
     }
   }
   return out;
