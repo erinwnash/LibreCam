@@ -3569,3 +3569,23 @@ TEST_CASE("session: the depth scene and mesh are unprojected through the lens, a
   REQUIRE(session.undo_world());
   CHECK(session.project().points[0].position.z() == Catch::Approx(10.0));
 }
+TEST_CASE("session: a solve of a shot that cannot measure its focal length says so", "[session][focal-report]") {
+  Scratch scratch;
+  write_plate(scratch.path);
+  librecam::Session session;
+  REQUIRE(session.open_sequence(scratch.path).ok());
+  REQUIRE(session.track({}, 0, nullptr).ok());
+  const auto solved = session.solve();
+  REQUIRE(solved.ok());
+  const auto report = session.focal_report();
+  REQUIRE(report.has_value());
+  CHECK(report->low_px <= report->focal_px);
+  CHECK(report->high_px >= report->focal_px);
+  bool said = false;
+  for (const std::string& note : solved.value().notes) {
+    said = said || note.find("does not measure the focal length") != std::string::npos;
+  }
+  CHECK(said == !report->measured);
+  session.set_known_focal(report->focal_px);
+  CHECK_FALSE(session.focal_report().has_value());  // given, not measured
+}

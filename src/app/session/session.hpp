@@ -223,6 +223,16 @@ struct DepthScene {
   std::string camera;  ///< Session::camera_signature() when built.
 };
 
+/// How well the last solve measured the focal length (focal_confidence.hpp): the focal lengths that fit the tracks.
+struct FocalReport {
+  double focal_px = 0.0;
+  double low_px = 0.0;
+  double high_px = 0.0;
+  bool bounded_low = true;
+  bool bounded_high = true;
+  bool measured = true;  ///< False: the shot does not pin it down.
+};
+
 /// The solved scene for the 3D view, in world coordinates.
 struct SceneData {
   /// An object group solved as a rigid body: its points in its own frame, and where that frame is in the
@@ -1132,6 +1142,11 @@ class Session {
   /// is now (from a scale source). One undo step (undo_world); what was applied is kept with the project.
   [[nodiscard]] Status apply_scale(double metres_per_unit, const std::string& source, bool measured);
   [[nodiscard]] FusionOptions through_lens(FusionOptions options) const;
+  /// Run after a solve; adds a note when the shot does not measure the focal length.
+  void measure_focal(std::vector<std::string>& notes);
+  /// The last solve's focal interval, while it still belongs to the project's focal length; nothing when the focal
+  /// length was given.
+  [[nodiscard]] std::optional<FocalReport> focal_report() const;
   /// The clip in the solved world on one frame, or over every solved frame: refined when it has been, else aligned.
   [[nodiscard]] std::optional<MocapPose> mocap_pose(int frame) const;
   [[nodiscard]] MocapMotion mocap_motion() const;

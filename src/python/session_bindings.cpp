@@ -613,6 +613,23 @@ void bind_session(nb::module_& m) {
           "Bind trackers to joints where the clip puts them, align, bind more, align again. Returns the alignment as "
           "JSON and keeps it (and the bindings found).")
       .def(
+          "focal_report",
+          [](const Session& s) -> std::optional<nb::dict> {
+            const auto r = s.focal_report();
+            if (!r) {
+              return std::nullopt;
+            }
+            nb::dict d;
+            d["focal_px"] = r->focal_px;
+            d["low_px"] = r->low_px;
+            d["high_px"] = r->high_px;
+            d["bounded_low"] = r->bounded_low;
+            d["bounded_high"] = r->bounded_high;
+            d["measured"] = r->measured;
+            return d;
+          },
+          "How well the last solve measured the focal length (95 % interval), or None.")
+      .def(
           "refine_mocap",
           [](Session& s, bool repair, bool lock_feet) {
             librecam::MocapRefineOptions o;

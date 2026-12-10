@@ -448,6 +448,7 @@ Result<SolveReport> Session::extend_solve(const std::atomic<bool>* cancel) {
   health_ = std::move(health);
   keep_zoom();
   edited_ = false;
+  measure_focal(report.notes);
   record_version(report);
   return report;
 }
@@ -1849,6 +1850,7 @@ Result<SolveReport> Session::solve(const PipelineOptions& options, bool fit_lens
     report.notes.push_back(std::to_string(placed.size()) + " object group(s) placed" +
                            (objects_note_.empty() ? std::string() : "; " + objects_note_));
   }
+  measure_focal(report.notes);
   record_version(report);
   return report;
 }

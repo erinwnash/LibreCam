@@ -6881,7 +6881,7 @@ void MainWindow::updateSolveSummary() {
   const bool estimated = project.camera.source != librecam::ParamSource::kKnown;
   // The lens is said in millimetres, as on the barrel, once the sensor width is known; pixels follow.
   const double sensor_mm = m_solvePanel->sensorWidthMm();
-  const QString focal =
+  QString focal =
       project.camera.fx <= 0.0 ? dash
       : sensor_mm > 0.0 && project.camera.image_width > 0
           ? tr("%1 mm%2  (%3 px)")
@@ -6891,6 +6891,16 @@ void MainWindow::updateSolveSummary() {
           : tr("%1 px%2  (enter the sensor for mm)")
                 .arg(project.camera.fx, 0, 'f', 0)
                 .arg(estimated ? tr(" est.") : QString());
+  // How well the shot measured it, when it was solved from the shot.
+  if (const auto measured = m_session.focal_report(); measured && health.has_value()) {
+    focal += measured->measured
+                 ? tr("\n95 %: %1 to %2 px").arg(measured->low_px, 0, 'f', 0).arg(measured->high_px, 0, 'f', 0)
+                 : tr("\nNOT MEASURED by this shot: %1%2 to %3%4 px fit")
+                       .arg(measured->bounded_low ? QString() : tr("under "))
+                       .arg(measured->low_px, 0, 'f', 0)
+                       .arg(measured->bounded_high ? QString() : tr("over "))
+                       .arg(measured->high_px, 0, 'f', 0);
+  }
   if (!health.has_value()) {
     m_solvePanel->setState(SolvePanel::State::kNone, tr("Not solved yet"));
     m_solvePanel->setStats(dash, dash, focal, dash);
@@ -6902,7 +6912,7 @@ void MainWindow::updateSolveSummary() {
     }
     if (m_session.edited_since_solve()) {
       m_solvePanel->setState(SolvePanel::State::kStale, tr("Out of date: the tracks changed since this solve"));
-    } else if (h.rms_px > 1.5 || warned) {
+    } else if (h.rms_px > 1.5 || warned || (m_session.focal_report() && !m_session.focal_report()->measured)) {
       m_solvePanel->setState(SolvePanel::State::kWarning, tr("Solved, with warnings"));
     } else {
       m_solvePanel->setState(SolvePanel::State::kGood, tr("Solve complete"));
