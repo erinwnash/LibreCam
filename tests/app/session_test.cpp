@@ -3500,3 +3500,72 @@ TEST_CASE("session: a moving object is solved through the lens, and a refinement
   CHECK(session.mocap_alignment()->scale == Catch::Approx(scale_before));
   CHECK(session.mocap_refined());
 }
+TEST_CASE("session: the depth scene and mesh are unprojected through the lens, and a scale can be applied",
+          "[session][depth-lens]") {
+  Scratch scratch;
+  fs::create_directories(scratch.path / "depth");
+  librecam::Project p;
+  p.camera.image_width = 192;
+  p.camera.image_height = 108;
+  p.camera.fx = p.camera.fy = 140.0;
+  p.camera.cx = 96.0;
+  p.camera.cy = 54.0;
+  auto made = librecam::make_lens_model("brown_conrady");
+  REQUIRE(made.ok());
+  const std::unique_ptr<librecam::LensModel> model = std::move(made.value());
+  p.lens = librecam::ProjectLens{"brown_conrady", model->version(), {}, librecam::ParamSource::kKnown};
+  p.lens->params.assign(static_cast<std::size_t>(model->parameter_count()), 0.0);
+  p.lens->params[0] = -0.15;
+  for (int f = 0; f < 6; ++f) {
+    p.poses.push_back(librecam::FramePose{f, Sophus::SE3d()});
+  }
+  // Points on a wall ten units away, seen where the lens puts them.
+  for (int i = 0; i < 30; ++i) {
+    const librecam::Vec3 x(-4.0 + 0.9 * (i % 10), -1.5 + 1.4 * (i / 10), 10.0);
+    p.points.push_back(librecam::PointEntry{i + 1, x});
+    librecam::Vec2 bent;
+    REQUIRE(model->distort(p.lens->params.data(), librecam::Vec2(x.x() / 10.0, x.y() / 10.0), bent));
+    librecam::Track t;
+    t.id = i + 1;
+    for (int f = 0; f < 6; ++f) {
+      t.observations.push_back(librecam::Observation{f, librecam::Vec2(140.0 * bent.x() + 96.0, 140.0 * bent.y() + 54.0)});
+    }
+    p.tracks.push_back(std::move(t));
+  }
+  const fs::path file = scratch.path / "shot.json";
+  REQUIRE(librecam::save_project(file, p).ok());
+  for (int f = 0; f < 6; ++f) {
+    librecam::ImageFrame img;
+    img.width = 192;
+    img.height = 108;
+    img.rgba.assign(192U * 108U * 4U, 10.0F);
+    char name[64];
+    std::snprintf(name, sizeof(name), "d.%04d.exr", f);
+    REQUIRE(librecam::write_image(scratch.path / "depth" / name, img).ok());
+  }
+  librecam::Session session;
+  REQUIRE(session.load(file).ok());
+  librecam::DepthPassSpec spec;
+  spec.path = (scratch.path / "depth").string();
+  REQUIRE(session.set_depth_pass(spec).ok());
+  const auto scene = session.build_depth_scene();
+  REQUIRE(scene.ok());
+  REQUIRE_FALSE(scene.value().cloud.points.empty());
+  // The picture's corner, undistorted, reaches further out than the distorted corner (96/140 of the depth).
+  double widest = 0.0;
+  for (const auto& point : scene.value().cloud.points) {
+    CHECK(point.position.z() == Catch::Approx(10.0).margin(0.05));
+    widest = std::max(widest, std::abs(point.position.x()));
+  }
+  CHECK(widest > 7.4);
+  const auto mesh = session.depth_mesh(0);
+  REQUIRE(mesh.ok());
+  CHECK(mesh.value().triangles.size() > 1000);
+  CHECK(librecam::depth_mesh_ply(mesh.value(), 0.0, "m.ply").text.find("element face") != std::string::npos);
+
+  REQUIRE(session.apply_scale(0.5, "test", false).ok());
+  CHECK(session.project().points[0].position.z() == Catch::Approx(5.0));
+  CHECK(session.depth_scene() == nullptr);  // the world it was made in has gone
+  REQUIRE(session.undo_world());
+  CHECK(session.project().points[0].position.z() == Catch::Approx(10.0));
+}

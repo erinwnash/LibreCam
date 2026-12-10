@@ -10,6 +10,7 @@
 namespace librecam {
 
 void Session::move_fits(const Similarity& move, bool refinement_current) {
+  depth_scene_.reset();  // built in the world as it was: build it again
   if (const auto m = project_.extra.find("mocap"); m != project_.extra.end() && m->is_object()) {
     if (m->contains("alignment")) {
       if (auto a = mocap_alignment_from_json(m->at("alignment")); a.ok()) {

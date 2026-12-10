@@ -17,11 +17,14 @@ from a pass is `estimated`.
 
 The step 2 thresholds (10 % wander, 15 % jump, 15 % poor fit) are estimated, not measured on real plates.
 
+Added 2026-12-10: the rough scene is unprojected through the lens; one frame's pass as a surface (PLY); a scale
+source applied to the world (one undo step); the fused cloud shown in the 3D view.
+
 ## Not built
 
 - A named EXR channel (the first channel is read), a validity matte, more than one pass per plate.
-- A scale inferred from priors (camera height, known object sizes); applying any scale to the world.
-- A mesh, colour, lens undistortion in the unprojection, a viewer layer, a decimated copy for the solve.
+- A scale inferred from priors (camera height, known object sizes).
+- A fused or watertight mesh, colour, a decimated copy for the solve.
 - Inverse and relative depth, a drifting scale and first-pass use in the solve term.
 
 ## Risks

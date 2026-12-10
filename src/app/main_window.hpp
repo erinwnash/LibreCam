@@ -190,6 +190,8 @@ class MainWindow : public QMainWindow {
   void alignMocap();
   void exportMocap();
   void refreshMocap(int frame);
+  void exportDepthSurface();
+  void applyScaleSource();
   void refreshRigOverlay(int frame);
   void refineMocap();
   void importMocapKeypoints();

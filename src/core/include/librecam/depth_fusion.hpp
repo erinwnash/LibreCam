@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <functional>
 #include <string>
 #include <vector>
@@ -57,6 +58,18 @@ struct FusedCloud {
 [[nodiscard]] Result<FusedCloud> fuse_depth_pass(const Project& project, const DepthPass& pass,
                                                  const DepthAlignment& alignment, int plate_width, int plate_height,
                                                  const FusionOptions& options = {});
+
+/// One frame of a depth pass as a surface: a grid over the picture, unprojected through that frame's camera, cut
+/// where the depth jumps. Not a fused or watertight mesh: what this one view saw, as an estimate.
+struct DepthMesh {
+  std::vector<Vec3> vertices;               ///< World, solve units.
+  std::vector<std::array<int, 3>> triangles;  ///< Facing the camera that saw them.
+};
+[[nodiscard]] Result<DepthMesh> depth_frame_mesh(const Project& project, const DepthPass& pass,
+                                                 const DepthAlignment& alignment, int frame, int plate_width,
+                                                 int plate_height, const FusionOptions& options = {});
+/// ASCII PLY of the mesh; `metres_per_unit` as in fused_cloud_ply.
+[[nodiscard]] ExportedFile depth_mesh_ply(const DepthMesh& mesh, double metres_per_unit, const std::string& name);
 
 /// The largest flat surface in the cloud, taken as the ground, and which way is up.
 struct GroundEstimate {

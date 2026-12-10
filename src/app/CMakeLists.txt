@@ -100,7 +100,7 @@ target_link_libraries(librecam_view3d PUBLIC librecam::core librecam::model libr
 
 # Plate session: open a sequence, track, solve from the tracks alone, markers per frame. The window drives this.
 librecam_app_library(librecam_session session session/session.cpp session/session_deform.cpp
-  session/session_world.cpp session/session_mocap.cpp)
+  session/session_world.cpp session/session_depth.cpp session/session_mocap.cpp)
 target_link_libraries(librecam_session PUBLIC librecam::track librecam::exporters)
 
 # 11C: node graph editor model: create, connect, select, copy/paste, inspect, previews, undo, layout save.
@@ -123,6 +123,7 @@ add_executable(librecam_gui
   main_window_scan.cpp
   main_window_roto.cpp
   main_window_deform.cpp
+  main_window_depth.cpp
   main_window_mocap.cpp
   frame_prefetcher.cpp
   frame_prefetcher.hpp

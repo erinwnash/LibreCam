@@ -401,6 +401,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   calc->addAction(tr("Where the &scale could come from..."), this, [this] { scaleSourcesDialog(); });
   calc->addAction(tr("Align world to a set scan (LIDAR, PLY)..."), this, [this] { scanAlignDialog(); });
   calc->addAction(tr("Rough scene from the &depth pass..."), this, [this] { roughSceneFromDepth(); });
+  calc->addAction(tr("Surface of This Frame from the Depth Pass..."), this, [this] { exportDepthSurface(); });
+  calc->addAction(tr("Apply a Scale Source to the World..."), this, [this] { applyScaleSource(); });
   m_depthCueAction = calc->addAction(tr("Use the depth pass as a weak cue in the solve"));
   m_depthCueAction->setCheckable(true);
   m_depthCueAction->setToolTip(tr("Off by default. A weak guide to the points' relative spacing, from a depth pass of any kind (a "
@@ -3856,16 +3858,15 @@ void MainWindow::roughSceneFromDepth() {
   }
   const librecam::Project& project = m_session.project();
   QGuiApplication::setOverrideCursor(Qt::WaitCursor);
-  const auto fused = librecam::fuse_depth_pass(project, *m_session.depth_pass(), aligned.value(),
-                                               project.camera.image_width, project.camera.image_height);
+  const auto built = m_session.build_depth_scene();  // through the lens; also shown in the 3D view
   QGuiApplication::restoreOverrideCursor();
-  if (!fused.ok()) {
-    statusLine(QString::fromStdString(fused.error().message));
-    QMessageBox::warning(this, tr("Rough scene from the depth pass"), QString::fromStdString(fused.error().message));
+  if (!built.ok()) {
+    statusLine(QString::fromStdString(built.error().message));
+    QMessageBox::warning(this, tr("Rough scene from the depth pass"), QString::fromStdString(built.error().message));
     return;
   }
-  const librecam::FusedCloud& cloud = fused.value();
-  const librecam::GroundEstimate ground = librecam::estimate_ground(cloud, project);
+  const librecam::FusedCloud& cloud = built.value().cloud;
+  const librecam::GroundEstimate& ground = built.value().ground;
   const librecam::ScaleReport scales = m_session.scale_report();
   double metresPerUnit = 0.0;
   QString scaleLine = tr("Size: in solve units (no scale source is available).");

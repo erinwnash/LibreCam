@@ -52,6 +52,30 @@ Vec3 camera_up_in_world(const Project& project) {
   return sum.normalized();
 }
 
+/// The depth along the optical axis in solve units of a pass value seen along (nx, ny, 1), by the frame's fit; NaN
+/// when it has none.
+double axis_depth(double v, double nx, double ny, DepthMeaning meaning, double a, double b) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  double z = nan;
+  switch (meaning) {
+    case DepthMeaning::kZ:
+      z = v / a;
+      break;
+    case DepthMeaning::kRayDistance:
+      z = (v / a) / std::sqrt(1.0 + nx * nx + ny * ny);
+      break;
+    case DepthMeaning::kInverse: {
+      const double m = (v - b) / a;
+      z = m > 0.0 ? 1.0 / m : nan;
+      break;
+    }
+    case DepthMeaning::kRelative:
+      z = (v - b) / a;
+      break;
+  }
+  return (z > 0.0 && std::isfinite(z)) ? z : nan;
+}
+
 }  // namespace
 
 Result<FusedCloud> fuse_depth_pass(const Project& project, const DepthPass& pass, const DepthAlignment& alignment,
@@ -144,25 +168,7 @@ Result<FusedCloud> fuse_depth_pass(const Project& project, const DepthPass& pass
         *nx_out = nx;
         *ny_out = ny;
       }
-      const double v = static_cast<double>(map.value[idx]);
-      double z = nan;
-      switch (alignment.meaning) {
-        case DepthMeaning::kZ:
-          z = v / a;
-          break;
-        case DepthMeaning::kRayDistance:
-          z = (v / a) / std::sqrt(1.0 + nx * nx + ny * ny);
-          break;
-        case DepthMeaning::kInverse: {
-          const double m = (v - b) / a;
-          z = m > 0.0 ? 1.0 / m : nan;
-          break;
-        }
-        case DepthMeaning::kRelative:
-          z = (v - b) / a;
-          break;
-      }
-      return (z > 0.0 && std::isfinite(z)) ? z : nan;
+      return axis_depth(static_cast<double>(map.value[idx]), nx, ny, alignment.meaning, a, b);
     };
 
     for (int j = 0; j < map.height; j += stride) {
@@ -322,6 +328,113 @@ GroundEstimate estimate_ground(const FusedCloud& cloud, const Project& project) 
                ? "the largest flat surface is not roughly level against the cameras: it may be a wall, not the ground"
                : "the largest flat surface, level against the cameras: a guess at the ground";
   return g;
+}
+
+Result<DepthMesh> depth_frame_mesh(const Project& project, const DepthPass& pass, const DepthAlignment& alignment,
+                                   int frame, int plate_width, int plate_height, const FusionOptions& options) {
+  const CameraDef& cam = project.camera;
+  if (!(cam.fx > 0.0) || !(cam.fy > 0.0) || plate_width <= 0 || plate_height <= 0) {
+    return Error{"the camera has no focal length yet: solve first"};
+  }
+  const Sophus::SE3d* pose = nullptr;
+  for (const auto& p : project.poses) {
+    if (p.frame == frame) {
+      pose = &p.camera_from_world;
+    }
+  }
+  const DepthFit* fit = nullptr;
+  for (const auto& report : alignment.frames) {
+    if (report.frame == frame && report.fit.ok) {
+      fit = &report.fit;
+    }
+  }
+  if (pose == nullptr || fit == nullptr || !pass.has_frame(frame)) {
+    return Error{"frame " + std::to_string(frame) + " has no solved camera, depth pass or agreement with the solve"};
+  }
+  auto read = pass.frame(frame);
+  if (!read.ok()) {
+    return read.error();
+  }
+  const DepthMap& map = *read.value();
+  const int stride = std::max(1, options.pixel_stride);
+  const int cols = (map.width - 1) / stride + 1;
+  const int rows = (map.height - 1) / stride + 1;
+  const Sophus::SE3d world_from_camera = pose->inverse();
+  DepthMesh out;
+  std::vector<int> index(static_cast<std::size_t>(cols) * static_cast<std::size_t>(rows), -1);
+  std::vector<double> depth(index.size(), 0.0);
+  for (int r = 0; r < rows; ++r) {
+    for (int c = 0; c < cols; ++c) {
+      const int i = c * stride;
+      const int j = r * stride;
+      const std::size_t idx = static_cast<std::size_t>(j) * static_cast<std::size_t>(map.width) + static_cast<std::size_t>(i);
+      if (map.valid[idx] == 0) {
+        continue;
+      }
+      double x = (i + 0.5) * plate_width / map.width - 0.5;
+      double y = (j + 0.5) * plate_height / map.height - 0.5;
+      if (options.undistort) {
+        double ux = 0.0;
+        double uy = 0.0;
+        if (!options.undistort(x, y, ux, uy)) {
+          continue;
+        }
+        x = ux;
+        y = uy;
+      }
+      const double nx = (x - cam.cx) / cam.fx;
+      const double ny = (y - cam.cy) / cam.fy;
+      const double z = axis_depth(static_cast<double>(map.value[idx]), nx, ny, alignment.meaning, fit->scale, fit->shift);
+      if (!std::isfinite(z)) {
+        continue;
+      }
+      const auto at = static_cast<std::size_t>(r) * static_cast<std::size_t>(cols) + static_cast<std::size_t>(c);
+      index[at] = static_cast<int>(out.vertices.size());
+      depth[at] = z;
+      out.vertices.push_back(world_from_camera * Vec3(nx * z, ny * z, z));
+    }
+  }
+  // Two triangles a cell, each left out when it has a missing corner or spans a depth edge.
+  const auto triangle = [&](std::size_t a, std::size_t b, std::size_t c) {
+    if (index[a] < 0 || index[b] < 0 || index[c] < 0) {
+      return;
+    }
+    const double lo = std::min({depth[a], depth[b], depth[c]});
+    const double hi = std::max({depth[a], depth[b], depth[c]});
+    if (hi - lo <= options.edge_jump * lo) {
+      out.triangles.push_back({index[a], index[b], index[c]});
+    }
+  };
+  for (int r = 0; r + 1 < rows; ++r) {
+    for (int c = 0; c + 1 < cols; ++c) {
+      const auto at = static_cast<std::size_t>(r) * static_cast<std::size_t>(cols) + static_cast<std::size_t>(c);
+      const auto below = at + static_cast<std::size_t>(cols);
+      triangle(at, below, at + 1);
+      triangle(at + 1, below, below + 1);
+    }
+  }
+  if (out.triangles.empty()) {
+    return Error{"the depth pass gives no surface on that frame"};
+  }
+  return out;
+}
+
+ExportedFile depth_mesh_ply(const DepthMesh& mesh, double metres_per_unit, const std::string& name) {
+  const double scale = metres_per_unit > 0.0 ? metres_per_unit : 1.0;
+  std::ostringstream o;
+  o.precision(9);
+  o << "ply\nformat ascii 1.0\ncomment LibreCam surface of one frame of a depth pass: an estimate, not a measurement\n";
+  o << (metres_per_unit > 0.0 ? "comment coordinates in metres (an estimated scale)\n"
+                              : "comment coordinates in solve units\n");
+  o << "element vertex " << mesh.vertices.size() << "\nproperty float x\nproperty float y\nproperty float z\n";
+  o << "element face " << mesh.triangles.size() << "\nproperty list uchar int vertex_indices\nend_header\n";
+  for (const Vec3& v : mesh.vertices) {
+    o << v.x() * scale << ' ' << v.y() * scale << ' ' << v.z() * scale << '\n';
+  }
+  for (const auto& t : mesh.triangles) {
+    o << "3 " << t[0] << ' ' << t[1] << ' ' << t[2] << '\n';
+  }
+  return ExportedFile{name, o.str()};
 }
 
 ExportedFile fused_cloud_ply(const FusedCloud& cloud, double metres_per_unit, const std::string& name) {

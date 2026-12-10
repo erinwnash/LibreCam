@@ -35,6 +35,7 @@
 #include "librecam/deform_object.hpp"
 #include "librecam/mocap_align.hpp"
 #include "librecam/mocap_refine.hpp"
+#include "librecam/depth_fusion.hpp"
 #include "librecam/object_group.hpp"
 #include "librecam/pipeline.hpp"
 #include "librecam/pipeline_settings.hpp"
@@ -213,6 +214,13 @@ struct SolveVersion {
   std::optional<ProjectLens> project_lens;
   CameraDef camera;
   std::optional<HealthReport> health;
+};
+
+/// The rough set a depth pass gives (depth_fusion.hpp), and the camera it was made with.
+struct DepthScene {
+  FusedCloud cloud;
+  GroundEstimate ground;
+  std::string camera;  ///< Session::camera_signature() when built.
 };
 
 /// The solved scene for the 3D view, in world coordinates.
@@ -1115,6 +1123,15 @@ class Session {
   /// Moves the mocap, rotomation and deforming fits through a move of the world (called by transform_world, whose
   /// undo covers them). `refinement_current`: the mocap refinement matched the camera before the move.
   void move_fits(const Similarity& move, bool refinement_current);
+  /// The depth pass fused into a rough set, the lens taken out; kept (not saved) until the camera changes.
+  [[nodiscard]] Result<DepthScene> build_depth_scene(const FusionOptions& options = {});
+  [[nodiscard]] const DepthScene* depth_scene() const;
+  /// One frame of the depth pass as a surface.
+  [[nodiscard]] Result<DepthMesh> depth_mesh(int frame, const FusionOptions& options = {}) const;
+  /// Scales the world so that one scene unit is the length the project's units say, given how many metres one unit
+  /// is now (from a scale source). One undo step (undo_world); what was applied is kept with the project.
+  [[nodiscard]] Status apply_scale(double metres_per_unit, const std::string& source, bool measured);
+  [[nodiscard]] FusionOptions through_lens(FusionOptions options) const;
   /// The clip in the solved world on one frame, or over every solved frame: refined when it has been, else aligned.
   [[nodiscard]] std::optional<MocapPose> mocap_pose(int frame) const;
   [[nodiscard]] MocapMotion mocap_motion() const;
@@ -1431,6 +1448,7 @@ class Session {
   /// The mocap clip as read from the file the project names (session_mocap.cpp), and that file.
   mutable std::optional<MocapClip> mocap_clip_;
   mutable std::string mocap_clip_file_;
+  std::optional<DepthScene> depth_scene_;
   mutable std::string objects_sig_ = "-";
   mutable std::string objects_note_;
   mutable std::vector<PlanarSolution> planar_;
