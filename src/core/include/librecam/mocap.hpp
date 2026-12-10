@@ -51,6 +51,18 @@ struct MocapClip {
   [[nodiscard]] int joint_index(std::string_view name) const;
 };
 
+/// What a clip appears to be, to show on load: a wrong unit or up axis is the likeliest reason an alignment fails.
+struct MocapSummary {
+  std::string up;               ///< "+y", "-y", "+z", ...: the clip axis its head points along.
+  bool up_from_names = false;   ///< From head and foot joints (true), or guessed from the body's longest side.
+  double units_scale = 1.0;     ///< Clip units to metres.
+  bool units_stated = false;    ///< The file says (true), or guessed from the body's size.
+  double height_m = 0.0;        ///< The body's largest extent along `up`, median over frames.
+  double travel_m = 0.0;        ///< How far the first joint travels over the clip.
+  double seconds = 0.0;         ///< 0 when the frame rate is unknown.
+};
+[[nodiscard]] MocapSummary describe_mocap_clip(const MocapClip& clip);
+
 [[nodiscard]] Result<MocapClip> parse_bvh(std::string_view text);
 /// LibreCam mocap JSON: {"format": "librecam-mocap", "version": 1, "fps": 30, "units": "m", "space": "camera",
 /// "joints": [{"name": "pelvis", "parent": -1}, ...], "frames": [[[x, y, z] or null, ...], ...]}.

@@ -51,11 +51,17 @@ void MainWindow::loadMocap() {
     return;
   }
   const librecam::MocapClip* clip = m_session.mocap_clip();
-  statusLine(tr("mocap clip \"%1\": %2 joints, %3 frames at %4 fps")
+  const librecam::MocapSummary m = librecam::describe_mocap_clip(*clip);
+  statusLine(tr("mocap clip \"%1\": %2 joints, %3 frames at %4 fps. %5 up, body %6 m (units %7: %8), travels %9 m")
                  .arg(QString::fromStdString(clip->name))
                  .arg(clip->joints.size())
                  .arg(clip->frame_count())
-                 .arg(clip->fps, 0, 'f', 2));
+                 .arg(clip->fps, 0, 'f', 2)
+                 .arg(QString::fromStdString(m.up))
+                 .arg(m.height_m, 0, 'f', 2)
+                 .arg(m.units_stated ? tr("from the file") : tr("guessed"))
+                 .arg(tr("1 = %1 m").arg(m.units_scale, 0, 'g', 4))
+                 .arg(m.travel_m, 0, 'f', 2));
   refreshMocap(m_slider->value());
 }
 

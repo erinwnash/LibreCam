@@ -550,6 +550,13 @@ void bind_session(nb::module_& m) {
             }
             d["joints"] = names;
             d["parents"] = parents;
+            const librecam::MocapSummary m = librecam::describe_mocap_clip(*c);
+            d["up"] = m.up;
+            d["units_scale"] = m.units_scale;
+            d["units_stated"] = m.units_stated;
+            d["height_m"] = m.height_m;
+            d["travel_m"] = m.travel_m;
+            d["seconds"] = m.seconds;
             return d;
           },
           "The loaded clip: name, format, fps, units, space, frames, joints (names), parents; or None.")

@@ -430,6 +430,131 @@ Result<MocapClip> parse_mocap_json(std::string_view text) {
   }
 }
 
+MocapSummary describe_mocap_clip(const MocapClip& clip) {
+  MocapSummary out;
+  const auto named = [&](std::initializer_list<const char*> words) {
+    std::vector<int> found;
+    for (std::size_t i = 0; i < clip.joints.size(); ++i) {
+      std::string n = clip.joints[i].name;
+      std::ranges::transform(n, n.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+      for (const char* w : words) {
+        if (n.find(w) != std::string::npos) {
+          found.push_back(static_cast<int>(i));
+          break;
+        }
+      }
+    }
+    return found;
+  };
+  const std::vector<int> heads = named({"head"});
+  const std::vector<int> feet = named({"foot", "ankle", "toe", "heel"});
+  const int frames = clip.frame_count();
+  const int step = std::max(1, frames / 50);
+  Vec3 head_up = Vec3::Zero();
+  std::array<std::vector<double>, 3> extent;
+  for (int f = 0; f < frames; f += step) {
+    const auto& p = clip.positions[static_cast<std::size_t>(f)];
+    Vec3 lo = Vec3::Constant(1e300);
+    Vec3 hi = Vec3::Constant(-1e300);
+    for (const Vec3& x : p) {
+      if (x.allFinite()) {
+        lo = lo.cwiseMin(x);
+        hi = hi.cwiseMax(x);
+      }
+    }
+    if (lo.x() > hi.x()) {
+      continue;
+    }
+    for (int a = 0; a < 3; ++a) {
+      extent[static_cast<std::size_t>(a)].push_back(hi[a] - lo[a]);
+    }
+    const auto mean = [&](const std::vector<int>& joints) -> std::optional<Vec3> {
+      Vec3 sum = Vec3::Zero();
+      int n = 0;
+      for (const int j : joints) {
+        if (p[static_cast<std::size_t>(j)].allFinite()) {
+          sum += p[static_cast<std::size_t>(j)];
+          ++n;
+        }
+      }
+      return n > 0 ? std::optional<Vec3>(sum / n) : std::nullopt;
+    };
+    const auto h = mean(heads);
+    const auto ft = mean(feet);
+    if (h && ft && (*h - *ft).norm() > 1e-9) {
+      head_up += (*h - *ft).normalized();
+    }
+  }
+  std::array<double, 3> median = {0.0, 0.0, 0.0};
+  for (std::size_t a = 0; a < 3; ++a) {
+    if (!extent[a].empty()) {
+      std::ranges::nth_element(extent[a], extent[a].begin() + static_cast<std::ptrdiff_t>(extent[a].size() / 2));
+      median[a] = extent[a][extent[a].size() / 2];
+    }
+  }
+  int axis = 0;
+  double sign = 1.0;
+  if (head_up.norm() > 1e-9) {
+    out.up_from_names = true;
+    head_up.cwiseAbs().maxCoeff(&axis);
+    sign = head_up[axis] < 0.0 ? -1.0 : 1.0;
+  } else {
+    axis = static_cast<int>(std::ranges::max_element(median) - median.begin());
+  }
+  out.up = std::string(sign > 0.0 ? "+" : "-") + "xyz"[axis];
+  const double size = *std::ranges::max_element(median);
+  if (clip.units == "m" || clip.units == "cm" || clip.units == "mm") {
+    out.units_stated = true;
+    out.units_scale = clip.units == "m" ? 1.0 : clip.units == "cm" ? 0.01 : 0.001;
+  } else {
+    // Capture files come in metres, decimetres, inches, centimetres, millimetres and in one widely used library's own
+    // unit of 1/0.45 inch. Take the one that makes the body nearest to a person's size. A skeleton file is measured in
+    // its rest pose, so a sitting or fallen actor does not skew it.
+    double body = size;
+    if (clip.has_motion()) {
+      const std::vector<Vec3> rest = bvh_positions(clip, std::vector<double>(static_cast<std::size_t>(clip.channel_count), 0.0));
+      Vec3 lo = Vec3::Constant(1e300);
+      Vec3 hi = Vec3::Constant(-1e300);
+      for (const Vec3& x : rest) {
+        if (x.allFinite()) {
+          lo = lo.cwiseMin(x);
+          hi = hi.cwiseMax(x);
+        }
+      }
+      if (lo.x() <= hi.x() && (hi - lo).maxCoeff() > 0.0) {
+        body = (hi - lo).maxCoeff();
+      }
+    }
+    if (body > 0.0) {
+      double best = 1e300;
+      for (const double unit : {1.0, 0.1, 0.0254 / 0.45, 0.0254, 0.01, 0.001}) {
+        const double off = std::abs(std::log(body * unit / 1.7));
+        if (off < best) {
+          best = off;
+          out.units_scale = unit;
+        }
+      }
+    }
+  }
+  out.height_m = median[static_cast<std::size_t>(axis)] * out.units_scale;
+  Vec3 last = Vec3::Constant(std::nan(""));
+  for (int f = 0; f < frames; ++f) {
+    if (clip.positions[static_cast<std::size_t>(f)].empty()) {
+      continue;
+    }
+    const Vec3& root = clip.positions[static_cast<std::size_t>(f)].front();
+    if (!root.allFinite()) {
+      continue;
+    }
+    if (last.allFinite()) {
+      out.travel_m += (root - last).norm() * out.units_scale;
+    }
+    last = root;
+  }
+  out.seconds = clip.fps > 0.0 ? frames / clip.fps : 0.0;
+  return out;
+}
+
 Result<MocapClip> read_mocap_file(const std::filesystem::path& path) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {

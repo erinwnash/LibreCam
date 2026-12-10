@@ -27,35 +27,6 @@ Eigen::Matrix3d level_to_z(const Vec3& from) {
   return Eigen::AngleAxisd(std::atan2(axis.norm(), from.dot(Vec3::UnitZ())), axis.normalized()).toRotationMatrix();
 }
 
-/// Clip units to scene units from what the clip says (true), or else from its size (false: a body is one to two
-/// metres tall, so a clip tens of units across is in centimetres).
-std::pair<double, bool> clip_units(const MocapClip& clip) {
-  if (clip.units == "m") {
-    return {1.0, true};
-  }
-  if (clip.units == "cm") {
-    return {0.01, true};
-  }
-  if (clip.units == "mm") {
-    return {0.001, true};
-  }
-  double size = 0.0;
-  for (int f = 0; f < clip.frame_count(); f += std::max(1, clip.frame_count() / 10)) {
-    Vec3 lo = Vec3::Constant(1e300);
-    Vec3 hi = Vec3::Constant(-1e300);
-    for (const Vec3& p : clip.positions[static_cast<std::size_t>(f)]) {
-      if (p.allFinite()) {
-        lo = lo.cwiseMin(p);
-        hi = hi.cwiseMax(p);
-      }
-    }
-    if (lo.x() < 1e299) {
-      size = std::max(size, (hi - lo).maxCoeff());
-    }
-  }
-  return {size > 400.0 ? 0.001 : size > 20.0 ? 0.01 : 1.0, false};
-}
-
 std::string plain_name(const std::string& name) {
   std::string out;
   for (const char ch : name) {
@@ -193,9 +164,9 @@ Result<MocapAlignment> Session::quick_align_mocap(const MocapQuickOptions& optio
   double units = options.units_scale;
   bool units_known = true;
   if (!(units > 0.0)) {
-    const auto guessed = clip_units(*clip);
-    units = guessed.first;
-    units_known = guessed.second;
+    const MocapSummary summary = describe_mocap_clip(*clip);
+    units = summary.units_scale;
+    units_known = summary.units_stated;
   }
   const double plate_fps = fps();
   const double rate = plate_fps > 0.0 && clip->fps > 0.0 ? plate_fps / clip->fps : 1.0;
