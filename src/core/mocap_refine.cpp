@@ -472,7 +472,7 @@ std::vector<FootContact> find_foot_contacts(const MocapClip& clip, const MocapMo
         const auto s = static_cast<std::size_t>(i);
         const double seconds = (frames[s + 1] - frames[s - 1]) / fps;
         const double speed = (smooth[s + 1] - smooth[s - 1]).norm() / seconds;
-        planted = speed < 0.22 * unit && u.dot(smooth[s]) < floor + 0.07 * unit;
+        planted = speed < 0.35 * unit && u.dot(smooth[s]) < floor + 0.12 * unit;
       }
       if (planted && start < 0) {
         start = i;
@@ -549,7 +549,15 @@ Result<MocapRefinement> refine_mocap(const Project& project, const MocapClip& cl
     }
   }
   if (options.lock_feet) {
-    out.contacts = find_foot_contacts(clip, motion, options.up, options.fps);
+    // Plants are looked for in the clip as the points have corrected it: the raw clip's noise, mostly in depth, reads
+    // as movement.
+    MocapRefineOptions first = options;
+    first.lock_feet = false;
+    auto unlocked = refine_mocap(project, clip, alignment, first);
+    if (!unlocked.ok()) {
+      return unlocked.error();
+    }
+    out.contacts = find_foot_contacts(clip, unlocked.value().motion, options.up, options.fps);
   }
   const Vec3 up = options.up.norm() > 1e-9 ? Vec3(options.up.normalized()) : Vec3(0, -1, 0);
 

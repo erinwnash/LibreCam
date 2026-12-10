@@ -145,6 +145,9 @@ Status Session::bind_mocap(const std::vector<int>& trackers, int joint) {
   for (const Tracker& t : project_.trackers) {
     known.insert(t.id);
   }
+  for (const Track& t : project_.tracks) {  // a loaded file may hold tracks with no tracker of their own
+    known.insert(t.id);
+  }
   for (const int id : trackers) {
     if (!known.contains(id)) {
       return Error{"no point " + std::to_string(id)};
