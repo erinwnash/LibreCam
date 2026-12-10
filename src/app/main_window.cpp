@@ -7848,8 +7848,10 @@ void MainWindow::chooseAndTrack(bool solve) {
     startStep(true, solve);  // reports why nothing happens, as before
     return;
   }
-  // A marquee or lasso region is tracked the built-in way only: RoMaV2 is offered for whole-plate autotracking.
-  if (m_session.autotrack_region().size() >= 3) {
+  // A marquee or lasso region is tracked the built-in way only: RoMaV2 is offered for whole-plate autotracking, and
+  // only in a build that has it switched on (LIBRECAM_ENABLE_ROMAV2).
+  constexpr bool kOfferRomaV2 = LIBRECAM_ROMAV2 != 0;
+  if (!kOfferRomaV2 || m_session.autotrack_region().size() >= 3) {
     startStep(true, solve);
     return;
   }

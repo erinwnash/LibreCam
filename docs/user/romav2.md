@@ -1,5 +1,8 @@
 # Tracking with RoMaV2 (optional)
 
+> **Switched off in current packages.** The window does not offer RoMaV2 and its bridge script is not shipped.
+> A build configured with `-DLIBRECAM_ENABLE_ROMAV2=ON` brings both back.
+
 RoMaV2 is a dense neural matcher (MIT licence, https://github.com/Parskatt/RoMaV2). LibreCam can use it as
 an alternative autotracker. It finds where every part of one frame lands in the next, so it holds on
 through blur, low texture and lighting changes, where a pattern tracker loses points.

@@ -239,6 +239,10 @@ target_link_libraries(librecam_gui PRIVATE
 
 # A developer build finds tools/romav2/librecam_romav2.py in the source tree; a package has it in bin/romav2.
 target_compile_definitions(librecam_gui PRIVATE LIBRECAM_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+# "Track with RoMaV2" is switched off for now (owner's direction, 2026-12-10): the code is built and tested, but the
+# window does not offer it and the package does not carry its bridge script. -DLIBRECAM_ENABLE_ROMAV2=ON brings it back.
+option(LIBRECAM_ENABLE_ROMAV2 "Offer Track with RoMaV2 and package its bridge script" OFF)
+target_compile_definitions(librecam_gui PRIVATE LIBRECAM_ROMAV2=$<BOOL:${LIBRECAM_ENABLE_ROMAV2}>)
 
 # Qt adds GCC-only compile flags that clang-tidy rejects; the Qt-free libraries above stay checked.
 set_target_properties(librecam_gui PROPERTIES CXX_CLANG_TIDY "" AUTOMOC ON)
@@ -264,7 +268,9 @@ endif()
 include(GNUInstallDirs)
 install(TARGETS librecam_gui RUNTIME DESTINATION bin)
 # The RoMaV2 bridge script only: RoMaV2, torch and the weights are the user's own install (docs/user/romav2.md).
-install(FILES "${PROJECT_SOURCE_DIR}/tools/romav2/librecam_romav2.py" DESTINATION bin/romav2)
+if(LIBRECAM_ENABLE_ROMAV2)
+  install(FILES "${PROJECT_SOURCE_DIR}/tools/romav2/librecam_romav2.py" DESTINATION bin/romav2)
+endif()
 # The converter from NumPy body-capture output to a LibreCam mocap clip (docs/user/mocap.md); needs NumPy in the
 # Python that runs it.
 install(FILES "${PROJECT_SOURCE_DIR}/tools/mocap/npz_to_librecam.py" "${PROJECT_SOURCE_DIR}/tools/mocap/make_demo_shot.py"
